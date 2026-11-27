@@ -119,6 +119,24 @@ This is an operational hospital system. Prefer dense, scannable, work-focused UI
 
 Do not add large top overview/stat cards to business pages unless the user explicitly asks for them. Existing product direction is to remove top overview sections.
 
+## Appearance Switching
+
+Visual appearance is switched globally from the top-bar theme switcher, never by URL or by a separate page file.
+
+Two orthogonal dimensions, both owned by `frontend/src/stores/theme.ts` and persisted to `localStorage`:
+
+| Dimension | Attribute | Options |
+| --- | --- | --- |
+| Color scheme (配色方案) | `data-spd-theme` on `<html>` | 标准白 (default) / 静墨宣纸 / 暗夜黑 |
+| Font size (界面字号) | `data-font-size` on `<html>` | 小 (14px) / 中 (16px, default) / 大 (18px) |
+
+Rules:
+
+- A color scheme is a whole-site visual system (background, table grid, status chips, dialogs). Its CSS lives in `frontend/src/styles/theme/*.css`, scoped to `:root[data-spd-theme='...']`.
+- Never create a per-theme view file, route, or feature-catalog entry to expose a color scheme. Adding a scheme means adding it to `SCHEMES` in the theme store and writing one scoped CSS file.
+- When a scheme replaces a former dedicated page, keep the old URL working by adding an entry to `featureCatalogRedirects` in `frontend/src/config/featureCatalog.ts` rather than deleting the route outright.
+- The primary brand color is fixed (青玉 `#1f6f6d`) and lives in `frontend/src/styles/theme.css` under `:root`. There is no user-facing primary-color palette and no `data-theme` style switch. Do not reintroduce either without an explicit product request.
+
 ## Product Boundaries
 
 Inventory Management is a simple inventory balance query. It is not inventory movement history.

@@ -24,20 +24,21 @@ import MdStatus from '../../components/master-data/MdStatus.vue'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
 import { useActionColumnFix } from '../../composables/useActionColumnFix'
 import { useColSettingsPopover } from '../../composables/useColSettingsPopover'
+import { notifyError } from '../../composables/useNotify'
 
 import {
   Columns3,
   ChevronDown
 } from '@lucide/vue'
 import StatusMessage from '../../components/common/StatusMessage.vue'
+import { useFillHeightTable } from '../../composables/useFillHeightTable'
+
+const rows = ref<PrintTemplateRow[]>([])
 import { defaultPrintConfig } from '../../utils/zebraBrowserPrint'
 import { useAuthStore } from '../../stores/auth'
 
 const auth = useAuthStore()
-
-const rows = ref<PrintTemplateRow[]>([])
 const loading = ref(false)
-const error = ref('')
 
 const showEditor = ref(false)
 const editing = ref<PrintTemplateRow | null>(null)
@@ -82,11 +83,10 @@ const statusText = (row: PrintTemplateRow) => (row.status === 1 ? '启用' : '�
 
 async function loadList() {
   loading.value = true
-  error.value = ''
   try {
     rows.value = await fetchPrintTemplates()
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '打印模板加载失败'
+    notifyError(err instanceof Error ? err.message : '打印模板加载失败')
   } finally {
     loading.value = false
   }
@@ -106,8 +106,12 @@ function openEditor(row: PrintTemplateRow | null) {
   showEditor.value = true
 }
 
-function applyPaperPreset(event: Event) {
-  const preset = paperPresets.find(item => item.label === (event.target as HTMLSelectElement).value)
+/**
+ * 应用纸张预设：把预设的宽高写回尺寸输入框。
+ * 参数是 el-select 的 @change 回调值（预设标签文本）。
+ */
+function applyPaperPreset(value: string | number | boolean | undefined) {
+  const preset = paperPresets.find(item => item.label === String(value ?? ''))
   if (!preset) return
   paperWidthMm.value = preset.width
   paperHeightMm.value = preset.height
@@ -232,6 +236,7 @@ const printTemplateCols = useListColumns({
 })
 
 const printTemplateTableRef = printTemplateCols.tableRef
+const fillHeightPrintTemplate = useFillHeightTable({ tableRef: printTemplateTableRef })
 const isPrintTemplateColVisible = (key: string) => printTemplateCols.isColumnVisible(key)
 const printTemplateColBinding = (key: string) => printTemplateCols.columnBinding(key)
 
@@ -263,55 +268,33 @@ const printTemplateColSettingsPop = useColSettingsPopover({
 
 <template>
   <section class="md-page md-print-template-page spd-unified-list">
-    <p v-if="error" class="md-error">{{ error }}</p>
+    <!-- 请求失败统一由通用消息接口（Element Plus 消息弹层）抛出，
+         不再在页面上方渲染内联错误条。 -->
 
     <MdDataTableCard :meta-count="`共 ${rows.length} 个模板`" :loading="loading">
       <template #toolbar>
-        <button v-if="auth.canWrite('print-template-settings')" class="md-btn md-btn-primary" type="button" @click="openEditor(null)">
-          <Plus :size="15" /> 新建模板
-        </button>
           <div class="ulc-col-settings">
-            <button
-              ref="printTemplateColSettingsAnchorRef"
-              type="button"
-              class="md-btn md-btn-primary"
-              @click="printTemplateCols.settingsOpen.value = !printTemplateCols.settingsOpen.value"
-            >
-              <Columns3 :size="16" />
-              <span>列设置</span>
-              <ChevronDown :size="14" :class="{ rotated: printTemplateCols.settingsOpen.value }" />
-            </button>
-            <div
-              v-if="printTemplateCols.settingsOpen.value"
-              ref="printTemplateColSettingsPopRef"
-              class="ulc-col-settings-pop"
-              :class="{ 'is-align-right': printTemplateColSettingsPop.align.value === 'right', 'is-align-up': printTemplateColSettingsPop.vertical.value === 'up' }"
-              :style="{ '--ulc-pop-offset-y': printTemplateColSettingsPop.offsetY.value + 'px', '--ulc-pop-max-h': printTemplateColSettingsPop.maxHeight.value + 'px' }"
-            >
-              <header>
-                <strong>列展示设置</strong>
-                <button type="button" class="ulc-link" @click="printTemplateCols.resetColumns()">恢复默认</button>
-              </header>
-              <div class="ulc-col-settings-list">
-                <label v-for="col in printTemplateCols.columns.value" :key="col.key" class="ulc-col-settings-item">
-                  <input
-                    type="checkbox"
-                    :checked="col.visible"
-                    :disabled="col.visible && printTemplateCols.visibleColumnCount.value <= 1"
-                    @change="printTemplateCols.setColumnVisible(col.key, ($event.target as HTMLInputElement).checked)"
-                  />
-                  <span>{{ col.label }}</span>
-                  <small>{{ col.width }}px</small>
-                </label>
-              </div>
-              <footer>
-                <button type="button" class="ulc-action" @click="printTemplateCols.settingsOpen.value = false">确定</button>
-              </footer>
-            </div>
+            <SpdButton label="列设置" tone="neutral" ref="printTemplateColSettingsAnchorRef"
+             
+             
+              @click="printTemplateCols.settingsOpen.value = !printTemplateCols.settingsOpen.value">
+          <template #icon><Columns3 :size="16" /></template>
+        </SpdButton>
+            <SpdColumnSettings
+v-if="printTemplateCols.settingsOpen.value"
+ref="printTemplateColSettingsPopRef"
+:class="{ 'is-align-right': printTemplateColSettingsPop.align.value === 'right', 'is-align-up': printTemplateColSettingsPop.vertical.value === 'up' }"
+:style="printTemplateColSettingsPop.popStyle.value"
+:columns="printTemplateCols.columns.value"
+:visible-column-count="printTemplateCols.visibleColumnCount.value"
+@toggle="printTemplateCols.setColumnVisible"
+@move="printTemplateCols.moveColumn"
+@reset="printTemplateCols.resetColumns()"
+@confirm="printTemplateCols.settingsOpen.value = false"
+          />
           </div>
       </template>
       <MdEmptyState v-if="loading" text="正在加载打印模板..." :loading="true" />
-      <MdEmptyState v-else-if="error" :text="error" />
       <div v-else class="ulc-table-wrap">
         <el-table
           ref="printTemplateTableRef"
@@ -321,7 +304,7 @@ const printTemplateColSettingsPop = useColSettingsPopover({
           border
           stripe
           class="ulc-table is-sticky"
-          max-height="560"
+          :max-height="fillHeightPrintTemplate.maxHeight"
           style="width: 100%"
           :empty-text="'暂无打印模板'"
           @header-dragend="(width: number, oldWidth: number, column: any) => printTemplateCols.handleHeaderDragEnd(width, oldWidth, column)"
@@ -452,7 +435,7 @@ const printTemplateColSettingsPop = useColSettingsPopover({
             label="操作"
 
             v-bind="printTemplateColBinding('actions')"
-
+            
             :fixed="printTemplateActionFixed"
             align="center"
           >
@@ -461,7 +444,7 @@ const printTemplateColSettingsPop = useColSettingsPopover({
             </template>
             <template #default="{ row }">
               <div class="ulc-actions">
-              <button v-if="auth.canWrite('print-template-settings')" class="ulc-action" type="button" @click="openEditor(row)">调整模板</button>
+              <button class="ulc-action" type="button" @click="openEditor(row)">调整模板</button>
               </div>
             </template>
           </el-table-column>
@@ -497,12 +480,10 @@ const printTemplateColSettingsPop = useColSettingsPopover({
             </label>
             <label>
               <span>纸张预设</span>
-              <select class="md-select" @change="applyPaperPreset">
-                <option value="">自定义纸张</option>
-                <option v-for="preset in paperPresets" :key="preset.label" :value="preset.label">
-                  {{ preset.label }}
-                </option>
-              </select>
+              <el-select popper-class="spd-select-popper" placeholder="自定义纸张" @change="applyPaperPreset">
+                <el-option label="自定义纸张" value="" />
+                <el-option v-for="preset in paperPresets" :key="preset.label" :label="preset.label" :value="preset.label" />
+              </el-select>
             </label>
             <label>
               <span>纸张宽度（mm）</span>
@@ -514,10 +495,10 @@ const printTemplateColSettingsPop = useColSettingsPopover({
             </label>
             <label>
               <span>状态</span>
-              <select v-model.number="status" class="md-select">
-                <option :value="1">启用</option>
-                <option :value="0">停用</option>
-              </select>
+              <el-select v-model="status" popper-class="spd-select-popper">
+                <el-option label="启用" :value="1" />
+                <el-option label="停用" :value="0" />
+              </el-select>
             </label>
             <label class="wide">
               <span>备注</span>
@@ -550,32 +531,38 @@ const printTemplateColSettingsPop = useColSettingsPopover({
               <input class="md-input md-print-template-field-value" :value="field.value"
                 :aria-label="`固定值 ${field.code}`" placeholder="留空取动态值" @input="setFixedFieldValue(field, $event)" />
               <div class="md-print-template-field-actions">
-                <button
-                  class="md-btn-icon md-btn-sm"
+                <SpdButton
+                  icon-only
+                  variant="ghost"
+                  tone="neutral"
                   type="button"
                   aria-label="上移"
                   :disabled="index === 0"
                   @click="moveField(index, -1)"
                 >
-                  <ArrowUp :size="14" />
-                </button>
-                <button
-                  class="md-btn-icon md-btn-sm"
+                  <template #icon><ArrowUp :size="14" /></template>
+                </SpdButton>
+                <SpdButton
+                  icon-only
+                  variant="ghost"
+                  tone="neutral"
                   type="button"
                   aria-label="下移"
                   :disabled="index === fields.length - 1"
                   @click="moveField(index, 1)"
                 >
-                  <ArrowDown :size="14" />
-                </button>
-                <button
-                  class="md-btn-icon md-btn-sm"
+                  <template #icon><ArrowDown :size="14" /></template>
+                </SpdButton>
+                <SpdButton
+                  icon-only
+                  variant="ghost"
+                  tone="danger"
                   type="button"
                   aria-label="删除字段"
                   @click="removeField(field)"
                 >
-                  <Trash2 :size="14" />
-                </button>
+                  <template #icon><Trash2 :size="14" /></template>
+                </SpdButton>
               </div>
             </div>
             <p v-if="!fields.length" class="md-print-template-field-empty">该模板暂无可用字段</p>
@@ -583,18 +570,14 @@ const printTemplateColSettingsPop = useColSettingsPopover({
           <div class="md-print-template-add-field">
             <input v-model.trim="newFieldCode" class="md-input" aria-label="新字段编码"
               :aria-invalid="Boolean(newFieldError)" :aria-describedby="newFieldError ? 'print-template-field-error' : undefined"
-              placeholder="新字段编码，如 operator" @input="newFieldError = ''; newFieldFeedback = ''"
-              @keydown.enter.prevent="addField" />
-            <input v-model.trim="newFieldLabel" class="md-input" aria-label="新字段名称" placeholder="新字段名称，如 操作员"
-              @keydown.enter.prevent="addField" />
-            <button class="md-btn md-btn-primary" type="button" @click="addField">
-              <Plus :size="15" />
-              <span>新增字段</span>
-            </button>
-            <button class="md-btn" type="button" :disabled="!newFieldCode && !newFieldLabel" @click="resetNewField">
-              <RotateCcw :size="14" />
-              <span>清空</span>
-            </button>
+              placeholder="新字段编码，如 operator" @input="newFieldError = ''; newFieldFeedback = ''" />
+            <input v-model.trim="newFieldLabel" class="md-input" aria-label="新字段名称" placeholder="新字段名称，如 操作员" />
+            <SpdButton label="新增字段" tone="primary" type="submit">
+          <template #icon><Plus :size="15" /></template>
+        </SpdButton>
+            <SpdButton label="清空" :disabled="!newFieldCode && !newFieldLabel" @click="resetNewField">
+          <template #icon><RotateCcw :size="14" /></template>
+        </SpdButton>
             <div v-if="newFieldError || newFieldFeedback" ref="fieldFeedback" class="md-print-template-field-feedback">
               <StatusMessage id="print-template-field-error" :message="newFieldError" tone="error" role="alert" />
               <StatusMessage :message="newFieldFeedback" tone="success" role="status" />
@@ -644,8 +627,8 @@ const printTemplateColSettingsPop = useColSettingsPopover({
   position: sticky;
   top: 0;
   z-index: 2;
-  background: linear-gradient(180deg, #f5f9f8 0%, #e8f0ed 100%);
-  color: var(--md-text-heading);
+  background: linear-gradient(180deg, var(--spd-p-bg-subtle) 0%, var(--spd-p-success-bg) 100%);
+  color: var(--spd-p-text);
   font-weight: 700;
   /* T-22 打印模板字段表表头：--spd-font-size-table-head（14/16/18px） */
   font-size: var(--spd-font-size-table-head);
@@ -748,7 +731,7 @@ const printTemplateColSettingsPop = useColSettingsPopover({
 
 .md-print-template-field-row.is-disabled .md-print-template-field-code,
 .md-print-template-field-row.is-disabled .md-print-template-field-value {
-  color: var(--md-text-muted);
+  color: var(--spd-p-text-secondary);
   opacity: 0.7;
 }
 
@@ -771,7 +754,7 @@ const printTemplateColSettingsPop = useColSettingsPopover({
 }
 
 .md-print-template-field-value {
-  color: var(--md-text-muted);
+  color: var(--spd-p-text-secondary);
   /* PR-1 打印模板配置界面字段值：--spd-font-size-base */
   font-size: var(--spd-font-size-base);
   white-space: nowrap;
@@ -795,7 +778,7 @@ const printTemplateColSettingsPop = useColSettingsPopover({
 .md-print-template-field-empty {
   margin: 0;
   padding: 24px 12px;
-  color: var(--md-text-muted);
+  color: var(--spd-p-text-secondary);
   /* E-07 打印模板空态：--spd-font-size-base */
   font-size: var(--spd-font-size-base);
   text-align: center;

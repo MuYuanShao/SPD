@@ -15,6 +15,7 @@ import MdDataTableCard from '../../components/master-data/MdDataTableCard.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
 import StatusMessage from '../../components/common/StatusMessage.vue'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
+import { notifyError } from '../../composables/useNotify'
 import { useActionColumnFix } from '../../composables/useActionColumnFix'
 import { useColSettingsPopover } from '../../composables/useColSettingsPopover'
 import {
@@ -25,6 +26,7 @@ import {
   type ReconciliationSummary,
   type SpdHisReconciliationRow,
 } from '../../api/reportCenter'
+import { useFillHeightTable } from '../../composables/useFillHeightTable'
 
 const today = new Date()
 const thirtyDaysAgo = new Date(today)
@@ -84,6 +86,7 @@ const reconciliationCols = useListColumns({
 })
 
 const reconciliationTableRef = reconciliationCols.tableRef
+const fillHeightReconciliation = useFillHeightTable({ tableRef: reconciliationTableRef })
 const isReconciliationColVisible = (key: string) => reconciliationCols.isColumnVisible(key)
 const reconciliationColBinding = (key: string) => reconciliationCols.columnBinding(key)
 
@@ -199,6 +202,48 @@ function changePage(page: number) {
   void loadReport()
 }
 
+/* ---------------------------------------------------------------------
+ * 结算日期区间约束：开始日期不能晚于结束日期
+ * ---------------------------------------------------------------------
+ * 两层保障：
+ *   1) disabled-date —— 日历面板里把非法日期置灰；
+ *   2) applyQuery() 里的显式校验 —— 即便绕过置灰，也要拦下来并提示，绝不发请求。
+ * 绑定值是 value-format="YYYY-MM-DD" 的纯字符串，可直接按字典序比较。
+ * ------------------------------------------------------------------- */
+function toDayStart(value: string) {
+  if (!value) return null
+  const parsed = new Date(`${value}T00:00:00`)
+  return Number.isNaN(parsed.getTime()) ? null : parsed
+}
+
+/** 开始日期：禁用晚于结束日期的日期 */
+function disableAfterEnd(date: Date) {
+  const end = toDayStart(query.dateTo)
+  if (!end) return false
+  const target = new Date(date.getFullYear(), date.getMonth(), date.getDate())
+  return target.getTime() > end.getTime()
+}
+
+/** 结束日期：禁用早于开始日期的日期 */
+function disableBeforeStart(date: Date) {
+  const start = toDayStart(query.dateFrom)
+  if (!start) return false
+  const target = new Date(date.getFullYear(), date.getMonth(), date.getDate())
+  return target.getTime() < start.getTime()
+}
+
+/**
+ * 执行查询：开始日期晚于结束日期时提示并终止，不发请求。
+ */
+function applyQuery() {
+  if (query.dateFrom && query.dateTo && query.dateFrom > query.dateTo) {
+    notifyError('开始日期不能晚于结束日期')
+    return
+  }
+  query.page = 1
+  void loadReport()
+}
+
 function changeSize(size: number) {
   query.size = size
   query.page = 1
@@ -258,18 +303,48 @@ onMounted(() => void loadReport())
         </div>
       </div>
       <div class="report-filters">
-        <label><span>结算日期</span><div class="date-range"><input v-model="query.dateFrom" type="date" /><i>至</i><input v-model="query.dateTo" type="date" /></div></label>
-        <label><span>科室</span><input v-model.trim="query.department" type="search" placeholder="全部科室" @keyup.enter="changePage(1)" /></label>
-        <label><span>耗材</span><input v-model.trim="query.productKeyword" type="search" placeholder="编码 / 名称 / 医保编码" @keyup.enter="changePage(1)" /></label>
-        <label><span>患者</span><input v-model.trim="query.patientKeyword" type="search" placeholder="姓名 / 住院号" @keyup.enter="changePage(1)" /></label>
+        <label><span>结算日期</span><div class="date-range">
+          <el-date-picker
+            v-model="query.dateFrom"
+            type="date"
+            format="YYYY-MM-DD"
+            value-format="YYYY-MM-DD"
+            placeholder="开始日期"
+            clearable
+            class="report-date-picker"
+            :disabled-date="disableAfterEnd"
+          />
+          <i>至</i>
+          <el-date-picker
+            v-model="query.dateTo"
+            type="date"
+            format="YYYY-MM-DD"
+            value-format="YYYY-MM-DD"
+            placeholder="结束日期"
+            clearable
+            class="report-date-picker"
+            :disabled-date="disableBeforeStart"
+          />
+        </div></label>
+        <label><span>科室</span><input v-model.trim="query.department" type="search" placeholder="全部科室" @keyup.enter="applyQuery" /></label>
+        <label><span>耗材</span><input v-model.trim="query.productKeyword" type="search" placeholder="编码 / 名称 / 医保编码" @keyup.enter="applyQuery" /></label>
+        <label><span>患者</span><input v-model.trim="query.patientKeyword" type="search" placeholder="姓名 / 住院号" @keyup.enter="applyQuery" /></label>
         <label><span>风险类型</span><select v-model="query.riskType"><option value="ALL">全部风险</option><option value="MISSING_CHARGE">漏计费</option><option value="DUPLICATE_CHARGE">重复计费</option><option value="SUSPECTED_SWAP">疑似串换</option><option value="CONSISTENT">一致</option></select></label>
         <label class="switch"><input v-model="query.onlyExceptions" type="checkbox" /><span>仅看异常</span></label>
       </div>
       <div class="report-actions">
-        <button class="btn btn-primary" type="button" :disabled="loading" @click="changePage(1)"><Search :size="16" />查询</button>
-        <button class="btn" type="button" :disabled="loading" @click="resetQuery"><RefreshCw :size="16" />重置</button>
-        <button class="btn" type="button" :disabled="exporting" @click="exportExcel"><FileSpreadsheet :size="16" />导出 Excel</button>
-        <button class="btn" type="button" @click="exportPdf"><Download :size="16" />导出 PDF</button>
+        <SpdButton label="查询" tone="primary" :disabled="loading" @click="applyQuery">
+          <template #icon><Search :size="16" /></template>
+        </SpdButton>
+        <SpdButton label="重置" tone="neutral" :disabled="loading" @click="resetQuery">
+          <template #icon><RefreshCw :size="16" /></template>
+        </SpdButton>
+        <SpdButton label="导出 Excel" tone="primary" :disabled="exporting" @click="exportExcel">
+          <template #icon><FileSpreadsheet :size="16" /></template>
+        </SpdButton>
+        <SpdButton label="导出 PDF" tone="primary" @click="exportPdf">
+          <template #icon><Download :size="16" /></template>
+        </SpdButton>
       </div>
     </section>
 
@@ -297,43 +372,24 @@ onMounted(() => void loadReport())
         <!-- 查询 / 重置 / 导出 按钮保留在「查询条件」面板内，
              表格工具条只承载列设置，避免同一动作出现两处。 -->
         <div class="ulc-col-settings">
-          <button
-            ref="reconciliationColSettingsAnchorRef"
-            type="button"
-            class="md-btn md-btn-primary"
-            @click="reconciliationCols.settingsOpen.value = !reconciliationCols.settingsOpen.value"
-          >
-            <Columns3 :size="16" />
-            <span>列设置</span>
-            <ChevronDown :size="14" :class="{ rotated: reconciliationCols.settingsOpen.value }" />
-          </button>
-          <div
-            v-if="reconciliationCols.settingsOpen.value"
-            ref="reconciliationColSettingsPopRef"
-            class="ulc-col-settings-pop"
-            :class="{ 'is-align-right': reconciliationColSettingsPop.align.value === 'right', 'is-align-up': reconciliationColSettingsPop.vertical.value === 'up' }"
-            :style="{ '--ulc-pop-offset-y': reconciliationColSettingsPop.offsetY.value + 'px', '--ulc-pop-max-h': reconciliationColSettingsPop.maxHeight.value + 'px' }"
-          >
-            <header>
-              <strong>列展示设置</strong>
-              <button type="button" class="ulc-link" @click="reconciliationCols.resetColumns()">恢复默认</button>
-            </header>
-            <div class="ulc-col-settings-list">
-              <label v-for="col in reconciliationCols.columns.value" :key="col.key" class="ulc-col-settings-item">
-                <input
-                  type="checkbox"
-                  :checked="col.visible"
-                  :disabled="col.visible && reconciliationCols.visibleColumnCount.value <= 1"
-                  @change="reconciliationCols.setColumnVisible(col.key, ($event.target as HTMLInputElement).checked)"
-                />
-                <span>{{ col.label }}</span>
-                <small>{{ col.width }}px</small>
-              </label>
-            </div>
-            <footer>
-              <button type="button" class="ulc-action" @click="reconciliationCols.settingsOpen.value = false">确定</button>
-            </footer>
-          </div>
+          <SpdButton label="列设置" tone="neutral" ref="reconciliationColSettingsAnchorRef"
+           
+           
+            @click="reconciliationCols.settingsOpen.value = !reconciliationCols.settingsOpen.value">
+          <template #icon><Columns3 :size="16" /></template>
+        </SpdButton>
+          <SpdColumnSettings
+v-if="reconciliationCols.settingsOpen.value"
+ref="reconciliationColSettingsPopRef"
+:class="{ 'is-align-right': reconciliationColSettingsPop.align.value === 'right', 'is-align-up': reconciliationColSettingsPop.vertical.value === 'up' }"
+:style="reconciliationColSettingsPop.popStyle.value"
+:columns="reconciliationCols.columns.value"
+:visible-column-count="reconciliationCols.visibleColumnCount.value"
+@toggle="reconciliationCols.setColumnVisible"
+@move="reconciliationCols.moveColumn"
+@reset="reconciliationCols.resetColumns()"
+@confirm="reconciliationCols.settingsOpen.value = false"
+          />
         </div>
       </template>
       <template #meta-extra>
@@ -349,7 +405,7 @@ onMounted(() => void loadReport())
           border
           row-key="reconciliationDate"
           class="ulc-table is-sticky"
-          max-height="560"
+          :max-height="fillHeightReconciliation.maxHeight"
           style="width: 100%"
           :empty-text="loading ? '正在加载…' : '当前筛选条件下暂无对账数据'"
           @header-dragend="(width: number, oldWidth: number, column: any) => reconciliationCols.handleHeaderDragEnd(width, oldWidth, column)"
@@ -577,11 +633,11 @@ onMounted(() => void loadReport())
 
 /* ---------- 通用面板 ---------- */
 .report-panel {
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--spd-p-border);
   border-radius: var(--spd-radius-md, 10px);
-  background: #fff;
+  background: var(--spd-p-bg);
   padding: 18px;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  box-shadow: var(--spd-p-shadow-1);
 }
 
 .section-title {
@@ -590,7 +646,7 @@ onMounted(() => void loadReport())
   gap: 10px;
   margin-bottom: 14px;
   padding-bottom: 12px;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--spd-p-border);
 }
 
 .section-title-icon {
@@ -604,12 +660,12 @@ onMounted(() => void loadReport())
 }
 
 .section-title-icon.is-toolbar {
-  background: #d1fae5;
-  color: #047857;
+  background: var(--spd-p-success-bg);
+  color: var(--spd-p-success-strong);
 }
 .section-title-icon.is-summary {
-  background: #dbeafe;
-  color: #1d4ed8;
+  background: var(--spd-p-border);
+  color: var(--spd-p-info-strong);
 }
 
 .section-title h3 {
@@ -654,7 +710,7 @@ onMounted(() => void loadReport())
   display: grid;
   gap: 5px;
   min-width: 0;
-  color: #4b5b66;
+  color: var(--spd-p-text-secondary);
   font-size: var(--spd-font-size-sm);
   font-weight: 600;
 }
@@ -664,10 +720,10 @@ onMounted(() => void loadReport())
   width: 100%;
   min-height: 36px;
   height: 36px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--spd-p-border-strong);
   border-radius: 7px;
-  background: #fff;
-  color: #102033;
+  background: var(--spd-p-bg);
+  color: var(--spd-p-text);
   padding: 0 10px;
   font: inherit;
   font-size: var(--spd-font-size-base);
@@ -678,7 +734,7 @@ onMounted(() => void loadReport())
 .report-filters input:focus,
 .report-filters select:focus {
   outline: none;
-  border-color: #cbd5e1;
+  border-color: var(--spd-p-border-strong);
   box-shadow: none;
 }
 
@@ -690,8 +746,25 @@ onMounted(() => void loadReport())
 }
 
 .date-range i {
-  color: #72848f;
+  color: var(--spd-p-text-muted);
   font-style: normal;
+}
+
+/* ---------- Element Plus 中文日期选择器 ----------
+   el-date-picker 外壳是 .el-input__wrapper，共享样式表
+   styles/components/spd-input.css 已把高度 / 圆角 / 边框 / 字号
+   统一到字段令牌（34px / --spd-p-field-radius / 1px 内阴影环 / 基础字号）。
+   这里只补两件事：
+     1) 选择器撑满 .date-range 的两列（EP 默认是 inline-block，不会撑开栅格）；
+     2) 兜住共享样式表里「原生 input 统一规格」那条通用规则，
+        避免内层 input 被画成第二层小框（框中框）。
+   三套配色方案都走同一批令牌，无需额外适配。 */
+.report-date-picker {
+  width: 100%;
+}
+
+.report-date-picker .el-input__wrapper {
+  width: 100%;
 }
 
 .report-filters label.switch {
@@ -702,14 +775,14 @@ onMounted(() => void loadReport())
   min-height: 36px;
   font-size: var(--spd-font-size-base);
   font-weight: 600;
-  color: #455463;
+  color: var(--spd-p-text-muted);
   white-space: nowrap;
 }
 
 .report-filters label.switch input {
   width: 16px;
   min-height: 16px;
-  accent-color: #10b981;
+  accent-color: var(--spd-p-success);
 }
 
 .report-actions {
@@ -719,7 +792,7 @@ onMounted(() => void loadReport())
   gap: 8px;
   margin-top: 10px;
   padding-top: 12px;
-  border-top: 1px solid #e2e8f0;
+  border-top: 1px solid var(--spd-p-border);
 }
 
 /* ---------- 汇总条（风险 pill）---------- */
@@ -733,28 +806,28 @@ onMounted(() => void loadReport())
   flex-wrap: wrap;
   gap: 10px 16px;
   font-size: var(--spd-font-size-base);
-  color: #455463;
+  color: var(--spd-p-text-muted);
 }
 
 .report-summary .summary-text {
-  color: #4b5b66;
+  color: var(--spd-p-text-secondary);
 }
 
 .report-summary strong {
-  color: #102033;
+  color: var(--spd-p-text);
   font-size: var(--spd-font-size-base);
   font-weight: 800;
   font-variant-numeric: tabular-nums;
 }
 
 .report-summary .danger-text {
-  color: #b91c1c;
+  color: var(--spd-p-danger-strong);
 }
 
 .report-summary .divider {
   width: 1px;
   height: 20px;
-  background: #e2e8f0;
+  background: var(--spd-p-border);
 }
 
 .summary-chip {
@@ -770,27 +843,27 @@ onMounted(() => void loadReport())
 }
 
 .summary-chip.missing {
-  color: #b42318;
-  background: #fef3c7;
-  border-color: #fde68a;
+  color: var(--spd-p-danger-strong);
+  background: var(--spd-p-warning-bg);
+  border-color: var(--spd-p-warning-border);
 }
 
 .summary-chip.duplicate {
-  color: #a15c08;
-  background: #fff2dd;
-  border-color: #fde68a;
+  color: var(--spd-p-warning-text);
+  background: var(--spd-p-warning-bg);
+  border-color: var(--spd-p-warning-border);
 }
 
 .summary-chip.swap {
-  color: #255ea8;
-  background: #e8f1ff;
-  border-color: #9fc0ee;
+  color: var(--spd-p-text-secondary);
+  background: var(--spd-p-info-bg);
+  border-color: var(--spd-p-text-secondary);
 }
 
 .summary-chip.consistent {
-  color: #087268;
-  background: #d1fae5;
-  border-color: #6ee7b7;
+  color: var(--spd-p-primary);
+  background: var(--spd-p-success-bg);
+  border-color: var(--spd-p-success);
 }
 
 /* ---------- 按钮 ---------- */
@@ -802,10 +875,10 @@ onMounted(() => void loadReport())
   min-height: 32px;
   height: 32px;
   padding: 0 14px;
-  border: 1px solid #cbd5e1;
+  border: 1px solid var(--spd-p-border-strong);
   border-radius: 6px;
-  background: #fff;
-  color: #334155;
+  background: var(--spd-p-bg);
+  color: var(--spd-p-text-secondary);
   font-size: var(--spd-font-size-base);
   font-weight: 500;
   cursor: pointer;
@@ -813,8 +886,8 @@ onMounted(() => void loadReport())
 }
 
 .btn:hover:not(:disabled) {
-  background: #f8fafc;
-  border-color: #94a3b8;
+  background: var(--spd-p-bg-muted);
+  border-color: var(--spd-p-text-muted);
 }
 
 .btn:disabled {
@@ -823,15 +896,15 @@ onMounted(() => void loadReport())
 }
 
 .btn-primary {
-  background: linear-gradient(180deg, #10b981 0%, #059669 100%);
-  border-color: #047857;
-  color: #fff;
+  background: linear-gradient(180deg, var(--spd-p-success) 0%, var(--spd-p-success) 100%);
+  border-color: var(--spd-p-success-strong);
+  color: var(--spd-p-bg);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, #059669 0%, #047857 100%);
-  border-color: #065f46;
-  color: #fff;
+  background: linear-gradient(180deg, var(--spd-p-success) 0%, var(--spd-p-success-strong) 100%);
+  border-color: var(--spd-p-primary-strong);
+  color: var(--spd-p-bg);
 }
 
 /* ---------- 表格 ----------
@@ -841,7 +914,7 @@ onMounted(() => void loadReport())
 
 /* 差异列：红字加粗 */
 .ulc-table :deep(.diff-cell) {
-  color: #b91c1c;
+  color: var(--spd-p-danger-strong);
   font-weight: 800;
   font-variant-numeric: tabular-nums;
 }
@@ -863,30 +936,30 @@ onMounted(() => void loadReport())
 
 .ulc-table :deep(.reason-tag.missing_charge),
 .ulc-table :deep(.risk-tag.missing_charge) {
-  border-color: #fca5a5;
-  color: #b42318;
-  background: #fee2e2;
+  border-color: var(--spd-p-danger-border);
+  color: var(--spd-p-danger-strong);
+  background: var(--spd-p-danger-bg);
 }
 
 .ulc-table :deep(.reason-tag.duplicate_charge),
 .ulc-table :deep(.risk-tag.duplicate_charge) {
-  border-color: #fcd34d;
-  color: #a15c08;
-  background: #fef3c7;
+  border-color: var(--spd-p-warning-border);
+  color: var(--spd-p-warning-text);
+  background: var(--spd-p-warning-bg);
 }
 
 .ulc-table :deep(.reason-tag.suspected_swap),
 .ulc-table :deep(.risk-tag.suspected_swap) {
-  border-color: #93c5fd;
-  color: #255ea8;
-  background: #dbeafe;
+  border-color: var(--spd-p-info-border);
+  color: var(--spd-p-text-secondary);
+  background: var(--spd-p-border);
 }
 
 .ulc-table :deep(.reason-tag.consistent),
 .ulc-table :deep(.risk-tag.consistent) {
-  border-color: #6ee7b7;
-  color: #087268;
-  background: #d1fae5;
+  border-color: var(--spd-p-success);
+  color: var(--spd-p-primary);
+  background: var(--spd-p-success-bg);
 }
 
 /* 响应式 */
@@ -930,7 +1003,7 @@ onMounted(() => void loadReport())
   .main-area {
     overflow: visible !important;
     padding: 0 !important;
-    background: #fff !important;
+    background: var(--spd-p-bg) !important;
   }
   .report-page {
     padding: 0 !important;
@@ -938,7 +1011,7 @@ onMounted(() => void loadReport())
   .report-summary-panel,
   .md-table-card {
     box-shadow: none;
-    border-color: #ccc;
+    border-color: var(--spd-p-text-secondary);
   }
 }
 </style>

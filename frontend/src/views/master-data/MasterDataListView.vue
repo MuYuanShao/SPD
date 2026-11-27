@@ -5,7 +5,6 @@ import {
   Ban,
   Building2,
   CheckSquare,
-  ChevronDown,
   Columns3,
   Download,
   Edit3,
@@ -25,14 +24,14 @@ import {
   ShieldCheck,
   Trash2,
   Truck,
-  Upload,
-  X
+  Upload
 } from '@lucide/vue'
 import { useHospitalProductManagement } from '../../composables/useHospitalProductManagement'
 import { useMasterDataExchange } from '../../composables/useMasterDataExchange'
 import { useMasterDataWorkbench } from '../../composables/useMasterDataWorkbench'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
 import { useActionColumnFix } from '../../composables/useActionColumnFix'
+import { useFillHeightTable } from '../../composables/useFillHeightTable'
 import { formatDateTime } from '../../utils/dateTime'
 import { useOrganizationMasterData } from '../../composables/useOrganizationMasterData'
 import { useSpdConfirm } from '../../composables/useSpdConfirm'
@@ -44,6 +43,7 @@ import DepartmentDialog from '../../components/master-data/DepartmentDialog.vue'
 import DepartmentWarehouseCatalogDialog from '../../components/master-data/DepartmentWarehouseCatalogDialog.vue'
 import DepartmentWarehouseCatalogBatchDialog from '../../components/master-data/DepartmentWarehouseCatalogBatchDialog.vue'
 import DepartmentWarehouseDialog from '../../components/master-data/DepartmentWarehouseDialog.vue'
+import HospitalProductDetailDialog from '../../components/master-data/HospitalProductDetailDialog.vue'
 import ManufacturerDialog from '../../components/master-data/ManufacturerDialog.vue'
 import ProductDialog from '../../components/master-data/ProductDialog.vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
@@ -55,6 +55,7 @@ import MdStatsRow from '../../components/master-data/MdStatsRow.vue'
 import EmptyState from '../../components/common/EmptyState.vue'
 import StatusMessage from '../../components/common/StatusMessage.vue'
 import SpdConfirmDialog from '../../components/common/ConfirmDialog.vue'
+import SpdStatusChip, { type SpdStatusChipTone } from '../../components/common/SpdStatusChip.vue'
 import SupplierDialog from '../../components/master-data/SupplierDialog.vue'
 import WarehouseDialog from '../../components/master-data/WarehouseDialog.vue'
 import WarehouseLocationDialog from '../../components/master-data/WarehouseLocationDialog.vue'
@@ -392,10 +393,10 @@ watch(actionError, (text) => {
   actionNotice = notify.error(text, { grouping: false })
 })
 
-// ===== 医院商品目录精简版状态（对齐定数包模板维护新版：去冗余 + 抽屉展示次要字段） =====
+// ===== 医院商品目录精简版状态（对齐定数包模板维护新版：去冗余 + 居中弹窗展示次要字段） =====
 const hospitalShowMore = ref(false)
 const hospitalDetailCode = ref('')
-const hospitalDrawerOpen = computed(() => hospitalDetailCode.value !== '')
+const hospitalDetailOpen = computed(() => hospitalDetailCode.value !== '')
 const hospitalDetailRow = computed(() => {
   const rows = (page.value?.rows ?? []) as Array<Record<string, unknown>>
   return rows.find((row) => String(row.code) === hospitalDetailCode.value) ?? null
@@ -429,6 +430,7 @@ const hospitalCols = useListColumns({
 })
 const hospitalColBinding = (key: string) => hospitalCols.columnBinding(key)
 const hospitalTableRef = hospitalCols.tableRef
+const fillHeightHospital = useFillHeightTable({ tableRef: hospitalTableRef })
 const hospitalColSettingsOpen = hospitalCols.settingsOpen
 const visibleHospitalCols = hospitalCols.visibleColumns
 const isHospitalColVisible = (key: string) => hospitalCols.isColumnVisible(key)
@@ -443,6 +445,36 @@ function hospitalAttrTags(row: Record<string, unknown>) {
   if (String(row.keyMonitored) === '是') tags.push({ text: '重点监控', hot: true })
   if (String(row.volumeBased) === '是') tags.push({ text: '带量', hot: false })
   return tags.slice(0, 3)
+}
+
+/**
+ * 医院目录单价文案（含货币单位）。
+ *
+ * 单价是「金额」，必须带上货币单位「元」，
+ * 否则「15 个」会被误读成数量而不是单价（用户反馈：看起来是错的）。
+ *
+ * - 后端返回 DECIMAL，JSON 里是形如 `15.0000` 的字符串/数字，统一裁成最多 2 位小数；
+ * - 0 元保留为 `0`（不是 `-`），因为 0 是一个真实的价格，不是缺失值；
+ * - 缺失 / 非数值才回退成 `-`。
+ */
+function formatHospitalPrice(value: unknown) {
+  if (value === null || value === undefined || String(value).trim() === '') return '-'
+  const amount = Number(value)
+  if (!Number.isFinite(amount)) return String(value)
+  return amount.toFixed(2).replace(/\.?0+$/, '')
+}
+
+/**
+ * 医院目录单价单元格文案：`15 元/个`。
+ *
+ * 单价是「每单位多少钱」，所以货币单位「元」与计量单位之间用「/」连接，
+ * 避免拼成「0 元个」这种读不通的文案。
+ */
+function formatHospitalUnitPrice(value: unknown, unit: unknown) {
+  const price = formatHospitalPrice(value)
+  if (price === '-') return '-'
+  const unitText = String(unit ?? '').trim()
+  return unitText ? `${price} 元/${unitText}` : `${price} 元`
 }
 
 // ===== 统一列表：科室管理 / 科室库房目录（列宽拖拽 + 列设置 + 统一斑马纹表格） =====
@@ -614,11 +646,16 @@ const manufacturerCols = useListColumns({
 
 const manufacturerColBinding = (key: string) => manufacturerCols.columnBinding(key)
 const departmentTableRef = departmentCols.tableRef
+const fillHeightDepartment = useFillHeightTable({ tableRef: departmentTableRef })
 const catalogTableRef = catalogCols.tableRef
 const warehouseTableRef = warehouseCols.tableRef
+const fillHeightWarehouse = useFillHeightTable({ tableRef: warehouseTableRef })
 const campusTableRef = campusCols.tableRef
+const fillHeightCampus = useFillHeightTable({ tableRef: campusTableRef })
 const supplierTableRef = supplierCols.tableRef
+const fillHeightSupplier = useFillHeightTable({ tableRef: supplierTableRef })
 const manufacturerTableRef = manufacturerCols.tableRef
+const fillHeightManufacturer = useFillHeightTable({ tableRef: manufacturerTableRef })
 
 const isDepartmentColVisible = (key: string) => departmentCols.isColumnVisible(key)
 const departmentColWidth = (key: string) => departmentCols.columnWidth(key)
@@ -629,7 +666,7 @@ const catalogColWidth = (key: string) => catalogCols.columnWidth(key)
 const catalogColBinding = (key: string) => catalogCols.columnBinding(key)
 
 /* ------------------------------------------------------------------
- * 科室库房目录表格：表头固定
+ * 科室库房目录表格：表头固定 + 高度铺满内容区
  * ------------------------------------------------------------------
  * 需求：页面/内容区整体滚动时表头不固定（随内容滚走）；
  *      表格内部出现滚动条时，表头固定在表格容器顶部，方便确认当前列。
@@ -637,72 +674,15 @@ const catalogColBinding = (key: string) => catalogCols.columnBinding(key)
  * 实现：给 el-table 设置 max-height，Element Plus 会把超出的行收进
  *      表格自身的滚动容器（.el-table__body-wrapper），表头留在容器顶部不动。
  *      高度按「内容区可视高度 - 表格上方占用高度 - 分页区预留」动态计算，
- *      用 ResizeObserver 跟随视口宽度、字号档位、内容区高度变化重算，
+ *      测量规则收敛在共享 composable useFillHeightTable 中，
  *      避免硬编码像素在不同分辨率下出现大片留白或表格被压扁。
  * ------------------------------------------------------------------ */
 
-/** 表格最大高度（px），由 measureCatalogTableMaxHeight 更新 */
-const catalogTableMaxHeight = ref(0)
-
-/** 分页区预留高度（px）：分页条 + 间距 */
-const CATALOG_PAGINATION_RESERVE = 76
-/** 最小可用高度（px）：低于此值时不再压缩，避免表格只剩一两行 */
-const CATALOG_MIN_TABLE_HEIGHT = 260
-
-let catalogTableResizeObserver: ResizeObserver | undefined
-
-/**
- * 计算表格可用的最大高度。
- * 以内容区（main.spd-content）为基准，减去表格上方元素（标题、筛选区、工具栏）
- * 实际占用的高度与分页区预留高度。
- */
-function measureCatalogTableMaxHeight() {
-  const tableEl = catalogTableRef.value?.$el as HTMLElement | undefined
-  if (!tableEl) return
-  const contentEl = tableEl.closest('.spd-content') as HTMLElement | null
-  const container = contentEl ?? (document.querySelector('.spd-content') as HTMLElement | null)
-  if (!container) return
-
-  // 内容区可视高度
-  const containerClientH = container.clientHeight
-  if (!containerClientH) return
-
-  // 表格顶部相对内容区顶部的偏移（标题 + 筛选区 + 工具栏）
-  const containerRect = container.getBoundingClientRect()
-  const tableRect = tableEl.getBoundingClientRect()
-  const offsetTop = Math.max(0, Math.round(tableRect.top - containerRect.top + container.scrollTop))
-
-  const available = containerClientH - offsetTop - CATALOG_PAGINATION_RESERVE
-  catalogTableMaxHeight.value = Math.max(CATALOG_MIN_TABLE_HEIGHT, available)
-}
-
-/** 字号档位变化会改变行高，进而改变表格高度，需要重算可用高度 */
-function setupCatalogTableResizeObserver() {
-  if (typeof ResizeObserver === 'undefined') return
-  const contentEl = document.querySelector('.spd-content') as HTMLElement | null
-  if (!contentEl) return
-  catalogTableResizeObserver = new ResizeObserver(() => {
-    measureCatalogTableMaxHeight()
-  })
-  catalogTableResizeObserver.observe(contentEl)
-}
-
-onMounted(() => {
-  measureCatalogTableMaxHeight()
-  setupCatalogTableResizeObserver()
-  // 数据加载完成后行数变化，需要重算
-  watch(
-    () => page.value?.rows?.length,
-    () => {
-      // 等 DOM 更新后再测量
-      requestAnimationFrame(measureCatalogTableMaxHeight)
-    }
-  )
-})
-
-onBeforeUnmount(() => {
-  catalogTableResizeObserver?.disconnect()
-  catalogTableResizeObserver = undefined
+/** 表格最大高度（px），由共享 composable 维护 */
+const { maxHeight: catalogTableMaxHeight } = useFillHeightTable({
+  tableRef: catalogTableRef,
+  minHeight: 260,
+  paginationReserve: 76
 })
 
 const isWarehouseColVisible = (key: string) => warehouseCols.isColumnVisible(key)
@@ -776,19 +756,23 @@ watch(
  * 后端可能返回原始枚举（manual / system / warehouse_binding），
  * 也可能返回已翻译中文（手工维护 / 系统生成），这里两种都覆盖。
  */
-const CATALOG_SOURCE_CHIP_CLASS: Record<string, string> = {
-  manual: 'is-primary',
-  '手工维护': 'is-primary',
-  system: 'is-info',
-  '系统生成': 'is-info',
-  warehouse_binding: 'is-warning',
-  '库房绑定': 'is-warning',
-  batch: 'is-neutral'
+const CATALOG_SOURCE_CHIP_TONE: Record<string, SpdStatusChipTone> = {
+  manual: 'primary',
+  '手工维护': 'primary',
+  system: 'info',
+  '系统生成': 'info',
+  warehouse_binding: 'warning',
+  '库房绑定': 'warning',
+  batch: 'neutral'
 }
 
-function catalogSourceChipClass(value: unknown) {
+function catalogSourceChipTone(value: unknown): SpdStatusChipTone {
   const key = String(value ?? '').trim().toLowerCase()
-  return CATALOG_SOURCE_CHIP_CLASS[key] ?? CATALOG_SOURCE_CHIP_CLASS[formatBusinessText(value).toLowerCase()] ?? 'is-neutral'
+  return (
+    CATALOG_SOURCE_CHIP_TONE[key] ??
+    CATALOG_SOURCE_CHIP_TONE[formatBusinessText(value).toLowerCase()] ??
+    'neutral'
+  )
 }
 
 function onDepartmentSelectionChange(selection: Array<Record<string, unknown>>) {
@@ -816,13 +800,14 @@ function onManufacturerSelectionChange(selection: Array<Record<string, unknown>>
 }
 
 /** 状态条配色：启用为成功色，停用为危险色（库房 / 院区 / 科室共用） */
-function statusChipClass(value: unknown) {
-  return String(value ?? '').trim() === '启用' ? 'is-success' : 'is-danger'
+/** 主数据状态条色调：启用 → success，停用 → danger */
+function statusChipTone(value: unknown): SpdStatusChipTone {
+  return String(value ?? '').trim() === '启用' ? 'success' : 'danger'
 }
 
-/** 库房"统计 / 允许收货"开关样式：开启为成功色，关闭为中性色 */
-function warehouseFlagChipClass(enabled: unknown) {
-  return enabled ? 'is-success' : 'is-neutral'
+/** 库房"统计 / 允许收货"开关色调：开启为 success，关闭为 neutral */
+function warehouseFlagChipTone(enabled: unknown): SpdStatusChipTone {
+  return enabled ? 'success' : 'neutral'
 }
 
 /* ===== 「列设置」浮层的视口定位（右侧空间不足时自动改为右对齐） ===== */
@@ -895,16 +880,11 @@ const warehouseColSettingsPop = useColSettingsPopover({
           <p class="md-header-sub">统一维护供应商与生产厂家档案，切换页签可分别查看供应商、厂家信息。</p>
         </div>
         <div class="md-header-actions">
-          <button
-            type="button"
-            class="md-btn"
-            :disabled="loading"
+          <SpdButton label="刷新" tone="neutral" :disabled="loading"
             aria-label="刷新"
-            @click="loadPage"
-          >
-            <RefreshCw :size="16" :class="{ 'md-spin': loading }" />
-            <span>刷新</span>
-          </button>
+            @click="loadPage">
+          <template #icon><RefreshCw :size="16" :class="{ 'md-spin': loading }" /></template>
+        </SpdButton>
         </div>
       </div>
     </header>
@@ -935,9 +915,14 @@ const warehouseColSettingsPop = useColSettingsPopover({
         @refresh="loadPage"
       />
 
-      <form class="md-hospital-filter ulc-filter spd-unified-list" @submit.prevent="submitHospitalQuery">
-        <div class="ulc-filter-fields">
-          <label>
+      <SpdFilterBar
+        :expanded="hospitalShowMore"
+        collapsible
+        @submit="submitHospitalQuery"
+        @reset="resetHospitalQuery"
+        @toggle="hospitalShowMore = !hospitalShowMore"
+      >
+        <label>
             <span>商品编码</span>
             <input
               v-model.trim="hospitalQuery.productCode"
@@ -969,7 +954,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
           </label>
           <label>
             <span>状态</span>
-            <el-select v-model="hospitalQuery.status" placeholder="全部状态" clearable aria-label="筛选商品状态">
+            <el-select v-model="hospitalQuery.status" placeholder="全部状态" clearable popper-class="md-select-popper" aria-label="筛选商品状态">
               <el-option label="全部状态" value="" />
               <el-option label="启用" value="启用" />
               <el-option label="停用" value="停用" />
@@ -1008,7 +993,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
             </label>
             <label>
               <span>是否集采</span>
-              <el-select v-model="hospitalQuery.isCentralized" placeholder="全部" clearable aria-label="筛选是否集采">
+              <el-select v-model="hospitalQuery.isCentralized" placeholder="全部" clearable popper-class="md-select-popper" aria-label="筛选是否集采">
                 <el-option label="全部" value="" />
                 <el-option label="是" value="是" />
                 <el-option label="否" value="否" />
@@ -1025,22 +1010,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
               />
             </label>
           </template>
-        </div>
-        <div class="md-hospital-filter-actions ulc-filter-actions">
-          <button type="button" class="md-btn" @click="hospitalShowMore = !hospitalShowMore">
-            {{ hospitalShowMore ? '收起' : '更多' }}
-            <ChevronDown :size="16" :class="{ rotated: hospitalShowMore }" />
-          </button>
-          <button type="button" class="md-btn" @click="resetHospitalQuery">
-            <RefreshCw :size="16" />
-            <span>重置</span>
-          </button>
-          <button type="submit" class="md-btn md-btn-primary">
-            <Search :size="16" />
-            <span>查询</span>
-          </button>
-        </div>
-      </form>
+      </SpdFilterBar>
     </section>
 
     <section
@@ -1049,87 +1019,55 @@ const warehouseColSettingsPop = useColSettingsPopover({
     >
       <MdDataTableCard :loading="loading" :meta-count="`共 ${hospitalTotal} 个`">
         <template #toolbar>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-primary"
-            @click="openCreateProduct"
-          >
-            <Plus :size="16" />
-            <span>新增</span>
-          </button>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-primary"
+          <SpdButton label="新增" tone="primary" v-if="authStore.canWrite(code)"
+           
+           
+            @click="openCreateProduct">
+          <template #icon><Plus :size="16" /></template>
+        </SpdButton>
+          <SpdButton label="修改" tone="primary" v-if="authStore.canWrite(code)"
+           
+           
             :disabled="selectedCodes.length !== 1"
-            @click="openEditProduct()"
-          >
-            <Pencil :size="16" />
-            <span>修改</span>
-          </button>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-primary"
+            @click="openEditProduct()">
+          <template #icon><Pencil :size="16" /></template>
+        </SpdButton>
+          <SpdButton label="批量修改" tone="primary" v-if="authStore.canWrite(code)"
+           
+           
             :disabled="!selectedCodes.length"
-            @click="batchEditSelectedProducts"
-          >
-            <Edit3 :size="16" />
-            <span>批量修改</span>
-          </button>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-danger"
+            @click="batchEditSelectedProducts">
+          <template #icon><Edit3 :size="16" /></template>
+        </SpdButton>
+          <SpdButton label="停用" tone="danger" v-if="authStore.canWrite(code)"
+           
+           
             :disabled="!selectedCodes.length"
-            @click="disableProducts()"
-          >
-            <Ban :size="16" />
-            <span>停用</span>
-          </button>
-          <button type="button" class="md-btn md-btn-primary" @click="exportHospitalCatalog">
-            <Download :size="16" />
-            <span>导出</span>
-          </button>
+            @click="disableProducts()">
+          <template #icon><Ban :size="16" /></template>
+        </SpdButton>
+          <SpdButton label="导出" tone="info" @click="exportHospitalCatalog">
+          <template #icon><Download :size="16" /></template>
+        </SpdButton>
           <div class="ulc-col-settings">
-            <button
-              ref="hospitalColSettingsAnchorRef"
-              type="button"
-              class="md-btn md-btn-primary"
-              @click="hospitalColSettingsOpen = !hospitalColSettingsOpen"
-            >
-              <Columns3 :size="16" />
-              <span>列设置</span>
-              <ChevronDown :size="14" :class="{ rotated: hospitalColSettingsOpen }" />
-            </button>
-            <div
-              v-if="hospitalColSettingsOpen"
-              ref="hospitalColSettingsPopRef"
-              class="ulc-col-settings-pop"
-              :class="{ 'is-align-right': hospitalColSettingsPop.align.value === 'right', 'is-align-up': hospitalColSettingsPop.vertical.value === 'up' }"
-              :style="{ '--ulc-pop-offset-y': hospitalColSettingsPop.offsetY.value + 'px', '--ulc-pop-max-h': hospitalColSettingsPop.maxHeight.value + 'px' }"
-            >
-              <header>
-                <strong>列展示设置</strong>
-                <button type="button" class="ulc-link" @click="hospitalCols.resetColumns()">恢复默认</button>
-              </header>
-              <div class="ulc-col-settings-list">
-                <label v-for="col in hospitalCols.columns.value" :key="col.key" class="ulc-col-settings-item">
-                  <input
-                    type="checkbox"
-                    :checked="col.visible"
-                    :disabled="col.visible && visibleHospitalCols.length <= 1"
-                    @change="hospitalCols.setColumnVisible(col.key, ($event.target as HTMLInputElement).checked)"
-                  />
-                  <span>{{ col.label }}</span>
-                  <small>{{ col.width }}px</small>
-                </label>
-              </div>
-              <footer>
-                <button type="button" class="ulc-action" @click="hospitalColSettingsOpen = false">确定</button>
-              </footer>
-            </div>
+            <SpdButton label="列设置" tone="warning" variant="ghost" ref="hospitalColSettingsAnchorRef"
+             
+             
+              @click="hospitalColSettingsOpen = !hospitalColSettingsOpen">
+          <template #icon><Columns3 :size="16" /></template>
+        </SpdButton>
+            <SpdColumnSettings
+v-if="hospitalColSettingsOpen"
+ref="hospitalColSettingsPopRef"
+:class="{ 'is-align-right': hospitalColSettingsPop.align.value === 'right', 'is-align-up': hospitalColSettingsPop.vertical.value === 'up' }"
+:style="hospitalColSettingsPop.popStyle.value"
+:columns="hospitalCols.columns.value"
+:visible-column-count="hospitalCols.visibleColumnCount.value"
+@toggle="hospitalCols.setColumnVisible"
+@move="hospitalCols.moveColumn"
+@reset="hospitalCols.resetColumns()"
+@confirm="hospitalCols.settingsOpen.value = false"
+          />
           </div>
         </template>
         <template #meta-extra>
@@ -1144,7 +1082,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
             row-key="code"
             border
             stripe
-            max-height="560" style="width: 100%"
+            :max-height="fillHeightHospital.maxHeight" style="width: 100%"
             empty-text="暂无医院目录数据"
             @selection-change="onHospitalSelectionChange"
 
@@ -1215,8 +1153,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
                 <div class="ulc-cell-stack">
                   <!-- 单价与单位是一个整体：整体放得下就保持一行，整体超出列宽才折行 -->
                   <span class="ulc-joined">
-                    <span class="ulc-strong">{{ (row as Record<string, unknown>).price ?? '-' }}</span>
-                    <span class="ulc-sub">{{ String((row as Record<string, unknown>).unit ?? '') }}</span>
+                    <span class="ulc-strong">{{ formatHospitalUnitPrice((row as Record<string, unknown>).price, (row as Record<string, unknown>).unit) }}</span>
                   </span>
                 </div>
               </template>
@@ -1232,9 +1169,10 @@ const warehouseColSettingsPop = useColSettingsPopover({
                 <span class="ulc-th-text">状态</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-chip" :class="String((row as Record<string, unknown>).status) === '启用' ? 'is-success' : 'is-danger'">
-                  {{ (row as Record<string, unknown>).status ?? '-' }}
-                </span>
+                <SpdStatusChip
+                  :tone="String((row as Record<string, unknown>).status) === '启用' ? 'success' : 'danger'"
+                  :label="String((row as Record<string, unknown>).status ?? '-')"
+                />
               </template>
             </el-table-column>
             <el-table-column
@@ -1315,55 +1253,11 @@ const warehouseColSettingsPop = useColSettingsPopover({
         </template>
       </MdDataTableCard>
 
-      <div v-if="hospitalDrawerOpen" class="catalog-mask" @click="closeHospitalDetail"></div>
-      <aside v-if="hospitalDrawerOpen && hospitalDetailRow" class="catalog-drawer" role="dialog" aria-label="商品详情">
-        <header class="drawer-head">
-          <div>
-            <h3>{{ String(hospitalDetailRow.name ?? '-') }}</h3>
-            <p>{{ String(hospitalDetailRow.code ?? '-') }} · {{ String(hospitalDetailRow.spec ?? '-') }}</p>
-          </div>
-          <button class="drawer-close" aria-label="关闭" @click="closeHospitalDetail"><X :size="16" /></button>
-        </header>
-        <div class="drawer-body">
-          <section class="d-section">
-            <h5>基本信息</h5>
-            <div class="d-grid">
-              <div class="d-item"><span>商品编码</span><strong class="mono">{{ String(hospitalDetailRow.code ?? '-') }}</strong></div>
-              <div class="d-item"><span>商品名称</span><strong>{{ String(hospitalDetailRow.name ?? '-') }}</strong></div>
-              <div class="d-item"><span>规格型号</span><strong>{{ String(hospitalDetailRow.spec ?? '-') }}</strong></div>
-              <div class="d-item"><span>单位 / 单价</span><strong>{{ String(hospitalDetailRow.unit ?? '-') }} · ¥ {{ String(hospitalDetailRow.price ?? '-') }}</strong></div>
-              <div class="d-item"><span>厂家</span><strong>{{ String(hospitalDetailRow.manufacturer ?? '-') }}</strong></div>
-              <div class="d-item"><span>供应商</span><strong>{{ String(hospitalDetailRow.supplier ?? '-') }}</strong></div>
-              <div class="d-item"><span>状态</span><strong>{{ String(hospitalDetailRow.status ?? '-') }}</strong></div>
-              <div class="d-item"><span>创建时间</span><strong>{{ formatListDateTime(hospitalDetailRow.createTime) }}</strong></div>
-              <div class="d-item"><span>修改时间</span><strong>{{ formatListDateTime(hospitalDetailRow.updateTime) }}</strong></div>
-              <div class="d-item"><span>品牌</span><strong>{{ String(hospitalDetailRow.brand ?? '-') }}</strong></div>
-            </div>
-          </section>
-          <section class="d-section">
-            <h5>分类与证照</h5>
-            <div class="d-grid">
-              <div class="d-item"><span>一级分类</span><strong>{{ String(hospitalDetailRow.firstCategory ?? '-') }}</strong></div>
-              <div class="d-item"><span>二级分类</span><strong>{{ String(hospitalDetailRow.secondCategory ?? '-') }}</strong></div>
-              <div class="d-item full"><span>三级分类</span><strong>{{ String(hospitalDetailRow.thirdCategory ?? '-') }}</strong></div>
-              <div class="d-item"><span>注册证号</span><strong class="mono">{{ String(hospitalDetailRow.registrationNo ?? '-') }}</strong></div>
-              <div class="d-item"><span>招采子编码</span><strong class="mono">{{ String(hospitalDetailRow.tenderSubCode ?? '-') }}</strong></div>
-              <div class="d-item full"><span>合同编码</span><strong class="mono">{{ String(hospitalDetailRow.contractCode ?? '-') }}</strong></div>
-            </div>
-          </section>
-          <section class="d-section">
-            <h5>属性标签</h5>
-            <div class="d-tags">
-              <span class="tag" :class="{ hl: String(hospitalDetailRow.centralized) === '是' }">集采 {{ String(hospitalDetailRow.centralized ?? '-') }}</span>
-              <span class="tag" :class="{ hl: String(hospitalDetailRow.domestic) === '是' }">国产 {{ String(hospitalDetailRow.domestic ?? '-') }}</span>
-              <span class="tag" :class="{ hl: String(hospitalDetailRow.chargeable) === '是' }">收费 {{ String(hospitalDetailRow.chargeable ?? '-') }}</span>
-              <span class="tag" :class="{ hl: String(hospitalDetailRow.keyMonitored) === '是' }">重点监控 {{ String(hospitalDetailRow.keyMonitored ?? '-') }}</span>
-              <span class="tag" :class="{ hl: String(hospitalDetailRow.volumeBased) === '是' }">带量 {{ String(hospitalDetailRow.volumeBased ?? '-') }}</span>
-              <span class="tag" :class="{ hl: String(hospitalDetailRow.quotaManaged) === '是' }">定数 {{ String(hospitalDetailRow.quotaManaged ?? '-') }}</span>
-            </div>
-          </section>
-        </div>
-      </aside>
+      <HospitalProductDetailDialog
+        :open="hospitalDetailOpen"
+        :row="hospitalDetailRow"
+        @close="closeHospitalDetail"
+      />
     </section>
 
     <section v-else-if="isSupplierManagement" class="md-partner-page spd-unified-list">
@@ -1374,9 +1268,8 @@ const warehouseColSettingsPop = useColSettingsPopover({
         @refresh="loadPage"
       />
 
-      <form class="md-hospital-filter ulc-filter spd-unified-list" @submit.prevent="loadPage">
-        <div class="ulc-filter-fields">
-          <label>
+      <SpdFilterBar @submit="loadPage" @reset="resetSupplierQuery">
+        <label>
             <span>供应商名称</span>
             <input
               v-model.trim="supplierQuery.supplierName"
@@ -1398,24 +1291,13 @@ const warehouseColSettingsPop = useColSettingsPopover({
           </label>
           <label>
             <span>启停状态</span>
-            <el-select v-model="supplierQuery.status" placeholder="全部状态" clearable aria-label="筛选供应商启停状态">
+            <el-select v-model="supplierQuery.status" placeholder="全部状态" clearable popper-class="md-select-popper" aria-label="筛选供应商启停状态">
               <el-option label="全部状态" value="" />
               <el-option label="启用" value="启用" />
               <el-option label="停用" value="停用" />
             </el-select>
           </label>
-        </div>
-        <div class="md-hospital-filter-actions ulc-filter-actions">
-          <button type="button" class="md-btn" @click="resetSupplierQuery">
-            <RefreshCw :size="16" />
-            <span>重置</span>
-          </button>
-          <button type="submit" class="md-btn md-btn-primary">
-            <Search :size="16" />
-            <span>查询</span>
-          </button>
-        </div>
-      </form>
+      </SpdFilterBar>
     </section>
 
     <section v-else-if="isManufacturerManagement" class="md-partner-page spd-unified-list">
@@ -1426,9 +1308,8 @@ const warehouseColSettingsPop = useColSettingsPopover({
         @refresh="loadPage"
       />
 
-      <form class="md-hospital-filter ulc-filter spd-unified-list" @submit.prevent="loadPage">
-        <div class="ulc-filter-fields">
-          <label>
+      <SpdFilterBar @submit="loadPage" @reset="resetManufacturerQuery">
+        <label>
             <span>厂家名称</span>
             <input
               v-model.trim="manufacturerQuery.manufacturerName"
@@ -1450,24 +1331,13 @@ const warehouseColSettingsPop = useColSettingsPopover({
           </label>
           <label>
             <span>启停状态</span>
-            <el-select v-model="manufacturerQuery.status" placeholder="全部状态" clearable aria-label="筛选厂家启停状态">
+            <el-select v-model="manufacturerQuery.status" placeholder="全部状态" clearable popper-class="md-select-popper" aria-label="筛选厂家启停状态">
               <el-option label="全部状态" value="" />
               <el-option label="启用" value="启用" />
               <el-option label="停用" value="停用" />
             </el-select>
           </label>
-        </div>
-        <div class="md-hospital-filter-actions ulc-filter-actions">
-          <button type="button" class="md-btn" @click="resetManufacturerQuery">
-            <RefreshCw :size="16" />
-            <span>重置</span>
-          </button>
-          <button type="submit" class="md-btn md-btn-primary">
-            <Search :size="16" />
-            <span>查询</span>
-          </button>
-        </div>
-      </form>
+      </SpdFilterBar>
     </section>
 
     <section v-else-if="isCampusManagement" class="md-partner-page spd-unified-list">
@@ -1477,9 +1347,8 @@ const warehouseColSettingsPop = useColSettingsPopover({
         @refresh="loadPage"
       />
 
-      <form class="md-hospital-filter ulc-filter spd-unified-list" @submit.prevent="loadPage">
-        <div class="ulc-filter-fields">
-          <label>
+      <SpdFilterBar @submit="loadPage" @reset="resetCampusQuery">
+        <label>
             <span>院区编码</span>
             <input
               v-model.trim="campusQuery.campusCode"
@@ -1501,24 +1370,13 @@ const warehouseColSettingsPop = useColSettingsPopover({
           </label>
           <label>
             <span>启停状态</span>
-            <el-select v-model="campusQuery.status" placeholder="全部状态" clearable aria-label="筛选院区启停状态">
+            <el-select v-model="campusQuery.status" placeholder="全部状态" clearable popper-class="md-select-popper" aria-label="筛选院区启停状态">
               <el-option label="全部状态" value="" />
               <el-option label="启用" value="启用" />
               <el-option label="停用" value="停用" />
             </el-select>
           </label>
-        </div>
-        <div class="md-hospital-filter-actions ulc-filter-actions">
-          <button type="button" class="md-btn" @click="resetCampusQuery">
-            <RefreshCw :size="16" />
-            <span>重置</span>
-          </button>
-          <button type="submit" class="md-btn md-btn-primary">
-            <Search :size="16" />
-            <span>查询</span>
-          </button>
-        </div>
-      </form>
+      </SpdFilterBar>
     </section>
 
     <section v-else-if="isDepartmentManagement" class="md-partner-page spd-unified-list">
@@ -1528,9 +1386,8 @@ const warehouseColSettingsPop = useColSettingsPopover({
         @refresh="loadPage"
       />
 
-      <form class="md-hospital-filter ulc-filter spd-unified-list" @submit.prevent="loadPage">
-        <div class="ulc-filter-fields">
-          <label>
+      <SpdFilterBar @submit="loadPage" @reset="resetDepartmentQuery">
+        <label>
             <span>科室名称 / 编码</span>
             <input
               v-model.trim="departmentQuery.deptKeyword"
@@ -1552,7 +1409,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
           </label>
           <label>
             <span>科室状态</span>
-            <el-select v-model="departmentQuery.status" placeholder="全部状态" clearable aria-label="筛选科室状态">
+            <el-select v-model="departmentQuery.status" placeholder="全部状态" clearable popper-class="md-select-popper" aria-label="筛选科室状态">
               <el-option label="全部状态" value="" />
               <el-option label="正常" value="正常" />
               <el-option label="停用" value="停用" />
@@ -1578,18 +1435,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
               autocomplete="off"
             />
           </label>
-        </div>
-        <div class="md-hospital-filter-actions ulc-filter-actions">
-          <button type="button" class="md-btn" @click="resetDepartmentQuery">
-            <RefreshCw :size="16" />
-            <span>重置</span>
-          </button>
-          <button type="submit" class="md-btn md-btn-primary">
-            <Search :size="16" />
-            <span>查询</span>
-          </button>
-        </div>
-      </form>
+      </SpdFilterBar>
     </section>
 
     <section v-else-if="isDepartmentWarehouseCatalog" class="md-partner-page spd-unified-list">
@@ -1598,9 +1444,11 @@ const warehouseColSettingsPop = useColSettingsPopover({
         :loading="loading"
         @refresh="loadPage"
       />
-      <form class="md-hospital-filter ulc-filter spd-unified-list" @submit.prevent="submitDepartmentWarehouseCatalogQuery">
-        <div class="ulc-filter-fields">
-          <label>
+      <SpdFilterBar
+        @submit="submitDepartmentWarehouseCatalogQuery"
+        @reset="resetDepartmentWarehouseCatalogQuery"
+      >
+        <label>
             <span>科室</span>
             <input
               v-model.trim="departmentWarehouseCatalogQuery.deptName"
@@ -1632,24 +1480,13 @@ const warehouseColSettingsPop = useColSettingsPopover({
           </label>
           <label>
             <span>目录状态</span>
-            <el-select v-model="departmentWarehouseCatalogQuery.status" placeholder="全部状态" clearable aria-label="筛选目录状态">
+            <el-select v-model="departmentWarehouseCatalogQuery.status" placeholder="全部状态" clearable popper-class="md-select-popper" aria-label="筛选目录状态">
               <el-option label="全部状态" value="" />
               <el-option label="启用" value="启用" />
               <el-option label="停用" value="停用" />
             </el-select>
           </label>
-        </div>
-        <div class="md-hospital-filter-actions ulc-filter-actions">
-          <button type="button" class="md-btn" @click="resetDepartmentWarehouseCatalogQuery">
-            <RefreshCw :size="16" />
-            <span>重置</span>
-          </button>
-          <button type="submit" class="md-btn md-btn-primary">
-            <Search :size="16" />
-            <span>查询</span>
-          </button>
-        </div>
-      </form>
+      </SpdFilterBar>
     </section>
 
     <section v-else-if="isWarehouseManagement" class="md-partner-page spd-unified-list">
@@ -1658,9 +1495,8 @@ const warehouseColSettingsPop = useColSettingsPopover({
         :loading="loading"
         @refresh="loadPage"
       />
-      <form class="md-hospital-filter ulc-filter spd-unified-list" @submit.prevent="loadPage">
-        <div class="ulc-filter-fields">
-          <label>
+      <SpdFilterBar @submit="loadPage" @reset="resetWarehouseQuery">
+        <label>
             <span>库房名称 / 编码</span>
             <input
               v-model.trim="warehouseQuery.warehouseKeyword"
@@ -1702,24 +1538,13 @@ const warehouseColSettingsPop = useColSettingsPopover({
           </label>
           <label>
             <span>库房状态</span>
-            <el-select v-model="warehouseQuery.status" placeholder="全部状态" clearable aria-label="筛选库房状态">
+            <el-select v-model="warehouseQuery.status" placeholder="全部状态" clearable popper-class="md-select-popper" aria-label="筛选库房状态">
               <el-option label="全部状态" value="" />
               <el-option label="启用" value="启用" />
               <el-option label="停用" value="停用" />
             </el-select>
           </label>
-        </div>
-        <div class="md-hospital-filter-actions ulc-filter-actions">
-          <button type="button" class="md-btn" @click="resetWarehouseQuery">
-            <RefreshCw :size="16" />
-            <span>重置</span>
-          </button>
-          <button type="submit" class="md-btn md-btn-primary">
-            <Search :size="16" />
-            <span>查询</span>
-          </button>
-        </div>
-      </form>
+      </SpdFilterBar>
     </section>
 
     <section v-else class="master-toolbar">
@@ -1727,10 +1552,9 @@ const warehouseColSettingsPop = useColSettingsPopover({
         <Search :size="18" />
         <input type="text" placeholder="搜索编码、名称、联系人..." />
       </div>
-      <button class="btn btn-primary" type="button">
-        <Plus :size="17" />
-        新增
-      </button>
+      <SpdButton label="新增" tone="primary">
+          <template #icon><Plus :size="17" /></template>
+        </SpdButton>
     </section>
 
     <section
@@ -1763,86 +1587,60 @@ const warehouseColSettingsPop = useColSettingsPopover({
         :loading="loading"
       >
         <template #toolbar>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-primary"
-            @click="openCreateSupplier"
-          >
-            <Plus :size="16" />
-            <span>新增供应商</span>
-          </button>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-primary"
+          <SpdButton label="新增供应商" tone="primary" v-if="authStore.canWrite(code)"
+           
+           
+            @click="openCreateSupplier">
+          <template #icon><Plus :size="16" /></template>
+        </SpdButton>
+          <SpdButton label="修改" tone="primary" v-if="authStore.canWrite(code)"
+           
+           
             :disabled="selectedCodes.length !== 1"
-            @click="openEditSupplier()"
-          >
-            <Pencil :size="16" />
-            <span>修改</span>
-          </button>
+            @click="openEditSupplier()">
+          <template #icon><Pencil :size="16" /></template>
+        </SpdButton>
           <details class="batch-edit-menu">
             <summary class="md-btn md-btn-primary" aria-label="打开供应商导入菜单">
               <Upload :size="16" />
               <span>导入</span>
             </summary>
             <div class="supplier-import-menu">
-              <button class="btn-text" type="button" @click="downloadSupplierTemplate">
-                <FileDown :size="16" />
-                下载导入模板
-              </button>
-              <button class="btn-text" type="button" @click="triggerSupplierImport">
-                <FileUp :size="16" />
-                上传 CSV 文件
-              </button>
+              <SpdButton label="下载导入模板" tone="info" @click="downloadSupplierTemplate">
+                <template #icon><FileDown :size="16" /></template>
+              </SpdButton>
+              <SpdButton label="上传 CSV 文件" tone="success" @click="triggerSupplierImport">
+                <template #icon><FileUp :size="16" /></template>
+              </SpdButton>
             </div>
           </details>
-          <button type="button" class="md-btn md-btn-primary" @click="exportSupplierRows">
-            <Download :size="16" />
-            <span>导出</span>
-          </button>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-danger"
+          <SpdButton label="导出" tone="info" @click="exportSupplierRows">
+          <template #icon><Download :size="16" /></template>
+        </SpdButton>
+          <SpdButton label="停用" tone="danger" v-if="authStore.canWrite(code)"
+           
+           
             :disabled="!selectedCodes.length"
-            @click="disableSuppliers()"
-          >
-            <Ban :size="16" />
-            <span>停用</span>
-          </button>
+            @click="disableSuppliers()">
+          <template #icon><Ban :size="16" /></template>
+        </SpdButton>
           <input ref="importInput" class="hidden-file-input" type="file" accept=".csv" @change="handleSupplierImport" />
           <div class="ulc-col-settings">
-            <button type="button" ref="supplierColSettingsAnchorRef" @click="supplierCols.settingsOpen.value = !supplierCols.settingsOpen.value" class="md-btn md-btn-primary">
-              <Columns3 :size="16" />
-              <span>列设置</span>
-              <ChevronDown :size="14" :class="{ rotated: supplierCols.settingsOpen.value }" />
-            </button>
-            <div v-if="supplierCols.settingsOpen.value" ref="supplierColSettingsPopRef"
-              class="ulc-col-settings-pop"
-              :class="{ 'is-align-right': supplierColSettingsPop.align.value === 'right', 'is-align-up': supplierColSettingsPop.vertical.value === 'up' }"
-              :style="{ '--ulc-pop-offset-y': supplierColSettingsPop.offsetY.value + 'px', '--ulc-pop-max-h': supplierColSettingsPop.maxHeight.value + 'px' }">
-              <header>
-                <strong>列展示设置</strong>
-                <button type="button" class="ulc-link" @click="supplierCols.resetColumns()">恢复默认</button>
-              </header>
-              <div class="ulc-col-settings-list">
-                <label v-for="col in supplierCols.columns.value" :key="col.key" class="ulc-col-settings-item">
-                  <input
-                    type="checkbox"
-                    :checked="col.visible"
-                    :disabled="col.visible && supplierCols.visibleColumnCount.value <= 1"
-                    @change="supplierCols.setColumnVisible(col.key, ($event.target as HTMLInputElement).checked)"
-                  />
-                  <span>{{ col.label }}</span>
-                  <small>{{ col.width }}px</small>
-                </label>
-              </div>
-              <footer>
-                <button type="button" class="ulc-action" @click="supplierCols.settingsOpen.value = false">确定</button>
-              </footer>
-            </div>
+            <SpdButton label="列设置" tone="warning" variant="ghost" ref="supplierColSettingsAnchorRef" @click="supplierCols.settingsOpen.value = !supplierCols.settingsOpen.value">
+          <template #icon><Columns3 :size="16" /></template>
+        </SpdButton>
+            <SpdColumnSettings
+v-if="supplierCols.settingsOpen.value"
+ref="supplierColSettingsPopRef"
+:class="{ 'is-align-right': supplierColSettingsPop.align.value === 'right', 'is-align-up': supplierColSettingsPop.vertical.value === 'up' }"
+:style="supplierColSettingsPop.popStyle.value"
+:columns="supplierCols.columns.value"
+:visible-column-count="supplierCols.visibleColumnCount.value"
+@toggle="supplierCols.setColumnVisible"
+@move="supplierCols.moveColumn"
+@reset="supplierCols.resetColumns()"
+@confirm="supplierCols.settingsOpen.value = false"
+          />
           </div>
         </template>
         <template #meta-extra>
@@ -1857,7 +1655,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
             row-key="code"
             border
             stripe
-            max-height="560" style="width: 100%"
+            :max-height="fillHeightSupplier.maxHeight" style="width: 100%"
             empty-text="暂无符合条件的供应商"
             @selection-change="onSupplierSelectionChange"
 
@@ -1940,9 +1738,10 @@ const warehouseColSettingsPop = useColSettingsPopover({
                 <span class="ulc-th-text">等级</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-chip" :class="row.grade && row.grade !== '-' ? 'is-primary' : 'is-neutral'">
-                  {{ row.grade || '-' }}
-                </span>
+                <SpdStatusChip
+                  :tone="row.grade && row.grade !== '-' ? 'primary' : 'neutral'"
+                  :label="row.grade || '-'"
+                />
               </template>
             </el-table-column>
             <el-table-column
@@ -2011,9 +1810,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
                 <span class="ulc-th-text">状态</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-chip" :class="statusChipClass(row.status)">
-                  {{ formatStatusText(row.status) }}
-                </span>
+                <SpdStatusChip :tone="statusChipTone(row.status)" :label="formatStatusText(row.status)" />
               </template>
             </el-table-column>
             <el-table-column
@@ -2078,55 +1875,43 @@ const warehouseColSettingsPop = useColSettingsPopover({
         :loading="loading"
       >
         <template #toolbar>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-primary"
-            @click="openCreateManufacturer"
-          >
-            <Plus :size="16" />
-            <span>新增厂家</span>
-          </button>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-primary"
+          <SpdButton label="新增厂家" tone="primary" v-if="authStore.canWrite(code)"
+           
+           
+            @click="openCreateManufacturer">
+          <template #icon><Plus :size="16" /></template>
+        </SpdButton>
+          <SpdButton label="修改" tone="primary" v-if="authStore.canWrite(code)"
+           
+           
             :disabled="selectedCodes.length !== 1"
-            @click="openEditManufacturer()"
-          >
-            <Pencil :size="16" />
-            <span>修改</span>
-          </button>
+            @click="openEditManufacturer()">
+          <template #icon><Pencil :size="16" /></template>
+        </SpdButton>
           <details class="batch-edit-menu">
             <summary class="md-btn md-btn-primary" aria-label="打开厂家导入菜单">
               <Upload :size="16" />
               <span>导入</span>
             </summary>
             <div class="supplier-import-menu">
-              <button class="btn-text" type="button" @click="downloadManufacturerTemplate">
-                <FileDown :size="16" />
-                下载导入模板
-              </button>
-              <button class="btn-text" type="button" @click="triggerManufacturerImport">
-                <FileUp :size="16" />
-                上传 CSV 文件
-              </button>
+              <SpdButton label="下载导入模板" tone="info" @click="downloadManufacturerTemplate">
+                <template #icon><FileDown :size="16" /></template>
+              </SpdButton>
+              <SpdButton label="上传 CSV 文件" tone="success" @click="triggerManufacturerImport">
+                <template #icon><FileUp :size="16" /></template>
+              </SpdButton>
             </div>
           </details>
-          <button type="button" class="md-btn md-btn-primary" @click="exportManufacturerRows">
-            <Download :size="16" />
-            <span>导出</span>
-          </button>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-danger"
+          <SpdButton label="导出" tone="info" @click="exportManufacturerRows">
+          <template #icon><Download :size="16" /></template>
+        </SpdButton>
+          <SpdButton label="停用" tone="danger" v-if="authStore.canWrite(code)"
+           
+           
             :disabled="!selectedCodes.length"
-            @click="disableManufacturers()"
-          >
-            <Ban :size="16" />
-            <span>停用</span>
-          </button>
+            @click="disableManufacturers()">
+          <template #icon><Ban :size="16" /></template>
+        </SpdButton>
           <input
             ref="manufacturerImportInput"
             class="hidden-file-input"
@@ -2135,35 +1920,21 @@ const warehouseColSettingsPop = useColSettingsPopover({
             @change="handleManufacturerImport"
           />
           <div class="ulc-col-settings">
-            <button type="button" ref="manufacturerColSettingsAnchorRef" @click="manufacturerCols.settingsOpen.value = !manufacturerCols.settingsOpen.value" class="md-btn md-btn-primary">
-              <Columns3 :size="16" />
-              <span>列设置</span>
-              <ChevronDown :size="14" :class="{ rotated: manufacturerCols.settingsOpen.value }" />
-            </button>
-            <div v-if="manufacturerCols.settingsOpen.value" ref="manufacturerColSettingsPopRef"
-              class="ulc-col-settings-pop"
-              :class="{ 'is-align-right': manufacturerColSettingsPop.align.value === 'right', 'is-align-up': manufacturerColSettingsPop.vertical.value === 'up' }"
-              :style="{ '--ulc-pop-offset-y': manufacturerColSettingsPop.offsetY.value + 'px', '--ulc-pop-max-h': manufacturerColSettingsPop.maxHeight.value + 'px' }">
-              <header>
-                <strong>列展示设置</strong>
-                <button type="button" class="ulc-link" @click="manufacturerCols.resetColumns()">恢复默认</button>
-              </header>
-              <div class="ulc-col-settings-list">
-                <label v-for="col in manufacturerCols.columns.value" :key="col.key" class="ulc-col-settings-item">
-                  <input
-                    type="checkbox"
-                    :checked="col.visible"
-                    :disabled="col.visible && manufacturerCols.visibleColumnCount.value <= 1"
-                    @change="manufacturerCols.setColumnVisible(col.key, ($event.target as HTMLInputElement).checked)"
-                  />
-                  <span>{{ col.label }}</span>
-                  <small>{{ col.width }}px</small>
-                </label>
-              </div>
-              <footer>
-                <button type="button" class="ulc-action" @click="manufacturerCols.settingsOpen.value = false">确定</button>
-              </footer>
-            </div>
+            <SpdButton label="列设置" tone="warning" variant="ghost" ref="manufacturerColSettingsAnchorRef" @click="manufacturerCols.settingsOpen.value = !manufacturerCols.settingsOpen.value">
+          <template #icon><Columns3 :size="16" /></template>
+        </SpdButton>
+            <SpdColumnSettings
+v-if="manufacturerCols.settingsOpen.value"
+ref="manufacturerColSettingsPopRef"
+:class="{ 'is-align-right': manufacturerColSettingsPop.align.value === 'right', 'is-align-up': manufacturerColSettingsPop.vertical.value === 'up' }"
+:style="manufacturerColSettingsPop.popStyle.value"
+:columns="manufacturerCols.columns.value"
+:visible-column-count="manufacturerCols.visibleColumnCount.value"
+@toggle="manufacturerCols.setColumnVisible"
+@move="manufacturerCols.moveColumn"
+@reset="manufacturerCols.resetColumns()"
+@confirm="manufacturerCols.settingsOpen.value = false"
+          />
           </div>
         </template>
         <template #meta-extra>
@@ -2178,7 +1949,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
             row-key="code"
             border
             stripe
-            max-height="560" style="width: 100%"
+            :max-height="fillHeightManufacturer.maxHeight" style="width: 100%"
             empty-text="暂无符合条件的厂家"
             @selection-change="onManufacturerSelectionChange"
 
@@ -2289,9 +2060,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
                 <span class="ulc-th-text">状态</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-chip" :class="statusChipClass(row.status)">
-                  {{ formatStatusText(row.status) }}
-                </span>
+                <SpdStatusChip :tone="statusChipTone(row.status)" :label="formatStatusText(row.status)" />
               </template>
             </el-table-column>
             <el-table-column
@@ -2357,65 +2126,42 @@ const warehouseColSettingsPop = useColSettingsPopover({
         :loading="loading"
       >
         <template #toolbar>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-primary"
-            @click="openCreateCampus"
-          >
-            <Plus :size="16" />
-            <span>新增院区</span>
-          </button>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-primary"
+          <SpdButton label="新增院区" tone="primary" v-if="authStore.canWrite(code)"
+           
+           
+            @click="openCreateCampus">
+          <template #icon><Plus :size="16" /></template>
+        </SpdButton>
+          <SpdButton label="编辑" tone="primary" v-if="authStore.canWrite(code)"
+           
+           
             :disabled="selectedCodes.length !== 1 || loading"
-            @click="openEditCampus()"
-          >
-            <Pencil :size="16" />
-            <span>编辑</span>
-          </button>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-danger"
+            @click="openEditCampus()">
+          <template #icon><Pencil :size="16" /></template>
+        </SpdButton>
+          <SpdButton label="删除" tone="danger" v-if="authStore.canWrite(code)"
+           
+           
             :disabled="!selectedCodes.length || loading"
-            @click="deleteSelectedCampuses()"
-          >
-            <Trash2 :size="16" />
-            <span>删除</span>
-          </button>
+            @click="deleteSelectedCampuses()">
+          <template #icon><Trash2 :size="16" /></template>
+        </SpdButton>
           <div class="ulc-col-settings">
-            <button type="button" ref="campusColSettingsAnchorRef" @click="campusCols.settingsOpen.value = !campusCols.settingsOpen.value" class="md-btn md-btn-primary">
-              <Columns3 :size="16" />
-              <span>列设置</span>
-              <ChevronDown :size="14" :class="{ rotated: campusCols.settingsOpen.value }" />
-            </button>
-            <div v-if="campusCols.settingsOpen.value" ref="campusColSettingsPopRef"
-              class="ulc-col-settings-pop"
-              :class="{ 'is-align-right': campusColSettingsPop.align.value === 'right', 'is-align-up': campusColSettingsPop.vertical.value === 'up' }"
-              :style="{ '--ulc-pop-offset-y': campusColSettingsPop.offsetY.value + 'px', '--ulc-pop-max-h': campusColSettingsPop.maxHeight.value + 'px' }">
-              <header>
-                <strong>列展示设置</strong>
-                <button type="button" class="ulc-link" @click="campusCols.resetColumns()">恢复默认</button>
-              </header>
-              <div class="ulc-col-settings-list">
-                <label v-for="col in campusCols.columns.value" :key="col.key" class="ulc-col-settings-item">
-                  <input
-                    type="checkbox"
-                    :checked="col.visible"
-                    :disabled="col.visible && campusCols.visibleColumnCount.value <= 1"
-                    @change="campusCols.setColumnVisible(col.key, ($event.target as HTMLInputElement).checked)"
-                  />
-                  <span>{{ col.label }}</span>
-                  <small>{{ col.width }}px</small>
-                </label>
-              </div>
-              <footer>
-                <button type="button" class="ulc-action" @click="campusCols.settingsOpen.value = false">确定</button>
-              </footer>
-            </div>
+            <SpdButton label="列设置" tone="warning" variant="ghost" ref="campusColSettingsAnchorRef" @click="campusCols.settingsOpen.value = !campusCols.settingsOpen.value">
+          <template #icon><Columns3 :size="16" /></template>
+        </SpdButton>
+            <SpdColumnSettings
+v-if="campusCols.settingsOpen.value"
+ref="campusColSettingsPopRef"
+:class="{ 'is-align-right': campusColSettingsPop.align.value === 'right', 'is-align-up': campusColSettingsPop.vertical.value === 'up' }"
+:style="campusColSettingsPop.popStyle.value"
+:columns="campusCols.columns.value"
+:visible-column-count="campusCols.visibleColumnCount.value"
+@toggle="campusCols.setColumnVisible"
+@move="campusCols.moveColumn"
+@reset="campusCols.resetColumns()"
+@confirm="campusCols.settingsOpen.value = false"
+          />
           </div>
         </template>
         <template #meta-extra>
@@ -2430,7 +2176,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
             row-key="code"
             border
             stripe
-            max-height="560" style="width: 100%"
+            :max-height="fillHeightCampus.maxHeight" style="width: 100%"
             empty-text="暂无符合条件的院区"
             @selection-change="onCampusSelectionChange"
 
@@ -2522,9 +2268,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
                 <span class="ulc-th-text">状态</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-chip" :class="statusChipClass(row.status)">
-                  {{ formatStatusText(row.status) }}
-                </span>
+                <SpdStatusChip :tone="statusChipTone(row.status)" :label="formatStatusText(row.status)" />
               </template>
             </el-table-column>
             <el-table-column column-key="createTime"v-if="isCampusColVisible('createTime')" label="创建时间" v-bind="campusColBinding('createTime')">
@@ -2613,65 +2357,50 @@ const warehouseColSettingsPop = useColSettingsPopover({
         :loading="loading"
       >
         <template #toolbar>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-primary"
-            @click="openCreateDepartment"
-          >
-            <Plus :size="16" />
-            <span>新增科室</span>
-          </button>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-primary"
+          <SpdButton label="新增科室" tone="primary" v-if="authStore.canWrite(code)"
+           
+           
+            @click="openCreateDepartment">
+          <template #icon><Plus :size="16" /></template>
+        </SpdButton>
+          <SpdButton label="编辑" tone="primary" v-if="authStore.canWrite(code)"
+           
+           
             :disabled="selectedCodes.length !== 1 || loading"
-            @click="openEditDepartment()"
-          >
-            <Pencil :size="16" />
-            <span>编辑</span>
-          </button>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-primary"
+            @click="openEditDepartment()">
+          <template #icon><Pencil :size="16" /></template>
+        </SpdButton>
+          <SpdButton label="关联库房" tone="primary" v-if="authStore.canWrite(code)"
+           
+           
             :disabled="!selectedCodes.length || loading"
-            @click="openDepartmentWarehouseDialog()"
-          >
-            <Link2 :size="16" />
-            <span>关联库房</span>
-          </button>
+            @click="openDepartmentWarehouseDialog()">
+          <template #icon><Link2 :size="16" /></template>
+        </SpdButton>
           <details class="batch-edit-menu">
             <summary class="md-btn md-btn-primary" aria-label="打开科室导入菜单">
               <Upload :size="16" />
               <span>导入</span>
             </summary>
             <div class="supplier-import-menu">
-              <button class="btn-text" type="button" @click="downloadDepartmentTemplate">
-                <FileDown :size="16" />
-                下载导入模板
-              </button>
-              <button class="btn-text" type="button" @click="triggerDepartmentImport">
-                <FileUp :size="16" />
-                上传 CSV 文件
-              </button>
+              <SpdButton label="下载导入模板" tone="info" @click="downloadDepartmentTemplate">
+                <template #icon><FileDown :size="16" /></template>
+              </SpdButton>
+              <SpdButton label="上传 CSV 文件" tone="success" @click="triggerDepartmentImport">
+                <template #icon><FileUp :size="16" /></template>
+              </SpdButton>
             </div>
           </details>
-          <button type="button" class="md-btn md-btn-primary" @click="exportDepartmentRows">
-            <Download :size="16" />
-            <span>导出</span>
-          </button>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-danger"
+          <SpdButton label="导出" tone="info" @click="exportDepartmentRows">
+          <template #icon><Download :size="16" /></template>
+        </SpdButton>
+          <SpdButton label="删除" tone="danger" v-if="authStore.canWrite(code)"
+           
+           
             :disabled="!selectedCodes.length || loading"
-            @click="deleteSelectedDepartments()"
-          >
-            <Trash2 :size="16" />
-            <span>删除</span>
-          </button>
+            @click="deleteSelectedDepartments()">
+          <template #icon><Trash2 :size="16" /></template>
+        </SpdButton>
           <input
             ref="departmentImportInput"
             class="hidden-file-input"
@@ -2680,35 +2409,21 @@ const warehouseColSettingsPop = useColSettingsPopover({
             @change="handleDepartmentImport"
           />
           <div class="ulc-col-settings">
-            <button type="button" ref="departmentColSettingsAnchorRef" @click="departmentCols.settingsOpen.value = !departmentCols.settingsOpen.value" class="md-btn md-btn-primary">
-              <Columns3 :size="16" />
-              <span>列设置</span>
-              <ChevronDown :size="14" :class="{ rotated: departmentCols.settingsOpen.value }" />
-            </button>
-            <div v-if="departmentCols.settingsOpen.value" ref="departmentColSettingsPopRef"
-              class="ulc-col-settings-pop"
-              :class="{ 'is-align-right': departmentColSettingsPop.align.value === 'right', 'is-align-up': departmentColSettingsPop.vertical.value === 'up' }"
-              :style="{ '--ulc-pop-offset-y': departmentColSettingsPop.offsetY.value + 'px', '--ulc-pop-max-h': departmentColSettingsPop.maxHeight.value + 'px' }">
-              <header>
-                <strong>列展示设置</strong>
-                <button type="button" class="ulc-link" @click="departmentCols.resetColumns()">恢复默认</button>
-              </header>
-              <div class="ulc-col-settings-list">
-                <label v-for="col in departmentCols.columns.value" :key="col.key" class="ulc-col-settings-item">
-                  <input
-                    type="checkbox"
-                    :checked="col.visible"
-                    :disabled="col.visible && departmentCols.visibleColumnCount.value <= 1"
-                    @change="departmentCols.setColumnVisible(col.key, ($event.target as HTMLInputElement).checked)"
-                  />
-                  <span>{{ col.label }}</span>
-                  <small>{{ col.width }}px</small>
-                </label>
-              </div>
-              <footer>
-                <button type="button" class="ulc-action" @click="departmentCols.settingsOpen.value = false">确定</button>
-              </footer>
-            </div>
+            <SpdButton label="列设置" tone="warning" variant="ghost" ref="departmentColSettingsAnchorRef" @click="departmentCols.settingsOpen.value = !departmentCols.settingsOpen.value">
+          <template #icon><Columns3 :size="16" /></template>
+        </SpdButton>
+            <SpdColumnSettings
+v-if="departmentCols.settingsOpen.value"
+ref="departmentColSettingsPopRef"
+:class="{ 'is-align-right': departmentColSettingsPop.align.value === 'right', 'is-align-up': departmentColSettingsPop.vertical.value === 'up' }"
+:style="departmentColSettingsPop.popStyle.value"
+:columns="departmentCols.columns.value"
+:visible-column-count="departmentCols.visibleColumnCount.value"
+@toggle="departmentCols.setColumnVisible"
+@move="departmentCols.moveColumn"
+@reset="departmentCols.resetColumns()"
+@confirm="departmentCols.settingsOpen.value = false"
+          />
           </div>
         </template>
         <template #meta-extra>
@@ -2723,7 +2438,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
             row-key="code"
             border
             stripe
-            max-height="560" style="width: 100%"
+            :max-height="fillHeightDepartment.maxHeight" style="width: 100%"
             empty-text="暂无符合条件的科室"
             @selection-change="onDepartmentSelectionChange"
 
@@ -2865,9 +2580,10 @@ const warehouseColSettingsPop = useColSettingsPopover({
                 <span class="ulc-th-text">状态</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-chip" :class="String(row.status) === '正常' ? 'is-success' : 'is-danger'">
-                  {{ formatStatusText(row.status) }}
-                </span>
+                <SpdStatusChip
+                  :tone="String(row.status) === '正常' ? 'success' : 'danger'"
+                  :label="formatStatusText(row.status)"
+                />
               </template>
             </el-table-column>
             <el-table-column column-key="createTime"v-if="isDepartmentColVisible('createTime')" label="创建时间" v-bind="departmentColBinding('createTime')">
@@ -2948,95 +2664,60 @@ const warehouseColSettingsPop = useColSettingsPopover({
         :loading="loading"
       >
         <template #toolbar>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-primary"
-            @click="openCreateDepartmentWarehouseCatalog"
-          >
-            <Plus :size="16" />
-            <span>新增目录</span>
-          </button>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-primary"
+          <SpdButton v-if="authStore.canWrite(code)" label="新增目录" tone="primary" @click="openCreateDepartmentWarehouseCatalog">
+            <template #icon><Plus :size="16" /></template>
+          </SpdButton>
+          <SpdButton label="批量维护" tone="primary" v-if="authStore.canWrite(code)"
+           
+           
             :disabled="!selectedCodes.length || loading"
-            @click="openBatchDepartmentWarehouseCatalog"
-          >
-            <ListPlus :size="16" />
-            <span>批量维护</span>
-          </button>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-primary"
+            @click="openBatchDepartmentWarehouseCatalog">
+          <template #icon><ListPlus :size="16" /></template>
+        </SpdButton>
+          <SpdButton label="编辑" tone="primary" v-if="authStore.canWrite(code)"
+           
+           
             :disabled="selectedCodes.length !== 1 || loading"
-            @click="openEditDepartmentWarehouseCatalog()"
-          >
-            <Pencil :size="16" />
-            <span>编辑</span>
-          </button>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-primary"
+            @click="openEditDepartmentWarehouseCatalog()">
+          <template #icon><Pencil :size="16" /></template>
+        </SpdButton>
+          <SpdButton label="启用" tone="success" v-if="authStore.canWrite(code)"
+           
+           
             :disabled="!selectedCodes.length || loading"
-            @click="updateSelectedDepartmentWarehouseCatalogStatus(1)"
-          >
-            <RefreshCw :size="16" />
-            <span>启用</span>
-          </button>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-warning"
+            @click="updateSelectedDepartmentWarehouseCatalogStatus(1)">
+          <template #icon><RefreshCw :size="16" /></template>
+        </SpdButton>
+          <SpdButton label="停用" tone="danger" v-if="authStore.canWrite(code)"
+           
+           
             :disabled="!selectedCodes.length || loading"
-            @click="updateSelectedDepartmentWarehouseCatalogStatus(0)"
-          >
-            <Ban :size="16" />
-            <span>停用</span>
-          </button>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-danger"
+            @click="updateSelectedDepartmentWarehouseCatalogStatus(0)">
+          <template #icon><Ban :size="16" /></template>
+        </SpdButton>
+          <SpdButton label="删除" tone="danger" v-if="authStore.canWrite(code)"
+           
+           
             :disabled="!selectedCodes.length || loading"
-            @click="deleteSelectedDepartmentWarehouseCatalogs()"
-          >
-            <Trash2 :size="16" />
-            <span>删除</span>
-          </button>
+            @click="deleteSelectedDepartmentWarehouseCatalogs()">
+          <template #icon><Trash2 :size="16" /></template>
+        </SpdButton>
           <div class="ulc-col-settings">
-            <button type="button" ref="catalogColSettingsAnchorRef" @click="catalogCols.settingsOpen.value = !catalogCols.settingsOpen.value" class="md-btn md-btn-primary">
-              <Columns3 :size="16" />
-              <span>列设置</span>
-              <ChevronDown :size="14" :class="{ rotated: catalogCols.settingsOpen.value }" />
-            </button>
-            <div v-if="catalogCols.settingsOpen.value" ref="catalogColSettingsPopRef"
-              class="ulc-col-settings-pop"
-              :class="{ 'is-align-right': catalogColSettingsPop.align.value === 'right', 'is-align-up': catalogColSettingsPop.vertical.value === 'up' }"
-              :style="{ '--ulc-pop-offset-y': catalogColSettingsPop.offsetY.value + 'px', '--ulc-pop-max-h': catalogColSettingsPop.maxHeight.value + 'px' }">
-              <header>
-                <strong>列展示设置</strong>
-                <button type="button" class="ulc-link" @click="catalogCols.resetColumns()">恢复默认</button>
-              </header>
-              <div class="ulc-col-settings-list">
-                <label v-for="col in catalogCols.columns.value" :key="col.key" class="ulc-col-settings-item">
-                  <input
-                    type="checkbox"
-                    :checked="col.visible"
-                    :disabled="col.visible && catalogCols.visibleColumnCount.value <= 1"
-                    @change="catalogCols.setColumnVisible(col.key, ($event.target as HTMLInputElement).checked)"
-                  />
-                  <span>{{ col.label }}</span>
-                  <small>{{ col.width }}px</small>
-                </label>
-              </div>
-              <footer>
-                <button type="button" class="ulc-action" @click="catalogCols.settingsOpen.value = false">确定</button>
-              </footer>
-            </div>
+            <SpdButton label="列设置" tone="warning" variant="ghost" ref="catalogColSettingsAnchorRef" @click="catalogCols.settingsOpen.value = !catalogCols.settingsOpen.value">
+          <template #icon><Columns3 :size="16" /></template>
+        </SpdButton>
+            <SpdColumnSettings
+v-if="catalogCols.settingsOpen.value"
+ref="catalogColSettingsPopRef"
+:class="{ 'is-align-right': catalogColSettingsPop.align.value === 'right', 'is-align-up': catalogColSettingsPop.vertical.value === 'up' }"
+:style="catalogColSettingsPop.popStyle.value"
+:columns="catalogCols.columns.value"
+:visible-column-count="catalogCols.visibleColumnCount.value"
+@toggle="catalogCols.setColumnVisible"
+@move="catalogCols.moveColumn"
+@reset="catalogCols.resetColumns()"
+@confirm="catalogCols.settingsOpen.value = false"
+          />
           </div>
         </template>
         <div class="ulc-table-wrap">
@@ -3051,7 +2732,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
           style="width: 100%"
           empty-text="暂无符合条件的科室库房目录"
           @selection-change="onCatalogSelectionChange"
-          :max-height="catalogTableMaxHeight || undefined"
+          :max-height="catalogTableMaxHeight"
           @header-dragend="(width: number, oldWidth: number, column: any) => catalogCols.handleHeaderDragEnd(width, oldWidth, column)">
           <el-table-column type="selection" width="48" align="center" :reserve-selection="false" />
           <el-table-column
@@ -3137,9 +2818,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
               <span class="ulc-th-text">维护来源</span>
             </template>
             <template #default="{ row }">
-              <span class="ulc-chip" :class="catalogSourceChipClass(row.sourceType)">
-                {{ formatBusinessText(row.sourceType) }}
-              </span>
+              <SpdStatusChip :tone="catalogSourceChipTone(row.sourceType)" :label="formatBusinessText(row.sourceType)" />
             </template>
           </el-table-column>
           <el-table-column
@@ -3153,9 +2832,10 @@ const warehouseColSettingsPop = useColSettingsPopover({
               <span class="ulc-th-text">状态</span>
             </template>
             <template #default="{ row }">
-              <span class="ulc-chip" :class="String(row.status) === '启用' ? 'is-success' : 'is-danger'">
-                {{ formatStatusText(row.status) }}
-              </span>
+              <SpdStatusChip
+                :tone="String(row.status) === '启用' ? 'success' : 'danger'"
+                :label="formatStatusText(row.status)"
+              />
             </template>
           </el-table-column>
           <el-table-column column-key="createTime"v-if="isCatalogColVisible('createTime')" label="创建时间" v-bind="catalogColBinding('createTime')">
@@ -3187,7 +2867,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
 
             label="操作"
 
-
+            
 
             :fixed="catalogActionFixed"
             v-bind="catalogColBinding('actions')"
@@ -3240,65 +2920,50 @@ const warehouseColSettingsPop = useColSettingsPopover({
         :loading="loading"
       >
         <template #toolbar>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-primary"
-            @click="openCreateWarehouse"
-          >
-            <Plus :size="16" />
-            <span>新增</span>
-          </button>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-primary"
+          <SpdButton label="新增" tone="primary" v-if="authStore.canWrite(code)"
+           
+           
+            @click="openCreateWarehouse">
+          <template #icon><Plus :size="16" /></template>
+        </SpdButton>
+          <SpdButton label="编辑" tone="primary" v-if="authStore.canWrite(code)"
+           
+           
             :disabled="selectedCodes.length !== 1 || loading"
-            @click="openEditWarehouse()"
-          >
-            <Pencil :size="16" />
-            <span>编辑</span>
-          </button>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-danger"
+            @click="openEditWarehouse()">
+          <template #icon><Pencil :size="16" /></template>
+        </SpdButton>
+          <SpdButton label="删除" tone="danger" v-if="authStore.canWrite(code)"
+           
+           
             :disabled="!selectedCodes.length || loading"
-            @click="deleteSelectedWarehouses()"
-          >
-            <Trash2 :size="16" />
-            <span>删除</span>
-          </button>
+            @click="deleteSelectedWarehouses()">
+          <template #icon><Trash2 :size="16" /></template>
+        </SpdButton>
           <details class="batch-edit-menu">
             <summary class="md-btn md-btn-primary" aria-label="打开库房导入菜单">
               <Upload :size="16" />
               <span>导入</span>
             </summary>
             <div class="supplier-import-menu">
-              <button class="btn-text" type="button" @click="downloadWarehouseTemplate">
-                <FileDown :size="16" />
-                导入模板下载
-              </button>
-              <button class="btn-text" type="button" @click="triggerWarehouseImport">
-                <FileUp :size="16" />
-                上传 CSV 文件
-              </button>
+              <SpdButton label="导入模板下载" tone="neutral" @click="downloadWarehouseTemplate">
+                <template #icon><FileDown :size="16" /></template>
+              </SpdButton>
+              <SpdButton label="上传 CSV 文件" tone="success" @click="triggerWarehouseImport">
+                <template #icon><FileUp :size="16" /></template>
+              </SpdButton>
             </div>
           </details>
-          <button type="button" class="md-btn md-btn-primary" @click="exportWarehouseRows">
-            <Download :size="16" />
-            <span>导出 Excel</span>
-          </button>
-          <button
-            v-if="authStore.canWrite(code)"
-            type="button"
-            class="md-btn md-btn-primary"
+          <SpdButton label="导出 Excel" tone="primary" @click="exportWarehouseRows">
+          <template #icon><Download :size="16" /></template>
+        </SpdButton>
+          <SpdButton label="维护货位" tone="primary" v-if="authStore.canWrite(code)"
+           
+           
             :disabled="selectedCodes.length !== 1 || loading"
-            @click="openWarehouseLocationDialog(undefined, true)"
-          >
-            <Link2 :size="16" />
-            <span>维护货位</span>
-          </button>
+            @click="openWarehouseLocationDialog(undefined, true)">
+          <template #icon><Link2 :size="16" /></template>
+        </SpdButton>
           <input
             ref="warehouseImportInput"
             class="hidden-file-input"
@@ -3307,35 +2972,21 @@ const warehouseColSettingsPop = useColSettingsPopover({
             @change="handleWarehouseImport"
           />
           <div class="ulc-col-settings">
-            <button type="button" ref="warehouseColSettingsAnchorRef" @click="warehouseCols.settingsOpen.value = !warehouseCols.settingsOpen.value" class="md-btn md-btn-primary">
-              <Columns3 :size="16" />
-              <span>列设置</span>
-              <ChevronDown :size="14" :class="{ rotated: warehouseCols.settingsOpen.value }" />
-            </button>
-            <div v-if="warehouseCols.settingsOpen.value" ref="warehouseColSettingsPopRef"
-              class="ulc-col-settings-pop"
-              :class="{ 'is-align-right': warehouseColSettingsPop.align.value === 'right', 'is-align-up': warehouseColSettingsPop.vertical.value === 'up' }"
-              :style="{ '--ulc-pop-offset-y': warehouseColSettingsPop.offsetY.value + 'px', '--ulc-pop-max-h': warehouseColSettingsPop.maxHeight.value + 'px' }">
-              <header>
-                <strong>列展示设置</strong>
-                <button type="button" class="ulc-link" @click="warehouseCols.resetColumns()">恢复默认</button>
-              </header>
-              <div class="ulc-col-settings-list">
-                <label v-for="col in warehouseCols.columns.value" :key="col.key" class="ulc-col-settings-item">
-                  <input
-                    type="checkbox"
-                    :checked="col.visible"
-                    :disabled="col.visible && warehouseCols.visibleColumnCount.value <= 1"
-                    @change="warehouseCols.setColumnVisible(col.key, ($event.target as HTMLInputElement).checked)"
-                  />
-                  <span>{{ col.label }}</span>
-                  <small>{{ col.width }}px</small>
-                </label>
-              </div>
-              <footer>
-                <button type="button" class="ulc-action" @click="warehouseCols.settingsOpen.value = false">确定</button>
-              </footer>
-            </div>
+            <SpdButton label="列设置" tone="warning" variant="ghost" ref="warehouseColSettingsAnchorRef" @click="warehouseCols.settingsOpen.value = !warehouseCols.settingsOpen.value">
+          <template #icon><Columns3 :size="16" /></template>
+        </SpdButton>
+            <SpdColumnSettings
+v-if="warehouseCols.settingsOpen.value"
+ref="warehouseColSettingsPopRef"
+:class="{ 'is-align-right': warehouseColSettingsPop.align.value === 'right', 'is-align-up': warehouseColSettingsPop.vertical.value === 'up' }"
+:style="warehouseColSettingsPop.popStyle.value"
+:columns="warehouseCols.columns.value"
+:visible-column-count="warehouseCols.visibleColumnCount.value"
+@toggle="warehouseCols.setColumnVisible"
+@move="warehouseCols.moveColumn"
+@reset="warehouseCols.resetColumns()"
+@confirm="warehouseCols.settingsOpen.value = false"
+          />
           </div>
         </template>
         <div class="ulc-table-wrap">
@@ -3347,7 +2998,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
             row-key="code"
             border
             stripe
-            max-height="560" style="width: 100%"
+            :max-height="fillHeightWarehouse.maxHeight" style="width: 100%"
             empty-text="暂无符合条件的库房"
             @selection-change="onWarehouseSelectionChange"
 
@@ -3378,7 +3029,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
               <template #default="{ row }">
                 <div class="ulc-cell-stack">
                   <span class="ulc-strong ulc-wrap-text">{{ row.name || '-' }}</span>
-                  <span v-if="row.needsDepartmentFix" class="ulc-chip is-warning">需补科室</span>
+                  <SpdStatusChip v-if="row.needsDepartmentFix" tone="warning" label="需补科室" />
                 </div>
               </template>
             </el-table-column>
@@ -3438,9 +3089,10 @@ const warehouseColSettingsPop = useColSettingsPopover({
                 <span class="ulc-th-text">统计</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-chip" :class="warehouseFlagChipClass(row.participateStats === '参与')">
-                  {{ row.participateStats || '-' }}
-                </span>
+                <SpdStatusChip
+                  :tone="warehouseFlagChipTone(row.participateStats === '参与')"
+                  :label="row.participateStats || '-'"
+                />
               </template>
             </el-table-column>
             <el-table-column
@@ -3454,9 +3106,10 @@ const warehouseColSettingsPop = useColSettingsPopover({
                 <span class="ulc-th-text">允许收货</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-chip" :class="warehouseFlagChipClass(row.receivingEnabled)">
-                  {{ row.receivingEnabled ? '允许' : '不允许' }}
-                </span>
+                <SpdStatusChip
+                  :tone="warehouseFlagChipTone(row.receivingEnabled)"
+                  :label="row.receivingEnabled ? '允许' : '不允许'"
+                />
               </template>
             </el-table-column>
             <el-table-column
@@ -3483,9 +3136,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
                 <span class="ulc-th-text">状态</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-chip" :class="statusChipClass(row.status)">
-                  {{ formatStatusText(row.status) }}
-                </span>
+                <SpdStatusChip :tone="statusChipTone(row.status)" :label="formatStatusText(row.status)" />
               </template>
             </el-table-column>
             <el-table-column column-key="createTime"v-if="isWarehouseColVisible('createTime')" label="创建时间" v-bind="warehouseColBinding('createTime')">
@@ -3599,7 +3250,6 @@ const warehouseColSettingsPop = useColSettingsPopover({
     <ProductDialog
       :open="productDialogOpen"
       :saving="productSaving"
-      :error="actionError"
       :mode="productDialogMode"
       :form="productForm"
       :manufacturer-options="manufacturerOptions"
@@ -3611,7 +3261,6 @@ const warehouseColSettingsPop = useColSettingsPopover({
     <BatchProductDialog
       :open="batchProductDialogOpen"
       :saving="batchProductSaving"
-      :error="actionError"
       :form="batchProductForm"
       @close="closeBatchProductDialog"
       @save="saveBatchProductEdit"
@@ -3767,12 +3416,12 @@ const warehouseColSettingsPop = useColSettingsPopover({
 
 <style scoped>
 .department-warehouse-catalog-list-card :deep(.el-table) {
-  --el-table-border-color: #dfe5ed;
-  --el-table-header-bg-color: #f3f6fa;
-  --el-table-header-text-color: #34415a;
-  --el-table-row-hover-bg-color: #f3f8ff;
-  --el-table-current-row-bg-color: #f3f8ff;
-  --el-fill-color-lighter: #f8fafc;
+  --el-table-border-color: var(--spd-p-border);
+  --el-table-header-bg-color: var(--spd-p-text-strong);
+  --el-table-header-text-color: var(--spd-p-text-secondary);
+  --el-table-row-hover-bg-color: var(--spd-p-info-bg);
+  --el-table-current-row-bg-color: var(--spd-p-info-bg);
+  --el-fill-color-lighter: var(--spd-p-bg-muted);
   overflow: visible;
   border-radius: 0;
   font-size: var(--spd-font-size-base);
@@ -3799,22 +3448,22 @@ const warehouseColSettingsPop = useColSettingsPopover({
 
 .department-warehouse-catalog-list-card :deep(.el-table__body-wrapper .el-scrollbar__bar.is-horizontal .el-scrollbar__thumb) {
   min-width: 56px;
-  background: #8aa8c7;
+  background: var(--spd-p-info);
   opacity: 0.86;
 }
 
 .department-warehouse-catalog-list-card :deep(.el-table th.el-table__cell) {
   height: 48px;
   padding: 0 16px;
-  color: #34415a;
-  background: #f3f6fa;
+  color: var(--spd-p-text-secondary);
+  background: var(--spd-p-text-strong);
   font-weight: 700;
 }
 
 .department-warehouse-catalog-list-card :deep(.el-table td.el-table__cell) {
   height: 60px;
   padding: 8px 16px;
-  color: #34415a;
+  color: var(--spd-p-text-secondary);
 }
 
 .department-warehouse-catalog-list-card :deep(.el-table .cell) {
@@ -3857,69 +3506,11 @@ const warehouseColSettingsPop = useColSettingsPopover({
   margin: 0 !important;
 }
 
-/* ===== 筛选行（对齐待审批目录 .approval-filter-row 的视觉与行为） ===== */
-.md-hospital-filter:not(.spd-unified-list) {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 12px 16px;
-  padding: 16px 18px;
-  background: var(--md-bg-card);
-  border: 1px solid var(--md-border);
-  border-radius: var(--md-radius-md);
-  box-shadow: var(--md-shadow-1);
-  align-items: end;
-  min-width: 0;
-}
-
-/* 统一样式页面：筛选框 + 重置/查询按钮保持同一行（布局由 unified-list.css 的 flex 规则负责） */
-.spd-unified-list .md-hospital-filter {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-}
-
-.md-hospital-filter:not(.spd-unified-list) label {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-
-.md-hospital-filter:not(.spd-unified-list) label > span {
-  color: var(--md-text-secondary);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 600;
-}
-
-.md-hospital-filter-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-/* 统一样式页面：筛选按钮与筛选框同行，不独占一行 */
-.spd-unified-list .md-hospital-filter-actions {
-  align-self: end;
-  white-space: nowrap;
-}
-
-@media (max-width: 1400px) {
-  .md-hospital-filter:not(.spd-unified-list) {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 1100px) {
-  .md-hospital-filter:not(.spd-unified-list) {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 760px) {
-  .md-hospital-filter:not(.spd-unified-list) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
+/* ===== 筛选行 =====
+   本页筛选区已全部迁移为统一筛选栏组件 <SpdFilterBar>，
+   栅格列数 / 换行规则 / 控件高度 / 标签排版 / 操作区位置
+   统一由 styles/components/spd-filter-bar.css 的「标准规则」提供，
+   原先的 .md-hospital-filter / .md-hospital-filter-actions 局部样式已移除。 */
 
 .md-column-settings {
   display: grid;
@@ -4017,7 +3608,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
   position: sticky;
   top: 0;
   z-index: 2;
-  background: linear-gradient(180deg, #f5f9f8 0%, #e8f0ed 100%);
+  background: linear-gradient(180deg, var(--spd-p-bg-subtle) 0%, var(--spd-p-success-bg) 100%);
   color: var(--md-text-heading);
   font-weight: 700;
   font-size: var(--spd-font-size-table-head);
@@ -4067,7 +3658,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
 
 .md-hospital-table thead .md-hospital-sticky-left {
   z-index: 3;
-  background: linear-gradient(180deg, #f5f9f8 0%, #e8f0ed 100%);
+  background: linear-gradient(180deg, var(--spd-p-bg-subtle) 0%, var(--spd-p-success-bg) 100%);
 }
 
 /* Sticky 操作列 */
@@ -4080,12 +3671,12 @@ const warehouseColSettingsPop = useColSettingsPopover({
   max-width: 200px;
   width: 200px;
   text-align: left;
-  box-shadow: -8px 0 12px -10px rgba(13, 93, 74, 0.2);
+  box-shadow: var(--spd-p-shadow-2);
 }
 
 .md-hospital-table thead .md-hospital-sticky-right {
   z-index: 3;
-  background: linear-gradient(180deg, #f5f9f8 0%, #e8f0ed 100%);
+  background: linear-gradient(180deg, var(--spd-p-bg-subtle) 0%, var(--spd-p-success-bg) 100%);
 }
 
 .md-hospital-table tbody tr:hover .md-hospital-sticky-right,
@@ -4202,7 +3793,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
   position: sticky;
   top: 0;
   z-index: 2;
-  background: linear-gradient(180deg, #f5f9f8 0%, #e8f0ed 100%);
+  background: linear-gradient(180deg, var(--spd-p-bg-subtle) 0%, var(--spd-p-success-bg) 100%);
   color: var(--md-text-heading);
   font-weight: 700;
   font-size: var(--spd-font-size-table-head);
@@ -4265,7 +3856,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
 .md-table-card .campus-table thead .selection-cell,
 .md-table-card .department-table thead .selection-cell {
   z-index: 4;
-  background: linear-gradient(180deg, #f5f9f8 0%, #e8f0ed 100%);
+  background: linear-gradient(180deg, var(--spd-p-bg-subtle) 0%, var(--spd-p-success-bg) 100%);
 }
 
 .md-table-card .supplier-table .supplier-action-cell,
@@ -4277,7 +3868,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
   z-index: 1;
   min-width: 126px;
   background: var(--md-bg-card);
-  box-shadow: -8px 0 12px -10px rgba(13, 93, 74, 0.2);
+  box-shadow: var(--spd-p-shadow-2);
 }
 
 .md-table-card .supplier-table thead .supplier-action-cell,
@@ -4285,7 +3876,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
 .md-table-card .campus-table thead .campus-action-cell,
 .md-table-card .department-table thead .department-action-cell {
   z-index: 4;
-  background: linear-gradient(180deg, #f5f9f8 0%, #e8f0ed 100%);
+  background: linear-gradient(180deg, var(--spd-p-bg-subtle) 0%, var(--spd-p-success-bg) 100%);
 }
 
 .md-table-card .supplier-table tbody tr:hover .supplier-action-cell,
@@ -4293,170 +3884,6 @@ const warehouseColSettingsPop = useColSettingsPopover({
 .md-table-card .campus-table tbody tr:hover .campus-action-cell,
 .md-table-card .department-table tbody tr:hover .department-action-cell {
   background: var(--md-primary-soft);
-}
-
-.catalog-mask {
-  position: fixed;
-  inset: 0;
-  background: rgba(9, 45, 43, 0.45);
-  z-index: 90;
-}
-
-/* 医院商品目录详情抽屉（保留原有 cat-* 主题变量，跟随系统主题色） */
-.catalog-drawer {
-  --cat-primary: var(--primary, var(--md-primary, #0f766e));
-  --cat-deep: var(--primary-strong, var(--md-primary-strong, #0b5750));
-  --cat-dark: color-mix(in srgb, var(--primary-strong, #0b5750) 88%, #06231f);
-  --cat-soft: color-mix(in srgb, var(--primary, #0f766e) 9%, #ffffff);
-  --cat-line: color-mix(in srgb, var(--primary, #0f766e) 32%, #ffffff);
-  --cat-text: #10201f;
-  --cat-text2: #3d5654;
-  --cat-border: color-mix(in srgb, var(--primary, #0f766e) 18%, #e2e8e8);
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 470px;
-  max-width: 94vw;
-  background: #fff;
-  z-index: 91;
-  display: flex;
-  flex-direction: column;
-  box-shadow: -10px 0 32px rgba(9, 45, 43, 0.24);
-  animation: catalog-slide-in 0.22s ease;
-}
-
-@keyframes catalog-slide-in {
-  from {
-    transform: translateX(100%);
-  }
-  to {
-    transform: translateX(0);
-  }
-}
-
-.catalog-drawer .drawer-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 16px 20px;
-  background: linear-gradient(115deg, var(--cat-dark) 0%, var(--cat-primary) 100%);
-  color: #fff;
-}
-
-.catalog-drawer .drawer-head h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-lg);
-  font-weight: 700;
-  color: #fff;
-}
-
-.catalog-drawer .drawer-head p {
-  margin: 4px 0 0;
-  font-size: var(--spd-font-size-sm);
-  color: rgba(255, 255, 255, 0.85);
-  font-family: var(--spd-font-family-mono);
-}
-
-.catalog-drawer .drawer-close {
-  margin-left: auto;
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.18);
-  color: #fff;
-  border: 0;
-  cursor: pointer;
-}
-
-.catalog-drawer .drawer-close:hover {
-  background: rgba(255, 255, 255, 0.34);
-}
-
-.catalog-drawer .drawer-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 16px 20px 20px;
-}
-
-.catalog-drawer .d-section {
-  margin-bottom: 18px;
-}
-
-.catalog-drawer .d-section > h5 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 10px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 700;
-  color: var(--cat-dark);
-}
-
-.catalog-drawer .d-section > h5::before {
-  content: "";
-  width: 4px;
-  height: 15px;
-  border-radius: 2px;
-  background: var(--cat-primary);
-}
-
-.catalog-drawer .d-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px 16px;
-  padding: 13px 15px;
-  border-radius: 8px;
-  background: var(--cat-soft);
-  box-shadow: inset 0 0 0 1px var(--cat-line);
-}
-
-.catalog-drawer .d-item > span {
-  display: block;
-  color: var(--cat-deep);
-  font-size: var(--spd-font-size-sm);
-  margin-bottom: 3px;
-  font-weight: 600;
-}
-
-.catalog-drawer .d-item > strong {
-  display: block;
-  font-size: var(--spd-font-size-base);
-  font-weight: 700;
-  color: var(--cat-text);
-  word-break: break-all;
-}
-
-.catalog-drawer .d-item > strong.mono {
-  font-family: var(--spd-font-family-mono);
-}
-
-.catalog-drawer .d-item.full {
-  grid-column: 1 / -1;
-}
-
-.catalog-drawer .d-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.catalog-drawer .tag {
-  padding: 4px 13px;
-  border-radius: 999px;
-  font-size: var(--spd-font-size-sm);
-  font-weight: 600;
-  background: #fff;
-  color: var(--cat-text2);
-  box-shadow: inset 0 0 0 1px var(--cat-border);
-}
-
-.catalog-drawer .tag.hl {
-  background: var(--cat-primary);
-  color: #fff;
-  box-shadow: none;
 }
 
 </style>

@@ -161,38 +161,100 @@ export function useListColumns(options: UseListColumnsOptions) {
   const maxWidth = options.maxWidth ?? 560
   const fitMode = options.fitMode ?? 'fixed'
 
+  /**
+   * 把持久化数据规整成完整的列配置数组。
+   * ---------------------------------------------------------------------
+   * 【列顺序 = 数组顺序】
+   *   持久化数据本身就是一个 JSON 数组，因此**数组顺序即列顺序**，
+   *   无需新增字段即可向后兼容（旧数据仍是数组，直接按其顺序解读）。
+   *
+   * 【normalize 的顺序规则（关键）】
+   *   1) 先按**已保存的顺序**输出保存过的列（用户手动调过的顺序必须保留）；
+   *   2) 再把**代码里新增、保存之后才出现的列**追加到末尾
+   *      （用户上次保存之后产品新增的列，不能挤掉已有列的顺序）；
+   *   3) 已经没有的列（代码里删掉的）直接丢弃。
+   *
+   * 【向后兼容要点】
+   *   旧版本 normalize() 用 options.defaults.map(...) 重建数组，
+   *   会把顺序强制拉回声明顺序并丢弃用户保存的顺序。
+   *   这里改为「以保存数据的顺序为准」，因此升级后用户已调过的顺序不丢失；
+   *   而宽度 / 显隐 / manual 标记依旧按 key 精确应用到对应的列上。
+   */
   function normalize(saved: Array<Partial<ListColumnConfig> & { key: string }>): ListColumnConfig[] {
-    const map = new Map(saved.map((item) => [item.key, item]))
-    return options.defaults.map((fallback) => {
-      const previous = map.get(fallback.key)
-      const width = Math.min(maxWidth, Math.max(minWidth, Number(previous?.width ?? fallback.width) || fallback.width))
+    const savedByKey = new Map(saved.map((item) => [item.key, item]))
+    const defaultsByKey = new Map(options.defaults.map((item) => [item.key, item]))
+
+    /** 按 defaults 的元数据补全某一列，saved 提供用户数据（宽度 / 显隐 / manual） */
+    const build = (
+      fallback: ListColumnConfig,
+      previous?: Partial<ListColumnConfig> & { key: string }
+    ): ListColumnConfig => {
+      const width = Math.min(
+        maxWidth,
+        Math.max(minWidth, Number(previous?.width ?? fallback.width) || fallback.width)
+      )
       return {
         key: fallback.key,
         label: fallback.label,
         width,
         visible: previous?.visible !== false,
         fixed: fallback?.fixed ?? false,
-        flexible: fallback.flexible ?? false,
-        minFlexibleWidth: fallback.minFlexibleWidth ?? (fallback.flexible ? 160 : undefined),
-        maxWidth: fallback.maxWidth,
-        idealWidth: fallback.idealWidth,
-        weight: fallback.weight,
-        minWidth: fallback.minWidth,
+        flexible: fallback?.flexible ?? false,
+        minFlexibleWidth: fallback?.minFlexibleWidth ?? (fallback?.flexible ? 160 : undefined),
+        maxWidth: fallback?.maxWidth,
+        idealWidth: fallback?.idealWidth,
+        weight: fallback?.weight,
+        minWidth: fallback?.minWidth,
         // fill 来自代码里的 defaults（不是用户可改的数据），
         // 因此始终以 defaults 为准，不从持久化数据读取。
-        fill: fallback.fill === true,
+        fill: fallback?.fill === true,
         // 旧版本持久化的数据没有 manual 字段，一律视为「未手动拖拽」，
         // 这样老用户升级后行为不变，直到他自己拖一次列宽。
         manual: previous?.manual === true
       }
-    })
+    }
+
+    const result: ListColumnConfig[] = []
+    const used = new Set<string>()
+
+    // 1) 已保存的列：保持保存时的顺序
+    for (const item of saved) {
+      if (!item || typeof item.key !== 'string') continue
+      const fallback = defaultsByKey.get(item.key)
+      // 代码里已删除的列直接丢弃
+      if (!fallback) continue
+      if (used.has(item.key)) continue
+      used.add(item.key)
+      result.push(build(fallback, item))
+    }
+
+    // 2) 代码里新增、保存之后才出现的列：追加到末尾
+    for (const fallback of options.defaults) {
+      if (used.has(fallback.key)) continue
+      used.add(fallback.key)
+      result.push(build(fallback))
+    }
+
+    return result
   }
 
   function load(): ListColumnConfig[] {
     try {
       const raw = localStorage.getItem(options.storageKey)
       if (!raw) return options.defaults.map((item) => ({ ...item }))
-      return normalize(JSON.parse(raw) as Array<Partial<ListColumnConfig> & { key: string }>)
+      const parsed = JSON.parse(raw)
+      // 兼容历史格式：早期版本可能存成 { key: {...} } 的对象
+      if (Array.isArray(parsed)) {
+        return normalize(parsed as Array<Partial<ListColumnConfig> & { key: string }>)
+      }
+      if (parsed && typeof parsed === 'object') {
+        return normalize(
+          Object.entries(
+            parsed as Record<string, Partial<ListColumnConfig> & { key: string }>
+          ).map(([key, value]) => ({ ...value, key }))
+        )
+      }
+      return options.defaults.map((item) => ({ ...item }))
     } catch {
       return options.defaults.map((item) => ({ ...item }))
     }
@@ -237,6 +299,18 @@ export function useListColumns(options: UseListColumnsOptions) {
 
   const visibleColumns = computed(() => columns.value.filter((column) => column.visible))
   const visibleColumnCount = computed(() => visibleColumns.value.length)
+
+  /**
+   * 按存储顺序排列的列 key（仅可见列）。
+   * ---------------------------------------------------------------------
+   * 表格的**渲染顺序**就是这个序列：
+   * Element Plus 的 el-table 把列顺序定义为「隐藏的 <th> 元素在 DOM 中的位置」，
+   * 因此只要按本序列渲染 <el-table-column>，表头的实际顺序就会跟着变。
+   */
+  const orderedColumnKeys = computed(() => visibleColumns.value.map((column) => column.key))
+
+  /** 按存储顺序排列的列 key（含隐藏列，用于列设置面板展示） */
+  const orderedAllColumnKeys = computed(() => columns.value.map((column) => column.key))
 
   /**
    * 计算最终生效的列宽 —— **按权重比例铺满内容区**。
@@ -631,14 +705,283 @@ export function useListColumns(options: UseListColumnsOptions) {
     column.visible = visible
     persist()
     syncLayout()
+    // 显隐会改变表格里实际存在的列集合（Vue 用 v-if 增删 <el-table-column>），
+    // 因此隐藏/显示之后必须重新落一次顺序，否则新插入的列会回到模板声明位置。
+    scheduleOrderSync()
   }
 
   function resetColumns() {
     // 恢复默认时必须一并清掉「手动拖拽」标记，
     // 否则该列会以手动宽度钉死，再也回不到自适应填充。
+    // 同时恢复、**声明顺序**（columns 数组顺序 = 列顺序），
+    // 即「恢复默认」一键把顺序也拉回到代码声明的顺序。
     columns.value = options.defaults.map((item) => ({ ...item, manual: false }))
     persist()
     syncLayout()
+    scheduleOrderSync()
+  }
+
+  /**
+   * 调整列顺序（上移 / 下移）。
+   * ---------------------------------------------------------------------
+   * 列顺序存在 **columns 数组的顺序** 里，
+   * 因此调序 = 重排数组，持久化也自动带上新顺序（无需新增字段）。
+   *
+   * @param key      要移动的列
+   * @param direction -1 = 上移（向前一列），+1 = 下移（向后一列）
+   */
+  function moveColumn(key: string, direction: -1 | 1) {
+    const index = columns.value.findIndex((column) => column.key === key)
+    if (index === -1) return
+    const target = index + direction
+    if (target < 0 || target >= columns.value.length) return
+    const list = columns.value.slice()
+    const [item] = list.splice(index, 1)
+    list.splice(target, 0, item)
+    columns.value = list
+    persist()
+    syncLayout()
+    scheduleOrderSync()
+  }
+
+  /**
+   * 按 key 将列移到指定位置（供拖拽排序等后续扩展使用）。
+   */
+  function moveColumnTo(key: string, toIndex: number) {
+    const index = columns.value.findIndex((column) => column.key === key)
+    if (index === -1) return
+    const clamped = Math.max(0, Math.min(columns.value.length - 1, toIndex))
+    if (clamped === index) return
+    const list = columns.value.slice()
+    const [item] = list.splice(index, 1)
+    list.splice(clamped, 0, item)
+    columns.value = list
+    persist()
+    syncLayout()
+    scheduleOrderSync()
+  }
+
+  /* ==================================================================
+   * 渲染顺序同步 —— 让**表格真正渲染出来的列顺序**跟随存储顺序
+   * ==================================================================
+   * 【问题】
+   *   各列表页的模板里，<el-table-column> 是**逐个写死**的，
+   *   因此表格的列顺序 = 模板书写顺序。
+   *   列设置面板里调了顺序（存在 columns 数组的顺序里），
+   *   但**渲染出来的表头不会跟着动** —— 面板改了顺序却看不出效果。
+   *
+   * 【Element Plus 的列顺序是怎么决定的】
+   *   见 element-plus/es/components/table/src：
+   *   - 每个 <el-table-column> 在表格内部渲染一个占位 <div>，
+   *     这些占位元素是 `.hidden-columns` 容器的**直接子节点**；
+   *   - store.sortColumn() 用 `getColumnIndex()` =
+   *     `占位 div 在 .hidden-columns.children 里的下标` 作为列的 `no`，
+   *     然后按 `no` 升序排序；
+   *   - 表头 <th> 由 `store.states.originColumns` 渲染，
+   *     因此**列顺序 = 占位 div 的 DOM 顺序**。
+   *
+   * 【本实现的做法】
+   *   1) 按存储顺序算出「目标顺序」；
+   *   2) 把 .hidden-columns 里的占位 div 重排成目标顺序（DOM 手术）；
+   *   3) 提交 store 的 updateColumnOrder，让 Element Plus 重新按
+   *      新的 DOM 下标排序并重绘表头 / 表体。
+   *
+   * 【为什么不用「把模板改成 v-for」】
+   *   26 个列表页的 <el-table-column> 各带不同的插槽、表头、宽度绑定，
+   *   改成数据驱动的工作量与风险都很大；而本方案集中在一个 composable 里，
+   *   对所有页面一次性生效，且**不改变任何模板**：
+   *   列宽拖拽、显隐、columnBinding、固定列、操作列、
+   *   window.__ulcDebug 调试钩子全部原样保留。
+   *
+   * 【健壮性】
+   *   - 列显隐会增删 <el-table-column>（v-if），
+   *     新插入的占位 div 会回到模板位置 → 因此每次显隐后都要重新落一次顺序；
+   *   - 表格数据异步到达后才渲染 → 用 MutationObserver 兜底重排；
+   *   - 任何一步失败都静默降级为「保持模板顺序」，不影响页面可用性。
+   * ================================================================== */
+
+  /** 取表格组件实例（Element Plus 的 expose 代理） */
+  function resolveTableInstance(): any {
+    try {
+      return tableRef.value ?? null
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * 取表格内部 store。
+   *
+   * Element Plus 的 el-table 通过 expose() 暴露 store，
+   * 模板 ref 拿到的是 exposeProxy（proxy.store 可用）；
+   * 但不同版本 / 不同挂载时机下 proxy 上不一定有 store，
+   * 因此这里按「代理 → 内部实例 → DOM 反查内部实例」逐级兜底。
+   */
+  function resolveTableStore(table: any): any {
+    const candidates = [
+      () => table?.store,
+      () => table?.$el?.__vueParentComponent?.exposed?.store,
+      () => table?.$el?.__vueParentComponent?.store
+    ]
+    for (const pick of candidates) {
+      try {
+        const store = pick()
+        if (store && store.states) return store
+      } catch {
+        /* 继续尝试下一个 */
+      }
+    }
+    return null
+  }
+
+  /**
+   * 取 .hidden-columns 容器（每个 <el-table-column> 的占位 div 的父节点）。
+   * 该容器在表格模板里以 ref="hiddenColumns" 暴露，
+   * 但未包含在 expose() 列表里，因此统一从 DOM 反查。
+   */
+  function resolveHiddenColumns(table: any): HTMLElement | null {
+    const candidates = [
+      () => table?.refs?.hiddenColumns,
+      () => table?.$el?.__vueParentComponent?.refs?.hiddenColumns,
+      () => table?.$el?.querySelector?.('.hidden-columns')
+    ]
+    for (const pick of candidates) {
+      try {
+        const el = pick()
+        if (el && el.children) return el as HTMLElement
+      } catch {
+        /* 继续尝试下一个 */
+      }
+    }
+    return null
+  }
+
+  /**
+   * 把 .hidden-columns 里的占位 div 重排成存储顺序，并让表格重绘。
+   * @returns 是否真的发生了重排（false 表示无需重排或失败降级）
+   */
+  function applyRenderedOrder(): boolean {
+    const table = resolveTableInstance()
+    if (!table) return false
+
+    const store = resolveTableStore(table)
+    if (!store) return false
+
+    // 1) 取当前表格里真实存在的列配置（按模板顺序）
+    //    type 字段用于识别 Element Plus 的**结构列**（selection / index），
+    //    它们不属于列配置里的数据列，需要单独钉在最前面。
+    let storeColumns: Array<{ id: string; columnKey?: string; no?: number; type?: string }> = []
+    try {
+      const list = store.states?._columns?.value
+      if (Array.isArray(list)) storeColumns = list
+    } catch {
+      return false
+    }
+    if (!storeColumns.length) return false
+
+    // 2) 取占位 div（与 storeColumns 一一对应，顺序相同）
+    const hidden = resolveHiddenColumns(table)
+    if (!hidden) return false
+    let placeholders: Element[] = []
+    try {
+      placeholders = Array.from(hidden.children)
+    } catch {
+      return false
+    }
+    if (placeholders.length !== storeColumns.length) return false
+
+    // 3) 算目标顺序：
+    //    a) Element Plus 的**结构列**（type = selection / index）
+    //       钉在最前面（rank = -1）；
+    //    b) 存储顺序里的**可见数据列**按用户配置顺序排在其后；
+    //    c) 未登记的列保持原相对次序排在最后
+    //       （例如右侧固定的「操作」列必须保持最后）。
+    //
+    //    【为什么结构列必须钉在最前】
+    //      选择列（type="selection"）是**结构性**的，它不在列配置里，
+    //      因此 rankOf 里查不到它的 key，只能落到 Number.MAX_SAFE_INTEGER
+    //      → 排到最后，表现为「复选框出现在倒数第二列」。
+    //      这里改为按 column.type 判定，与是否设置 column-key 无关
+    //      （部分表格的 selection 列没有 column-key）。
+    const visibleKeys = visibleColumns.value.map((column) => column.key)
+    const keyOf = (column: { columnKey?: string }) => column.columnKey ?? ''
+    const rankOf = new Map<string, number>()
+    visibleKeys.forEach((key, index) => rankOf.set(key, index))
+
+    /** Element Plus 的结构列：选择列 / 序号列，恒定钉在第一列 */
+    const isStructuralColumn = (column: { type?: string }) =>
+      column.type === 'selection' || column.type === 'index'
+
+    const decorated = storeColumns.map((column, index) => ({
+      column,
+      index,
+      rank: isStructuralColumn(column)
+        ? -1
+        : rankOf.has(keyOf(column))
+          ? rankOf.get(keyOf(column))!
+          : Number.MAX_SAFE_INTEGER
+    }))
+    const sorted = decorated.slice().sort((a, b) => {
+      if (a.rank !== b.rank) return a.rank - b.rank
+      return a.index - b.index
+    })
+
+    // 已经就是目标顺序 → 无需动手
+    if (sorted.every((item, index) => item.index === index)) return false
+
+    // 4) DOM 手术：把占位 div 按目标顺序重排
+    try {
+      const parent = placeholders[0].parentElement
+      if (!parent) return false
+      sorted.forEach((item, targetIndex) => {
+        const el = placeholders[item.index]
+        const current = parent.children[targetIndex]
+        if (current !== el) parent.insertBefore(el, current ?? null)
+      })
+    } catch {
+      return false
+    }
+
+    // 5) 让 Element Plus 重新按新的 DOM 下标排序并重绘表头 / 表体
+    //
+    //    Element Plus 的 updateColumnOrder 变更体：
+    //      if (column.getColumnIndex?.() === column.no) return;   ← 早退条件
+    //      sortColumn(states._columns.value);                      ← 按 DOM 下标重算 no 并重排
+    //      if (instance.$ready) instance.store.updateColumns();
+    //
+    //    它要求提交的那一列「DOM 下标与记录的 no 不一致」才会真正重排。
+    //    DOM 手术之后，被移动的列的 no 仍是旧值，
+    //    因此这里挑「DOM 下标与 no 不一致」的那一列提交，
+    //    保证 sortColumn 一定会执行（结构列被移到首位时尤其关键）。
+    try {
+      const moved =
+        sorted.find((item) => {
+          const el = placeholders[item.index]
+          const currentIndex = el && el.parentElement
+            ? Array.prototype.indexOf.call(el.parentElement.children, el)
+            : -1
+          return currentIndex >= 0 && currentIndex !== item.column.no
+        }) ?? sorted.find((item, index) => item.index !== index)
+      if (moved) store.commit('updateColumnOrder', moved.column)
+      store.updateColumns?.()
+    } catch {
+      /* 重绘失败不影响数据，忽略 */
+    }
+    return true
+  }
+
+  /** 顺序同步的调度器：合并同一帧内的多次请求 */
+  let orderSyncHandle: number | null = null
+  function scheduleOrderSync() {
+    if (orderSyncHandle !== null) return
+    const schedule =
+      typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame
+        : (cb: FrameRequestCallback) => window.setTimeout(() => cb(0), 16) as unknown as number
+    orderSyncHandle = schedule(() => {
+      orderSyncHandle = null
+      applyRenderedOrder()
+    })
   }
 
   function syncLayout() {
@@ -850,6 +1193,8 @@ export function useListColumns(options: UseListColumnsOptions) {
     nextTick(() => {
       measureContainer()
       syncLayout()
+      // 表格挂载后把存储顺序落到实际渲染顺序上
+      scheduleOrderSync()
     })
     // 存在「填充」列时，即使 fixed 模式也要观察容器宽度变化：
     // 填充列的宽度随容器宽度变化，需要重新计算才能持续铺满 100%。
@@ -877,6 +1222,9 @@ export function useListColumns(options: UseListColumnsOptions) {
           observe()
           measureContainer()
           syncLayout()
+          // 表格结构变化（列增删 / 首次渲染）后重新落一次列顺序，
+          // 保证「显隐一列」之后顺序依旧正确。
+          scheduleOrderSync()
         })
         mutationObserver.observe(document.body, { childList: true, subtree: true })
       }
@@ -889,6 +1237,11 @@ export function useListColumns(options: UseListColumnsOptions) {
     resizeObserver = null
     mutationObserver?.disconnect()
     mutationObserver = null
+    if (orderSyncHandle !== null) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(orderSyncHandle)
+      else window.clearTimeout(orderSyncHandle)
+      orderSyncHandle = null
+    }
     window.removeEventListener('resize', handleWindowResize)
   })
 
@@ -903,10 +1256,23 @@ export function useListColumns(options: UseListColumnsOptions) {
     isColumnVisible,
     setColumnVisible,
     resetColumns,
+    moveColumn,
+    moveColumnTo,
+    /** 按存储顺序排列的列 key 序列（只含可见列） */
+    orderedColumnKeys,
+    /** 按存储顺序排列的列 key 序列（含隐藏列） */
+    orderedAllColumnKeys,
     persist,
     syncLayout,
     measureContainer,
     startColumnDrag,
-    handleHeaderDragEnd
+    handleHeaderDragEnd,
+    /**
+     * 把存储顺序落到**实际渲染顺序**（重排表格占位节点 + 触发重绘）。
+     * 调序 / 显隐 / 恢复默认之后自动调用，也可由页面在表格重绘后手动调用。
+     */
+    applyRenderedOrder,
+    /** 合并同一帧内的多次顺序同步请求 */
+    scheduleOrderSync
   }
 }

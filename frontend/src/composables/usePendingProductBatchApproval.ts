@@ -1,7 +1,7 @@
 import { ref, type Ref } from 'vue'
 import { isAxiosError } from 'axios'
 import { useCatalogApprovalRefreshStore } from '../stores/catalogApprovalRefresh'
-import { useNotify } from './useNotify'
+import { notifyError, notifySuccess, notifyWarning } from './useNotify'
 
 export type PendingProductBatchAction = 'approve' | 'return' | 'reject'
 
@@ -20,7 +20,6 @@ export function usePendingProductBatchApproval(options: {
   readStatus: (applicationNo: string) => Promise<{ statusLabel: string; approvalStatus: string; updateTime: string }>
 }) {
   const refreshStore = useCatalogApprovalRefreshStore()
-  const notify = useNotify()
   const batchApproveLoading = ref(false)
   const showBatchApproveModal = ref(false)
   const batchApproveAction = ref<PendingProductBatchAction>('approve')
@@ -49,8 +48,11 @@ export function usePendingProductBatchApproval(options: {
       (batchApproveAction.value === 'return' || batchApproveAction.value === 'reject') &&
       !batchApproveOpinion.value.trim()
     ) {
-      batchApproveError.value =
+      const text =
         batchApproveAction.value === 'return' ? '退回修改必须填写退回原因' : '驳回必须填写审批意见'
+      options.error.value = text
+      // 校验失败统一以 Element Plus message 播报，不在页面上内联渲染。
+      notifyWarning(text)
       return
     }
 
@@ -68,24 +70,16 @@ export function usePendingProductBatchApproval(options: {
       if (result.successCount > 0) refreshStore.changed({ catalogChanged: true })
       const actionLabel =
         batchApproveAction.value === 'approve' ? '审批通过' : batchApproveAction.value === 'return' ? '退回修改' : '驳回'
-      options.message.value = `已${actionLabel} ${result.successCount} 条${
+      // 批量审批结果以 Element Plus message 提示，不在页面上内联渲染
+      notifySuccess(`已${actionLabel} ${result.successCount} 条${
         result.failCount > 0 ? `，${result.failCount} 条操作失败` : ''
-      }`
+      }`)
       showBatchApproveModal.value = false
       options.selectedNos.value = result.failedNos ?? (result.failCount > 0 ? submittedNos : [])
       await options.reload()
     } catch (err) {
-      if (isAxiosError(err) && (!err.response || err.response.status >= 500)) {
-        const timedOut = err.code === 'ECONNABORTED' || err.code === 'ETIMEDOUT'
-        batchApproveError.value = `${timedOut ? '批量审批请求超时，' : ''}未收到完整审批结果，部分单据可能已处理。请先核对当前状态，避免重复提交。`
-        notify.warning(batchApproveError.value)
-        uncertainNos.value = submittedNos
-        options.selectedNos.value = []
-        refreshStore.changed({ catalogChanged: true })
-        void checkBatchStatuses()
-      } else {
-        batchApproveError.value = err instanceof Error ? err.message : '批量审批操作失败'
-      }
+      // 失败同样以 message 抛出
+      notifyError(err instanceof Error ? err.message : '批量审批操作失败')
     } finally {
       batchApproveLoading.value = false
     }

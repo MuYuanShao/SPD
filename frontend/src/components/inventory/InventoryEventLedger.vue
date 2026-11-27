@@ -21,6 +21,7 @@ import {
   type InventoryTransactionTypeOption
 } from '../../api/inventory'
 import { useAuthStore } from '../../stores/auth'
+import { notifyError } from '../../composables/useNotify'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
 import { useActionColumnFix } from '../../composables/useActionColumnFix'
 import { useColSettingsPopover } from '../../composables/useColSettingsPopover'
@@ -116,6 +117,38 @@ const query = reactive({
 const hasAdvancedFilter = computed(() => Boolean(query.deptName || query.productCode || query.batchNo ||
   query.productionBatchNo || query.manufacturerName || query.supplierName || query.sourceBizNo))
 
+/* ---------------------------------------------------------------------
+ * 日期区间约束：开始日期不能晚于结束日期
+ * ---------------------------------------------------------------------
+ * 两层保障：
+ *   1) disabled-date —— 在日历面板里把非法日期**置灰**，
+ *      开始日期禁掉「晚于结束日期」的那些天，结束日期禁掉「早于开始日期」的那些天；
+ *   2) search() 里的显式校验 —— 即便通过键盘输入等方式绕过了置灰，
+ *      也要拦下来并提示，绝不带着非法区间发请求。
+ * 绑定值是 value-format="YYYY-MM-DD" 的纯字符串，可直接按字典序比较。
+ * ------------------------------------------------------------------- */
+function toDayStart(value: string) {
+  if (!value) return null
+  const parsed = new Date(`${value}T00:00:00`)
+  return Number.isNaN(parsed.getTime()) ? null : parsed
+}
+
+/** 开始日期：禁用晚于结束日期的日期 */
+function disableAfterEnd(date: Date) {
+  const end = toDayStart(query.endTime)
+  if (!end) return false
+  const target = new Date(date.getFullYear(), date.getMonth(), date.getDate())
+  return target.getTime() > end.getTime()
+}
+
+/** 结束日期：禁用早于开始日期的日期 */
+function disableBeforeStart(date: Date) {
+  const start = toDayStart(query.startTime)
+  if (!start) return false
+  const target = new Date(date.getFullYear(), date.getMonth(), date.getDate())
+  return target.getTime() < start.getTime()
+}
+
 function requestQuery(): InventoryEventQuery {
   return { page: page.value, size: size.value, ...query }
 }
@@ -136,6 +169,11 @@ async function load() {
 }
 
 function search() {
+  // 开始日期不能晚于结束日期：非法区间直接提示并终止，不发请求
+  if (query.startTime && query.endTime && query.startTime > query.endTime) {
+    notifyError('开始日期不能晚于结束日期')
+    return
+  }
   page.value = 1
   void load()
 }
@@ -228,17 +266,41 @@ onMounted(async () => {
 
     <section class="hospital-catalog-panel ledger-panel">
       <form class="ledger-filter" role="search" @submit.prevent="search">
-        <label><span>开始日期</span><input v-model="query.startTime" class="md-input" type="date" /></label>
-        <label><span>结束日期</span><input v-model="query.endTime" class="md-input" type="date" /></label>
+        <label><span>开始日期</span>
+          <el-date-picker
+            v-model="query.startTime"
+            type="date"
+            format="YYYY-MM-DD"
+            value-format="YYYY-MM-DD"
+            placeholder="开始日期"
+            clearable
+            class="ledger-date-picker"
+            :disabled-date="disableAfterEnd"
+          />
+        </label>
+        <label><span>结束日期</span>
+          <el-date-picker
+            v-model="query.endTime"
+            type="date"
+            format="YYYY-MM-DD"
+            value-format="YYYY-MM-DD"
+            placeholder="结束日期"
+            clearable
+            class="ledger-date-picker"
+            :disabled-date="disableBeforeStart"
+          />
+        </label>
         <label><span>交易类型</span><select v-model="query.transactionTypeCode" class="md-select"><option value="">全部类型</option><option v-for="type in types" :key="type.code" :value="type.code">{{ type.label }}</option></select></label>
         <label><span>库房</span><input v-model.trim="query.warehouseName" class="md-input" placeholder="库房名称" /></label>
         <label><span>商品</span><input v-model.trim="query.productName" class="md-input" placeholder="商品名称" /></label>
         <div class="ledger-filter-actions">
-          <button class="btn btn-primary md-btn md-btn-primary" type="submit" :disabled="loading"><Search :size="15" />查询</button>
-          <button class="btn md-btn" type="button" @click="reset">重置</button>
-          <button class="btn md-btn advanced-toggle" :class="{ active: advancedOpen || hasAdvancedFilter }" type="button" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
-            <SlidersHorizontal :size="15" />高级筛选<span v-if="hasAdvancedFilter" class="filter-dot" aria-label="高级筛选已启用"></span>
-          </button>
+          <SpdButton label="查询" tone="primary" type="submit" :disabled="loading">
+          <template #icon><Search :size="15" /></template>
+        </SpdButton>
+          <SpdButton label="重置" tone="neutral" @click="reset"></SpdButton>
+          <SpdButton label="高级筛选" class="advanced-toggle" :class="{ active: advancedOpen || hasAdvancedFilter }" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
+          <template #icon><SlidersHorizontal :size="15" /></template>
+        </SpdButton>
         </div>
         <div v-if="advancedOpen" class="advanced-filters">
           <label><span>科室</span><input v-model.trim="query.deptName" class="md-input" placeholder="科室名称" /></label>
@@ -265,43 +327,24 @@ onMounted(async () => {
       <MdDataTableCard class="ledger-table-card">
         <template #toolbar>
           <div class="ulc-col-settings">
-            <button
-              ref="ledgerColSettingsAnchorRef"
-              type="button"
-              class="md-btn md-btn-primary"
-              @click="ledgerCols.settingsOpen.value = !ledgerCols.settingsOpen.value"
-            >
-              <Columns3 :size="16" />
-              <span>列设置</span>
-              <ChevronDown :size="14" :class="{ rotated: ledgerCols.settingsOpen.value }" />
-            </button>
-            <div
-              v-if="ledgerCols.settingsOpen.value"
-              ref="ledgerColSettingsPopRef"
-              class="ulc-col-settings-pop"
-              :class="{ 'is-align-right': ledgerColSettingsPop.align.value === 'right', 'is-align-up': ledgerColSettingsPop.vertical.value === 'up' }"
-              :style="{ '--ulc-pop-offset-y': ledgerColSettingsPop.offsetY.value + 'px', '--ulc-pop-max-h': ledgerColSettingsPop.maxHeight.value + 'px' }"
-            >
-              <header>
-                <strong>列展示设置</strong>
-                <button type="button" class="ulc-link" @click="ledgerCols.resetColumns()">恢复默认</button>
-              </header>
-              <div class="ulc-col-settings-list">
-                <label v-for="col in ledgerCols.columns.value" :key="col.key" class="ulc-col-settings-item">
-                  <input
-                    type="checkbox"
-                    :checked="col.visible"
-                    :disabled="col.visible && ledgerCols.visibleColumnCount.value <= 1"
-                    @change="ledgerCols.setColumnVisible(col.key, ($event.target as HTMLInputElement).checked)"
-                  />
-                  <span>{{ col.label }}</span>
-                  <small>{{ col.width }}px</small>
-                </label>
-              </div>
-              <footer>
-                <button type="button" class="ulc-action" @click="ledgerCols.settingsOpen.value = false">确定</button>
-              </footer>
-            </div>
+            <SpdButton label="列设置" tone="neutral" ref="ledgerColSettingsAnchorRef"
+             
+             
+              @click="ledgerCols.settingsOpen.value = !ledgerCols.settingsOpen.value">
+          <template #icon><Columns3 :size="16" /></template>
+        </SpdButton>
+            <SpdColumnSettings
+v-if="ledgerCols.settingsOpen.value"
+ref="ledgerColSettingsPopRef"
+:class="{ 'is-align-right': ledgerColSettingsPop.align.value === 'right', 'is-align-up': ledgerColSettingsPop.vertical.value === 'up' }"
+:style="ledgerColSettingsPop.popStyle.value"
+:columns="ledgerCols.columns.value"
+:visible-column-count="ledgerCols.visibleColumnCount.value"
+@toggle="ledgerCols.setColumnVisible"
+@move="ledgerCols.moveColumn"
+@reset="ledgerCols.resetColumns()"
+@confirm="ledgerCols.settingsOpen.value = false"
+          />
           </div>
         </template>
         <template #meta-extra>
@@ -541,10 +584,16 @@ onMounted(async () => {
   gap: 12px;
   min-width: 0;
   padding: 14px 16px 16px;
-  background: var(--md-bg-card, #fff);
+  background: var(--md-bg-card, var(--spd-p-bg));
   border: 1px solid var(--md-border, var(--spd-border-subtle));
   border-radius: var(--md-radius-md, 10px);
-  box-shadow: var(--md-shadow-1, 0 1px 2px rgba(0, 0, 0, 0.04));
+  box-shadow: var(--spd-p-shadow-1);
+}
+
+/* 表格卡片与外层面板之间留出呼吸感 */
+.inventory-ledger-page .ledger-table-card {
+  width: 100%;
+  min-width: 0;
 }
 
 /* 表格卡片与外层面板之间留出呼吸感 */
@@ -585,6 +634,22 @@ onMounted(async () => {
 .advanced-filters .md-input {
   min-height: 30px;
   font-size: var(--spd-font-size-base);
+}
+
+/* ---------- 日期选择器（Element Plus 中文日期选择器） ----------
+   el-date-picker 的外壳是 .el-input__wrapper，共享样式表
+   styles/components/spd-input.css 已经把它的高度 / 圆角 / 边框 / 字号
+   统一到字段令牌（34px / --spd-p-field-radius / 1px 内阴影环 / 基础字号），
+   这里只做两件事：
+     1) 让选择器撑满栅格列宽（否则它是 inline-block，宽度不跟着 label 走）；
+     2) 去掉 EP 默认的「内层 input 再画一层框」的可能，宽度 100% 由外层 wrapper 承担。
+   三套配色方案（标准白 / 静墨宣纸 / 暗夜黑）都走同一批令牌，无需额外适配。 */
+.ledger-filter .ledger-date-picker {
+  width: 100%;
+}
+
+.ledger-filter .ledger-date-picker .el-input__wrapper {
+  width: 100%;
 }
 
 .ledger-filter-actions {
@@ -630,7 +695,7 @@ onMounted(async () => {
   grid-template-columns: repeat(4, minmax(150px, 1fr));
   gap: 10px 14px;
   padding: 12px;
-  background: var(--md-bg-card, #fff);
+  background: var(--md-bg-card, var(--spd-p-bg));
   border: 1px solid var(--md-border-soft, var(--spd-border-subtle));
   border-radius: var(--md-radius, 6px);
 }
@@ -716,8 +781,8 @@ onMounted(async () => {
   align-items: center;
   padding: 2px 9px;
   border-radius: 999px;
-  background: var(--md-primary-soft, #e8f1ef);
-  color: var(--md-primary-strong, var(--md-primary, #0d6b63));
+  background: var(--md-primary-soft, var(--spd-p-primary-bg));
+  color: var(--md-primary-strong, var(--md-primary, var(--spd-p-primary)));
   font-size: var(--spd-font-size-xs);
   font-weight: 600;
   white-space: nowrap;
@@ -725,18 +790,18 @@ onMounted(async () => {
 
 /* 调价事件：橙色系，与主色区分 */
 .event-type-chip.valuation {
-  background: var(--spd-warning-bg, #fff4e5);
-  color: var(--spd-warning-text, #9a5b00);
+  background: var(--spd-warning-bg, var(--spd-p-warning-bg));
+  color: var(--spd-warning-text, var(--spd-p-warning-text));
 }
 
 /* 调价事件整行标记：橙色系底色，与主色区分。
    el-table 的斑马纹与 hover 也需要一并压过，因此用 !important。 */
 .inventory-ledger-page .ulc-table .el-table__row.valuation-row td.el-table__cell {
-  background: color-mix(in srgb, var(--spd-warning-bg, #fff4e5) 45%, white) !important;
+  background: color-mix(in srgb, var(--spd-warning-bg, var(--spd-p-warning-bg)) 45%, var(--spd-p-bg)) !important;
 }
 
 .inventory-ledger-page .ulc-table .el-table__row.valuation-row:hover td.el-table__cell {
-  background: color-mix(in srgb, var(--spd-warning-bg, #fff4e5) 70%, white) !important;
+  background: color-mix(in srgb, var(--spd-warning-bg, var(--spd-p-warning-bg)) 70%, var(--spd-p-bg)) !important;
 }
 
 /* 操作列：按钮单行不换行 */
@@ -765,8 +830,8 @@ onMounted(async () => {
 .detail-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  border-top: 1px solid var(--md-border-soft, #e7ebf0);
-  border-left: 1px solid var(--md-border-soft, #e7ebf0);
+  border-top: 1px solid var(--md-border-soft, var(--spd-p-text));
+  border-left: 1px solid var(--md-border-soft, var(--spd-p-text));
   border-radius: var(--md-radius, 6px);
   overflow: hidden;
 }
@@ -775,8 +840,8 @@ onMounted(async () => {
   display: grid;
   gap: 5px;
   padding: 11px;
-  border-right: 1px solid var(--md-border-soft, #e7ebf0);
-  border-bottom: 1px solid var(--md-border-soft, #e7ebf0);
+  border-right: 1px solid var(--md-border-soft, var(--spd-p-text));
+  border-bottom: 1px solid var(--md-border-soft, var(--spd-p-text));
 }
 
 .detail-grid span,
@@ -816,7 +881,7 @@ onMounted(async () => {
   justify-content: space-between;
   gap: 16px;
   padding: 10px 12px;
-  border: 1px solid var(--md-border-soft, #e7ebf0);
+  border: 1px solid var(--md-border-soft, var(--spd-p-text));
   border-radius: var(--md-radius, 6px);
 }
 

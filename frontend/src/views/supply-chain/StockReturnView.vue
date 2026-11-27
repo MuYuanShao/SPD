@@ -16,6 +16,7 @@ import {
   Columns3,
   ChevronDown
 } from '@lucide/vue'
+import { useFillHeightTable } from '../../composables/useFillHeightTable'
 import {
   cancelWarehouseReturn, fetchStockReturnCandidates, fetchStockReturnOptions, fetchStockReturns, submitStockReturn,
   type ReturnCandidate, type ReturnRecord, type ReturnSelection
@@ -229,6 +230,7 @@ const stockReturnCandidatesCols = useListColumns({
 })
 
 const stockReturnCandidatesTableRef = stockReturnCandidatesCols.tableRef
+const fillHeightStockReturnCandidates = useFillHeightTable({ tableRef: stockReturnCandidatesTableRef })
 const isStockReturnCandidatesColVisible = (key: string) => stockReturnCandidatesCols.isColumnVisible(key)
 const stockReturnCandidatesColBinding = (key: string) => stockReturnCandidatesCols.columnBinding(key)
 
@@ -267,6 +269,7 @@ const stockReturnListCols = useListColumns({
 })
 
 const stockReturnListTableRef = stockReturnListCols.tableRef
+const fillHeightStockReturnList = useFillHeightTable({ tableRef: stockReturnListTableRef })
 const isStockReturnListColVisible = (key: string) => stockReturnListCols.isColumnVisible(key)
 const stockReturnListColBinding = (key: string) => stockReturnListCols.columnBinding(key)
 
@@ -319,6 +322,7 @@ const stockReturnItemsCols = useListColumns({
 })
 
 const stockReturnItemsTableRef = stockReturnItemsCols.tableRef
+const fillHeightStockReturnItems = useFillHeightTable({ tableRef: stockReturnItemsTableRef })
 const isStockReturnItemsColVisible = (key: string) => stockReturnItemsCols.isColumnVisible(key)
 const stockReturnItemsColBinding = (key: string) => stockReturnItemsCols.columnBinding(key)
 
@@ -357,48 +361,29 @@ const stockReturnItemsColSettingsPop = useColSettingsPopover({
         </select></label>
         <label>批号<input v-model.trim="batchNo" class="md-input" placeholder="系统批号或生产批号" :disabled="submitting" /></label>
         <label>关键词<input v-model.trim="keyword" class="md-input" placeholder="商品或追溯码" :disabled="submitting" /></label>
-        <button class="md-btn md-btn-primary" type="submit" :disabled="!choiceReady || searching || submitting">查询可退库存</button>
+        <SpdButton label="查询可退库存" tone="primary" type="submit" :disabled="!choiceReady || searching || submitting"></SpdButton>
       </form>
             <MdDataTableCard>
         <template #toolbar>
         <div class="ulc-col-settings">
-          <button
-            ref="stockReturnCandidatesColSettingsAnchorRef"
-            type="button"
-            class="md-btn md-btn-primary"
-            @click="stockReturnCandidatesCols.settingsOpen.value = !stockReturnCandidatesCols.settingsOpen.value"
-          >
-            <Columns3 :size="16" />
-            <span>列设置</span>
-            <ChevronDown :size="14" :class="{ rotated: stockReturnCandidatesCols.settingsOpen.value }" />
-          </button>
-          <div
-            v-if="stockReturnCandidatesCols.settingsOpen.value"
-            ref="stockReturnCandidatesColSettingsPopRef"
-            class="ulc-col-settings-pop"
-            :class="{ 'is-align-right': stockReturnCandidatesColSettingsPop.align.value === 'right', 'is-align-up': stockReturnCandidatesColSettingsPop.vertical.value === 'up' }"
-            :style="{ '--ulc-pop-offset-y': stockReturnCandidatesColSettingsPop.offsetY.value + 'px', '--ulc-pop-max-h': stockReturnCandidatesColSettingsPop.maxHeight.value + 'px' }"
-          >
-            <header>
-              <strong>列展示设置</strong>
-              <button type="button" class="ulc-link" @click="stockReturnCandidatesCols.resetColumns()">恢复默认</button>
-            </header>
-            <div class="ulc-col-settings-list">
-              <label v-for="col in stockReturnCandidatesCols.columns.value" :key="col.key" class="ulc-col-settings-item">
-                <input
-                  type="checkbox"
-                  :checked="col.visible"
-                  :disabled="col.visible && stockReturnCandidatesCols.visibleColumnCount.value <= 1"
-                  @change="stockReturnCandidatesCols.setColumnVisible(col.key, ($event.target as HTMLInputElement).checked)"
-                />
-                <span>{{ col.label }}</span>
-                <small>{{ col.width }}px</small>
-              </label>
-            </div>
-            <footer>
-              <button type="button" class="ulc-action" @click="stockReturnCandidatesCols.settingsOpen.value = false">确定</button>
-            </footer>
-          </div>
+          <SpdButton label="列设置" tone="neutral" ref="stockReturnCandidatesColSettingsAnchorRef"
+           
+           
+            @click="stockReturnCandidatesCols.settingsOpen.value = !stockReturnCandidatesCols.settingsOpen.value">
+          <template #icon><Columns3 :size="16" /></template>
+        </SpdButton>
+          <SpdColumnSettings
+v-if="stockReturnCandidatesCols.settingsOpen.value"
+ref="stockReturnCandidatesColSettingsPopRef"
+:class="{ 'is-align-right': stockReturnCandidatesColSettingsPop.align.value === 'right', 'is-align-up': stockReturnCandidatesColSettingsPop.vertical.value === 'up' }"
+:style="stockReturnCandidatesColSettingsPop.popStyle.value"
+:columns="stockReturnCandidatesCols.columns.value"
+:visible-column-count="stockReturnCandidatesCols.visibleColumnCount.value"
+@toggle="stockReturnCandidatesCols.setColumnVisible"
+@move="stockReturnCandidatesCols.moveColumn"
+@reset="stockReturnCandidatesCols.resetColumns()"
+@confirm="stockReturnCandidatesCols.settingsOpen.value = false"
+          />
         </div>
         </template>
         <div class="ulc-table-wrap">
@@ -408,7 +393,7 @@ const stockReturnItemsColSettingsPop = useColSettingsPopover({
             border
             stripe
             class="ulc-table is-sticky"
-            max-height="560"
+            :max-height="fillHeightStockReturnCandidates.maxHeight"
             style="width: 100%"
             :empty-text="'暂无可退库存'"
             @header-dragend="(width: number, oldWidth: number, column: any) => stockReturnCandidatesCols.handleHeaderDragEnd(width, oldWidth, column)"
@@ -507,11 +492,11 @@ const stockReturnItemsColSettingsPop = useColSettingsPopover({
         </div>
       </MdDataTableCard>
       <div class="return-actions">
-        <button type="button" class="md-btn" :disabled="!candidates.length || submitting" @click="selectAll">批量选择查询结果</button>
+        <SpdButton label="批量选择查询结果" tone="primary" :disabled="!candidates.length || submitting" @click="selectAll"></SpdButton>
         <label>退货原因<input v-model.trim="reason" class="md-input" maxlength="500" :disabled="submitting" /></label>
-        <button type="button" class="md-btn md-btn-primary" :disabled="submitting || !selectedItems.length" @click="submit()">
+        <SpdButton tone="primary" :disabled="submitting || !selectedItems.length" @click="submit()">
           {{ kind === 'department' ? '提交退库预占' : '确认供应商退货' }}
-        </button>
+        </SpdButton>
       </div>
     </section>
     <section class="hospital-catalog-panel">
@@ -519,43 +504,24 @@ const stockReturnItemsColSettingsPop = useColSettingsPopover({
             <MdDataTableCard>
         <template #toolbar>
         <div class="ulc-col-settings">
-          <button
-            ref="stockReturnListColSettingsAnchorRef"
-            type="button"
-            class="md-btn md-btn-primary"
-            @click="stockReturnListCols.settingsOpen.value = !stockReturnListCols.settingsOpen.value"
-          >
-            <Columns3 :size="16" />
-            <span>列设置</span>
-            <ChevronDown :size="14" :class="{ rotated: stockReturnListCols.settingsOpen.value }" />
-          </button>
-          <div
-            v-if="stockReturnListCols.settingsOpen.value"
-            ref="stockReturnListColSettingsPopRef"
-            class="ulc-col-settings-pop"
-            :class="{ 'is-align-right': stockReturnListColSettingsPop.align.value === 'right', 'is-align-up': stockReturnListColSettingsPop.vertical.value === 'up' }"
-            :style="{ '--ulc-pop-offset-y': stockReturnListColSettingsPop.offsetY.value + 'px', '--ulc-pop-max-h': stockReturnListColSettingsPop.maxHeight.value + 'px' }"
-          >
-            <header>
-              <strong>列展示设置</strong>
-              <button type="button" class="ulc-link" @click="stockReturnListCols.resetColumns()">恢复默认</button>
-            </header>
-            <div class="ulc-col-settings-list">
-              <label v-for="col in stockReturnListCols.columns.value" :key="col.key" class="ulc-col-settings-item">
-                <input
-                  type="checkbox"
-                  :checked="col.visible"
-                  :disabled="col.visible && stockReturnListCols.visibleColumnCount.value <= 1"
-                  @change="stockReturnListCols.setColumnVisible(col.key, ($event.target as HTMLInputElement).checked)"
-                />
-                <span>{{ col.label }}</span>
-                <small>{{ col.width }}px</small>
-              </label>
-            </div>
-            <footer>
-              <button type="button" class="ulc-action" @click="stockReturnListCols.settingsOpen.value = false">确定</button>
-            </footer>
-          </div>
+          <SpdButton label="列设置" tone="neutral" ref="stockReturnListColSettingsAnchorRef"
+           
+           
+            @click="stockReturnListCols.settingsOpen.value = !stockReturnListCols.settingsOpen.value">
+          <template #icon><Columns3 :size="16" /></template>
+        </SpdButton>
+          <SpdColumnSettings
+v-if="stockReturnListCols.settingsOpen.value"
+ref="stockReturnListColSettingsPopRef"
+:class="{ 'is-align-right': stockReturnListColSettingsPop.align.value === 'right', 'is-align-up': stockReturnListColSettingsPop.vertical.value === 'up' }"
+:style="stockReturnListColSettingsPop.popStyle.value"
+:columns="stockReturnListCols.columns.value"
+:visible-column-count="stockReturnListCols.visibleColumnCount.value"
+@toggle="stockReturnListCols.setColumnVisible"
+@move="stockReturnListCols.moveColumn"
+@reset="stockReturnListCols.resetColumns()"
+@confirm="stockReturnListCols.settingsOpen.value = false"
+          />
         </div>
         </template>
         <div class="ulc-table-wrap">
@@ -566,7 +532,7 @@ const stockReturnItemsColSettingsPop = useColSettingsPopover({
             border
             stripe
             class="ulc-table is-sticky"
-            max-height="560"
+            :max-height="fillHeightStockReturnList.maxHeight"
             style="width: 100%"
             :empty-text="'暂无退货单'"
             @header-dragend="(width: number, oldWidth: number, column: any) => stockReturnListCols.handleHeaderDragEnd(width, oldWidth, column)"
@@ -693,43 +659,24 @@ const stockReturnItemsColSettingsPop = useColSettingsPopover({
             <MdDataTableCard>
         <template #toolbar>
         <div class="ulc-col-settings">
-          <button
+          <SpdButton
             ref="stockReturnItemsColSettingsAnchorRef"
-            type="button"
-            class="md-btn md-btn-primary"
-            @click="stockReturnItemsCols.settingsOpen.value = !stockReturnItemsCols.settingsOpen.value"
-          >
-            <Columns3 :size="16" />
-            <span>列设置</span>
-            <ChevronDown :size="14" :class="{ rotated: stockReturnItemsCols.settingsOpen.value }" />
-          </button>
-          <div
-            v-if="stockReturnItemsCols.settingsOpen.value"
-            ref="stockReturnItemsColSettingsPopRef"
-            class="ulc-col-settings-pop"
-            :class="{ 'is-align-right': stockReturnItemsColSettingsPop.align.value === 'right', 'is-align-up': stockReturnItemsColSettingsPop.vertical.value === 'up' }"
-            :style="{ '--ulc-pop-offset-y': stockReturnItemsColSettingsPop.offsetY.value + 'px', '--ulc-pop-max-h': stockReturnItemsColSettingsPop.maxHeight.value + 'px' }"
-          >
-            <header>
-              <strong>列展示设置</strong>
-              <button type="button" class="ulc-link" @click="stockReturnItemsCols.resetColumns()">恢复默认</button>
-            </header>
-            <div class="ulc-col-settings-list">
-              <label v-for="col in stockReturnItemsCols.columns.value" :key="col.key" class="ulc-col-settings-item">
-                <input
-                  type="checkbox"
-                  :checked="col.visible"
-                  :disabled="col.visible && stockReturnItemsCols.visibleColumnCount.value <= 1"
-                  @change="stockReturnItemsCols.setColumnVisible(col.key, ($event.target as HTMLInputElement).checked)"
-                />
-                <span>{{ col.label }}</span>
-                <small>{{ col.width }}px</small>
-              </label>
-            </div>
-            <footer>
-              <button type="button" class="ulc-action" @click="stockReturnItemsCols.settingsOpen.value = false">确定</button>
-            </footer>
-          </div>
+            label="列设置"
+            @click="stockReturnItemsCols.settingsOpen.value = !stockReturnItemsCols.settingsOpen.value">
+            <template #icon><Columns3 :size="16" /></template>
+          </SpdButton>
+          <SpdColumnSettings
+v-if="stockReturnItemsCols.settingsOpen.value"
+ref="stockReturnItemsColSettingsPopRef"
+:class="{ 'is-align-right': stockReturnItemsColSettingsPop.align.value === 'right', 'is-align-up': stockReturnItemsColSettingsPop.vertical.value === 'up' }"
+:style="stockReturnItemsColSettingsPop.popStyle.value"
+:columns="stockReturnItemsCols.columns.value"
+:visible-column-count="stockReturnItemsCols.visibleColumnCount.value"
+@toggle="stockReturnItemsCols.setColumnVisible"
+@move="stockReturnItemsCols.moveColumn"
+@reset="stockReturnItemsCols.resetColumns()"
+@confirm="stockReturnItemsCols.settingsOpen.value = false"
+          />
         </div>
         </template>
         <div class="ulc-table-wrap">
@@ -739,7 +686,7 @@ const stockReturnItemsColSettingsPop = useColSettingsPopover({
             border
             stripe
             class="ulc-table is-sticky"
-            max-height="560"
+            :max-height="fillHeightStockReturnItems.maxHeight"
             style="width: 100%"
             :empty-text="'暂无退货明细'"
             @header-dragend="(width: number, oldWidth: number, column: any) => stockReturnItemsCols.handleHeaderDragEnd(width, oldWidth, column)"
@@ -846,8 +793,8 @@ const stockReturnItemsColSettingsPop = useColSettingsPopover({
         <div><dt>金额汇总</dt><dd>{{ amountSummary }}</dd></div>
       </dl>
       <template #footer>
-        <el-button @click="confirmationOpen = false">取消</el-button>
-        <el-button type="primary" :disabled="submitting || !confirmationRows.length" @click="submit(true)">确认提交</el-button>
+        <SpdButton label="取消" tone="neutral" @click="confirmationOpen = false"></SpdButton>
+        <SpdButton label="确认提交" tone="primary" :disabled="submitting || !confirmationRows.length" @click="submit(true)"></SpdButton>
       </template>
     </el-dialog>
   </section>

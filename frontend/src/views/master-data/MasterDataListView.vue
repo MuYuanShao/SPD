@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import {
   Ban,
   Building2,
@@ -71,6 +72,8 @@ const authStore = useAuthStore()
 
 // 通用确认弹窗（注入到下面的 useOrganizationMasterData）
 const { ask, ConfirmHost: SpdConfirmHost } = useSpdConfirm()
+const route = useRoute()
+const actionScope = ref(0)
 
 const {
   page,
@@ -317,6 +320,7 @@ const {
   warehouseDialogMode,
   actionError,
   actionMessage,
+  actionScope,
   clearActionState,
   loadPage,
   confirm: ask
@@ -362,15 +366,30 @@ const {
 // ===== 操作反馈统一走 Element Plus ElMessage 顶部弹层 =====
 // 不再用 <p class="md-message"> 内联在页面流里，避免提示条挤压表单与表格布局。
 const notify = useNotify()
+let actionNotice: ReturnType<typeof notify.success>
+
+function clearPageFeedback() {
+  actionScope.value++
+  actionNotice?.close()
+  actionNotice = undefined
+  departmentDialogOpen.value = false
+  departmentWarehouseCatalogDialogOpen.value = false
+  clearActionState()
+}
+
+watch([() => route.path, () => route.query.tab], clearPageFeedback, { flush: 'sync' })
+onBeforeUnmount(clearPageFeedback)
 
 watch(actionMessage, (text) => {
   if (!text) return
-  notify.success(text)
+  actionNotice?.close()
+  actionNotice = notify.success(text, { grouping: false })
 })
 
 watch(actionError, (text) => {
   if (!text) return
-  notify.error(text)
+  actionNotice?.close()
+  actionNotice = notify.error(text, { grouping: false })
 })
 
 // ===== 医院商品目录精简版状态（对齐定数包模板维护新版：去冗余 + 抽屉展示次要字段） =====

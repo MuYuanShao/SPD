@@ -56,6 +56,7 @@ interface OrganizationMasterDataDeps {
   warehouseDialogMode: Ref<'create' | 'edit'>
   actionError: Ref<string>
   actionMessage: Ref<string>
+  actionScope: Ref<number>
   clearActionState: () => void
   loadPage: () => Promise<void>
   /** 确认弹窗句柄（由 useSpdConfirm 提供）。不传则回退到 window.confirm */
@@ -241,6 +242,7 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
   }
 
   async function saveDepartment() {
+    const scope = deps.actionScope.value
     deps.clearActionState()
     const payload = normalizeDepartmentPayload(departmentForm.value)
     if (!payload.deptCode || !payload.deptName) {
@@ -252,15 +254,19 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     try {
       if (deps.departmentDialogMode.value === 'create') {
         await createDepartment(payload)
-        deps.actionMessage.value = '科室已新增'
+        if (scope === deps.actionScope.value) deps.actionMessage.value = '科室已新增'
       } else {
         await updateDepartment(payload.deptCode, payload)
-        deps.actionMessage.value = '科室已编辑'
+        if (scope === deps.actionScope.value) deps.actionMessage.value = '科室已编辑'
       }
+      if (scope !== deps.actionScope.value) return
       await deps.loadPage()
+      if (scope !== deps.actionScope.value) return
       deps.departmentDialogOpen.value = false
     } catch (err) {
-      deps.actionError.value = err instanceof Error ? err.message : '科室保存失败'
+      if (scope === deps.actionScope.value) {
+        deps.actionError.value = err instanceof Error ? err.message : '科室保存失败'
+      }
     }
   }
 
@@ -590,6 +596,7 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
   }
 
   async function saveDepartmentWarehouseCatalog() {
+    const scope = deps.actionScope.value
     deps.clearActionState()
     const payload = normalizeDepartmentWarehouseCatalogPayload(departmentWarehouseCatalogForm.value)
     if (!payload.deptName || !payload.warehouseName || !payload.productCode) {
@@ -600,16 +607,20 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     try {
       if (deps.departmentWarehouseCatalogDialogMode.value === 'create') {
         await createDepartmentWarehouseCatalog(payload)
-        deps.actionMessage.value = '科室库房目录已新增'
+        if (scope === deps.actionScope.value) deps.actionMessage.value = '科室库房目录已新增'
       } else {
         const catalogId = Number(deps.selectedDepartmentWarehouseCatalog.value?.code)
         await updateDepartmentWarehouseCatalog(catalogId, payload)
-        deps.actionMessage.value = '科室库房目录已保存'
+        if (scope === deps.actionScope.value) deps.actionMessage.value = '科室库房目录已保存'
       }
+      if (scope !== deps.actionScope.value) return
       await deps.loadPage()
+      if (scope !== deps.actionScope.value) return
       deps.departmentWarehouseCatalogDialogOpen.value = false
     } catch (err) {
-      deps.actionError.value = err instanceof Error ? err.message : '科室库房目录保存失败'
+      if (scope === deps.actionScope.value) {
+        deps.actionError.value = err instanceof Error ? err.message : '科室库房目录保存失败'
+      }
     }
   }
 
@@ -641,6 +652,7 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
   }
 
   async function updateSelectedDepartmentWarehouseCatalogStatus(status: number, catalogCodes = deps.selectedCodes.value) {
+    const scope = deps.actionScope.value
     deps.clearActionState()
     const catalogIds = catalogCodes.map((code) => Number(code)).filter((id) => Number.isFinite(id) && id > 0)
     if (!catalogIds.length) {
@@ -649,10 +661,13 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     }
     try {
       const result = await updateDepartmentWarehouseCatalogStatus({ catalogIds, status })
+      if (scope !== deps.actionScope.value) return
       deps.actionMessage.value = `已${status === 1 ? '启用' : '停用'} ${result.updatedRows} 条科室库房目录`
       await deps.loadPage()
     } catch (err) {
-      deps.actionError.value = err instanceof Error ? err.message : '科室库房目录状态更新失败'
+      if (scope === deps.actionScope.value) {
+        deps.actionError.value = err instanceof Error ? err.message : '科室库房目录状态更新失败'
+      }
     }
   }
 

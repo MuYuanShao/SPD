@@ -47,6 +47,7 @@ import {
   fetchClosureOptions,
   fetchClosureOverview,
   fetchRedFlushOptions,
+  fetchRedFlushDetail,
   fetchServerPagedClosureList,
   fetchPickingLooseStock,
   fetchPickingPackageLabelDetail,
@@ -307,6 +308,27 @@ const redFlushOptions = ref<Awaited<ReturnType<typeof fetchRedFlushOptions>>>({ 
 const redFlushFilters = reactive({ deptCode: '', warehouseId: '' })
 const appliedRedFlushFilters = ref({ ...redFlushFilters })
 const redFlushError = ref('')
+const redFlushDetailOpen = ref(false)
+const redFlushDetailLoading = ref(false)
+const redFlushDetailError = ref('')
+const redFlushDetail = ref<Awaited<ReturnType<typeof fetchRedFlushDetail>>>()
+let redFlushDetailVersion = 0
+
+async function openRedFlushDetail(row: Record<string, unknown>) {
+  const version = ++redFlushDetailVersion
+  redFlushDetailOpen.value = true
+  redFlushDetail.value = undefined
+  redFlushDetailError.value = ''
+  redFlushDetailLoading.value = true
+  try {
+    const detail = await fetchRedFlushDetail(String(row.bizNo))
+    if (version === redFlushDetailVersion) redFlushDetail.value = detail
+  } catch (error) {
+    if (version === redFlushDetailVersion) redFlushDetailError.value = apiErrorText(error, '红冲明细加载失败')
+  } finally {
+    if (version === redFlushDetailVersion) redFlushDetailLoading.value = false
+  }
+}
 const redFlushWarehouses = computed(() =>
   redFlushOptions.value.warehouses.filter(item => item.deptCode === redFlushFilters.deptCode))
 const {
@@ -528,8 +550,21 @@ function useDeliveryQueue<T>(fetchPage: (params: { page: number; size: number })
   return reactive({ result, loading, error, load })
 }
 
-const returnQueue = useDeliveryQueue(fetchWarehouseReturnQueue, '待确认退库单加载失败')
+const departmentReturnStatuses = {
+  pending_confirm: { label: '待确认', tone: 'pending' },
+  confirmed: { label: '已确认', tone: 'enabled' },
+  cancelled: { label: '已取消', tone: '' }
+}
+const departmentReturnStatus = ref('all')
+const returnQueue = useDeliveryQueue(
+  params => fetchWarehouseReturnQueue({ ...params, status: departmentReturnStatus.value }),
+  '科室退库单加载失败'
+)
 const recallQueue = useDeliveryQueue(fetchPendingRecallReceipts, '召回待签收列表加载失败')
+
+function departmentReturnBadge(status: string) {
+  return departmentReturnStatuses[status as keyof typeof departmentReturnStatuses] ?? { label: '未知状态', tone: '' }
+}
 
 function refreshDeliveryTab() {
   if (deliveryTab.value === 'returns') return returnQueue.load()
@@ -544,7 +579,7 @@ function changeDeliveryTab(tab: DeliveryTab) {
 }
 
 async function confirmDepartmentReturn(row: ReturnRecord) {
-  if (confirmingWarehouseReturn.value || !auth.canWrite('picking-delivery')) return
+  if (row.status !== 'pending_confirm' || confirmingWarehouseReturn.value || !auth.canWrite('picking-delivery')) return
   confirmingWarehouseReturn.value = row.returnNo
   try {
     try {
@@ -1139,7 +1174,7 @@ async function runAction(action: string, row?: Record<string, unknown>): Promise
 
 async function confirmConsumptionReversal(row: Record<string, unknown>) {
   const sourceNo = String(row.bizNo || '').trim()
-  if (!sourceNo || row.status !== 'confirmed' || reversingConsumption.value
+  if (!sourceNo || row.status !== 'confirmed' || row.reverseBlockedReason || reversingConsumption.value
     || !auth.hasPermission('reverse-consumption:write')) return
   reversingConsumption.value = true
   try {
@@ -1462,7 +1497,8 @@ const OCREDFLUSH_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'flushType', label: '红冲类型', width: 120, visible: true, weight: 2, minWidth: 90, maxWidth: 160 },
   { key: 'status', label: '状态', width: 120, visible: true, weight: 2, minWidth: 80, maxWidth: 160 },
   { key: 'createTime', label: '红冲时间', width: 170, visible: true, weight: 3, minWidth: 130, maxWidth: 210 },
-  { key: 'remark', label: '备注', width: 220, visible: true, weight: 6, minWidth: 140, maxWidth: 380, fill: true }
+  { key: 'remark', label: '备注', width: 220, visible: true, weight: 6, minWidth: 140, maxWidth: 380, fill: true },
+  { key: 'actions', label: '操作', width: 120, visible: true, minWidth: 100, maxWidth: 180 }
 ]
 
 const ocRedFlushCols = useListColumns({
@@ -1601,6 +1637,8 @@ const OCRETURNQUEUE_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'destinationWarehouse', label: '接收中心库', width: 160, visible: true, weight: 4, minWidth: 120, maxWidth: 250 },
   { key: 'quantity', label: '基本数量', width: 120, visible: true, weight: 2, minWidth: 90, maxWidth: 160 },
   { key: 'createTime', label: '登记时间', width: 170, visible: true, weight: 3, minWidth: 130, maxWidth: 210 },
+  { key: 'status', label: '状态', width: 110, visible: true, minWidth: 90, maxWidth: 150 },
+  { key: 'confirmTime', label: '确认时间', width: 170, visible: true, minWidth: 130, maxWidth: 210 },
   { key: 'actions', label: '操作', width: 140, visible: true, fill: true, minWidth: 120, maxWidth: 220 }
 ]
 
@@ -1971,6 +2009,40 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
     <!-- 顶部统计卡与重复操作按钮已移除，操作入口统一收敛到页头动作位；
          结算对账 / 红冲管理属于结算与财务类页面，无关业务统计卡也不展示；
          高值耗材计费操作同样不展示通用运营 KPI。 -->
+
+    <el-dialog v-model="redFlushDetailOpen" title="红冲明细" width="min(880px, 94vw)" append-to-body>
+      <StatusMessage :message="redFlushDetailError" tone="error" role="alert" />
+      <EmptyState v-if="redFlushDetailLoading" message="正在加载红冲明细…" />
+      <template v-else-if="redFlushDetail">
+        <p>红冲单 {{ redFlushDetail.record.flushNo }} · 原消耗单 {{ redFlushDetail.record.sourceNo }}</p>
+        <p>{{ redFlushDetail.record.deptName || '—' }} · {{ redFlushDetail.record.warehouseName || '—' }}</p>
+        <h4>库存回补明细</h4>
+        <div v-if="redFlushDetail.items.length" class="table-scroll">
+          <table class="master-table">
+            <thead><tr><th>商品编码</th><th>商品名称</th><th>系统批号</th><th>回补数量</th><th>单位</th></tr></thead>
+            <tbody>
+              <tr v-for="item in redFlushDetail.items" :key="item.eventId">
+                <td>{{ item.productCode || '—' }}</td><td>{{ item.productName || '—' }}</td>
+                <td>{{ item.batchNo || '—' }}</td><td>{{ item.quantity }}</td><td>{{ item.unit || '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <EmptyState v-else message="暂无关联库存回补记录" />
+        <h4>撤销的待确认结算明细</h4>
+        <div v-if="redFlushDetail.settlements.length" class="table-scroll">
+          <table class="master-table">
+            <thead><tr><th>原结算单号</th><th>撤销金额（元）</th></tr></thead>
+            <tbody>
+              <tr v-for="bill in redFlushDetail.settlements" :key="bill.settlementNo">
+                <td>{{ bill.settlementNo }}</td><td>{{ Number(bill.removedAmount).toFixed(4) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <EmptyState v-else :message="redFlushDetail.record.settlementDetailsCaptured ? '本次红冲未撤销结算明细' : '历史红冲未保存结算影响明细'" />
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="recallDialogOpen" title="登记召回 / 隔离" width="min(960px, 94vw)" append-to-body :close-on-click-modal="!recallSubmitting">
       <form @submit.prevent="submitRecallDialog">
@@ -2709,6 +2781,7 @@ ref="ocPickingUniqueCodeColSettingsPopRef"
             </div>
             <template #pagination>
               <MdPagination
+                aria-label="拣配库存明细分页"
                 :page="pickingDetailPage"
                 :total-pages="pickingDetailLastPage"
                 :total="pickingDetailTotal"
@@ -2875,6 +2948,7 @@ ref="ocPickingQuotaPackageColSettingsPopRef"
             </div>
             <template #pagination>
               <MdPagination
+                aria-label="拣配库存明细分页"
                 :page="pickingDetailPage"
                 :total-pages="pickingDetailLastPage"
                 :total="pickingDetailTotal"
@@ -2999,6 +3073,7 @@ ref="ocPickingLooseColSettingsPopRef"
             </div>
             <template #pagination>
               <MdPagination
+                aria-label="拣配库存明细分页"
                 :page="pickingDetailPage"
                 :total-pages="pickingDetailLastPage"
                 :total="pickingDetailTotal"
@@ -3016,6 +3091,12 @@ ref="ocPickingLooseColSettingsPopRef"
 
     <section v-else-if="deliveryTab === 'returns' && auth.canWrite('picking-delivery')"
       id="delivery-panel-returns" class="delivery-confirmation-panel" role="tabpanel" aria-labelledby="delivery-tab-returns">
+      <div class="department-return-filter">
+        <el-select v-model="departmentReturnStatus" aria-label="退库状态" @change="returnQueue.load(1)">
+          <el-option value="all" label="全部状态" />
+          <el-option v-for="(status, key) in departmentReturnStatuses" :key="key" :value="key" :label="status.label" />
+        </el-select>
+      </div>
       <StatusMessage :message="returnQueue.error" tone="error" role="alert" />
             <MdDataTableCard>
         <template #toolbar>
@@ -3118,6 +3199,16 @@ ref="ocReturnQueueColSettingsPopRef"
                 <span class="ulc-wrap-text">{{ row.createTime }}</span>
               </template>
             </el-table-column>
+            <el-table-column v-if="isOcReturnQueueColVisible('status')" column-key="status" label="状态"
+              v-bind="ocReturnQueueColBinding('status')">
+              <template #default="{ row }">
+                <span class="status-badge" :class="departmentReturnBadge(row.status).tone">{{ departmentReturnBadge(row.status).label }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column v-if="isOcReturnQueueColVisible('confirmTime')" column-key="confirmTime" label="确认时间"
+              v-bind="ocReturnQueueColBinding('confirmTime')">
+              <template #default="{ row }">{{ row.confirmTime || '—' }}</template>
+            </el-table-column>
             <el-table-column
               column-key="actions"
               v-if="isOcReturnQueueColVisible('actions')"
@@ -3131,13 +3222,14 @@ ref="ocReturnQueueColSettingsPopRef"
               </template>
               <template #default="{ row }">
               <div class="ulc-actions">
-                <button :disabled="returnQueue.loading || Boolean(confirmingWarehouseReturn)"
+                <button v-if="row.status === 'pending_confirm'" :disabled="returnQueue.loading || Boolean(confirmingWarehouseReturn)"
                 @click="confirmDepartmentReturn(row)" class="ulc-action md-btn md-btn-primary" type="button">确认退库</button>
+                <span v-else>—</span>
               </div>
               </template>
             </el-table-column>
             <template #empty>
-              <MdEmptyState text="暂无待确认科室退库" />
+              <MdEmptyState text="暂无符合条件的科室退库单" />
             </template>
           </el-table>
         </div>
@@ -3851,6 +3943,12 @@ ref="ocRedFlushColSettingsPopRef"
                 <span class="ulc-wrap-text">{{ row.remark === 'reverse consumption red flush' ? '反消耗红冲' : row.remark || '-' }}</span>
               </template>
             </el-table-column>
+            <el-table-column v-if="isOcRedFlushColVisible('actions')" column-key="actions" label="操作"
+              v-bind="ocRedFlushColBinding('actions')">
+              <template #default="{ row }">
+                <button class="ulc-action" type="button" @click="openRedFlushDetail(row)">查看明细</button>
+              </template>
+            </el-table-column>
             <template #empty>
               <MdEmptyState text="暂无红冲记录" />
             </template>
@@ -4231,7 +4329,8 @@ ref="ocClosureDocColSettingsPopRef"
                 </template>
                 <template #default="{ row }">
                   <div class="ulc-actions">
-                    <button v-if="type === 'consumption' && row.status === 'confirmed' && auth.hasPermission('reverse-consumption:write')"
+                    <span v-if="type === 'consumption' && row.reverseBlockedReason && auth.hasPermission('reverse-consumption:write')">{{ row.reverseBlockedReason }}</span>
+                    <button v-else-if="type === 'consumption' && row.status === 'confirmed' && auth.hasPermission('reverse-consumption:write')"
                       class="ulc-action" type="button" :disabled="reversingConsumption" @click="confirmConsumptionReversal(row)">
                       <RotateCcw :size="15" />
                       反消耗

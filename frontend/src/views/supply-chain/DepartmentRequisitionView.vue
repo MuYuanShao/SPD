@@ -858,7 +858,7 @@ const deptReqSmartColSettingsPop = useColSettingsPopover({
           <template #icon><UserPlus :size="16" /></template>
         </SpdButton>
         </div>
-        <SpdFilterBar aria-label="历史申领单查询" @submit="submitHistoryFilters" @reset="resetHistoryFilters">
+        <SpdFilterBar role="search" aria-label="历史申领单查询" @submit="submitHistoryFilters" @reset="resetHistoryFilters">
           <label><span>开始日期</span>
             <el-date-picker
               v-model="historyFilters.dateFrom"

@@ -36,7 +36,9 @@ async function openTopNavModule(page: import('@playwright/test').Page, moduleNam
     .filter({ hasText: moduleName })
     .first()
   await label.click()
-  await expect(page.locator('.spd-menu-dropdown')).toBeVisible()
+  const dropdown = label.locator('..').locator('.spd-menu-dropdown')
+  await expect(dropdown).toBeVisible()
+  return dropdown
 }
 
 /**
@@ -44,14 +46,14 @@ async function openTopNavModule(page: import('@playwright/test').Page, moduleNam
  * 自动展开所属模块，并等待下拉面板中的目标链接出现后再点击。
  */
 async function navigateByTopNav(page: import('@playwright/test').Page, moduleName: string, linkName: string) {
-  await openTopNavModule(page, moduleName)
-  await page.locator('.spd-menu-dropdown .spd-dropdown-link').filter({ hasText: linkName }).first().click()
+  const dropdown = await openTopNavModule(page, moduleName)
+  await dropdown.locator('.spd-dropdown-link').filter({ hasText: linkName }).first().click()
 }
 
 /** 读取顶部导航某模块下拉面板中的全部页面链接名称 */
 async function topNavLinkNames(page: import('@playwright/test').Page, moduleName: string): Promise<string[]> {
-  await openTopNavModule(page, moduleName)
-  return page.locator('.spd-menu-dropdown .spd-dropdown-link-name').allTextContents()
+  const dropdown = await openTopNavModule(page, moduleName)
+  return dropdown.locator('.spd-dropdown-link-name').allTextContents()
 }
 
 /* =====================================================================
@@ -742,10 +744,10 @@ test('收费耗材明细支持筛选、分页、空状态和横向表格操作',
   await expect(page.locator('.el-table__body-wrapper table tbody')).toContainText(uniqueCode!)
 
   await page.getByRole('button', { name: '重置' }).click()
-  const pageSize = page.getByRole('spinbutton').first()
-  await pageSize.fill('1')
-  await pageSize.blur()
-  await expect(page.locator('.hospital-pagination-summary')).toContainText('显示 1-1 条')
+  const pageSize = page.locator('.md-pagination .el-select__wrapper')
+  await pageSize.click()
+  await page.getByRole('option', { name: '10条/页', exact: true }).click()
+  await expect(page.locator('.hospital-pagination-summary')).toContainText('显示 1-10 条')
   await expect(page.getByRole('button', { name: '下一页' })).toBeEnabled()
   await page.getByRole('button', { name: '下一页' }).click()
   await expect(page.getByRole('button', { name: '上一页' })).toBeEnabled()
@@ -1045,7 +1047,7 @@ test('库存管理的可用散货按条件查询并请求当前页', async ({ pa
   await login(page)
   await page.getByRole('tab', { name: '可用散货查询' }).click()
   await expect(page.getByText('暂无散货库存')).toBeVisible()
-  const filters = page.getByRole('form', { name: '可用散货查询' })
+  const filters = page.getByRole('search', { name: '可用散货查询' })
   await filters.getByLabel('商品编码').fill('P-LOOSE')
   await filters.getByRole('button', { name: '查询' }).click()
   await expect(page.getByText('显示 1-20 条，共 21 条')).toBeVisible()
@@ -1199,7 +1201,7 @@ test('拣配配送保留待拣配工作台并移除重复的记录列表', async
   // 该商品没有可用散货：明细表展示空态，且「确认拣配出库」保持禁用
   // 空态文案取自 pickingLooseStatus（与改造前的原生表格一致）：
   // 无可用散货时提示「当前库房没有该商品的可用散货」，而不是笼统的「暂无可拣配散货」。
-  await expect(page.getByText('当前库房没有该商品的可用散货')).toBeVisible()
+  await expect(page.locator('.picking-panel--loose').getByText('当前库房没有该商品的可用散货')).toBeVisible()
   await expect(page.getByRole('button', { name: '确认拣配出库' })).toBeDisabled()
   looseLookupFails = true
   await emptyStockRow.getByRole('button', { name: '已选择' }).click()
@@ -1220,10 +1222,8 @@ test('拣配配送保留待拣配工作台并移除重复的记录列表', async
   await expect(batchRow(firstBatch)).toHaveCount(0)
   const secondBatch = (await batchRows.first().getByRole('cell').nth(1).innerText()).trim()
   await batchRow(secondBatch).getByRole('spinbutton').fill('1')
-  const detailSize = detailPager.getByRole('spinbutton', { name: '每页条数' })
-  await detailSize.fill('100')
-  await detailSize.blur()
-  await expect(detailSize).toHaveValue('50')
+  await detailPager.locator('.el-select__wrapper').click()
+  await page.getByRole('option', { name: '100条/页', exact: true }).click()
   await expect(detailPager).toContainText('显示 1-50 条，共 51 条')
   await expect(batchRows).toHaveCount(50)
   await expect(batchRow(firstBatch).getByRole('spinbutton')).toHaveValue('1')
@@ -1304,8 +1304,8 @@ test('科室消耗扫描高值唯一码直接提交并显示结算单号', async
   await page.goto('/features/department-consumption')
   await login(page)
   await page.getByRole('combobox', { name: '库房', exact: true }).selectOption({ label: '测试库房' })
-  await page.getByPlaceholder('扫码或输入定数包码、UDI、唯一码，点击查询定位商品').fill('HV-TEST-01')
-  await page.getByRole('button', { name: '查询', exact: true }).click()
+  await page.getByPlaceholder(/扫码或输入定数包码、UDI、唯一码/).fill('HV-TEST-01')
+  await page.getByRole('button', { name: '定位', exact: true }).click()
   await expect(page.getByText('HV-P / 高值耗材测试', { exact: true })).toBeVisible()
   await expect(page.getByLabel('数量', { exact: true })).toHaveValue('1')
   await page.getByRole('button', { name: '登记消耗', exact: true }).click()
@@ -1588,7 +1588,7 @@ test('科室申领历史按查询条件和服务端排序分页', async ({ page 
   await page.getByRole('button', { name: '下一页' }).click()
   await expect(page.getByText('SL-PAGE-2', { exact: true })).toBeVisible()
 
-  const query = page.getByRole('form', { name: '历史申领单查询' })
+  const query = page.getByRole('search', { name: '历史申领单查询' })
   await query.getByLabel('开始日期').fill('2026-11-01')
   await query.getByLabel('结束日期').fill('2026-11-18')
   await query.getByLabel('状态').selectOption('pending_approval')
@@ -1960,7 +1960,8 @@ test('收货验收按需加载选项并正确联动采购与临时来源', async
   await expect(dialog.getByRole('button', { name: '删除勾选' })).toBeDisabled()
   await expect(dialog.getByRole('button', { name: '复制细单' })).toBeDisabled()
 
-  await dialog.getByLabel('收货来源').selectOption('temporary')
+  await dialog.getByLabel('收货来源').press('Enter')
+  await page.getByRole('option', { name: '临时收货' }).click()
   await expect(dialog.getByLabel('配送商')).toBeEnabled()
   await expect(dialog.getByTestId('receiving-purchase-order')).toHaveCount(0)
 

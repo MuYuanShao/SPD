@@ -23,6 +23,11 @@ import java.util.Set;
 @ControllerAdvice
 public class WriteFieldRequestAdvice extends RequestBodyAdviceAdapter {
     private static final Set<String> PRINT_TEMPLATE_TEXT_FIELDS = Set.of("templateName", "fieldsJson", "remark");
+    private static final Set<String> CATALOG_TEXT_FIELDS = Set.of(
+            "productName", "specModel", "brand", "manufacturerName", "supplierName", "storageCondition");
+    private static final Set<String> APPLICATION_TEXT_FIELDS = java.util.stream.Stream
+            .concat(CATALOG_TEXT_FIELDS.stream(), java.util.stream.Stream.of("changeReason"))
+            .collect(java.util.stream.Collectors.toUnmodifiableSet());
     private final ObjectMapper mapper;
     private final HttpServletRequest request;
 
@@ -44,18 +49,14 @@ public class WriteFieldRequestAdvice extends RequestBodyAdviceAdapter {
                                           Class<? extends HttpMessageConverter<?>> converterType) throws IOException {
         byte[] body = input.getBody().readAllBytes();
         String path = request.getRequestURI().substring(request.getContextPath().length());
-        boolean printTemplateWrite = ("POST".equals(request.getMethod()) && "/print-templates".equals(path))
-                || ("PUT".equals(request.getMethod()) && path.startsWith("/print-templates/"));
-        boolean coldChainWrite = "POST".equals(request.getMethod())
-                && "/operational-closure/cold-chain/exceptions".equals(path);
+        Set<String> textFields = allowedTextFields(request.getMethod(), path);
         try (JsonParser parser = mapper.getFactory().createParser(body)) {
             while (parser.nextToken() != null) {
                 if (parser.currentToken() == JsonToken.VALUE_STRING) {
                     var context = parser.getParsingContext();
                     if (context.inObject() && context.getParent().inRoot()) {
                         String field = context.getCurrentName();
-                        if ((printTemplateWrite && PRINT_TEMPLATE_TEXT_FIELDS.contains(field))
-                                || (coldChainWrite && "warehouseName".equals(field))) continue;
+                        if (textFields.contains(field)) continue;
                     }
                     WriteFieldWhitespace.requireValid(parser.getText());
                 }
@@ -67,5 +68,25 @@ public class WriteFieldRequestAdvice extends RequestBodyAdviceAdapter {
             @Override public HttpHeaders getHeaders() { return input.getHeaders(); }
             @Override public InputStream getBody() { return new ByteArrayInputStream(body); }
         };
+    }
+
+    private static Set<String> allowedTextFields(String method, String path) {
+        if ("POST".equals(method)) {
+            return switch (path) {
+                case "/print-templates" -> PRINT_TEMPLATE_TEXT_FIELDS;
+                case "/operational-closure/cold-chain/exceptions" -> Set.of("warehouseName");
+                case "/system-notices" -> Set.of("title", "content");
+                case "/stock-returns" -> Set.of("reason");
+                case "/master-data/hospital-products" -> CATALOG_TEXT_FIELDS;
+                case "/pending-product-applications" -> APPLICATION_TEXT_FIELDS;
+                default -> Set.of();
+            };
+        }
+        if ("PUT".equals(method)) {
+            if (path.startsWith("/print-templates/")) return PRINT_TEMPLATE_TEXT_FIELDS;
+            if (path.matches("/pending-product-applications/[^/]+/(update|resubmit)")) return APPLICATION_TEXT_FIELDS;
+            if (path.matches("/master-data/hospital-products/[^/]+")) return CATALOG_TEXT_FIELDS;
+        }
+        return Set.of();
     }
 }

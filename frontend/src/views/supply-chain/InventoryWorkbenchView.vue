@@ -1567,7 +1567,7 @@ ref="invCodeStockColSettingsPopRef"
       </MdDataTableCard>
       </template>
       <template v-else-if="inventoryTab === 'loose'">
-        <SpdFilterBar aria-label="可用散货查询" @submit="searchLooseStock">
+        <SpdFilterBar role="search" aria-label="可用散货查询" @submit="searchLooseStock">
           <label><span>库房</span><input v-model.trim="looseQuery.warehouseName" placeholder="中心库或一级库" /></label>
           <label><span>商品编码</span><input v-model.trim="looseQuery.productCode" /></label>
           <label><span>商品名称</span><input v-model.trim="looseQuery.productName" /></label>

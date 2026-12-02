@@ -31,6 +31,10 @@ class WriteFieldRequestAdviceTest {
     @RestController
     static class Endpoint {
         @PostMapping("/fields") ApiResponse<Void> write(@RequestBody Map<String, Object> body) { return ApiResponse.ok(null); }
+        @PostMapping({"/system-notices", "/stock-returns", "/pending-product-applications"})
+        ApiResponse<Map<String, Object>> submit(@RequestBody Map<String, Object> body) { return ApiResponse.ok(body); }
+        @PutMapping({"/pending-product-applications/A1/update", "/pending-product-applications/A1/resubmit"})
+        ApiResponse<Map<String, Object>> edit(@RequestBody Map<String, Object> body) { return ApiResponse.ok(body); }
         @GetMapping("/fields") ApiResponse<Void> read() { return ApiResponse.ok(null); }
         @PostMapping("/print-templates") ApiResponse<Void> createTemplate(@RequestBody Map<String, Object> body) { return ApiResponse.ok(null); }
         @PutMapping("/print-templates/by-id/1") ApiResponse<Void> updateTemplate(@RequestBody Map<String, Object> body) { return ApiResponse.ok(null); }
@@ -66,6 +70,19 @@ class WriteFieldRequestAdviceTest {
             mvc.perform(post("/print-templates").contentType("application/json")
                             .content(template.replace("label-a", "label a")))
                     .andExpect(jsonPath("$.code").value(400));
+            String catalog = "{\"productCode\":\"P1\",\"specModel\":\"10 ml\"}";
+            mvc.perform(post("/pending-product-applications").contentType("application/json").content(catalog))
+                    .andExpect(jsonPath("$.data.specModel").value("10 ml"));
+            for (String action : new String[]{"update", "resubmit"}) {
+                mvc.perform(put("/pending-product-applications/A1/" + action).contentType("application/json").content(catalog))
+                        .andExpect(jsonPath("$.data.specModel").value("10 ml"));
+            }
+            mvc.perform(post("/pending-product-applications").contentType("application/json").content(catalog.replace("P1", "P 1")))
+                    .andExpect(jsonPath("$.code").value(400));
+            mvc.perform(post("/system-notices").contentType("application/json").content("{\"content\":\"Line 1\\nLine 2\"}"))
+                    .andExpect(jsonPath("$.data.content").value("Line 1\nLine 2"));
+            mvc.perform(post("/stock-returns").contentType("application/json").content("{\"reason\":\"包装 破损\"}"))
+                    .andExpect(jsonPath("$.data.reason").value("包装 破损"));
             String coldChainPath = "/operational-closure/cold-chain/exceptions";
             String exception = """
                     {"warehouseName":"中心库 A","productCode":"COLD-01","temperature":0,"severity":"high"}

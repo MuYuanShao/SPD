@@ -273,6 +273,7 @@ const printTemplateColSettingsPop = useColSettingsPopover({
 
     <MdDataTableCard :meta-count="`共 ${rows.length} 个模板`" :loading="loading">
       <template #toolbar>
+          <SpdButton v-if="auth.canWrite('print-template-settings')" label="新建模板" tone="primary" @click="openEditor(null)" />
           <div class="ulc-col-settings">
             <SpdButton label="列设置" tone="neutral" ref="printTemplateColSettingsAnchorRef"
              
@@ -572,7 +573,7 @@ ref="printTemplateColSettingsPopRef"
               :aria-invalid="Boolean(newFieldError)" :aria-describedby="newFieldError ? 'print-template-field-error' : undefined"
               placeholder="新字段编码，如 operator" @input="newFieldError = ''; newFieldFeedback = ''" />
             <input v-model.trim="newFieldLabel" class="md-input" aria-label="新字段名称" placeholder="新字段名称，如 操作员" />
-            <SpdButton label="新增字段" tone="primary" type="submit">
+            <SpdButton label="新增字段" tone="primary" @click="addField">
           <template #icon><Plus :size="15" /></template>
         </SpdButton>
             <SpdButton label="清空" :disabled="!newFieldCode && !newFieldLabel" @click="resetNewField">

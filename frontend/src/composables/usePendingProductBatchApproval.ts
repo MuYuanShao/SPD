@@ -78,8 +78,17 @@ export function usePendingProductBatchApproval(options: {
       options.selectedNos.value = result.failedNos ?? (result.failCount > 0 ? submittedNos : [])
       await options.reload()
     } catch (err) {
-      // 失败同样以 message 抛出
-      notifyError(err instanceof Error ? err.message : '批量审批操作失败')
+      if (isAxiosError(err) && (!err.response || err.response.status >= 500)) {
+        const timedOut = err.code === 'ECONNABORTED' || err.code === 'ETIMEDOUT'
+        batchApproveError.value = `${timedOut ? '批量审批请求超时，' : ''}未收到完整审批结果，部分单据可能已处理。请先核对当前状态，避免重复提交。`
+        notifyWarning(batchApproveError.value)
+        uncertainNos.value = submittedNos
+        options.selectedNos.value = []
+        refreshStore.changed({ catalogChanged: true })
+        void checkBatchStatuses()
+      } else {
+        notifyError(err instanceof Error ? err.message : '批量审批操作失败')
+      }
     } finally {
       batchApproveLoading.value = false
     }

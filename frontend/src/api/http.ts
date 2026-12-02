@@ -5,11 +5,6 @@ import { getSessionAdapter } from './session'
 declare module 'axios' {
   interface AxiosRequestConfig {
     freeTextFields?: readonly string[]
-    /**
-     * 上传类请求（multipart/form-data）专用：
-     * 文件名允许包含空格（真实文件名常见「营业执照 (1).pdf」），
-     * 由后端负责文件名与文件签名一致性校验，前端不做空白拦截。
-     */
     multipart?: boolean
     /** 上传类请求的超时时间（毫秒）。大附件默认 10s 会中断，单独放宽。 */
     uploadTimeout?: number
@@ -39,12 +34,15 @@ export const http = axios.create({
 const writeMethods = new Set(['post', 'put', 'patch', 'delete'])
 const fieldWhitespace = /[\s\u0085]/u
 
+export function invalidUploadFilename(name: string): boolean {
+  return fieldWhitespace.test(name)
+}
+
 function validateWriteFields(value: unknown): void {
   if (typeof value === 'string') {
     if (fieldWhitespace.test(value)) throw new Error('不支持空格及换行符存在！')
   } else if (value instanceof File) {
-    // 文件名可能合法包含空格（如「营业执照 (1).pdf」），这里不拦截，
-    // 由后端 PendingProductAttachmentService 负责签名/扩展名一致性校验。
+    if (invalidUploadFilename(value.name)) throw new Error('文件名不能包含空格或换行，请重命名后重新选择')
   } else if (value instanceof FormData || value instanceof URLSearchParams) {
     value.forEach(entry => validateWriteFields(entry))
   } else if (Array.isArray(value)) {
@@ -54,10 +52,6 @@ function validateWriteFields(value: unknown): void {
   }
 }
 
-/** 去掉字符串里的全部空白（含换行），用于「先清洗再提交」的字段。 */
-function stripWhitespace(value: string): string {
-  return value.replace(/[\s\u0085]/gu, '')
-}
 
 /**
  * 判断异常是否来自写入请求的前端字段校验。
@@ -95,15 +89,8 @@ http.interceptors.request.use(
       const data = config.data
       const freeText = config.freeTextFields
       if (freeText?.length && isPlainRecord(data)) {
-        // freeTextFields：这些字段允许用户输入空格/换行。
-        // 后端 WriteFieldWhitespace 同样拒绝空白，因此这里不是「放行」，
-        // 而是「就地清洗」——去掉空白后再提交，保证后端能落库。
         for (const [field, value] of Object.entries(data)) {
-          if (freeText.includes(field) && typeof value === 'string') {
-            data[field] = stripWhitespace(value)
-          } else {
-            validateWriteFields(value)
-          }
+          if (!freeText.includes(field) || typeof value !== 'string') validateWriteFields(value)
         }
       } else {
         validateWriteFields(data)

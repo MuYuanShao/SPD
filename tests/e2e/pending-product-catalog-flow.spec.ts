@@ -89,6 +89,11 @@ test('非新品先选医院目录，附件失败重试不重复创建申请', as
   await expect(dialog.getByText(/已载入服务器目录快照：P001/)).toBeVisible()
 
   await dialog.locator('input[type="file"]').setInputFiles({
+    name: 'qualification (1).pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 test')
+  })
+  await expect(page.getByText(/请重命名后重新选择/)).toBeVisible()
+  expect(uploadCount).toBe(0)
+  await dialog.locator('input[type="file"]').setInputFiles({
     name: 'qualification.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 test')
   })
   await dialog.getByRole('button', { name: '提交审批' }).click()
@@ -101,14 +106,7 @@ test('非新品先选医院目录，附件失败重试不重复创建申请', as
   expect(uploadCount).toBe(2)
 })
 
-/**
- * 回归：非新品申请提交时不得带上后端不接收的只读快照字段。
- *
- * 历史故障：选择医院目录商品后，表单被整份快照灌入，`specModel`（含空格）
- * 混进提交载荷，被后端 WriteFieldWhitespace 以「不支持空格及换行符存在！」拒绝，
- * 导致除「新品准入」外的所有申请类型都无法新增。
- */
-test('非新品申请提交时不夹带含空格的只读快照字段', async ({ page }) => {
+test('非新品申请保留商品名称和规格原文并排除只读状态', async ({ page }) => {
   let submittedBody: Record<string, unknown> | null = null
   const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
@@ -181,14 +179,7 @@ test('非新品申请提交时不夹带含空格的只读快照字段', async ({
   expect(pageErrors).toEqual([])
   expect(submittedBody).not.toBeNull()
 
-  // 后端不接收的只读快照字段不得出现在提交载荷里
-  expect(submittedBody).not.toHaveProperty('specModel')
+  expect(submittedBody).toHaveProperty('specModel', '500ml 棕色瓶装 院内配送')
+  expect(submittedBody).toHaveProperty('productName', '医用外科缝合线 3-0 尼龙线')
   expect(submittedBody).not.toHaveProperty('status')
-
-  // 载荷里每个字符串值都不能含空白，否则后端会拒绝整单
-  for (const [key, value] of Object.entries(submittedBody!)) {
-    if (typeof value === 'string') {
-      expect(value, `字段 ${key} 不应包含空白`).not.toMatch(/\s/)
-    }
-  }
 })

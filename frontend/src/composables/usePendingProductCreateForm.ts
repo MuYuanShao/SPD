@@ -4,6 +4,7 @@ import {
   uploadPendingProductAttachment,
   type PendingProductApplicationPayload
 } from '../api/pendingProductApplications'
+import { invalidUploadFilename } from '../api/http'
 import { notifySuccess, notifyWarning } from './useNotify'
 
 export interface CreateAttachmentPreview {
@@ -76,6 +77,12 @@ export function usePendingProductCreateForm(options: {
   function handleCreateAttachments(event: Event) {
     const input = event.target as HTMLInputElement
     const picked = Array.from(input.files ?? [])
+    const invalid = picked.find(file => invalidUploadFilename(file.name))
+    if (invalid) {
+      input.value = ''
+      notifyWarning(`文件「${invalid.name}」的名称包含空格或换行，请重命名后重新选择`)
+      return
+    }
     if (picked.length) {
       const existing = new Set(
         createAttachments.value.map(
@@ -181,6 +188,7 @@ function emptyCreateForm(): PendingProductApplicationPayload {
     applicationType: '新品准入',
     productCode: '',
     productName: '',
+    specModel: '',
     brand: '',
     manufacturerName: '',
     supplierName: '',

@@ -52,6 +52,7 @@ const resubmitForm = reactive({
   applicationType: '',
   productCode: '',
   productName: '',
+  specModel: '',
   brand: '',
   manufacturerName: '',
   supplierName: '',
@@ -128,6 +129,7 @@ const editForm = reactive({
   applicationType: '',
   productCode: '',
   productName: '',
+  specModel: '',
   brand: '',
   manufacturerName: '',
   supplierName: '',
@@ -182,6 +184,7 @@ function initEditForm() {
   editForm.applicationType = d.applicationType
   editForm.productCode = d.productCode
   editForm.productName = d.productName
+  editForm.specModel = d.specModel
   editForm.brand = d.brand || ''
   editForm.manufacturerName = d.manufacturerName || ''
   editForm.supplierName = d.supplierName || ''
@@ -265,6 +268,7 @@ const approvalInfoGroups = computed(() => {
       fields: [
         { label: '商品名称', value: item.productName, key: 'productName', highlight: true, full: false },
         { label: '商品编码', value: item.productCode, key: 'productCode', highlight: false, full: false },
+        { label: '规格型号', value: item.specModel, key: 'specModel', highlight: false, full: false },
         { label: '品牌', value: item.brand || '-', key: 'brand', highlight: false, full: false },
         { label: '单位', value: item.unit, key: 'unit', highlight: false, full: false },
         { label: '生产厂家', value: item.manufacturerName || '-', key: 'manufacturerName', highlight: false, full: false },
@@ -458,6 +462,7 @@ function openResubmitModal() {
     applicationType: detail.value.applicationType,
     productCode: detail.value.productCode,
     productName: detail.value.productName,
+    specModel: detail.value.specModel,
     brand: detail.value.brand || '',
     manufacturerName: detail.value.manufacturerName || '',
     supplierName: detail.value.supplierName || '',
@@ -897,6 +902,7 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
             <label><span>申请类型</span><input :disabled="submitting || saving" v-model="resubmitForm.applicationType" readonly /></label>
             <label><span>商品编码</span><input :disabled="submitting || saving" v-model.trim="resubmitForm.productCode" required /></label>
             <label><span>商品名称</span><input :disabled="submitting || saving" v-model.trim="resubmitForm.productName" required /></label>
+            <label><span>规格型号</span><input :disabled="submitting || saving" v-model.trim="resubmitForm.specModel" required /></label>
             <label>
               <span>生产厂家</span>
               <el-select

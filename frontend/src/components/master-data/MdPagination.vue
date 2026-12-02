@@ -59,10 +59,12 @@ function handleSizeChange(next: number) {
       :page-sizes="pageSizes"
       :total="total"
       :disabled="loading"
-      layout="total, sizes, prev, pager, next, jumper"
+      layout="slot, sizes, prev, pager, next, jumper"
       background
       @current-change="handleCurrentChange"
       @size-change="handleSizeChange"
-    />
+    >
+      <span class="hospital-pagination-summary">显示 {{ total ? (page - 1) * size + 1 : 0 }}-{{ Math.min(page * size, total) }} 条，共 {{ total }} 条</span>
+    </el-pagination>
   </div>
 </template>

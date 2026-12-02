@@ -347,35 +347,7 @@ export async function fetchMasterDataPage(code: string, query: MasterDataQuery =
   return getData<MasterDataPage>(endpoint, { params: query })
 }
 
-/**
- * 医院目录商品文本字段：允许用户自由输入，可能含空格（如「医用外科缝合线 3-0 尼龙线」）。
- *
- * 后端 WriteFieldWhitespace 会拒绝写入请求里的空格/换行，
- * 因此这些字段在 http 拦截器里按 freeTextFields 规则「就地清洗」（去掉空白）后再提交，
- * 与待审批目录（pendingProductApplications.ts）保持同一套处理方式。
- *
- * productCode 不在列表内：商品编码是主键，必须保持与既有编码完全一致，不能被清洗改写。
- */
-export const HOSPITAL_PRODUCT_FREE_TEXT_FIELDS = [
-  'productName',
-  'specModel',
-  'brand',
-  'manufacturerName',
-  'supplierName',
-  'unit',
-  'purchaseUnit',
-  'storageCondition',
-  'contractCode',
-  'registrationNo',
-  'registrationExpireDate',
-  'udiCode',
-  'firstCategory',
-  'secondCategory',
-  'thirdCategory',
-  'tenderSubCode',
-  'productionLicenseNo',
-  'businessLicenseNo'
-] as const
+const HOSPITAL_PRODUCT_FREE_TEXT_FIELDS = ['productName', 'specModel', 'brand', 'manufacturerName', 'supplierName', 'storageCondition'] as const
 
 /**
  * 获取医院商品目录详情

@@ -198,10 +198,6 @@ async function selectSourceProduct(row: PendingProductSourceRow) {
   try {
     const type = createForm.applicationType
     const detail = await fetchPendingProductSourceDetail(row.productCode)
-    // 只回填申请单真正采集的字段。
-    // 医院目录快照还带有 specModel / status 等只读字段，直接整份 Object.assign
-    // 会把它们混进表单，进而混进提交载荷（含空格的 specModel 会被后端
-    // WriteFieldWhitespace 以「不支持空格及换行符存在！」拒绝）。
     Object.assign(createForm, toPendingProductPayload(detail), {
       applicationType: type,
       qualificationAttachmentCount: 0
@@ -374,29 +370,10 @@ function onApprovalRowSelect(selection: PendingProductApplicationRow[], row: Pen
     : selectedNos.value.filter(no => no !== row.no)
 }
 
-/** 是否正在由代码回灌勾选状态（避免与 `@selection-change` 形成回环） */
-let syncingSelection = false
-
-/**
- * el-table 勾选列与 `selectedNos` 的双向同步。
- * ---------------------------------------------------------------------
- * 统一列表改造后表格由 Element Plus 渲染，行勾选走 `@selection-change`；
- * 这里把选中行的审批单号回写到 `selectedNos`，批量通过 / 退回 / 驳回等
- * 业务动作仍然读同一个数组，行为不变。
- *
- * 反向同步：`selectedNos` 也可能被业务代码直接改写（例如「清除选择」），
- * 因此监听它并把状态回灌给表格，避免界面勾选与数据不一致。
- */
-function onApprovalSelectionChange(selection: Array<Record<string, unknown>>) {
-  if (syncingSelection) return
-  selectedNos.value = selection.map((row) => String((row as Record<string, unknown>).no))
-}
-
 /** 把 `selectedNos` 的状态回灌到表格勾选列 */
 function syncTableSelection() {
   const table = approvalTableRef.value
   if (!table) return
-  syncingSelection = true
   table.clearSelection()
   if (selectedNos.value.length) {
     const visible = filteredRows.value
@@ -404,28 +381,25 @@ function syncTableSelection() {
       if (selectedNos.value.includes(row.no)) table.toggleRowSelection(row, true)
     })
   }
-  nextTick(() => { syncingSelection = false })
 }
 
-watch(selectedNos, () => {
-  if (syncingSelection) return
+watch([selectedNos, rows], () => {
   nextTick(syncTableSelection)
 }, { flush: 'post' })
-
-/** 表头全选：勾上时选中当前页全部可见行，取消时清空 */
-const allVisibleSelected = computed(() =>
-  rows.value.length > 0 && rows.value.every(row => selectedNos.value.includes(row.no))
-)
-
-function toggleAllRows() {
-  selectedNos.value = allVisibleSelected.value ? [] : rows.value.map((row) => row.no)
-}
 
 const { currentPage, pageSize, changePage, changePageSize, resetPage } =
   usePendingProductCatalogPagination({
     totalItems,
     reload: loadApplications
   })
+
+function onApprovalSelectAll(selection: PendingProductApplicationRow[]) {
+  const visible = new Set(filteredRows.value.map(row => row.no))
+  selectedNos.value = [
+    ...selectedNos.value.filter(no => !visible.has(no)),
+    ...selection.map(row => row.no)
+  ]
+}
 
 const {
   batchApproveLoading,
@@ -934,7 +908,8 @@ ref="approvalColSettingsPopRef"
                 :max-height="fillHeightApproval.maxHeight"
                 style="width: 100%"
                 empty-text="当前分类暂无待审批任务"
-                @selection-change="onApprovalSelectionChange"
+                @select="onApprovalRowSelect"
+                @select-all="onApprovalSelectAll"
                 @header-dragend="(width: number, oldWidth: number, column: any) => approvalCols.handleHeaderDragEnd(width, oldWidth, column)"
               >
             <el-table-column
@@ -943,11 +918,7 @@ ref="approvalColSettingsPopRef"
               width="48"
               align="center"
               :reserve-selection="false"
-            >
-              <template #header>
-                <input type="checkbox" :checked="allVisibleSelected" @change="toggleAllRows" />
-              </template>
-            </el-table-column>
+            />
             <el-table-column
               column-key="no"
               v-if="isColVisible('no')"
@@ -975,6 +946,7 @@ ref="approvalColSettingsPopRef"
               </template>
               <template #default="{ row }">
                 <span class="ulc-strong ulc-wrap-text" :title="row.product">{{ row.product }}</span>
+                <span class="ulc-sub ulc-wrap-text">{{ row.specModel || '-' }}</span>
               </template>
             </el-table-column>
             <el-table-column
@@ -1412,7 +1384,45 @@ ref="approvalColSettingsPopRef"
         <form class="approval-create-form" @submit.prevent="confirmBatchApprove">
           <div class="approval-create-scroll">
           <div class="approval-create-section">
-            <p style="margin:0 0 12px;color:var(--spd-p-text-secondary);">已选择 <strong>{{ selectedNos.length }}</strong> 条审批单</p>
+            <p style="margin:0 0 12px;color:var(--spd-p-text-secondary);">已选择 <strong>{{ uncertainNos.length || selectedNos.length }}</strong> 条审批单</p>
+            <div v-if="uncertainNos.length" aria-live="polite">
+              <p role="alert">{{ batchApproveError }}</p>
+              <p v-if="checkingStatuses">正在核对审批单状态…</p>
+              <ul><li v-for="item in checkedStatuses" :key="item.no">{{ item.no }} · {{ item.status }} {{ item.updateTime }}</li></ul>
+            </div>
+            <template v-else>
+              <div class="batch-approval-scroll" style="overflow: auto; max-height: 35vh" role="region" aria-label="所选审批单" tabindex="0">
+                <table class="batch-approval-table" aria-label="批量审批明细">
+                  <thead>
+                    <tr>
+                      <th scope="col">审批单号</th>
+                      <th scope="col">商品名称 / 规格</th>
+                      <th v-for="column in batchColumns" :key="column.key" scope="col" :style="{ minWidth: column.width + 'px' }">
+                        {{ column.label }}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="{ no, row } in batchRows" :key="no">
+                      <th scope="row">{{ no }}</th>
+                      <template v-if="row">
+                        <td>{{ row.product }} / {{ row.specModel || '-' }}</td>
+                        <td v-for="column in batchColumns" :key="column.key">
+                          <span v-if="column.key === 'type'" class="ulc-chip" >{{ row.type }}</span>
+                          <template v-else-if="column.key === 'risk'">
+                            <span v-for="label in approvalRiskLabels(row)" :key="label" class="ulc-chip" >{{ label }}</span>
+                          </template>
+                          <template v-else>{{ batchApprovalCell(row, column.key) }}</template>
+                        </td>
+                      </template>
+                      <template v-else>
+                        <td>暂无商品信息</td>
+                        <td v-for="column in batchColumns" :key="column.key">—</td>
+                      </template>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
             <label>
               <span>审批意见</span>
               <textarea
@@ -1423,13 +1433,15 @@ ref="approvalColSettingsPopRef"
                 :required="batchApproveAction !== 'approve'"
               />
             </label>
+            </template>
           </div>
           </div>
           <div class="dialog-actions approval-create-actions">
             <SpdButton label="取消" tone="neutral" :disabled="batchApproveLoading" @click="showBatchApproveModal = false"></SpdButton>
-            <SpdButton tone="primary" type="submit" :disabled="batchApproveLoading">
+            <SpdButton v-if="uncertainNos.length" label="刷新核对" type="button" :disabled="checkingStatuses" @click="checkBatchStatuses" />
+            <SpdButton v-else tone="primary" type="submit" :disabled="batchApproveLoading">
           <template #icon><ElIcon><Check /></ElIcon></template>
-          {{ batchApproveLoading ? '提交中...' : '确认' }}
+          {{ batchApproveLoading ? '提交中...' : `确认${batchActionText} ${selectedNos.length} 条` }}
         </SpdButton>
           </div>
         </form>
@@ -1493,6 +1505,7 @@ ref="approvalColSettingsPopRef"
             <div class="supplier-form-grid compact">
               <label><span>商品编码</span><input v-model="createForm.productCode" :readonly="!isNewApplication" placeholder="选填，留空取招采子编码" /></label>
               <label><span>商品名称 <i class="req-mark">*</i></span><input v-model="createForm.productName" :readonly="!canEditInformation" required /></label>
+              <label><span>规格型号 <i class="req-mark">*</i></span><input v-model="createForm.specModel" :readonly="!canEditInformation" required /></label>
               <label><span>品牌</span><input v-model="createForm.brand" :readonly="!canEditInformation" /></label>
               <label>
                 <span>生产厂家</span>

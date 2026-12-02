@@ -83,11 +83,8 @@
 @import "./layout/content-surface.css";
 /* 列宽策略：方案 B（自适应填充），由 feature/ui-col-b-auto-fit 分支引入 */
 @import "./layout/column-strategy-b.css";
-/* 全局配色方案 · 标准白（默认）
-   「静墨宣纸」「暗夜黑」两套方案当前暂未开放：
-   切换器里灰显不可选，stores/theme.ts 也会把历史残留值迁移回标准白，
-   因此这两套方案的 CSS 已随之下线（frontend/src/styles/theme/*.css 已删除）。
-   字号档位（小 / 中 / 大）不受影响，照常可用。 */
+@import "./theme/night-black.css";
+@import "./theme/calm-paper.css";
 
 /* 全局配色方案的浏览器原生控件策略：
    深色底需要把滚动条、表单控件、焦点环也切到深色，

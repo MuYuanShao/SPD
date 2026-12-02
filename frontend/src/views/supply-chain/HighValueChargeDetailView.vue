@@ -436,7 +436,7 @@ const hvChargeDetailColSettingsPop = useColSettingsPopover({
             <SpdButton label="重置" tone="neutral" class="charge-action-reset" @click="reset">
               <template #icon><CircleX :size="15" /></template>
             </SpdButton>
-            <SpdButton label="查询" tone="primary" class="charge-action-search">
+            <SpdButton label="查询" tone="primary" class="charge-action-search" type="submit">
               <template #icon><Search :size="15" /></template>
             </SpdButton>
             <SpdButton tone="neutral" class="charge-action-toggle" :aria-expanded="showAllFilters" @click="showAllFilters = !showAllFilters">

@@ -11,36 +11,68 @@
  * document.body.clientHeight），不同分辨率下出现大片留白或表格被压扁。
  * 这里把测量规则收敛成一份，各页面只声明「我要哪个表格 ref」。
  *
- * 测量规则：
- * ------------------------------------------------------------------
- *   available = 容器可视高度 - 表格顶部相对容器顶部的偏移 - 分页区预留
- *   maxHeight = max(minHeight, available)
+ * ---------------------------------------------------------------------
+ * 【根因修复：为什么以前会出现「列表有时未占满高度、刷新后又正常」】
+ * ---------------------------------------------------------------------
+ * 旧实现把「表格顶部相对内容区顶部的偏移」一次性量出来再相减：
  *
- * - 容器：优先取表格自身所在的 `.spd-content`（页面内容滚动区），
- *   没有则退回 `.main-area`，再没有就退回表格的父元素。
- * - 表格顶部偏移：表格上方还有标题、筛选区、工具栏等元素，
- *   这些都要从可用高度里扣掉，否则表格会把分页条顶出可视区。
- * - minHeight：内容区很矮（窄窗口 / 小屏）时不再继续压缩，
- *   保证表格至少还能显示几行，而不是被压成一条缝。
+ *   available = 容器可视高度 - 表格偏移量 - 分页预留
  *
- * max-height 是**上限**而不是固定高度：
- * Element Plus 仍然按内容撑开表格体，行数少时表格不会被拉伸出大片空白。
+ * 这个公式有两个先天缺陷：
+ *
+ * 1) **偏移量是一次性快照**。
+ *    表格上方还有筛选栏（可展开/收起）、页签条、统计条等元素，
+ *    它们的高度会随数据加载、字体加载、字号档位切换而变化。
+ *    一旦测量发生在这些变化之前，算出来的 `available` 就是陈旧的，
+ *    表格因此比可用空间矮一截 —— 表现为「列表没占满」。
+ *    刷新时数据已就绪、布局已稳定，重新量一次就正常了，
+ *    这正是「刷新后又正常」的现象来源。
+ *
+ * 2) **测量对象是「页面内容区」而不是「表格自己的宿主」**。
+ *    内容区里还塞着分页条、批量操作条等元素，
+ *    它们的出现/消失会改变表格偏移，却不一定触发内容区的尺寸变化，
+ *    于是观察器不会重新测量。
+ *
+ * ---------------------------------------------------------------------
+ * 【现在的做法：宿主元素测量（确定性）】
+ * ---------------------------------------------------------------------
+ * 现在不再做「相减」，而是直接测量**表格宿主的可视高度**：
+ *
+ *   宿主 = 表格外层那层已经由 CSS flex/grid 撑满的滚动容器
+ *        （统一列表是 .ulc-table-wrap / .md-table-wrap）
+ *   maxHeight = 宿主.clientHeight
+ *
+ * 这样做的好处：
+ *   - CSS（flex/grid）负责「谁占剩余空间」，JS 只负责「把这个高度告诉表格」；
+ *     布局职责清晰，JS 测量退化为滚动容器的兜底。
+ *   - 宿主的可视高度**不依赖表格自身的偏移**，
+ *     表格上方元素高度变化不会让结果失真。
+ *   - ResizeObserver 直接观察宿主，宿主尺寸一变就重算，
+ *     不存在「观察的是别的东西」的时序问题。
+ *
+ * 兜底：找不到宿主时退回旧的「内容区 - 偏移 - 分页预留」算法，
+ *       保证在自定义布局里也不会把表格压成一条缝。
  *
  * 重新测量的时机：
  * ------------------------------------------------------------------
- * 1. ResizeObserver 观察容器（视口/侧边栏变化）与表格（行数变化）；
- * 2. window resize；
- * 3. 字号档位变化 —— 应用把档位写在 `<html data-font-size>` 上，
+ * 1. ResizeObserver 观察宿主（视口/侧边栏/筛选栏展开收起都会传导到它）；
+ * 2. ResizeObserver 观察表格自身（行数变化导致表体高度变化）；
+ * 3. window resize；
+ * 4. 字号档位变化 —— 应用把档位写在 `<html data-font-size>` 上，
  *    行高随之改变，因此监听该属性的 MutationObserver。
  *
  * 清理：组件卸载时断开所有观察器与监听，避免 keep-alive 之外的内存泄漏。
  */
-import { onBeforeUnmount, onMounted, reactive, ref, type Ref } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref, watch, type Ref } from 'vue'
 
 export interface FillHeightTableOptions {
   /**
    * el-table 的组件实例 ref。
    * 通过 `$el` 拿到真实 DOM 节点，用于测量与观察。
+   *
+   * 也可以直接传**原生 DOM 元素**的 ref（HTMLElement）——
+   * 订单跟踪页用的是原生 `<table>`，不是 el-table，
+   * 传 DOM ref 即可复用同一套测量规则，不必再写一份。
    */
   tableRef?: Ref<any>
   /**
@@ -51,6 +83,7 @@ export interface FillHeightTableOptions {
   minHeight?: number
   /**
    * 表格下方分页区预留高度（px）：分页条 + 间距。
+   * 仅在**兜底测量**（找不到宿主）时生效。
    * 默认 76。
    */
   paginationReserve?: number
@@ -79,12 +112,27 @@ function resolveContentContainer(el: HTMLElement | null): HTMLElement | null {
 }
 
 /**
- * 让列表页主表格填满可用高度的 composable。
+ * 查找表格的「宿主滚动容器」。
  *
- * 返回值是 `reactive` 对象：Vue 的 reactive 会自动解包属性上的 ref，
- * 因此模板里可以直接写 `:max-height="fillHeightXxx.maxHeight"`，
- * 拿到的是数字而不是 Ref 对象（顶层 ref 才会被模板自动解包）。
+ * 宿主 = 包住 el-table、并且由 CSS flex/grid 撑满剩余高度的那一层。
+ * 统一列表页的标准结构是：
+ *   .md-table-card (flex column)
+ *     └─ .md-table-wrap / .ulc-table-wrap  (flex:1 1 auto; min-height:0)
+ *          └─ el-table
+ *
+ * 优先在 el-table 的祖先链上找带这些标记的元素；
+ * 找不到就退回到 el-table 的直接父元素（多数情况下就是宿主）。
  */
+const HOST_SELECTOR = '.ulc-table-wrap, .md-table-wrap, .approval-wide-table-shell'
+
+function resolveHeightHost(tableEl: HTMLElement): HTMLElement | null {
+  // 1) 祖先链上找标准宿主标记
+  const marked = tableEl.closest(HOST_SELECTOR) as HTMLElement | null
+  if (marked) return marked
+  // 2) 退回到直接父元素
+  return tableEl.parentElement
+}
+
 export function useFillHeightTable(options: FillHeightTableOptions = {}) {
   const minHeight = options.minHeight ?? DEFAULT_MIN_HEIGHT
   const paginationReserve = options.paginationReserve ?? DEFAULT_PAGINATION_RESERVE
@@ -96,17 +144,23 @@ export function useFillHeightTable(options: FillHeightTableOptions = {}) {
    */
   const maxHeight = ref(minHeight)
 
+  let hostResizeObserver: ResizeObserver | undefined
   let containerResizeObserver: ResizeObserver | undefined
   let tableResizeObserver: ResizeObserver | undefined
   let fontSizeObserver: MutationObserver | undefined
+  let observedHost: HTMLElement | null = null
   let observedContainer: HTMLElement | null = null
   let observedTable: HTMLElement | null = null
   let frame = 0
 
   /** 读取表格根 DOM 节点 */
   function resolveTableEl(): HTMLElement | null {
-    const el = options.tableRef?.value?.$el as HTMLElement | undefined
-    return el ?? null
+    const value = options.tableRef?.value
+    if (!value) return null
+    // el-table 组件实例 → 取 $el
+    // 原生 DOM 元素 → 直接用
+    const el = (value as { $el?: HTMLElement }).$el ?? (value as HTMLElement)
+    return el instanceof HTMLElement ? el : null
   }
 
   /**
@@ -120,6 +174,22 @@ export function useFillHeightTable(options: FillHeightTableOptions = {}) {
     const tableEl = resolveTableEl()
     if (!tableEl) return
 
+    const host = resolveHeightHost(tableEl)
+
+    // ---- 主路径：宿主元素测量（确定性，与表格偏移无关） ----
+    if (host) {
+      const hostClientH = host.clientHeight
+      if (hostClientH) {
+        const next = Math.max(minHeight, Math.round(hostClientH))
+        if (next !== maxHeight.value) {
+          maxHeight.value = next
+        }
+        return
+      }
+      // 宿主高度为 0（隐藏页签 / 尚未布局）时继续走兜底路径。
+    }
+
+    // ---- 兜底路径：内容区高度 - 表格偏移 - 分页预留 ----
     const container = resolveContentContainer(tableEl)
     if (!container) return
 
@@ -127,7 +197,6 @@ export function useFillHeightTable(options: FillHeightTableOptions = {}) {
     const containerClientH = container.clientHeight
     if (!containerClientH) return
 
-    // 表格顶部相对容器顶部的偏移（标题 + 筛选区 + 工具栏等）
     const containerRect = container.getBoundingClientRect()
     const tableRect = tableEl.getBoundingClientRect()
     const offsetTop = Math.max(0, Math.round(tableRect.top - containerRect.top + container.scrollTop))
@@ -150,22 +219,31 @@ export function useFillHeightTable(options: FillHeightTableOptions = {}) {
     })
   }
 
-  /** 挂载观察器：容器尺寸变化 + 表格尺寸变化 + 字号档位变化 */
+  /** 挂载观察器：宿主尺寸变化 + 容器尺寸变化 + 表格尺寸变化 + 字号档位变化 */
   function setupObservers() {
     const tableEl = resolveTableEl()
     if (!tableEl) return
 
-    const container = resolveContentContainer(tableEl)
-    if (!container) return
-
     if (typeof ResizeObserver !== 'undefined') {
-      // 容器变化：视口尺寸、侧边栏展开收起等
-      if (observedContainer !== container) {
+      // 宿主变化：CSS flex/grid 分配给表格区域的高度变化（视口、侧栏、
+      // 筛选栏展开收起、字号档位都会传导到宿主），这是最主要的变化来源。
+      const host = resolveHeightHost(tableEl)
+      if (host && observedHost !== host) {
+        hostResizeObserver?.disconnect()
+        hostResizeObserver = new ResizeObserver(() => scheduleMeasure())
+        hostResizeObserver.observe(host)
+        observedHost = host
+      }
+
+      // 容器变化：视口尺寸、侧边栏展开收起等（兜底路径依赖它）
+      const container = resolveContentContainer(tableEl)
+      if (container && observedContainer !== container) {
         containerResizeObserver?.disconnect()
         containerResizeObserver = new ResizeObserver(() => scheduleMeasure())
         containerResizeObserver.observe(container)
         observedContainer = container
       }
+
       // 表格变化：行数变化导致表体高度变化时重新计算偏移
       if (observedTable !== tableEl) {
         tableResizeObserver?.disconnect()
@@ -189,6 +267,22 @@ export function useFillHeightTable(options: FillHeightTableOptions = {}) {
     scheduleMeasure()
   }
 
+  /**
+   * 表格可能延迟渲染（例如列表区用 `v-if="page"` 等数据到位后才挂载 el-table）。
+   * 挂载那一刻 tableRef 还是 null，setupObservers 直接返回，之后就再也没人重试 ——
+   * 结果 max-height 永远停留在 minHeight（表格不铺满高度）。
+   * 这里监听 tableRef，一旦拿到实例就重新测量并挂上观察器。
+   */
+  watch(
+    () => options.tableRef?.value,
+    (instance) => {
+      if (!instance) return
+      setupObservers()
+      measure()
+    },
+    { flush: 'post' }
+  )
+
   onMounted(() => {
     // 表格可能尚未渲染完成，先测一轮，延后再测一轮
     measure()
@@ -197,6 +291,8 @@ export function useFillHeightTable(options: FillHeightTableOptions = {}) {
       setupObservers()
       measure()
     })
+    // 兜底：字体 / 数据加载等异步变化可能在两帧之后才稳定，
+    // 再补一次测量，保证首屏高度正确。
     setTimeout(() => {
       setupObservers()
       measure()
@@ -205,12 +301,15 @@ export function useFillHeightTable(options: FillHeightTableOptions = {}) {
   })
 
   onBeforeUnmount(() => {
+    hostResizeObserver?.disconnect()
+    hostResizeObserver = undefined
     containerResizeObserver?.disconnect()
     containerResizeObserver = undefined
     tableResizeObserver?.disconnect()
     tableResizeObserver = undefined
     fontSizeObserver?.disconnect()
     fontSizeObserver = undefined
+    observedHost = null
     observedContainer = null
     observedTable = null
     if (frame) {

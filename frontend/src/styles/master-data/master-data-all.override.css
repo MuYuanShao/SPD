@@ -1331,6 +1331,10 @@
   font-weight: 600;
 }
 
+/* 弹窗内的原生字段控件：统一走 styles/components/spd-input.css 的字段令牌
+   （34px 高 / --spd-p-field-radius 圆角 / --spd-p-field-border 描边）。
+   旧写法写死了 36px + 6px 圆角 + --spd-border-default，
+   与全站字段令牌不一致（也会被 !important 压过 spd-input.css）。 */
 .product-dialog fieldset input,
 .product-dialog fieldset select,
 .product-dialog fieldset textarea,
@@ -1338,16 +1342,29 @@
 .product-dialog .form-grid select,
 .product-dialog .product-form-grid input,
 .product-dialog .product-form-grid select {
-  min-height: 36px;
-  border: 1px solid var(--spd-border-default) !important;
-  border-radius: var(--spd-radius, 6px) !important;
-  background: var(--spd-bg-container) !important;
-  color: var(--spd-text-primary) !important;
-  padding: 0 12px;
+  height: var(--spd-p-field-height);
+  min-height: var(--spd-p-field-height);
+  max-height: var(--spd-p-field-height);
+  border: var(--spd-p-field-border-width) solid var(--spd-p-field-border) !important;
+  border-radius: var(--spd-p-field-radius) !important;
+  background: var(--spd-p-field-bg) !important;
+  color: var(--spd-p-field-text) !important;
+  padding: 0 var(--spd-p-field-padding-x);
   font: inherit;
   font-size: var(--spd-font-size-base);
   width: 100%;
   transition: all 0.18s ease;
+}
+
+/* textarea 不锁死高度（多行文本必须能撑开），但圆角 / 描边 / 底色一致 */
+.product-dialog fieldset textarea,
+.product-dialog .form-grid textarea,
+.product-dialog .product-form-grid textarea {
+  height: auto;
+  max-height: none;
+  min-height: 72px;
+  padding: 8px var(--spd-p-field-padding-x);
+  line-height: var(--spd-lh-base);
 }
 
 .product-dialog fieldset input:focus,
@@ -1356,8 +1373,8 @@
 .product-dialog .form-grid select:focus,
 .product-dialog .product-form-grid input:focus,
 .product-dialog .product-form-grid select:focus {
-  border-color: var(--spd-primary) !important;
-  box-shadow: var(--spd-shadow-focus) !important;
+  border-color: var(--spd-p-field-focus-border) !important;
+  box-shadow: 0 0 0 var(--spd-p-focus-width) var(--spd-p-field-focus-ring) !important;
   outline: none;
 }
 
@@ -2310,7 +2327,34 @@
 }
 
 /* =====================================================================
-   医院目录 - 详情页
+   医院目录 - 详情页（独立详情页 / route: hospital-product-detail）
+   =====================================================================
+   【产品诉求】「点击『查看』之后的页面（独立商品详情页）必须铺满
+     100% 宽度 / 高度」。
+
+   【根因 —— 为什么详情页只有 674px 宽、左右各留 453px 空白】
+     1) 高度链起点 .spd-content-inner 是**纵向 flex 容器**
+        （见 styles/master-data/master-data-standard.override.css 第 1 节），
+        页面壳 .approval-detail-page.product-detail-page 是它的 flex 子项，
+        并已声明 flex: 1 1 0%（见 styles/global-standards.override.css）。
+     2) 但 styles/catalog/pending-product-approval-detail.css 第 1~6 行给
+        **.approval-detail-page**（特指度 0,1,0）写了：
+            max-width: 1100px;
+            margin: 0 auto;
+        这条 `margin: 0 auto` 在 flex 布局里是**自动外边距**：
+        自动外边距会吸收容器剩余空间，并且**优先于 align-items: stretch**，
+        于是页面壳被收缩成「内容宽度」（实测 674px）并水平居中，
+        左右各留出大片空白（实测 margin-left/right = 453.5px）。
+     3) 页面壳内部原本还有 `max-width: 1240px`（pending-product-approval-list
+        .override.css 第 2855 行），同样属于「固定宽度居中」的旧写法。
+
+   【修法】
+     - 显式把 margin 归零：auto 外边距被移除后，页面壳恢复 flex 子项的
+       stretch 行为，宽度 = 内容区宽度（100%）。
+     - max-width 归零：不再有固定宽度上限。
+     - height/min-height 交给高度链（flex: 1 1 0% + min-height: 0），
+       页面壳与内容区等高，页面内部由内容区统一滚动，
+       头部（返回按钮 / 状态条 / 操作按钮）始终可见。
    ===================================================================== */
 .approval-detail-page.product-detail-page {
   background: var(--spd-bg-page) !important;
@@ -2320,7 +2364,13 @@
   display: grid;
   gap: 16px;
   box-sizing: border-box;
-  max-width: none;
+  /* 铺满：去掉固定宽度上限与 auto 外边距（auto 外边距是「居中窄条」的根因） */
+  max-width: none !important;
+  width: 100% !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
 }
 
 .approval-detail-page.product-detail-page .product-detail-status {

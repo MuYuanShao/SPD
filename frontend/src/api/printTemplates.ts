@@ -1,4 +1,4 @@
-import { getData, putData } from './http'
+import { getData, postData, putData } from './http'
 
 export interface PrintTemplateField {
   code: string
@@ -30,6 +30,12 @@ export interface PrintTemplatePayload {
   remark?: string
 }
 
+/** 新建模板时的载荷：在常规字段之外必须带 templateCode（同一模板类型下唯一）。 */
+export interface PrintTemplateCreatePayload extends PrintTemplatePayload {
+  templateCode: string
+  templateType?: string
+}
+
 export function fetchPrintTemplates() {
   return getData<PrintTemplateRow[]>('/print-templates')
 }
@@ -40,6 +46,11 @@ export function fetchPrintTemplate(templateType: string) {
 
 export function updatePrintTemplate(templateType: string, payload: PrintTemplatePayload) {
   return putData<{ templateType: string }>(`/print-templates/${templateType}`, payload)
+}
+
+/** 新建一条打印模板；服务端按 (templateType, templateCode) 唯一，不会覆盖既有模板。 */
+export function createPrintTemplate(payload: PrintTemplateCreatePayload) {
+  return postData<{ templateType: string; templateCode: string }>('/print-templates', payload)
 }
 
 /** 解析模板字段 JSON，返回可编辑的字段数组。 */

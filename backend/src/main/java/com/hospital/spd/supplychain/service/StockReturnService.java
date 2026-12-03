@@ -95,16 +95,64 @@ public class StockReturnService {
                 """, from, queue ? " ORDER BY r.create_time DESC, r.return_id DESC" : " ORDER BY r.return_id DESC", args);
     }
 
-    public List<Map<String, Object>> candidates(long warehouseId, String type, Long supplierId, String batchNo, String keyword) {
-        sourceWarehouse(warehouseId);
+    /**
+     * 可退库存候选行查询。
+     * ---------------------------------------------------------------------
+     * 【筛选条件 → 表格列 的对应关系】（本次修复的核心）
+     *   退货类型 kind        → 决定「所有权语义」：department = 二级库退回中心库；
+     *                                  supplier  = 库存退回供应商。
+     *   来源库房 warehouseId → 候选行所在库房（bal.warehouse_id / t.current_warehouse_id / q.warehouse_id）。
+     *   接收中心库 destinationWarehouseId
+     *                        → department 时校验「目标中心库存在、启用、且与来源库房同院区」，
+     *                          并作为**接收方**落到候选行的接收方列；
+     *                          supplier 时忽略（无中心库概念）。
+     *   退货供应商 supplierId → supplier 时限定「该行库存确实来自该供应商」；
+     *                          department 时忽略（退库不涉及供应商）。
+     *   库存类型 type        → batch（散货批次）/ trace（高值唯一码）/ package（定数包码），
+     *                          决定查哪张库存实体表。
+     *   批号 batchNo         → 系统批号 system_batch_no 或生产批号 production_batch_no。
+     *   关键词 keyword        → 商品编码 / 商品名称 / 库存码（批号或唯一码或包码）。
+     *
+     * 【候选行额外回传的列】为了让「筛选条件」与「表格列」一一对应，
+     * 每行额外返回：sourceWarehouse（来源库房）、selectionType（库存类型）、
+     * supplierName（库存来源供应商）、destinationWarehouse（接收中心库）。
+     */
+    public List<Map<String, Object>> candidates(long warehouseId, String type, String kind, Long supplierId,
+                                                Long destinationWarehouseId, String batchNo, String keyword) {
+        var source = sourceWarehouse(warehouseId);
+        boolean department = !"supplier".equals(kind);
+        if (department) {
+            // 科室退库：必须从二级库发起，且需要同院区中心库作为接收方。
+            if (!String.valueOf(source.get("type")).contains("二级")) throw new IllegalArgumentException("科室退库须从二级库发起");
+            requireCenter(destinationWarehouseId, source.get("campus"));
+        } else if (supplierId == null) {
+            throw new IllegalArgumentException("请选择退货供应商");
+        }
         String batch = batchNo == null ? "" : batchNo.trim();
         String code = "%" + (keyword == null ? "" : keyword.trim()) + "%";
+        // 接收中心库名称：科室退库时把选定的接收中心库名回传到候选行，
+        // 让「接收中心库」这个筛选条件在表格里有一列可以直接看到结果。
+        String destinationName = department ? centerName(destinationWarehouseId) : null;
+        // 供应商退货：严格限定「库存来源供应商 = 所选供应商」。
+        // 科室退库：供应商不参与筛选（退库与供应商无关），传 null 表示不限制。
+        Long ownerSupplier = department ? null : supplierId;
+        // 接收中心库的商品范围：
+        //   scoped == 0 → 该中心库没有配置任何商品目录，视为「不限制商品范围」，
+        //                  此时任何商品都可以退库（否则筛完永远是空表）。
+        //   scoped == 1 → 该中心库配置了商品目录，必须命中绑定 / 科室库房目录才可退库。
+        int scoped = department && destinationWarehouseId != null ? centerProductScope(destinationWarehouseId) : 0;
+        // 科室退库：目标中心库必须与来源库房同院区且启用（requireCenter 已校验）。
+        // 供应商退货：无中心库概念。
         return switch (type) {
             case "batch" -> jdbc.queryForList("""
                     SELECT bal.balance_id AS id, b.system_batch_no AS batchNo, p.product_code AS productCode,
                            p.product_name AS productName, b.system_batch_no AS code,
                            p.spec_model AS specModel, p.registration_no AS registrationNo, p.unit,
                            m.manufacturer_name AS manufacturerName, b.batch_unit_price AS unitPrice,
+                           w.warehouse_name AS sourceWarehouse,
+                           ? AS destinationWarehouse,
+                           sup.supplier_name AS supplierName,
+                           'batch' AS selectionType,
                            GREATEST(bal.available_qty - (
                                SELECT COALESCE(SUM(s.source_qty),0) FROM quota_package_label_source s
                                JOIN quota_package_label q ON q.label_id=s.label_id
@@ -112,30 +160,59 @@ public class StockReturnService {
                            ),0) AS availableQuantity
                       FROM inventory_balance bal JOIN inventory_batch b ON b.batch_id=bal.batch_id
                       JOIN product p ON p.product_id=bal.product_id
+                      JOIN warehouse w ON w.warehouse_id=bal.warehouse_id
                       LEFT JOIN manufacturer m ON m.manufacturer_id=p.manufacturer_id
+                      LEFT JOIN supplier sup ON sup.supplier_id=b.supplier_id
                      WHERE bal.warehouse_id=? AND bal.location_id IS NULL AND bal.available_qty>0
                        AND COALESCE(p.is_high_value,0)=0
                        AND NOT EXISTS (SELECT 1 FROM inventory_batch_trace_code tc WHERE tc.batch_id=b.batch_id)
                        AND (? IS NULL OR b.supplier_id=?)
+                       AND (? IS NULL OR ?=0 OR EXISTS (
+                               SELECT 1 FROM warehouse_product_binding wpb
+                                WHERE wpb.warehouse_id=? AND wpb.product_id=p.product_id
+                                  AND wpb.deleted=0 AND wpb.status=1)
+                            OR EXISTS (
+                               SELECT 1 FROM department_warehouse_catalog dwc
+                                WHERE dwc.warehouse_id=? AND dwc.product_id=p.product_id
+                                  AND dwc.deleted=0 AND dwc.status=1))
                        AND (?='' OR b.system_batch_no=? OR b.production_batch_no=?)
-                       AND (p.product_code LIKE ? OR p.product_name LIKE ? OR b.system_batch_no LIKE ?)
+                       AND (p.product_code LIKE ? OR p.product_name LIKE ? OR b.system_batch_no LIKE ?
+                            OR b.production_batch_no LIKE ?)
                     HAVING availableQuantity>0 ORDER BY b.batch_id
-                    """, warehouseId, supplierId, supplierId, batch, batch, batch, code, code, code);
+                    """, destinationName, warehouseId, ownerSupplier, ownerSupplier,
+                    scoped, scoped, destinationWarehouseId, destinationWarehouseId,
+                    batch, batch, batch, code, code, code, code);
             case "trace" -> jdbc.queryForList("""
                     SELECT t.trace_code_id AS id, b.system_batch_no AS batchNo, p.product_code AS productCode,
                            p.product_name AS productName, u.unique_code AS code, 1 AS availableQuantity,
                            p.spec_model AS specModel, p.registration_no AS registrationNo, p.unit,
-                           m.manufacturer_name AS manufacturerName, b.batch_unit_price AS unitPrice
+                           m.manufacturer_name AS manufacturerName, b.batch_unit_price AS unitPrice,
+                           w.warehouse_name AS sourceWarehouse,
+                           ? AS destinationWarehouse,
+                           sup.supplier_name AS supplierName,
+                           'trace' AS selectionType
                       FROM inventory_batch_trace_code t JOIN inventory_batch b ON b.batch_id=t.batch_id
                       JOIN udi_trace_code u ON u.trace_code_id=t.trace_code_id AND u.trace_scope='high_value'
                       JOIN product p ON p.product_id=b.product_id
+                      JOIN warehouse w ON w.warehouse_id=t.current_warehouse_id
                       LEFT JOIN manufacturer m ON m.manufacturer_id=p.manufacturer_id
+                      LEFT JOIN supplier sup ON sup.supplier_id=b.supplier_id
                      WHERE t.current_warehouse_id=? AND (t.lifecycle_status='signed' OR (? IS NOT NULL AND t.lifecycle_status='in_stock'))
                        AND (? IS NULL OR b.supplier_id=?)
+                       AND (? IS NULL OR ?=0 OR EXISTS (
+                               SELECT 1 FROM warehouse_product_binding wpb
+                                WHERE wpb.warehouse_id=? AND wpb.product_id=p.product_id
+                                  AND wpb.deleted=0 AND wpb.status=1)
+                            OR EXISTS (
+                               SELECT 1 FROM department_warehouse_catalog dwc
+                                WHERE dwc.warehouse_id=? AND dwc.product_id=p.product_id
+                                  AND dwc.deleted=0 AND dwc.status=1))
                        AND (?='' OR b.system_batch_no=? OR b.production_batch_no=?)
-                       AND (u.unique_code LIKE ? OR u.udi_code LIKE ? OR p.product_name LIKE ?)
+                       AND (u.unique_code LIKE ? OR u.udi_code LIKE ? OR p.product_code LIKE ? OR p.product_name LIKE ?)
                      ORDER BY t.trace_code_id
-                    """, warehouseId, supplierId, supplierId, supplierId, batch, batch, batch, code, code, code);
+                    """, destinationName, warehouseId, ownerSupplier, ownerSupplier, ownerSupplier,
+                    scoped, scoped, destinationWarehouseId, destinationWarehouseId,
+                    batch, batch, batch, code, code, code, code);
             case "package" -> jdbc.queryForList("""
                     SELECT q.label_id AS id, q.label_no AS code, p.product_code AS productCode, p.product_name AS productName,
                            1 AS availableQuantity, q.package_quantity AS packageQuantity,
@@ -146,19 +223,41 @@ public class StockReturnService {
                              WHERE s.label_id=q.label_id) AS unitPrice,
                            (SELECT GROUP_CONCAT(DISTINCT b.system_batch_no ORDER BY b.system_batch_no)
                               FROM quota_package_label_source s JOIN inventory_batch b ON b.batch_id=s.batch_id
-                             WHERE s.label_id=q.label_id) AS batchNo
+                             WHERE s.label_id=q.label_id) AS batchNo,
+                           w.warehouse_name AS sourceWarehouse,
+                           ? AS destinationWarehouse,
+                           sup.supplier_name AS supplierName,
+                           'package' AS selectionType
                       FROM quota_package_label q JOIN product p ON p.product_id=q.product_id
+                      JOIN warehouse w ON w.warehouse_id=q.warehouse_id
                       LEFT JOIN manufacturer m ON m.manufacturer_id=p.manufacturer_id
+                      LEFT JOIN supplier sup ON sup.supplier_id = (
+                          SELECT MIN(b2.supplier_id) FROM quota_package_label_source s2
+                            JOIN inventory_batch b2 ON b2.batch_id=s2.batch_id
+                           WHERE s2.label_id=q.label_id)
                      WHERE q.warehouse_id=? AND (q.status='signed' OR (? IS NOT NULL AND q.status='available'))
-                       AND (q.label_no LIKE ? OR p.product_name LIKE ?)
+                       AND (q.label_no LIKE ? OR p.product_code LIKE ? OR p.product_name LIKE ?)
                        AND EXISTS (SELECT 1 FROM quota_package_label_source s JOIN inventory_batch b ON b.batch_id=s.batch_id
                                     WHERE s.label_id=q.label_id AND (?='' OR b.system_batch_no=? OR b.production_batch_no=?))
+                       AND (? IS NULL OR EXISTS (
+                               SELECT 1 FROM quota_package_label_source s JOIN inventory_batch b ON b.batch_id=s.batch_id
+                                WHERE s.label_id=q.label_id AND b.supplier_id=?)
                        AND (? IS NULL OR NOT EXISTS (
                            SELECT 1 FROM quota_package_label_source s JOIN inventory_batch b ON b.batch_id=s.batch_id
                             WHERE s.label_id=q.label_id AND NOT (b.supplier_id <=> ?)
                        ))
+                       AND (? IS NULL OR ?=0 OR EXISTS (
+                               SELECT 1 FROM warehouse_product_binding wpb
+                                WHERE wpb.warehouse_id=? AND wpb.product_id=p.product_id
+                                  AND wpb.deleted=0 AND wpb.status=1)
+                            OR EXISTS (
+                               SELECT 1 FROM department_warehouse_catalog dwc
+                                WHERE dwc.warehouse_id=? AND dwc.product_id=p.product_id
+                                  AND dwc.deleted=0 AND dwc.status=1))
                      ORDER BY q.label_id
-                    """, warehouseId, supplierId, code, code, batch, batch, batch, supplierId, supplierId);
+                    """, destinationName, warehouseId, ownerSupplier, code, code, code, batch, batch, batch,
+                    ownerSupplier, ownerSupplier, ownerSupplier, ownerSupplier,
+                    scoped, scoped, destinationWarehouseId, destinationWarehouseId);
             default -> throw new IllegalArgumentException("请选择退货库存类型");
         };
     }
@@ -485,6 +584,43 @@ public class StockReturnService {
                 """, Long.class, id, campus).isEmpty()) {
             throw new IllegalArgumentException("请选择同院区的启用中心库");
         }
+    }
+
+    /** 接收中心库名称（用于在候选行上回显「接收中心库」这个筛选条件）。 */
+    private String centerName(Long id) {
+        if (id == null) return null;
+        var rows = jdbc.queryForList("""
+                SELECT warehouse_name AS name FROM warehouse WHERE warehouse_id=? AND status=1 AND deleted=0
+                """, id);
+        return rows.isEmpty() ? null : String.valueOf(rows.get(0).get("name"));
+    }
+
+    /**
+     * 接收中心库是否配置了商品范围。
+     * ---------------------------------------------------------------------
+     * 返回 0 = 该中心库**没有配置任何商品目录**（视为不限制商品范围，
+     *         任何商品都可以退库）；返回 1 = 配置了商品目录，
+     *         候选行必须命中「库房商品绑定」或「科室库房目录」才可退库。
+     *
+     * 为什么要区分这两种情况：
+     *   中心库通常统管全院商品，并没有逐商品维护目录。若一律按「必须命中目录」
+     *   过滤，用户选中接收中心库后表格永远是空的 —— 筛选条件形同虚设。
+     *   只有在中心库确实维护了商品目录时，才用目录约束可退范围。
+     */
+    private int centerProductScope(Long centerId) {
+        if (centerId == null) return 0;
+        var bindings = jdbc.queryForList("""
+                SELECT COUNT(*) AS c FROM warehouse_product_binding
+                 WHERE warehouse_id=? AND deleted=0 AND status=1
+                """, centerId);
+        var catalogs = jdbc.queryForList("""
+                SELECT COUNT(*) AS c FROM department_warehouse_catalog
+                 WHERE warehouse_id=? AND deleted=0 AND status=1
+                """, centerId);
+        int total = 0;
+        for (var row : bindings) if (row.get("c") instanceof Number n) total += n.intValue();
+        for (var row : catalogs) if (row.get("c") instanceof Number n) total += n.intValue();
+        return total > 0 ? 1 : 0;
     }
 
     private void requireSupplier(ReturnRequest request, Object actual) {

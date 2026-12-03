@@ -1,23 +1,47 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
-import { ClipboardCheck, FileCheck2, RefreshCw, Search } from '@lucide/vue'
+/**
+ * 高值耗材计费操作
+ * ---------------------------------------------------------------------
+ * 【T2 / 2026-12 标准化重构】用户诉求：
+ *   1. 「将绑定患者和计费回传并扣减设计为按钮，点击出现弹窗，减少冗余」
+ *      —— 原先两段表单（高值患者绑定 / HIS 麻醉手麻计费回传）常驻在页面上，
+ *         字段多且占空间。现在收敛为**动作条上的两个按钮**，
+ *         点击后弹出标准弹窗填写参数。
+ *   2. 「加入列设置按钮，和标准页一样」
+ *      —— 高值计费记录表补上「列设置」，与其它统一列表页一致。
+ *   3. 「刷新也和按钮放在一起」
+ *      —— 刷新并入左侧动作条，不再单独漂在别处。
+ *
+ * 页面结构（与标准页一致）：
+ *   操作条（业务动作 + 刷新 / 列设置） → 列表卡片（表格 + 分页）
+ */
+import { onMounted, reactive, ref, watch, computed } from 'vue'
+import { Columns3, FileCheck2, ClipboardCheck, RefreshCw } from '@lucide/vue'
 import PaginationControls from '../common/PaginationControls.vue'
+import BaseModal from '../common/BaseModal.vue'
+import SpdColumnSettings from '../common/SpdColumnSettings.vue'
+import MdDataTableCard from '../master-data/MdDataTableCard.vue'
+import MdEmptyState from '../master-data/MdEmptyState.vue'
 import {
   bindHighValuePatient,
   fetchClosureList,
   receiveHighValueBillingCallback
 } from '../../api/operationalClosure'
 import { formatApiErrorText, formatStatusText } from '../../utils/chineseDisplay'
+import { notifyError, notifySuccess } from '../../composables/useNotify'
+import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
+import { useColSettingsPopover } from '../../composables/useColSettingsPopover'
 
 const loading = ref(false)
-const actionError = ref('')
-const actionOk = ref('')
 const rows = ref<Record<string, unknown>[]>([])
 const total = ref(0)
 const currentPage = ref(1)
 const pageSize = ref(20)
-const action = reactive<{ busy: 'bind' | 'charge' | '' }>({ busy: '' })
+
+/* ===== 弹窗状态 ===== */
+const bindDialogOpen = ref(false)
+const chargeDialogOpen = ref(false)
+const submitting = ref<'bind' | 'charge' | ''>('')
 
 const form = reactive({
   patientNo: 'MZ-0001',
@@ -26,9 +50,63 @@ const form = reactive({
   externalChargeNo: ''
 })
 
-function notifyError(text: string) { actionError.value = text }
-function notifyOk(text: string) { actionOk.value = text; actionError.value = '' }
-function clearMessages() { actionError.value = ''; actionOk.value = '' }
+function openBindDialog() {
+  bindDialogOpen.value = true
+}
+
+function openChargeDialog() {
+  chargeDialogOpen.value = true
+}
+
+async function bindPatient() {
+  if (!form.patientNo.trim() || !form.uniqueCodes.trim()) {
+    notifyError('请填写患者号和高值唯一码')
+    return
+  }
+  submitting.value = 'bind'
+  try {
+    const result = await bindHighValuePatient({
+      patientNo: form.patientNo.trim(),
+      patientNameMasked: form.patientNameMasked.trim(),
+      uniqueCodes: form.uniqueCodes.trim()
+    })
+    const code = (result as Record<string, unknown>)?.uniqueCode || form.uniqueCodes.split(/[,，\s]+/).find(Boolean) || ''
+    notifySuccess(`唯一码 ${code} 已绑定患者 ${form.patientNo}`)
+    bindDialogOpen.value = false
+    await loadData()
+  } catch (error) {
+    notifyError(formatApiErrorText(error, '高值患者绑定失败'))
+  } finally {
+    submitting.value = ''
+  }
+}
+
+async function submitCharge() {
+  if (!form.uniqueCodes.trim() || !form.externalChargeNo.trim()) {
+    notifyError('请填写高值唯一码和外部计费流水号')
+    return
+  }
+  submitting.value = 'charge'
+  try {
+    const uniqueCode = form.uniqueCodes.split(/[,，\s]+/).find(Boolean) || ''
+    const result = await receiveHighValueBillingCallback({
+      patientNo: form.patientNo.trim(),
+      patientNameMasked: form.patientNameMasked.trim(),
+      uniqueCode,
+      quantity: 1,
+      externalChargeNo: form.externalChargeNo.trim()
+    })
+    const chargeNo = (result as Record<string, unknown>)?.chargeNo || (result as Record<string, unknown>)?.recordNo || ''
+    notifySuccess(`高值耗材已按唯一码计费扣减：${chargeNo}`)
+    form.externalChargeNo = ''
+    chargeDialogOpen.value = false
+    await loadData()
+  } catch (error) {
+    notifyError(formatApiErrorText(error, '高值计费回传失败'))
+  } finally {
+    submitting.value = ''
+  }
+}
 
 async function loadData() {
   loading.value = true
@@ -46,54 +124,6 @@ async function loadData() {
   }
 }
 
-async function bindPatient() {
-  if (!form.patientNo.trim() || !form.uniqueCodes.trim()) {
-    notifyError('请填写患者号和高值唯一码')
-    return
-  }
-  action.busy = 'bind'
-  try {
-    const result = await bindHighValuePatient({
-      patientNo: form.patientNo.trim(),
-      patientNameMasked: form.patientNameMasked.trim(),
-      uniqueCodes: form.uniqueCodes.trim()
-    })
-    const code = (result as Record<string, unknown>)?.uniqueCode || form.uniqueCodes.split(/[,，\s]+/).find(Boolean) || ''
-    notifyOk(`唯一码 ${code} 已绑定患者 ${form.patientNo}`)
-    await loadData()
-  } catch (error) {
-    notifyError(formatApiErrorText(error, '高值患者绑定失败'))
-  } finally {
-    action.busy = ''
-  }
-}
-
-async function submitCharge() {
-  if (!form.uniqueCodes.trim() || !form.externalChargeNo.trim()) {
-    notifyError('请填写高值唯一码和外部计费流水号')
-    return
-  }
-  action.busy = 'charge'
-  try {
-    const uniqueCode = form.uniqueCodes.split(/[,，\s]+/).find(Boolean) || ''
-    const result = await receiveHighValueBillingCallback({
-      patientNo: form.patientNo.trim(),
-      patientNameMasked: form.patientNameMasked.trim(),
-      uniqueCode,
-      quantity: 1,
-      externalChargeNo: form.externalChargeNo.trim()
-    })
-    const chargeNo = (result as Record<string, unknown>)?.chargeNo || (result as Record<string, unknown>)?.recordNo || ''
-    notifyOk(`高值耗材已按唯一码计费扣减：${chargeNo}`)
-    form.externalChargeNo = ''
-    await loadData()
-  } catch (error) {
-    notifyError(formatApiErrorText(error, '高值计费回传失败'))
-  } finally {
-    action.busy = ''
-  }
-}
-
 function changePage(value: number) { currentPage.value = value; loadData() }
 function changeSize(value: number) {
   if (value === pageSize.value) return
@@ -103,251 +133,400 @@ function changeSize(value: number) {
 }
 
 onMounted(loadData)
+
+/* ===== 统一列表：列宽拖拽 + 列设置 + localStorage 持久化 =====
+   与其它统一列表页共用同一套机制（useListColumns），
+   使「高值计费记录」表的列宽 / 列显隐行为与标准页完全一致。 */
+const HV_CHARGE_COL_DEFAULTS: ListColumnConfig[] = [
+  { key: 'chargeNo', label: '计费单号', width: 200, visible: true, weight: 5, minWidth: 150, maxWidth: 280 },
+  { key: 'patient', label: '患者', width: 150, visible: true, weight: 4, minWidth: 110, maxWidth: 220 },
+  { key: 'uniqueCode', label: '唯一码', width: 200, visible: true, weight: 5, minWidth: 150, maxWidth: 280 },
+  { key: 'product', label: '商品', width: 180, visible: true, weight: 5, minWidth: 130, maxWidth: 260 },
+  { key: 'quantity', label: '数量 / 金额', width: 130, visible: true, weight: 3, minWidth: 100, maxWidth: 200 },
+  { key: 'status', label: '状态', width: 110, visible: true, weight: 2, minWidth: 90, maxWidth: 160 },
+  { key: 'createTime', label: '时间', width: 170, visible: true, weight: 4, minWidth: 140, maxWidth: 240 }
+]
+
+const hvChargeCols = useListColumns({
+  storageKey: 'spd-high-value-charge-cols-v1',
+  defaults: HV_CHARGE_COL_DEFAULTS,
+  fitMode: 'hybrid',
+  reservedWidth: 0
+})
+
+const isHvChargeColVisible = (key: string) => hvChargeCols.isColumnVisible(key)
+const hvChargeColBinding = (key: string) => hvChargeCols.columnBinding(key)
+
+/** 「列设置」浮层的视口定位（右侧空间不足时自动改为右对齐） */
+const hvChargeColSettingsAnchorRef = ref<HTMLElement | null>(null)
+const hvChargeColSettingsPopRef = ref<HTMLElement | null>(null)
+const hvChargeColSettingsPop = useColSettingsPopover({
+  open: hvChargeCols.settingsOpen,
+  anchorRef: hvChargeColSettingsAnchorRef,
+  popRef: hvChargeColSettingsPopRef
+})
+
+/** 弹窗内「患者号」是否必填：计费回传可以只填唯一码 + 流水号 */
+const bindFormReady = computed(() => !!form.patientNo.trim() && !!form.uniqueCodes.trim())
+const chargeFormReady = computed(() => !!form.uniqueCodes.trim() && !!form.externalChargeNo.trim())
+
+/** 关闭弹窗时清掉残留的提交态，避免下次打开按钮还是「提交中…」 */
+watch([bindDialogOpen, chargeDialogOpen], () => {
+  if (!bindDialogOpen.value && !chargeDialogOpen.value) submitting.value = ''
+})
 </script>
 
 <template>
-  <div class="hv-ops-panel" aria-label="高值耗材计费操作">
-    <p v-if="actionError" class="inline-message is-error" role="alert">{{ actionError }}</p>
-    <p v-if="actionOk" class="inline-message is-ok" role="status">{{ actionOk }}</p>
-
-    <section class="hv-ops-card">
-      <div class="section-title">
-        <ClipboardCheck :size="20" />
-        <div>
-          <h3>高值患者绑定</h3>
-          <p class="hv-ops-section-description">扫描唯一码并指定患者号，把高值耗材与具体患者绑定后再回传计费</p>
-        </div>
-      </div>
-      <div class="hv-ops-form">
-        <label><span>患者号</span><input v-model.trim="form.patientNo" placeholder="门诊 / 住院号" /></label>
-        <label class="wide-field"><span>高值唯一码</span>
-          <input v-model.trim="form.uniqueCodes" placeholder="扫描或输入唯一码；多码用逗号分隔" />
-        </label>
-        <label><span>患者姓名</span><input v-model.trim="form.patientNameMasked" placeholder="脱敏姓名" /></label>
-        <div class="hv-ops-actions">
-          <SpdButton label="绑定患者" tone="primary" :disabled="action.busy === 'bind' || loading" @click="bindPatient">
-          <template #icon><ClipboardCheck :size="18" /></template>
+  <div class="hv-ops-panel spd-unified-list" aria-label="高值耗材计费操作">
+    <!-- ============ 操作栏（唯一一条） ============
+         业务动作（绑定患者 / 计费回传并扣减）+ 刷新 + 列设置，
+         全部排在左侧同一行，与标准页的动作条一致。 -->
+    <div class="spd-action-bar">
+      <div class="spd-action-bar__main">
+        <SpdButton tone="primary" @click="openBindDialog">
+          <template #icon><ClipboardCheck :size="16" /></template>
+          绑定患者
         </SpdButton>
-        </div>
-      </div>
-    </section>
-
-    <section class="hv-ops-card">
-      <div class="section-title">
-        <FileCheck2 :size="20" />
-        <div>
-          <h3>HIS / 麻醉 / 手麻计费回传</h3>
-          <p class="hv-ops-section-description">收到 HIS、AIMS、手麻系统计费流水后，按唯一码扣减高值库存并写入计费事件</p>
-        </div>
-      </div>
-      <div class="hv-ops-form">
-        <label class="wide-field"><span>外部计费流水</span>
-          <input v-model.trim="form.externalChargeNo" placeholder="HIS / AIMS / 手麻 计费流水号" />
-        </label>
-        <div class="hv-ops-actions">
-          <SpdButton tone="primary" :disabled="action.busy === 'charge' || loading" @click="submitCharge">
-          <template #icon><FileCheck2 :size="18" /></template>
-          {{ action.busy === 'charge' ? '回传中…' : '计费回传并扣减' }}
+        <SpdButton tone="info" @click="openChargeDialog">
+          <template #icon><FileCheck2 :size="16" /></template>
+          计费回传并扣减
         </SpdButton>
-          <SpdButton label="刷新列表" tone="primary" :disabled="loading" @click="loadData">
+        <SpdButton label="刷新" tone="neutral" :disabled="loading" @click="loadData">
           <template #icon><RefreshCw :size="16" /></template>
         </SpdButton>
+        <div class="ulc-col-settings">
+          <SpdButton label="列设置" tone="warning" variant="ghost" ref="hvChargeColSettingsAnchorRef"
+            @click="hvChargeCols.settingsOpen.value = !hvChargeCols.settingsOpen.value">
+            <template #icon><Columns3 :size="16" /></template>
+          </SpdButton>
+          <SpdColumnSettings
+            v-if="hvChargeCols.settingsOpen.value"
+            ref="hvChargeColSettingsPopRef"
+            :class="{ 'is-align-right': hvChargeColSettingsPop.align.value === 'right', 'is-align-up': hvChargeColSettingsPop.vertical.value === 'up' }"
+            :style="hvChargeColSettingsPop.popStyle.value"
+            :columns="hvChargeCols.columns.value"
+            :visible-column-count="hvChargeCols.visibleColumnCount.value"
+            @toggle="hvChargeCols.setColumnVisible"
+            @move="hvChargeCols.moveColumn"
+            @reset="hvChargeCols.resetColumns()"
+            @confirm="hvChargeCols.settingsOpen.value = false"
+          />
         </div>
       </div>
-    </section>
+    </div>
 
-    <section class="hv-ops-card">
-      <div class="section-title">
-        <Search :size="20" />
-        <h3>高值计费记录</h3>
+    <!-- ============ 高值计费记录表 ============ -->
+    <MdDataTableCard class="hv-ops-card" :meta-count="`共 ${total} 条`">
+      <MdEmptyState v-if="loading" text="正在加载高值计费记录..." :loading="true" />
+      <div v-else class="ulc-table-wrap">
+        <el-table
+          :data="rows"
+          row-key="bizNo"
+          border
+          stripe
+          class="ulc-table is-sticky"
+          style="width: 100%"
+          :empty-text="'暂无高值计费记录'"
+          @header-dragend="(width: number, oldWidth: number, column: any) => hvChargeCols.handleHeaderDragEnd(width, oldWidth, column)"
+        >
+          <el-table-column
+            column-key="chargeNo"
+            v-if="isHvChargeColVisible('chargeNo')"
+            label="计费单号"
+            v-bind="hvChargeColBinding('chargeNo')"
+          >
+            <template #header>
+              <span class="ulc-th-text">计费单号</span>
+            </template>
+            <template #default="{ row }">
+              <div class="ulc-cell-stack">
+                <span class="ulc-strong ulc-wrap-text">{{ row.bizNo || row.chargeNo || row.recordNo || '-' }}</span>
+                <span class="ulc-sub ulc-wrap-text is-sub" v-if="row.externalChargeNo">{{ row.externalChargeNo }}</span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column
+            column-key="patient"
+            v-if="isHvChargeColVisible('patient')"
+            label="患者"
+            v-bind="hvChargeColBinding('patient')"
+          >
+            <template #header>
+              <span class="ulc-th-text">患者</span>
+            </template>
+            <template #default="{ row }">
+              <div class="ulc-cell-stack">
+                <span class="ulc-strong ulc-wrap-text">{{ row.patientNo || row.deptName || '-' }}</span>
+                <span class="ulc-sub ulc-wrap-text is-sub" v-if="row.patientNameMasked">{{ row.patientNameMasked }}</span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column
+            column-key="uniqueCode"
+            v-if="isHvChargeColVisible('uniqueCode')"
+            label="唯一码"
+            v-bind="hvChargeColBinding('uniqueCode')"
+          >
+            <template #header>
+              <span class="ulc-th-text">唯一码</span>
+            </template>
+            <template #default="{ row }">
+              <div class="ulc-cell-stack">
+                <span class="ulc-mono ulc-wrap-text">{{ row.uniqueCode || row.uid || '-' }}</span>
+                <span class="ulc-sub ulc-wrap-text is-sub" v-if="row.udiCode">UDI: {{ row.udiCode }}</span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column
+            column-key="product"
+            v-if="isHvChargeColVisible('product')"
+            label="商品"
+            v-bind="hvChargeColBinding('product')"
+          >
+            <template #header>
+              <span class="ulc-th-text">商品</span>
+            </template>
+            <template #default="{ row }">
+              <div class="ulc-cell-stack">
+                <span class="ulc-strong ulc-wrap-text">{{ row.productName || '-' }}</span>
+                <span class="ulc-sub ulc-wrap-text is-sub" v-if="row.productCode">{{ row.productCode }}</span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column
+            column-key="quantity"
+            v-if="isHvChargeColVisible('quantity')"
+            label="数量 / 金额"
+            v-bind="hvChargeColBinding('quantity')"
+            align="right"
+          >
+            <template #header>
+              <span class="ulc-th-text">数量 / 金额</span>
+            </template>
+            <template #default="{ row }">
+              <div class="ulc-cell-stack">
+                <span class="ulc-number ulc-wrap-text">{{ row.quantity ?? 1 }}</span>
+                <span class="ulc-sub ulc-wrap-text is-sub" v-if="row.amount">¥ {{ Number(row.amount).toFixed(2) }}</span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column
+            column-key="status"
+            v-if="isHvChargeColVisible('status')"
+            label="状态"
+            v-bind="hvChargeColBinding('status')"
+            align="center"
+          >
+            <template #header>
+              <span class="ulc-th-text">状态</span>
+            </template>
+            <template #default="{ row }">
+              <SpdStatusChip
+                :tone="row.status === 'pending_confirm' ? 'warning' : 'success'"
+                :label="formatStatusText(row.status)"
+              />
+            </template>
+          </el-table-column>
+          <el-table-column
+            column-key="createTime"
+            v-if="isHvChargeColVisible('createTime')"
+            label="时间"
+            v-bind="hvChargeColBinding('createTime')"
+          >
+            <template #header>
+              <span class="ulc-th-text">时间</span>
+            </template>
+            <template #default="{ row }">
+              <span class="ulc-mono ulc-wrap-text">{{ row.createTime || row.settlementTime || '-' }}</span>
+            </template>
+          </el-table-column>
+        </el-table>
       </div>
-      <div class="table-scroll hv-ops-table-scroll">
-        <table class="master-table purchase-table">
-          <thead>
-            <tr>
-              <th>计费单号</th>
-              <th>患者</th>
-              <th>唯一码</th>
-              <th>商品</th>
-              <th>数量 / 金额</th>
-              <th>状态</th>
-              <th>时间</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-if="loading">
-              <td colspan="7" class="approval-empty">正在加载高值计费记录…</td>
-            </tr>
-            <tr v-else-if="!rows.length">
-              <td colspan="7" class="approval-empty">暂无高值计费记录</td>
-            </tr>
-            <tr v-for="row in rows" v-else :key="String(row.bizNo || row.chargeNo || row.id)">
-              <td>{{ row.bizNo || row.chargeNo || row.recordNo || '-' }}</td>
-              <td>
-                <strong>{{ row.patientNo || row.deptName || '-' }}</strong>
-                <span v-if="row.patientNameMasked" class="muted-cell">{{ row.patientNameMasked }}</span>
-              </td>
-              <td>
-                <strong>{{ row.uniqueCode || row.uid || '-' }}</strong>
-                <span v-if="row.udiCode" class="muted-cell">UDI: {{ row.udiCode }}</span>
-              </td>
-              <td>
-                <strong>{{ row.productName || '-' }}</strong>
-                <span class="muted-cell">{{ row.productCode || '' }}</span>
-              </td>
-              <td>
-                <strong>{{ row.quantity ?? 1 }}</strong>
-                <span class="muted-cell">{{ row.amount ? `¥ ${Number(row.amount).toFixed(2)}` : '' }}</span>
-              </td>
-              <td>
-                <SpdStatusChip
-                  :tone="row.status === 'pending_confirm' ? 'warning' : 'success'"
-                  :label="formatStatusText(row.status)"
-                />
-              </td>
-              <td>{{ row.createTime || row.settlementTime || '-' }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <PaginationControls
-        :page="currentPage"
-        :size="pageSize"
-        :total="total"
-        :loading="loading"
-        @change-page="changePage"
-        @change-size="changeSize"
-      />
-    </section>
+      <template #pagination>
+        <PaginationControls
+          :page="currentPage"
+          :size="pageSize"
+          :total="total"
+          :loading="loading"
+          @change-page="changePage"
+          @change-size="changeSize"
+        />
+      </template>
+    </MdDataTableCard>
+
+    <!-- ============ 绑定患者（弹窗） ============ -->
+    <BaseModal
+      :open="bindDialogOpen"
+      title="绑定患者"
+      subtitle="高值耗材计费"
+      size="sm"
+      cancel-text="取消"
+      confirm-text="确认绑定"
+      @close="bindDialogOpen = false"
+      @confirm="bindPatient"
+    >
+      <template #body>
+        <p class="hv-ops-dialog-hint">
+          扫描唯一码并指定患者号，把高值耗材与具体患者绑定后再回传计费。
+        </p>
+        <div class="hv-ops-dialog-grid">
+          <label>
+            <span>患者号 <em>*</em></span>
+            <input v-model.trim="form.patientNo" placeholder="门诊 / 住院号" />
+          </label>
+          <label>
+            <span>患者姓名</span>
+            <input v-model.trim="form.patientNameMasked" placeholder="脱敏姓名" />
+          </label>
+          <label class="is-wide">
+            <span>高值唯一码 <em>*</em></span>
+            <input v-model.trim="form.uniqueCodes" placeholder="扫描或输入唯一码；多码用逗号分隔" />
+          </label>
+        </div>
+      </template>
+      <template #footer>
+        <SpdButton label="取消" tone="neutral" @click="bindDialogOpen = false"></SpdButton>
+        <SpdButton tone="primary" :disabled="submitting === 'bind'" @click="bindPatient">
+          <template #icon><ClipboardCheck :size="16" /></template>
+          {{ submitting === 'bind' ? '绑定中…' : '确认绑定' }}
+        </SpdButton>
+      </template>
+    </BaseModal>
+
+    <!-- ============ 计费回传并扣减（弹窗） ============ -->
+    <BaseModal
+      :open="chargeDialogOpen"
+      title="计费回传并扣减"
+      subtitle="高值耗材计费"
+      size="sm"
+      cancel-text="取消"
+      confirm-text="确认回传并扣减"
+      @close="chargeDialogOpen = false"
+      @confirm="submitCharge"
+    >
+      <template #body>
+        <p class="hv-ops-dialog-hint">
+          收到 HIS、AIMS、手麻系统计费流水后，按唯一码扣减高值库存并写入计费事件。
+        </p>
+        <div class="hv-ops-dialog-grid">
+          <label class="is-wide">
+            <span>外部计费流水 <em>*</em></span>
+            <input v-model.trim="form.externalChargeNo" placeholder="HIS / AIMS / 手麻 计费流水号" />
+          </label>
+          <label>
+            <span>患者号</span>
+            <input v-model.trim="form.patientNo" placeholder="门诊 / 住院号" />
+          </label>
+          <label>
+            <span>患者姓名</span>
+            <input v-model.trim="form.patientNameMasked" placeholder="脱敏姓名" />
+          </label>
+          <label class="is-wide">
+            <span>高值唯一码 <em>*</em></span>
+            <input v-model.trim="form.uniqueCodes" placeholder="扫描或输入唯一码；多码用逗号分隔" />
+          </label>
+        </div>
+      </template>
+      <template #footer>
+        <SpdButton label="取消" tone="neutral" @click="chargeDialogOpen = false"></SpdButton>
+        <SpdButton tone="primary" :disabled="submitting === 'charge'" @click="submitCharge">
+          <template #icon><FileCheck2 :size="16" /></template>
+          {{ submitting === 'charge' ? '回传中…' : '确认回传并扣减' }}
+        </SpdButton>
+      </template>
+    </BaseModal>
   </div>
 </template>
 
 <style scoped>
+/* =====================================================================
+   高值耗材计费操作 — 标准化重构
+   ---------------------------------------------------------------------
+   结构与标准页一致：
+     操作条（spd-action-bar） → 列表卡片（MdDataTableCard，含表格 + 分页）
+   业务表单收敛进弹窗，页面不再常驻大段输入区。
+   ===================================================================== */
 .hv-ops-panel {
   display: grid;
-  gap: 14px;
-}
-
-.hv-ops-card {
-  border: 1px solid var(--md-border, var(--spd-border-subtle));
-  border-radius: var(--spd-radius-md, 10px);
-  background: var(--md-bg-card, var(--spd-p-bg));
-  box-shadow: var(--spd-p-shadow-1);
-  padding: 18px 20px 20px;
-  display: grid;
-  gap: 14px;
-}
-
-.hv-ops-card .section-title {
-  display: flex;
-  align-items: center;
   gap: 12px;
 }
 
-.hv-ops-card .section-title h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-lg);
-  font-weight: 600;
-  color: var(--spd-text-heading, var(--spd-p-text));
+/* ---------- 列表卡片 ----------
+   卡片自带 1px 外框（MdDataTableCard 标准），
+   这里只压平内部表格包裹层，避免「框套框」。 */
+.hv-ops-card :deep(.ulc-table-wrap) {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
 }
 
-.hv-ops-section-description {
-  margin: 2px 0 0;
-  color: var(--md-text-secondary, var(--spd-p-info));
+/* ---------- 弹窗 ----------
+   弹窗外壳（遮罩 / 头部 / 底部操作条 / 滚动区）统一由
+   frontend/src/components/common/BaseModal.vue 提供；
+   本页只保留弹窗**内容**的排版规则。 */
+.hv-ops-dialog-hint {
+  margin: 0 0 14px;
+  color: var(--spd-p-text-secondary);
   font-size: var(--spd-font-size-sm);
-  font-weight: 400;
+  line-height: var(--spd-lh-base);
 }
 
-.hv-ops-form {
+.hv-ops-dialog-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(160px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px 14px;
-  align-items: end;
 }
 
-.hv-ops-form label {
+.hv-ops-dialog-grid label {
   display: grid;
   gap: 6px;
   min-width: 0;
-  color: var(--md-text-secondary, var(--spd-p-info));
+}
+
+.hv-ops-dialog-grid label.is-wide {
+  grid-column: 1 / -1;
+}
+
+.hv-ops-dialog-grid label > span {
+  color: var(--spd-p-field-label);
   font-size: var(--spd-font-size-sm);
   font-weight: 600;
 }
 
-.hv-ops-form input {
-  min-height: 32px;
-  height: 32px;
-  border: 1px solid var(--md-border, var(--spd-border-subtle));
-  border-radius: var(--spd-radius-sm, 6px);
+.hv-ops-dialog-grid label > span em {
+  color: var(--spd-p-danger);
+  font-style: normal;
+}
+
+.hv-ops-dialog-grid input {
+  box-sizing: border-box;
+  min-height: var(--spd-p-field-height);
+  height: var(--spd-p-field-height);
+  border: 1px solid var(--spd-p-border);
+  border-radius: var(--spd-p-field-radius, 6px);
   padding: 0 11px;
-  background: var(--md-bg-card, var(--spd-p-bg));
-  color: var(--spd-text-primary, var(--spd-p-info-bg));
+  background: var(--spd-p-field-bg);
+  color: var(--spd-p-text-primary);
   font-size: var(--spd-font-size-base);
 }
 
-.hv-ops-form .wide-field {
-  grid-column: span 2;
+.hv-ops-dialog-grid input:focus {
+  border-color: var(--spd-p-primary);
+  outline: none;
 }
 
-.hv-ops-actions {
-  grid-column: span 4;
+.hv-ops-dialog-foot {
   display: flex;
-  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
-  border-top: 1px dashed var(--md-border-soft, var(--spd-border-subtle));
-  padding-top: 12px;
 }
 
-.hv-ops-table-scroll {
-  max-height: 60vh;
-  overflow: auto;
-}
-
-.inline-message {
-  margin: 0;
-  padding: 10px 14px;
-  border: 1px solid var(--md-border, var(--spd-border-subtle));
-  border-radius: var(--md-radius, 6px);
-  background: var(--md-bg-card, var(--spd-p-bg));
-  color: var(--spd-text-primary, var(--spd-p-info-bg));
-  font-size: var(--spd-font-size-base);
-}
-
-.inline-message.is-error {
-  border-color: var(--spd-p-danger-border);
-  background: var(--spd-p-danger-bg);
-  color: var(--spd-p-danger-strong);
-}
-
-.inline-message.is-ok {
-  border-color: var(--spd-p-success-border);
-  background: var(--spd-p-success-bg);
-  color: var(--spd-p-success-text);
-}
-
-.muted-cell {
-  display: block;
-  color: var(--md-text-muted, var(--spd-text-tertiary));
-  font-size: var(--spd-font-size-sm);
-  font-weight: 400;
-}
-
-.approval-empty {
-  text-align: center;
-  color: var(--md-text-muted, var(--spd-text-tertiary));
-  padding: 18px 12px;
-}
-
-@media (max-width: 1080px) {
-  .hv-ops-form { grid-template-columns: repeat(2, minmax(160px, 1fr)); }
-  .hv-ops-form .wide-field { grid-column: span 2; }
-  .hv-ops-actions { grid-column: span 2; }
-}
-
-@media (max-width: 720px) {
-  .hv-ops-form { grid-template-columns: 1fr; }
-  .hv-ops-form .wide-field { grid-column: span 1; }
-  .hv-ops-actions { grid-column: span 1; }
+@media (max-width: 640px) {
+  .hv-ops-dialog-grid {
+    grid-template-columns: 1fr;
+  }
+  .hv-ops-dialog-grid label.is-wide {
+    grid-column: auto;
+  }
 }
 </style>

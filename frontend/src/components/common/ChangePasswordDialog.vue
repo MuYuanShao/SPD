@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import { putData } from '../../api/http'
+import BaseModal from './BaseModal.vue'
+import SpdButton from './SpdButton.vue'
 import StatusMessage from './StatusMessage.vue'
 
 const open = defineModel<boolean>({ required: true })
@@ -51,20 +53,30 @@ async function save() {
     saving.value = false
   }
 }
+
+/**
+ * 打开时重置表单（原 el-dialog 的 @open 行为）。
+ * BaseModal 没有 open/closed 生命周期事件，这里用 watch 等价替代。
+ */
+watch(open, (visible) => {
+  if (visible) resetForm()
+})
 </script>
 
 <template>
-  <el-dialog
-    v-model="open"
+  <BaseModal
+    :open="open"
     title="修改密码"
-    width="min(440px, 92vw)"
-    append-to-body
-    :close-on-click-modal="false"
-    :close-on-press-escape="!saving"
-    :show-close="!saving"
-    @open="resetForm"
-    @closed="resetForm"
+    subtitle="账号安全"
+    size="sm"
+    :loading="saving"
+    :close-on-overlay="!saving"
+    cancel-text="取消"
+    confirm-text="保存修改"
+    @cancel="open = false"
+    @confirm="save"
   >
+    <template #body>
     <form class="password-form" @submit.prevent="save">
       <StatusMessage :message="error" tone="error" role="alert" />
       <label>
@@ -81,12 +93,9 @@ async function save() {
         <el-input v-model="form.confirmation" type="password" autocomplete="new-password" show-password :disabled="saving" />
       </label>
       <p class="password-hint">保存后，请使用新密码重新登录。</p>
-      <div class="password-actions">
-        <SpdButton label="取消" tone="neutral" :disabled="saving" @click="open = false"></SpdButton>
-        <SpdButton label="保存修改" tone="primary" type="submit" :loading="saving"></SpdButton>
-      </div>
     </form>
-  </el-dialog>
+    </template>
+  </BaseModal>
 </template>
 
 <style scoped>
@@ -104,11 +113,5 @@ async function save() {
 .password-hint {
   margin: 0;
   color: var(--el-text-color-secondary);
-}
-
-.password-actions {
-  display: flex;
-  justify-content: flex-end;
-  padding-top: 4px;
 }
 </style>

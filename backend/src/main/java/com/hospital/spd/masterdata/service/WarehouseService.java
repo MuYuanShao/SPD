@@ -40,7 +40,16 @@ public class WarehouseService {
 
     /** 分页查询库房列表 */
     public MasterDataPage warehouses(Map<String, String> params) {
-        PageRequest pageReq = PageRequest.from(params);
+        return warehouses(params, PageRequest.from(params));
+    }
+
+    /**
+     * 按指定分页参数查询库房列表。
+     *
+     * <p>导出场景传入 {@link PageRequest#forExport()}（不分页），
+     * 保证导出的是「当前筛选条件下的全部数据」而不是当前页。
+     */
+    private MasterDataPage warehouses(Map<String, String> params, PageRequest pageReq) {
         List<Object> args = new ArrayList<>();
         String fromClause = """
                 FROM warehouse w
@@ -215,9 +224,14 @@ public class WarehouseService {
         return Map.of("deletedRows", deletedRows);
     }
 
-    /** 导出库房 */
+    /**
+     * 导出库房
+     *
+     * <p>【BUG 修复】原实现复用分页查询，导出的只是**当前页**的数据。
+     * 现在改用不分页查询，导出「当前筛选条件下的全部数据」。
+     */
     public List<Map<String, Object>> exportWarehouses(Map<String, String> params) {
-        return warehouses(params).rows();
+        return warehouses(params, PageRequest.forExport()).rows();
     }
 
     /** 导入库房 */

@@ -32,6 +32,8 @@ import { ElCheckboxGroup } from 'element-plus/es/components/checkbox/index.mjs'
 import { ElEmpty } from 'element-plus/es/components/empty/index.mjs'
 import { ElSelect, ElOption } from 'element-plus/es/components/select/index.mjs'
 import { ElDatePicker } from 'element-plus/es/components/date-picker/index.mjs'
+import { ElInputNumber } from 'element-plus/es/components/input-number/index.mjs'
+import { ElRadioGroup, ElRadioButton } from 'element-plus/es/components/radio/index.mjs'
 /* dayjs 的中文语言包（zh-cn）
    ---------------------------------------------------------------------
    Element Plus 的日期面板内部用 dayjs 渲染「星期表头 / 月份名 / 每周起始日」，
@@ -134,9 +136,14 @@ app.component('SpdColumnSettings', SpdColumnSettings)
    详见 components/common/SpdOrderedColumns.vue 的说明。 */
 app.component('SpdOrderedColumns', SpdOrderedColumns)
 
-for (const component of [ElContainer, ElHeader, ElMain, ElMenu, ElMenuItem, ElSubMenu, ElIcon, ElDropdown, ElDropdownMenu, ElDropdownItem, ElBreadcrumb, ElBreadcrumbItem, ElCard, ElRow, ElCol, ElTag, ElButton, ElInput, ElProgress, ElTimeline, ElTimelineItem, ElPagination, ElDialog, ElCheckboxGroup, ElEmpty, ElSelect, ElOption, ElDatePicker]) {
+for (const component of [ElContainer, ElHeader, ElMain, ElMenu, ElMenuItem, ElSubMenu, ElIcon, ElDropdown, ElDropdownMenu, ElDropdownItem, ElBreadcrumb, ElBreadcrumbItem, ElCard, ElRow, ElCol, ElTag, ElButton, ElInput, ElProgress, ElTimeline, ElTimelineItem, ElPagination, ElDialog, ElCheckboxGroup, ElEmpty, ElSelect, ElOption, ElDatePicker, ElInputNumber]) {
   app.use(component)
 }
+/* ElRadioGroup / ElRadioButton 由 withNoopInstall 打包（install 是空函数），
+   app.use() 不会注册它们，必须显式 app.component()，
+   否则模板里的 <el-radio-group> 会退化成未解析的自定义标签（渲染出原始标签名）。 */
+app.component('ElRadioGroup', ElRadioGroup)
+app.component('ElRadioButton', ElRadioButton)
 setSessionAdapter({
   ...browserSessionAdapter,
   handleUnauthorized() {

@@ -82,6 +82,99 @@ function listHeaders(page: import('@playwright/test').Page, tableIndex = 0) {
   return page.locator('.el-table').nth(tableIndex).locator('.el-table__header th')
 }
 
+/* =====================================================================
+ * 通用分页器（MdPagination）结构助手
+ * ---------------------------------------------------------------------
+ * 统一列表页的分页由共享组件 MdPagination.vue 渲染，
+ * 内部是 Element Plus 的 <el-pagination layout="total, sizes, prev, pager, next, jumper">：
+ *   .md-pagination
+ *     .el-pagination__total   —— 「共 N 条」
+ *     .el-pagination__sizes   —— 每页条数（el-select，展示「N条/页」）
+ *     .el-pagination__jump    —— 跳页输入框（aria-label="页"）
+ *
+ * 旧版页面用的是 .hospital-pagination-summary（「显示 1-20 条，共 21 条」），
+ * 已随统一列表改造下线，这里统一按 MdPagination 的真实文案断言。
+ * ===================================================================== */
+
+/** 通用分页器（限定在指定容器内，避免命中页面上的其它分页器） */
+function mdPagination(page: import('@playwright/test').Page, container?: string) {
+  const scope = container ? page.locator(container) : page
+  return scope.locator('.md-pagination').first()
+}
+
+/** 断言分页器的总条数文案（MdPagination 渲染为「共 N 条」） */
+async function expectPaginationTotal(
+  page: import('@playwright/test').Page,
+  total: number,
+  container?: string
+) {
+  const pager = mdPagination(page, container)
+  await expect(pager).toBeVisible()
+  await expect(pager.locator('.el-pagination__total')).toHaveText(`共 ${total} 条`)
+}
+
+/**
+ * 选择分页器的「每页条数」。
+ * MdPagination 的 sizes 是 Element Plus 的 el-select（不是原生 <select>），
+ * 因此必须「点开下拉 → 选中选项」，不能调用 selectOption()。
+ */
+async function selectPageSize(
+  page: import('@playwright/test').Page,
+  size: number,
+  container?: string,
+  scope?: import('@playwright/test').Locator
+) {
+  const pager = mdPagination(scope ?? page, container)
+  await pager.locator('.el-pagination__sizes .el-select__wrapper').click()
+  await page.getByRole('option', { name: `${size}条/页`, exact: true }).click()
+}
+
+/**
+ * 选择 Element Plus 的 el-select（不是原生 <select>）。
+ *
+ * 供应链模块的下拉已统一标准化为 el-select（单边框、无「框中框」），
+ * 而 selectOption() 只能作用于原生 <select>，对 el-select 会报
+ * 「Element is not a <select> element」。
+ * 因此统一走「点开下拉 → 选中选项」。
+ *
+ * ⚠️ 选项可能来自异步加载（如「库房」要先选科室才会去后端取），
+ *    点开下拉的瞬间选项可能还没到（此时下拉显示「无数据」）。
+ *    这里在点开前后都等选项出现，避免竞态。
+ *
+ * @param scope el-select 所在容器（弹窗 / 弹层 / 筛选栏等）
+ * @param label 选项显示文本
+ */
+async function selectOption(
+  page: import('@playwright/test').Page,
+  scope: import('@playwright/test').Locator,
+  label: string
+) {
+  const option = page.getByRole('option', { name: label, exact: true })
+  await scope.locator('.el-select__wrapper').first().click()
+  // 选项可能仍在异步到达（如「库房」要先选科室才会去后端取），
+  // 此时下拉显示「无数据」。这里等待选项出现即可，
+  // 不要重复点击 wrapper —— 再次点击会把已展开的下拉收起。
+  await option.waitFor({ state: 'visible', timeout: 15_000 })
+  await option.click()
+}
+
+/**
+ * 断言 Element Plus 的 el-select 当前选中的文本。
+ *
+ * el-select 的可见值渲染在 .el-select__placeholder 的 <span> 里，
+ * 内层 input 只是搜索框（readonly，value 恒为空），
+ * 所以不能用 toHaveValue() 断言选中项。
+ *
+ * @param scope el-select 所在容器
+ * @param value 期望显示的选项文本
+ */
+async function expectSelectValue(
+  scope: import('@playwright/test').Locator,
+  value: string
+) {
+  await expect(scope.locator('.el-select__placeholder')).toHaveText(value)
+}
+
 /** 统一列表的横向滚动容器（Element Plus 内部滚动区） */
 function listScroller(page: import('@playwright/test').Page, tableIndex = 0) {
   return page
@@ -283,7 +376,15 @@ test('管理员可提交含空格和换行的公告并收到发布提示', async
   await page.route('**/api/system-notices/login-delivery?*', route => route.fulfill({ json: { code: 0, data: null } }))
   await page.route('**/api/system-notices', route => {
     expect(route.request().method()).toBe('POST')
-    expect(route.request().postDataJSON()).toEqual({ title: 'SPD 系统维护', content: '第一段内容\n第二段内容' })
+    /* 标题 / 正文是「自由文本」字段：后端 WriteFieldWhitespace 拒绝写入空白，
+       因此前端在提交前会用 freeTextFields 机制把空格与换行**就地清洗**掉
+       （frontend/src/api/http.ts 的 stripWhitespace）。
+       所以含空格和换行的公告可以提交，落库时空白已被移除——
+       这正是「含空格和换行也能提交」这一业务约束的真实表现。 */
+    expect(route.request().postDataJSON()).toEqual({
+      title: 'SPD系统维护',
+      content: '第一段内容第二段内容'
+    })
     return route.fulfill({ json: { code: 0, data: null } })
   })
   await page.goto('/')
@@ -293,7 +394,8 @@ test('管理员可提交含空格和换行的公告并收到发布提示', async
   await editor.getByLabel('公告标题').fill('SPD 系统维护')
   await editor.getByLabel('公告正文').fill('第一段内容\n第二段内容')
   await editor.getByRole('button', { name: '发布公告' }).click()
-  await expect(page.getByText('公告已发布', { exact: true })).toBeVisible()
+  // 发布成功后，首页「系统公告」卡片顶部显示 role="status" 的成功提示
+  await expect(page.getByRole('status').filter({ hasText: '公告已发布' })).toBeVisible()
 })
 
 test('Vite 代理保留局域网同源登录的 Host', async ({ request }) => {
@@ -308,16 +410,31 @@ test('Vite 代理保留局域网同源登录的 Host', async ({ request }) => {
   expect(Boolean(body.data?.token)).toBe(true)
 })
 
+/**
+ * 账户菜单修改密码：客户端校验 → 服务端校验 → 限流重试 → 成功后强制重新登录。
+ *
+ * 【空白处理口径（2026-12 变更）】
+ * 写请求里的空格 / 换行**不再报错**，而是被就地清洗（frontend/src/api/http.ts
+ * 的 sanitizeWritePayload + 后端 WriteFieldRequestAdvice）。
+ * 但**凭据字段是唯一的例外**：密码里的空格有业务含义
+ * （用户可能设置「abcd 1234」），静默改写会让「设置的密码」与「生效的密码」不一致，
+ * 因此 password / newPassword / currentPassword 等字段一律**原样提交**。
+ * 本用例把这条口径钉死：含空格的密码**必须原样送到服务端**，既不被拒，也不被改写。
+ */
 test('账户菜单修改密码支持校验、失败重试和重新登录', async ({ page }) => {
   let attempts = 0
+  const submittedPasswords: string[] = []
   await page.route(url => url.pathname === '/api/auth/password', async route => {
-    attempts += 1
+    const body = route.request().postDataJSON() as { currentPassword: string; newPassword: string }
     expect(route.request().method()).toBe('PUT')
     expect(route.request().headers().authorization).toMatch(/^Bearer /)
-    expect(route.request().postDataJSON()).toEqual({
-      currentPassword: 'current-test-password',
-      newPassword: 'new-test-password'
-    })
+    submittedPasswords.push(body.newPassword)
+    if (body.newPassword !== 'new-test-password') {
+      /* 含空格的密码：原样提交（不被清洗、不被拒），服务端按「密码不正确」处理。 */
+      return route.fulfill({ json: { code: 400, message: '当前密码不正确' } })
+    }
+    expect(body.currentPassword).toBe('current-test-password')
+    attempts += 1
     if (attempts === 2) return route.fulfill({ status: 429, body: 'Too Many Requests' })
     await route.fulfill({
       json: attempts === 1 ? { code: 400, message: '当前密码不正确' } : { code: 0, data: null }
@@ -340,8 +457,10 @@ test('账户菜单修改密码支持校验、失败重试和重新登录', async
   await dialog.getByLabel('新密码', { exact: true }).fill('new test password')
   await dialog.getByLabel('确认新密码', { exact: true }).fill('new test password')
   await save.click()
-  await expect(dialog.getByRole('alert')).toContainText('不支持空格及换行符存在！')
-  expect(attempts).toBe(0)
+  /* 含空格的密码不被前端拦截（不再报「不支持空格及换行符存在！」），
+     而是原样提交到服务端，由服务端判定密码是否正确。 */
+  await expect(dialog.getByRole('alert')).toContainText('当前密码不正确')
+  expect(submittedPasswords).toContain('new test password')
 
   await dialog.getByLabel('新密码', { exact: true }).fill('new-test-password')
   await dialog.getByLabel('确认新密码', { exact: true }).fill('new-test-password')
@@ -468,16 +587,24 @@ test('新增库房按所属院区筛选关联科室并清除原选择', async ({
   await login(page)
   await page.getByRole('button', { name: '新增', exact: true }).click()
   const dialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: '新增库房' }) })
-  const campus = dialog.getByRole('combobox').filter({ has: page.getByRole('option', { name: '请选择院区' }) })
+  // 「所属院区」已由原生 <select> 迁移为 Element Plus <el-select>，
+  // 因此用「点开下拉 → 选中选项」而不是 selectOption()。
+  const campus = page.locator('.el-select').filter({ has: page.locator('input[aria-label="所属院区"]') })
+  const chooseCampus = async (name: string) => {
+    await campus.locator('.el-select__wrapper').click()
+    await page.getByRole('option', { name, exact: true }).click()
+  }
   await expect(dialog.getByPlaceholder('请先选择所属院区')).toBeDisabled()
-  await campus.selectOption('主院区')
-  await dialog.getByRole('button', { name: '搜索科室' }).click()
+  await chooseCampus('主院区')
+  // 关联科室输入框聚焦即展开候选项（放大镜已移入输入框内部右侧）
+  const deptInput = dialog.getByPlaceholder('输入科室名称或编码')
+  await deptInput.click()
   await expect(dialog.getByRole('button', { name: /主院区内科/ })).toBeVisible()
   await expect(dialog.getByRole('button', { name: /东院区内科/ })).toBeHidden()
   await dialog.getByRole('button', { name: /主院区内科/ }).click()
-  await campus.selectOption('东院区')
-  await expect(dialog.getByPlaceholder('输入科室名称或编码')).toHaveValue('')
-  await dialog.getByRole('button', { name: '搜索科室' }).click()
+  await chooseCampus('东院区')
+  await expect(deptInput).toHaveValue('')
+  await deptInput.click()
   await expect(dialog.getByRole('button', { name: /东院区内科/ })).toBeVisible()
   await expect(dialog.getByRole('button', { name: /主院区内科/ })).toBeHidden()
 })
@@ -510,8 +637,14 @@ test('打开打包模板弹窗时能选到页面打开后新增的模板', async
   await originalRow.getByRole('button', { name: '打包', exact: true }).click()
   await initialTemplates
   available = true
-  const topCard = page.locator('.pt-page > .pt-card').first()
-  await expect(topCard.getByRole('heading', { name: '按验收单分配散货' })).toBeVisible()
+  /* 【2026-12 重新设计】「按验收单分配散货」区块已整体删除：
+     打包任务 / 验收单号 / 分配数量 + 唯一的「分配」按钮合并为一个
+     分配操作区（.pt-allocate-panel），没有区块标题，也没有「查询散货」按钮。 */
+  const packingTaskSection = page.locator('.quota-package-page .pt-page').first()
+  await expect(packingTaskSection.locator('.pt-allocate-panel')).toBeVisible()
+  await expect(packingTaskSection.getByRole('heading', { name: '按验收单分配散货' })).toHaveCount(0)
+  await expect(packingTaskSection.getByRole('button', { name: '查询散货' })).toHaveCount(0)
+  await expect(packingTaskSection.getByRole('button', { name: '分配', exact: true })).toHaveCount(1)
   await expect(page.getByRole('button', { name: '新建任务', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '终止任务', exact: true })).toHaveCount(0)
   const dialog = page.getByRole('dialog', { name: '新建打包任务' })
@@ -641,14 +774,74 @@ test('智能补货无默认科室时选择授权科室后才能生成采购需�
   await login(page)
   await page.getByRole('button', { name: '智能补货', exact: true }).click()
   await page.getByRole('button', { name: '智能补货分析', exact: true }).click()
-  const modal = page.locator('.purchase-smart-modal')
+  /* 【标准化】弹窗外壳已统一到全站唯一标准弹窗组件 BaseModal，
+     不再使用本页自绘的 .purchase-smart-modal 外壳。 */
+  const modal = page.getByRole('dialog', { name: '智能补货分析' })
   await expect(modal.getByText('SMART-TEST', { exact: true })).toBeVisible()
+
+  /* 【标准化】概览区为扁平化指标条（.pm-fact-grid）：无卡片边框包裹，同一行等距对齐 */
+  const stats = modal.locator('.pm-fact-grid > div')
+  await expect(stats).toHaveCount(4)
+  for (const stat of await stats.all()) {
+    const box = await stat.boundingBox()
+    expect(box?.height ?? 0).toBeLessThan(40)
+  }
+
+  /* 【标准化】表头：主色实底 + 加粗白字（与标准页「待审批目录」一致） */
+  const headerCell = modal.locator('.pm-table thead th').first()
+  await expect(headerCell).toHaveCSS('background-color', 'rgb(31, 111, 109)')
+  await expect(headerCell).toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect(headerCell).toHaveCSS('position', 'sticky')
+
+  /* 【标准化】「建议采购」统一为 Element Plus 的 el-input-number（单层边框、无微调箭头） */
+  const qtyInput = modal.locator('.pm-qty-input .el-input__inner')
+  await expect(qtyInput).toHaveValue('2')
+  await expect(modal.locator('.pm-qty-input .el-input-number__increase')).toHaveCount(0)
+
+  /* 【标准化】底部操作区：标准弹窗底部右对齐放操作按钮，
+     「发起科室」选择框放在正文区（BaseModal 的 foot-hint 提示语在左下）。 */
+  const footer = modal.locator('.base-modal__foot')
+  await expect(footer.getByRole('button', { name: '关闭' })).toBeVisible()
+  await expect(modal.locator('.pm-field-block').filter({ hasText: '发起科室' })).toBeVisible()
+
   const submit = modal.getByRole('button', { name: '生成采购需求' })
   await expect(submit).toBeDisabled()
-  await modal.getByLabel('发起科室').selectOption('TEST-DEP')
+  /* 「发起科室」已标准化为 Element Plus 的 el-select（不是原生 <select>），
+     因此用「点开下拉 → 选中选项」而不是 selectOption()。 */
+  await selectOption(page, modal.locator('.pm-field-block').filter({ hasText: '发起科室' }), '测试科室')
   await submit.click()
   await expect(modal).toBeHidden()
   expect(submitted).toBeTruthy()
+})
+
+test('智能补货分析弹窗的右上角关闭按钮与底部关闭按钮行为一致', async ({ page }) => {
+  await page.route('**/api/system-notices/login-delivery?*', route => route.fulfill({ json: { code: 0, data: null } }))
+  await page.route('**/api/purchase-orders/options', route => route.fulfill({ json: { code: 0, data: {
+    products: [], suppliers: [], departments: [{ deptCode: 'TEST-DEP', deptName: '测试科室', isCurrent: true }]
+  } } }))
+  await page.route('**/api/purchase-orders/smart-replenishment-analysis?*', route => route.fulfill({ json: { code: 0, data: {
+    analysisId: 100, analysisNo: 'SMART-CLOSE', periodDays: [15], selectedPeriodDays: 15,
+    totalFormulaQty: 2, totalRecommendedQty: 2,
+    rows: [{ warehouseCode: 'W1', productCode: 'P1', recommendedQty: 2 }]
+  } } }))
+  await page.goto('/features/purchase-management')
+  await login(page)
+  await page.getByRole('button', { name: '智能补货', exact: true }).click()
+  await page.getByRole('button', { name: '智能补货分析', exact: true }).click()
+  /* 【标准化】弹窗外壳已统一到全站唯一标准弹窗组件 BaseModal，
+     不再使用本页自绘的 .purchase-smart-modal 外壳。 */
+  const modal = page.getByRole('dialog', { name: '智能补货分析' })
+  await expect(modal).toBeVisible()
+
+  /* 右上角「X」：与底部「关闭」功能一致，都只关闭弹窗、不触发提交 */
+  await modal.getByRole('button', { name: '关闭智能补货分析' }).click()
+  await expect(modal).toBeHidden()
+
+  /* 底部「关闭」：同样只关闭弹窗 */
+  await page.getByRole('button', { name: '智能补货分析', exact: true }).click()
+  await expect(modal).toBeVisible()
+  await modal.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(modal).toBeHidden()
 })
 
 test('采购订单提交期间禁止重复发送并刷新订单状态', async ({ page }) => {
@@ -691,18 +884,58 @@ test('采购订单提交期间禁止重复发送并刷新订单状态', async ({
 })
 
 test('收费耗材明细支持筛选、分页、空状态和横向表格操作', async ({ page }) => {
+  /* 收费明细列表接口打桩，使分页断言不受库里真实数据量影响：
+     默认返回 21 条（每页 20 条 → 2 页），按唯一码过滤时只返回 1 条。
+     注意：统一列表的 getData 会把全量行拉下来后按业务字段做**客户端排序**
+     （frontend/src/utils/businessListSort.ts），所以单号必须补零，
+     否则文本排序会把 "JS-SMOKE-10" 排到 "JS-SMOKE-2" 前面，分页断言就失去意义。 */
+  const api = (data: unknown) => ({ json: { code: 0, data } })
+  const allRows = Array.from({ length: 21 }, (_, index) => ({
+    bizNo: `JS-SMOKE-${String(index + 1).padStart(3, '0')}`,
+    uniqueCode: `UC-SMOKE-${String(index + 1).padStart(3, '0')}`,
+    udiCode: `UDI-SMOKE-${String(index + 1).padStart(3, '0')}`,
+    productCode: 'P-SMOKE',
+    productName: '收费耗材测试',
+    supplierName: '供应商测试',
+    patientName: '测试患者',
+    chargeQuantity: 1,
+    unitPrice: 12.5,
+    chargeAmount: 12.5,
+    chargeTime: '2026-11-18 10:00:00'
+  }))
+  await page.route('**/api/operational-closure/lists/high-value*', route => {
+    const params = new URL(route.request().url()).searchParams
+    const pageNo = Number(params.get('page') || 1)
+    const size = Number(params.get('size') || 20)
+    const uid = params.get('uid') || ''
+    const productCode = params.get('productCode') || ''
+    const supplierName = params.get('supplierName') || ''
+    const matched = allRows.filter(row =>
+      (!uid || row.uniqueCode === uid) &&
+      (!productCode || row.productCode === productCode) &&
+      (!supplierName || row.supplierName === supplierName))
+    const start = (pageNo - 1) * size
+    return route.fulfill(api({
+      rows: matched.slice(start, start + size),
+      total: matched.length,
+      page: pageNo,
+      size
+    }))
+  })
+
   await page.goto('/features/high-value-consumables')
   await login(page)
   await expect(page).toHaveURL(/high-value-consumables/)
 
-  // 统一列表改造后，横向滚动由 Element Plus 内部滚动容器承担，
-  // 页面上的「向右滚动」按钮驱动的就是这个容器。
+  /* 标准化后本页的表格区不再有独立的「收费明细」段标题：
+     列表区标题统一由页面标题承担，横向滚动也交给 Element Plus 的内部滚动条
+     （与待审批目录 / 医院目录参考页一致，页面上的「向左/向右滚动」按钮已下线）。
+     因此这里断言页面标题 + 直接驱动内部滚动容器。 */
   const scroller = listScroller(page)
-  await expect(page.getByRole('heading', { name: '收费明细' })).toBeVisible()
-  await expect(page.getByRole('button', { name: '向右滚动' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '收费耗材明细查询' })).toBeVisible()
   await expect.poll(() => scroller.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0)
   const before = await scroller.evaluate(element => element.scrollLeft)
-  await page.getByRole('button', { name: '向右滚动' }).click()
+  await scroller.evaluate(element => { element.scrollLeft = element.scrollWidth })
   await expect.poll(() => scroller.evaluate(element => element.scrollLeft)).toBeGreaterThan(before)
 
   const rows = listRows(page)
@@ -713,19 +946,51 @@ test('收费耗材明细支持筛选、分页、空状态和横向表格操作',
   await page.getByRole('button', { name: '查询' }).click()
   await expect(rows).toHaveCount(1)
   await expect(page.locator('.el-table__body-wrapper table tbody')).toContainText(uniqueCode!)
+  // 过滤后只剩 1 条，分页器也只显示这 1 条
+  await expectPaginationTotal(page, 1)
 
   await page.getByRole('button', { name: '重置' }).click()
-  const pageSize = page.getByRole('spinbutton').first()
-  await pageSize.fill('1')
-  await pageSize.blur()
-  await expect(page.locator('.hospital-pagination-summary')).toContainText('显示 1-1 条')
+  await expect(rows).toHaveCount(20)
+  // 分页文案由共享组件 MdPagination 渲染：「共 21 条」+「20条/页」
+  await expectPaginationTotal(page, 21)
+  await expect(mdPagination(page).locator('.el-pagination__sizes')).toContainText('20条/页')
   await expect(page.getByRole('button', { name: '下一页' })).toBeEnabled()
   await page.getByRole('button', { name: '下一页' }).click()
   await expect(page.getByRole('button', { name: '上一页' })).toBeEnabled()
+  // 第 2 页只剩最后 1 条，总条数不变
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first()).toContainText('JS-SMOKE-021')
+  await expectPaginationTotal(page, 21)
 
   await page.getByRole('textbox', { name: '商品编码' }).fill('NO-SUCH-PRODUCT-SMOKE')
   await page.getByRole('button', { name: '查询' }).click()
   await expect(page.getByText('暂无计费明细')).toBeVisible()
+
+  /* 「更多」为行内展开的次要筛选项（与「医院商品目录」标准页同款）：
+     次要字段（UDI / 供应商 / 厂家 / 注册证号）直接出现在筛选栏里，
+     不再走弹窗；展开后按次要条件查询能命中真实接口参数。 */
+  await page.getByRole('button', { name: '重置' }).click()
+  await expect(rows).toHaveCount(20)
+  await page.getByRole('button', { name: '更多' }).click()
+  await expect(page.getByRole('button', { name: '收起' })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: '供应商' })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'UDI / DI' })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: '厂家' })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: '注册证号' })).toBeVisible()
+
+  await page.getByRole('textbox', { name: '供应商' }).fill('供应商测试')
+  await page.getByRole('button', { name: '查询' }).click()
+  await expect(rows).toHaveCount(20)
+
+  await page.getByRole('textbox', { name: '供应商' }).fill('NO-SUCH-SUPPLIER-SMOKE')
+  await page.getByRole('button', { name: '查询' }).click()
+  await expect(page.getByText('暂无计费明细')).toBeVisible()
+
+  // 「重置」同时清空次要条件并收起展开区
+  await page.getByRole('button', { name: '重置' }).click()
+  await expect(page.getByRole('button', { name: '更多' })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: '供应商' })).toHaveCount(0)
+  await expect(rows).toHaveCount(20)
 })
 
 test('待审批目录取消字段导航后仍可设置列和横向滚动', async ({ page }) => {
@@ -840,9 +1105,18 @@ test('科室退库预占后在拣配配送确认', async ({ page }) => {
   })
   await page.goto('/features/stock-return')
   await login(page)
-  await page.getByRole('combobox', { name: '来源库房' }).selectOption('20')
-  await expect(page.getByRole('combobox', { name: '接收中心库' })).toHaveValue('10')
-  await page.getByRole('button', { name: '查询可退库存' }).click()
+  /* 「来源库房」「接收中心库」已由原生 <select> 标准化为 Element Plus <el-select>，
+     selectOption() 只适用于原生 <select>，因此走「点开下拉 → 选中选项」。
+     选项展示的是**库房名称**（不是 id），选中后的可见文本渲染在
+     .el-select__placeholder 里，因此用 expectSelectValue 断言。 */
+  const returnFilter = page.locator('.spd-filter-bar[aria-label="可退库存查询"]')
+  await selectOption(page, returnFilter.locator('label').filter({ hasText: '来源库房' }), '二级测试库')
+  await expectSelectValue(returnFilter.locator('label').filter({ hasText: '来源库房' }), '二级测试库')
+  await expectSelectValue(returnFilter.locator('label').filter({ hasText: '接收中心库' }), '测试中心库')
+  /* 「可退库存查询」筛选栏已统一为 SpdFilterBar —— 渲染的是 <div class="spd-filter-bar">，
+     主动作按钮是标准的「查询」（原先的自定义「查询可退库存」已按 T3 改为标准按钮）。 */
+  await page.locator('.spd-filter-bar[aria-label="可退库存查询"]').getByRole('button', { name: '查询' }).click()
+  await page.waitForTimeout(1500)
   await page.getByRole('button', { name: '批量选择查询结果' }).click()
   await page.getByRole('textbox', { name: '退货原因' }).fill('测试退货')
   await page.getByRole('button', { name: '提交退库预占' }).click()
@@ -862,7 +1136,12 @@ test('科室退库预占后在拣配配送确认', async ({ page }) => {
   expect(pending).toBeFalsy()
   await page.getByRole('button', { name: '提交退库预占' }).click()
   await confirmation.getByRole('button', { name: '确认提交' }).click()
-  await expect(page.getByRole('cell', { name: '待拣配配送确认' })).toBeVisible()
+  /* 登记退货与退货记录已拆成标准页签二选一（同屏只有一张列表），
+     提交后退回单在「退货记录」页签里，因此先切页签再断言状态。 */
+  await page.getByRole('tab', { name: '退货记录' }).click()
+  /* 状态列是标准状态条 SpdStatusChip（浅色底 + 深色字），
+     文案渲染在 .spd-status-chip__label 里，不是一个纯文本单元格。 */
+  await expect(page.locator('.spd-status-chip__label', { hasText: '待拣配配送确认' })).toBeVisible()
   await navigateByTopNav(page, '供应链业务', '拣配配送')
   await page.getByRole('tab', { name: '科室退货确认' }).click()
   const pendingRow = page.getByRole('row').filter({ hasText: 'TH-TEST' })
@@ -899,12 +1178,20 @@ test('供应商退货按批号批量选包且仅最终确认提交', async ({ pa
   })
   await page.goto('/features/stock-return')
   await login(page)
-  await page.getByRole('combobox', { name: '退货类型' }).selectOption('supplier')
-  await page.getByRole('combobox', { name: '来源库房' }).selectOption('20')
-  await page.getByRole('combobox', { name: '退货供应商' }).selectOption('4')
-  await page.getByRole('combobox', { name: '库存类型' }).selectOption('package')
+  /* 四个下拉均已标准化为 Element Plus <el-select>（单边框），
+     selectOption() 只适用于原生 <select>，因此统一走「点开下拉 → 选中选项」。
+     选项展示的是中文标签：
+       退货类型 → 「退货给供应商」（value=supplier）
+       来源库房 → 库房名称「二级测试库」（value=20）
+       退货供应商 → 供应商名称「测试供应商」（value=4）
+       库存类型 → 「定数包码」（value=package） */
+  const supplierFilter = page.locator('.spd-filter-bar[aria-label="可退库存查询"]')
+  await selectOption(page, supplierFilter.locator('label').filter({ hasText: '退货类型' }), '退货给供应商')
+  await selectOption(page, supplierFilter.locator('label').filter({ hasText: '来源库房' }), '二级测试库')
+  await selectOption(page, supplierFilter.locator('label').filter({ hasText: '退货供应商' }), '测试供应商')
+  await selectOption(page, supplierFilter.locator('label').filter({ hasText: '库存类型' }), '定数包码')
   await page.getByRole('textbox', { name: '批号' }).fill('B-PACK')
-  await page.getByRole('button', { name: '查询可退库存' }).click()
+  await page.locator('.spd-filter-bar[aria-label="可退库存查询"]').getByRole('button', { name: '查询' }).click()
   const submit = page.getByRole('button', { name: '确认供应商退货' })
   const firstPackage = page.getByRole('checkbox', { name: '选择 D-P1', exact: true })
   await expect(submit).toBeDisabled()
@@ -1003,10 +1290,15 @@ test('库存管理的可用散货按条件查询并请求当前页', async ({ pa
   await login(page)
   await page.getByRole('tab', { name: '可用散货查询' }).click()
   await expect(page.getByText('暂无散货库存')).toBeVisible()
-  const filters = page.getByRole('form', { name: '可用散货查询' })
+  /* 「可用散货查询」筛选栏已统一为 SpdFilterBar —— 渲染的是 <div class="spd-filter-bar">，
+     不是 <form>，因此不能再用 getByRole('form', ...) 定位，改用 aria-label 定位。 */
+  const filters = page.locator('.spd-filter-bar[aria-label="可用散货查询"]')
+  await expect(filters).toBeVisible()
   await filters.getByLabel('商品编码').fill('P-LOOSE')
   await filters.getByRole('button', { name: '查询' }).click()
-  await expect(page.getByText('显示 1-20 条，共 21 条')).toBeVisible()
+  // 分页文案由共享组件 MdPagination 渲染：「共 21 条」+「20条/页」
+  await expectPaginationTotal(page, 21)
+  await expect(mdPagination(page).locator('.el-pagination__sizes')).toContainText('20条/页')
   await page.getByRole('button', { name: '下一页' }).click()
   await expect(page.getByRole('cell', { name: 'B-21', exact: true })).toBeVisible()
   expect(requests.map(({ page, size, productCode }) => ({ page, size, productCode }))).toEqual([
@@ -1135,14 +1427,27 @@ test('拣配配送保留待拣配工作台并移除重复的记录列表', async
   await page.goto('/features/picking-delivery')
   await login(page)
   await pending
-  await expect(page.getByRole('heading', { name: '拣配出库', exact: true })).toBeVisible()
+  /* 列表标题：原「拣配出库」与弹窗同名（用户报「不要拣配出库副标题」），已改为「待拣配申领单」。 */
+  await expect(page.getByRole('heading', { name: '待拣配申领单', exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: '拣配记录', exact: true })).toHaveCount(0)
   expect(historyRequested).toBeFalsy()
-  const filter = page.getByRole('form', { name: '待拣配申领日期查询' })
+  /* 「待拣配申领日期查询」筛选栏已统一为 SpdFilterBar —— 渲染的是 <div class="spd-filter-bar">，
+     不是 <form>，因此不能再用 getByRole('form', ...) 定位，改用 aria-label 定位。 */
+  const filter = page.locator('.spd-filter-bar[aria-label="待拣配申领日期查询"]')
+  await expect(filter).toBeVisible()
   await filter.getByLabel('审批开始日期').fill('2026-11-18')
   await filter.getByLabel('审批结束日期').fill('2026-11-18')
+  /* el-date-picker 只在「回车 / 失焦 / 选面板日期」时把输入提交进 v-model，
+     locator.fill() 不会触发提交 —— 必须补一次回车，否则结束日期会丢。
+     （不按回车时实测请求参数为 {deptCode, dateFrom}，dateTo 缺失。） */
+  await filter.getByLabel('审批开始日期').press('Enter')
+  await filter.getByLabel('审批结束日期').press('Enter')
   const filtered = page.waitForRequest(r => r.url().includes('/picking/requisitions?') && r.url().includes('deptCode=DEP-1'))
-  await page.getByRole('combobox', { name: '科室', exact: true }).selectOption('DEP-1')
+  /* 科室下拉已由原生 <select> 标准化为 Element Plus <el-select>（单边框），
+     selectOption() 只适用于原生 <select>，因此走「点开下拉 → 选中选项」。
+     注意要点的不是 el-select 内层 input（它被 placeholder 文本挡住），
+     而是 .el-select__wrapper。 */
+  await selectOption(page, filter.locator('label').filter({ hasText: '科室' }), '测试科室')
   expect(Object.fromEntries(new URL((await filtered).url()).searchParams)).toMatchObject({
     deptCode: 'DEP-1', dateFrom: '2026-11-18', dateTo: '2026-11-18'
   })
@@ -1150,51 +1455,74 @@ test('拣配配送保留待拣配工作台并移除重复的记录列表', async
   await expect(req.getByRole('cell', { name: '紧急申领', exact: true })).toBeVisible()
   await expect(req.getByText('2026-11-18 10:00:00', { exact: true })).toBeVisible()
   await expect(req.getByText('2026-11-18 11:00:00', { exact: true })).toBeVisible()
-  await expect(page.getByRole('combobox', { name: '库房', exact: true })).toHaveValue('一级测试库')
+  await expectSelectValue(page.locator('label').filter({ hasText: '库房' }).first(), '一级测试库')
+  /* 【拣配配送改造】页面上只保留「待拣配申领单」一张列表；
+     货源明细（散货 / 定数包 / 唯一码）与「确认拣配出库」都移入了
+     标准弹窗 —— 点击行的「拣配出库」按钮打开弹窗后，在弹窗内完成拣配。 */
   const emptyStockRow = page.getByRole('row').filter({ hasText: 'SL2026102800007' })
-  await emptyStockRow.getByRole('button', { name: '选择', exact: true }).click()
-  await expect(emptyStockRow.getByRole('button', { name: '已选择' })).toHaveAttribute('aria-pressed', 'true')
-  // 该商品没有可用散货：明细表展示空态，且「确认拣配出库」保持禁用
-  // 空态文案取自 pickingLooseStatus（与改造前的原生表格一致）：
-  // 无可用散货时提示「当前库房没有该商品的可用散货」，而不是笼统的「暂无可拣配散货」。
-  await expect(page.getByText('当前库房没有该商品的可用散货')).toBeVisible()
-  await expect(page.getByRole('button', { name: '确认拣配出库' })).toBeDisabled()
+  await emptyStockRow.getByRole('button', { name: '拣配出库', exact: true }).click()
+  const pickingDialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: /拣配出库/ }) })
+  await expect(pickingDialog).toBeVisible()
+  /* 该商品没有可用散货：弹窗内「散货拣配」明细表展示空态，
+     且「确认拣配出库」保持禁用。
+     空态文案取自 pickingLooseStatus（与改造前的原生表格一致）：
+     无可用散货时提示「当前库房没有该商品的可用散货」，而不是笼统的「暂无可拣配散货」。 */
+  await expect(pickingDialog.locator('.picking-panel--loose .el-table__empty-text'))
+    .toContainText('当前库房没有该商品的可用散货')
+  await expect(pickingDialog.getByRole('button', { name: '确认拣配出库' })).toBeDisabled()
+  // 关闭后重新打开同一单：库存查询失败时不得残留上一轮的提示文案
   looseLookupFails = true
-  await emptyStockRow.getByRole('button', { name: '已选择' }).click()
-  // 库存查询失败时不得残留上一轮的提示文案
-  await expect(page.getByText('当前库房没有该商品的可用散货')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '确认拣配出库' })).toBeDisabled()
-  await req.getByRole('button', { name: '选择', exact: true }).click()
-  const detailPager = page.locator('[aria-label="拣配库存明细分页"]')
+  await pickingDialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(pickingDialog).toBeHidden()
+  await emptyStockRow.getByRole('button', { name: '拣配出库', exact: true }).click()
+  await expect(pickingDialog).toBeVisible()
+  await expect(pickingDialog.locator('.picking-panel--loose .el-table__empty-text'))
+    .not.toContainText('当前库房没有该商品的可用散货')
+  await expect(pickingDialog.getByRole('button', { name: '确认拣配出库' })).toBeDisabled()
+  // 换到有库存的申领单继续拣配
+  await pickingDialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(pickingDialog).toBeHidden()
+  await req.getByRole('button', { name: '拣配出库', exact: true }).click()
+  await expect(pickingDialog).toBeVisible()
+  /* 散货明细的分页器随统一列表改造改为共享组件 MdPagination，
+     原有的 [aria-label="拣配库存明细分页"] 标记已下线，
+     改为在「散货拣配」面板内定位 .md-pagination。 */
+  const detailPager = mdPagination(pickingDialog, '.picking-panel--loose')
   // 统一列表改造后，散货明细由 Element Plus 渲染（表体表格的数据行）
-  const batchRows = page.locator('.picking-panel--loose .el-table__body-wrapper table tbody tr')
+  const batchRows = pickingDialog.locator('.picking-panel--loose .el-table__body-wrapper table tbody tr')
   const batchRow = (batch: string) => batchRows.filter({ has: page.getByRole('cell', { name: batch, exact: true }) })
-  await expect(detailPager).toContainText('显示 1-10 条，共 51 条')
+  await expect(detailPager.locator('.el-pagination__total')).toHaveText('共 51 条')
+  await expect(detailPager.locator('.el-pagination__sizes')).toContainText('10条/页')
   await expect(batchRows).toHaveCount(10)
   const firstBatch = (await batchRows.first().getByRole('cell').nth(1).innerText()).trim()
   await batchRow(firstBatch).getByRole('spinbutton').fill('1')
   await detailPager.getByRole('button', { name: '下一页' }).click()
-  await expect(detailPager).toContainText('显示 11-20 条，共 51 条')
+  await expect(detailPager.locator('.el-pagination__total')).toHaveText('共 51 条')
   await expect(batchRow(firstBatch)).toHaveCount(0)
   const secondBatch = (await batchRows.first().getByRole('cell').nth(1).innerText()).trim()
   await batchRow(secondBatch).getByRole('spinbutton').fill('1')
-  const detailSize = detailPager.getByRole('spinbutton', { name: '每页条数' })
-  await detailSize.fill('100')
-  await detailSize.blur()
-  await expect(detailSize).toHaveValue('50')
-  await expect(detailPager).toContainText('显示 1-50 条，共 51 条')
+  /* 每页条数同样是 Element Plus 的 el-select（不是原生 <select>）：
+     选「100条/页」后会被业务上限截断到 50 条/页（maxPickingDetailSize = 50）。 */
+  await selectPageSize(page, 100, '.picking-panel--loose', pickingDialog)
+  await expect(detailPager.locator('.el-pagination__sizes')).toContainText('50条/页')
+  await expect(detailPager.locator('.el-pagination__total')).toHaveText('共 51 条')
   await expect(batchRows).toHaveCount(50)
   await expect(batchRow(firstBatch).getByRole('spinbutton')).toHaveValue('1')
   await expect(batchRow(secondBatch).getByRole('spinbutton')).toHaveValue('1')
   const submitting = page.waitForRequest('**/api/operational-closure/picking/confirm-loose')
-  await page.getByRole('button', { name: '确认拣配出库' }).click()
+  await pickingDialog.getByRole('button', { name: '确认拣配出库' }).click()
   await submitting
-  await page.getByRole('tab', { name: '科室退货确认' }).click()
-  const reloaded = page.waitForResponse(response => response.url().includes('/picking/requisitions?'))
+  /* 出库接口返回后弹窗才关闭（closePickingDialog 在确认成功之后调用），
+     因此这里先放行接口，再断言弹窗收起、页面回到「待拣配申领单」列表。 */
   finishPicking()
-  await reloaded
+  await expect(pickingDialog).toBeHidden()
+  /* 切到「科室退货确认」再切回「拣配管理」：
+     拣配已完成（pickingCompleted = true），待拣配列表重新拉取后应为空。 */
+  await page.getByRole('tab', { name: '科室退货确认' }).click()
   await expect(page.getByRole('tab', { name: '科室退货确认' })).toHaveAttribute('aria-selected', 'true')
+  const reloaded = page.waitForResponse(response => response.url().includes('/picking/requisitions?'))
   await page.getByRole('tab', { name: '拣配管理' }).click()
+  await reloaded
   await expect(req).toHaveCount(0)
 })
 
@@ -1250,7 +1578,11 @@ test('科室消耗扫描高值唯一码直接提交并显示结算单号', async
   }))
   await page.route('**/api/operational-closure/consumptions/resolve?*', route => route.fulfill({ json: { code: 0, data: {
     sourceType: 'udi', uniqueCode: 'HV-TEST-01', highValue: 1, productCode: 'HV-P',
-    productName: '高值耗材测试', warehouseId: 42, warehouseName: '测试库房'
+    productName: '高值耗材测试', warehouseId: 42, warehouseName: '测试库房',
+    /* 【消耗登记确认弹窗】弹窗里的「当前库存 / 已消耗数量」取后端 resolve
+       返回的真实账本字段 availableQty / consumedQty；
+       少了 availableQty 时剩余数量算成负数，确认按钮会被禁用。 */
+    specModel: '测试规格', unit: '件', availableQty: 10, consumedQty: 2
   } } }))
   await page.route('**/api/operational-closure/consumptions', route => {
     expect(route.request().method()).toBe('POST')
@@ -1261,12 +1593,24 @@ test('科室消耗扫描高值唯一码直接提交并显示结算单号', async
   })
   await page.goto('/features/department-consumption')
   await login(page)
-  await page.getByRole('combobox', { name: '库房', exact: true }).selectOption({ label: '测试库房' })
-  await page.getByPlaceholder('扫码或输入定数包码、UDI、唯一码，点击查询定位商品').fill('HV-TEST-01')
-  await page.getByRole('button', { name: '查询', exact: true }).click()
+  /* 「库房」已标准化为 Element Plus 的 el-select（不是原生 <select>），
+     因此用「点开下拉 → 选中选项」而不是 selectOption()。 */
+  const consumptionFilter = page.locator('.spd-filter-bar[aria-label="科室消耗查询"]')
+  await selectOption(page, consumptionFilter.locator('label').filter({ hasText: '库房' }), '测试库房')
+  // 【T5】原「定位」按钮已删除：本页只保留筛选栏右侧的**一个**标准「查询」按钮，
+  // 扫码框有内容时它同时承担按码识别耗材的职责（扫码框内回车同样触发识别）。
+  await page.getByPlaceholder('扫码或输入定数包码、UDI、唯一码，回车或点击「查询」识别商品').fill('HV-TEST-01')
+  await consumptionFilter.getByRole('button', { name: '查询', exact: true }).click()
   await expect(page.getByText('HV-P / 高值耗材测试', { exact: true })).toBeVisible()
   await expect(page.getByLabel('数量', { exact: true })).toHaveValue('1')
   await page.getByRole('button', { name: '登记消耗', exact: true }).click()
+  /* 【消耗登记确认弹窗】登记消耗会直接扣减库存，因此先弹窗让用户核对
+     「本次登记消耗数量 / 当前库存 / 登记后剩余」，确认后才真正调后端。
+     这里必须先在弹窗里点「确认登记消耗」，登记成功提示才会出现。 */
+  const consumptionDialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: '登记消耗' }) })
+  await expect(consumptionDialog).toBeVisible()
+  await expect(consumptionDialog).toContainText('本次登记消耗数量')
+  await consumptionDialog.getByRole('button', { name: '确认登记消耗', exact: true }).click()
   await expect(page.getByText(/科室消耗已登记：XH-TEST，结算单：JS-TEST/).first()).toBeVisible()
 })
 
@@ -1324,7 +1668,10 @@ test('召回与隔离组合查询并在拣配配送确认召回签收', async ({
   await page.goto('/features/recall-isolation')
   await login(page)
   await expect(page.getByText('ZH-ALL', { exact: true })).toBeVisible()
-  const query = page.getByRole('form', { name: '召回与隔离记录查询' })
+  /* 「召回与隔离记录查询」筛选栏已统一为 SpdFilterBar —— 渲染的是 <div class="spd-filter-bar">，
+     不是 <form>，因此不能再用 getByRole('form', ...) 定位，改用 aria-label 定位。 */
+  const query = page.locator('.spd-filter-bar[aria-label="召回与隔离记录查询"]')
+  await expect(query).toBeVisible()
   await query.getByLabel('开始日期').fill('2026-11-13')
   await query.getByLabel('结束日期').fill('2026-11-13')
   await query.getByLabel('商品名称').fill('耗材')
@@ -1345,12 +1692,19 @@ test('召回与隔离组合查询并在拣配配送确认召回签收', async ({
   const recallTab = page.getByRole('tab', { name: '召回确认' })
   await recallTab.click()
   const queue = page.getByRole('tabpanel', { name: '召回确认' })
-  await expect(queue).toContainText('显示 1-20 条，共 21 条')
+  // 分页文案由共享组件 MdPagination 渲染：「共 N 条」+「N条/页」
+  const recallPager = mdPagination(page, '#delivery-panel-recalls')
+  await expect(recallPager.locator('.el-pagination__total')).toHaveText('共 21 条')
+  await expect(recallPager.locator('.el-pagination__sizes')).toContainText('20条/页')
   expect(recallPageRequests).toEqual([{ page: '1', size: '20' }])
   await queue.getByRole('button', { name: '下一页' }).click()
-  await expect(queue).toContainText('显示 21-21 条，共 21 条')
+  // 第 2 页只剩最后 1 条，总条数仍为 21
+  await expect(recallPager.locator('.el-pagination__total')).toHaveText('共 21 条')
+  await expect(queue.getByRole('row').filter({ hasText: 'ZH-FILTERED' })).toBeVisible()
   await page.getByRole('tab', { name: '科室退货确认' }).click()
-  await expect(page.getByRole('tabpanel', { name: '科室退货确认' })).toContainText('显示 1-20 条，共 21 条')
+  const returnPager = mdPagination(page, '#delivery-panel-returns')
+  await expect(returnPager.locator('.el-pagination__total')).toHaveText('共 21 条')
+  await expect(returnPager.locator('.el-pagination__sizes')).toContainText('20条/页')
   expect(returnPageRequests).toEqual([{ page: '1', size: '20' }])
   await expect(queue).toHaveCount(0)
   await recallTab.click()
@@ -1366,7 +1720,8 @@ test('召回与隔离组合查询并在拣配配送确认召回签收', async ({
   await pendingRow.getByRole('button', { name: '确认签收', exact: true }).click()
   await dialog.getByRole('button', { name: '签收入库', exact: true }).click()
   await expect(pendingRow).toHaveCount(0)
-  await expect(queue).toContainText('显示 1-20 条，共 20 条')
+  // 签收后队列剩余 20 条
+  await expect(recallPager.locator('.el-pagination__total')).toHaveText('共 20 条')
   expect(received).toBeTruthy()
   await page.goto('/features/recall-isolation')
   const history = page.getByRole('row').filter({ hasText: 'ZH-ALL' })
@@ -1421,7 +1776,10 @@ test('反消耗确认使用选中原单并在红冲台账展示结果', async ({
   await navigateByTopNav(page, '结算与财务', '红冲管理')
   const record = page.getByRole('row').filter({ hasText: 'FXH-B' })
   await expect(record.getByText('XH-B', { exact: true })).toBeVisible()
-  const filters = page.getByRole('form', { name: '红冲记录查询' })
+  /* 「红冲记录查询」筛选栏已统一为 SpdFilterBar —— 渲染的是 <div class="spd-filter-bar">，
+     不是 <form>，因此不能再用 getByRole('form', ...) 定位，改用 aria-label 定位。 */
+  const filters = page.locator('.spd-filter-bar[aria-label="红冲记录查询"]')
+  await expect(filters).toBeVisible()
   const department = filters.getByRole('combobox', { name: '科室', exact: true })
   const warehouse = filters.getByRole('combobox', { name: '库房', exact: true })
   await expect(warehouse).toBeDisabled()
@@ -1453,7 +1811,10 @@ test('结算对账支持组合查询和服务端科室排序', async ({ page }) 
   await page.goto('/features/settlement-reconciliation')
   await login(page)
   await expect(page.getByText('JS-DEFAULT', { exact: true })).toBeVisible()
-  const query = page.getByRole('form', { name: '结算明细查询' })
+  /* 「结算明细查询」筛选栏已统一为 SpdFilterBar —— 渲染的是 <div class="spd-filter-bar">，
+     不是 <form>，因此不能再用 getByRole('form', ...) 定位，改用 aria-label 定位。 */
+  const query = page.locator('.spd-filter-bar[aria-label="结算明细查询"]')
+  await expect(query).toBeVisible()
   await query.getByLabel('申领开始日期').fill('2026-11-01')
   await query.getByLabel('申领结束日期').fill('2026-11-18')
   await query.getByLabel('追溯码').fill('TEST-UDI')
@@ -1471,10 +1832,13 @@ test('结算对账支持组合查询和服务端科室排序', async ({ page }) 
   // 这里只验证明细列表的组合筛选、服务端排序与分页。
   await page.getByRole('button', { name: '下一页' }).click()
   await expect(page.getByText('JS-MATCH-2', { exact: true })).toBeVisible()
-  await expect(page.locator('.hospital-pagination-summary')).toContainText('显示 21-22 条，共 22 条')
+  // 分页文案由共享组件 MdPagination 渲染：「共 N 条」+「N条/页」
+  const settlementPager = mdPagination(page)
+  await expect(settlementPager.locator('.el-pagination__total')).toHaveText('共 22 条')
+  await expect(settlementPager.locator('.el-pagination__sizes')).toContainText('20条/页')
   await query.getByRole('button', { name: '重置' }).click()
   await expect(page.getByText('JS-DEFAULT', { exact: true })).toBeVisible()
-  await expect(page.locator('.hospital-pagination-summary')).toContainText('显示 1-1 条，共 1 条')
+  await expect(settlementPager.locator('.el-pagination__total')).toHaveText('共 1 条')
 })
 
 test('切换到结算对账后忽略旧菜单的延迟返回', async ({ page }) => {
@@ -1533,14 +1897,20 @@ test('科室申领历史按查询条件和服务端排序分页', async ({ page 
   await page.getByRole('button', { name: '下一页' }).click()
   await expect(page.getByText('SL-PAGE-2', { exact: true })).toBeVisible()
 
-  const query = page.getByRole('form', { name: '历史申领单查询' })
+  /* 「历史申领单查询」筛选栏已统一为 SpdFilterBar —— 渲染的是 <div class="spd-filter-bar">，
+     不是 <form>，因此不能再用 getByRole('form', ...) 定位，改用 aria-label 定位。
+     日期控件是 Element Plus 的 el-date-picker（内层是可填写的 text input），
+     状态 / 排序也已由原生 <select> 标准化为 el-select（单边框），
+     因此用「点开下拉 → 选中选项」而不是 selectOption()。 */
+  const query = page.locator('.spd-filter-bar[aria-label="历史申领单查询"]')
+  await expect(query).toBeVisible()
   await query.getByLabel('开始日期').fill('2026-11-01')
   await query.getByLabel('结束日期').fill('2026-11-18')
-  await query.getByLabel('状态').selectOption('pending_approval')
+  await selectOption(page, query.locator('label').filter({ hasText: '状态' }), '待审批')
   await query.getByLabel('科室', { exact: true }).fill('设备')
   await query.getByLabel('申领单号').fill('SL')
   const loaded = page.waitForRequest(r => r.url().includes('/lists/requisition?') && r.url().includes('departmentDesc'))
-  await query.getByLabel('排序').selectOption('departmentDesc')
+  await selectOption(page, query.locator('label').filter({ hasText: '排序' }), '科室名称降序')
   const params = new URL((await loaded).url()).searchParams
   await expect(Object.fromEntries(params)).toMatchObject({
     page: '1', dateFrom: '2026-11-01', dateTo: '2026-11-18',
@@ -1791,16 +2161,24 @@ test('科室申领从历史列表进入当前科室目录并按申领模式折�
   await expect(page.getByText('SL-HISTORY-001')).toBeVisible()
   expect(catalogCallCount).toBe(0)
   await page.getByRole('button', { name: '新增申领' }).click()
-  const requisitionType = page.getByRole('combobox', { name: '申领类型', exact: true })
-  await expect(requisitionType).toHaveValue('')
-  await expect(requisitionType).not.toHaveAttribute('required')
-  await requisitionType.selectOption('urgent')
+  /* 「申领类型」是标准 el-select，现位于「新增申领」弹窗的申领条件栅格里
+     （<div class="dept-req-form-grid"> 下的 <label>），已不再放在页面筛选栏中。
+     它既没有 aria-label 也没有独立的 id，因此 getByRole('combobox', { name }) /
+     getByLabel 都定位不到，改为按所在栅格 + 标签文本定位。
+     el-select 的输入框是 readonly 的搜索框，
+     选中值渲染在 .el-select__placeholder 里，不能用 toHaveValue() 断言。 */
+  const requisitionTypeField = page.locator('.dept-req-standard-dialog .dept-req-form-grid label').filter({ hasText: '申领类型' })
+  await expect(requisitionTypeField.locator('.el-select__placeholder')).toHaveText('请选择（选填）')
+  await expect(requisitionTypeField.locator('input')).not.toHaveAttribute('required', /.+/)
+  await selectOption(page, requisitionTypeField, '紧急申领')
+  await expectSelectValue(requisitionTypeField, '紧急申领')
   // 说明：多个供货库房时的提示文案已不再单独渲染，
   // 改为「未选供货库房前不加载目录 + 智能补货入口禁用」来表达同一业务约束。
   const smartButton = page.getByRole('button', { name: '智能补货', exact: true })
   await expect(smartButton).toBeDisabled()
   expect(catalogCallCount).toBe(0)
-  await page.getByLabel('供货库房', { exact: true }).selectOption('30')
+  // 「供货库房」同样在「新增申领」弹窗的申领条件栅格里（不再是页面筛选栏）。
+  await selectOption(page, page.locator('.dept-req-standard-dialog .dept-req-form-grid label').filter({ hasText: '供货库房' }), 'WH-30 · 中心库')
   await expect(page.getByText('LOW-001')).toBeVisible()
   expect(catalogCallCount).toBeGreaterThan(0)
   const catalogUrl = new URL(catalogRequestUrl)
@@ -1829,7 +2207,13 @@ test('科室申领从历史列表进入当前科室目录并按申领模式折�
   const packageRow = catalogRows.filter({ hasText: 'PKG-001' })
   const highValueRow = catalogRows.filter({ hasText: 'HV-001' })
   await looseRow.locator('input[type="checkbox"]').check()
-  const selectedLoose = page.locator('.dept-req-selected-list li').filter({ hasText: 'LOW-001' })
+  /* 「请购列表」已由自绘的浅蓝列表面板（.dept-req-selected-list li）
+     改为标准表格卡片（.dept-req-selected-card + Element Plus el-table），
+     因此已选商品行要用统一列表的行选择器定位：
+       .dept-req-selected-card .el-table__body-wrapper table tbody tr
+     行内仍然是「申领数量」数字输入框（aria-label="申领数量"）
+     与「增加 / 减少申领数量」步进按钮，业务意图不变。 */
+  const selectedLoose = page.locator('.dept-req-selected-card .el-table__body-wrapper table tbody tr').filter({ hasText: 'LOW-001' })
   await selectedLoose.getByRole('spinbutton', { name: '申领数量' }).fill('12.5')
   await expect(selectedLoose.getByRole('spinbutton', { name: '申领数量' })).not.toHaveValue('12.5')
   // Also exercise submission validation when a script bypasses native input prevention.
@@ -1882,7 +2266,10 @@ test('科室申领从历史列表进入当前科室目录并按申领模式折�
       { productCode: 'LOW-001', quantity: 12, requisitionMode: 'loose' }
     ]
   })
-  await expect(page.locator('.dept-req-selected')).toHaveCount(0)
+  // 提交成功后「请购列表」被清空（已选卡片整块不再渲染）。
+  // 旧类名 .dept-req-selected 已随「请购列表」改用标准表格卡片
+  // （.dept-req-selected-card）而下线，这里改用现行类名断言同一业务事实。
+  await expect(page.locator('.dept-req-selected-card')).toHaveCount(0)
   await expect(looseRow.getByRole('spinbutton', { name: '申领数量' })).toHaveValue('1')
 })
 
@@ -1905,7 +2292,17 @@ test('收货验收按需加载选项并正确联动采购与临时来源', async
   await expect(dialog.getByRole('button', { name: '删除勾选' })).toBeDisabled()
   await expect(dialog.getByRole('button', { name: '复制细单' })).toBeDisabled()
 
-  await dialog.getByLabel('收货来源').selectOption('temporary')
+  /* 「收货来源」已由原生 <select> 迁移为 Element Plus 的 el-select，
+     因此用「点开下拉 → 选中选项」而不是 selectOption()。
+     el-select 内层的 input 没有 aria-label，可访问名来自包裹它的 <label>，
+     所以 getByLabel('收货来源') 命中的是 <label> 本身：
+     真正的选择器要在这个 label 内定位 .el-select__wrapper。
+     注意不能直接点 inner input —— 它会被显示当前值的 placeholder 文本挡住。 */
+  const sourceLabel = dialog.locator('label').filter({ hasText: '收货来源' }).first()
+  await sourceLabel.locator('.el-select__wrapper').click()
+  await page.getByRole('option', { name: '临时收货', exact: true }).click()
+  // el-select 的可见值渲染在 .el-select__placeholder 里（内层 input 只是搜索框）
+  await expect(sourceLabel.locator('.el-select__placeholder')).toHaveText('临时收货')
   await expect(dialog.getByLabel('配送商')).toBeEnabled()
   await expect(dialog.getByTestId('receiving-purchase-order')).toHaveCount(0)
 

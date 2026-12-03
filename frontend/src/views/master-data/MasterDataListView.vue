@@ -13,7 +13,6 @@ import {
   FileUp,
   Flag,
   Layers,
-  Link2,
   ListPlus,
   PackageCheck,
   Pencil,
@@ -23,7 +22,8 @@ import {
   ShieldCheck,
   Trash2,
   Truck,
-  Upload
+  Upload,
+  Warehouse
 } from '@lucide/vue'
 import { useHospitalProductManagement } from '../../composables/useHospitalProductManagement'
 import { useMasterDataExchange } from '../../composables/useMasterDataExchange'
@@ -153,6 +153,8 @@ const {
   selectedWarehouse,
   sortedColumns,
   submitHospitalQuery,
+  submitPartnerQuery,
+  submitListQuery,
   loadHospitalPage,
   changeHospitalPageSize,
   submitDepartmentWarehouseCatalogQuery,
@@ -297,8 +299,6 @@ const {
   deleteSelectedWarehouses,
   openWarehouseLocationDialog,
   closeWarehouseLocationDialog,
-  loadWarehouseLocations,
-  startCreateWarehouseLocation,
   startEditWarehouseLocation,
   saveWarehouseLocation,
   removeWarehouseLocation
@@ -398,7 +398,9 @@ const HOSPITAL_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'status', label: '状态', width: 90, visible: true, weight: 2, minWidth: 70, maxWidth: 130 },
   { key: 'createTime', label: '创建时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
   { key: 'updateTime', label: '修改时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
-  { key: 'actions', label: '操作', width: 200, visible: true, fill: true, minWidth: 150, maxWidth: 280 }
+  // 医院目录的操作列有 详情 / 查看 / 修改 / 启用（停用）共 4~5 个文字按钮，
+  // 宽度按最大字号档（大 18px）预留，避免按钮被截断或挤出单元格。
+  { key: 'actions', label: '操作', width: 320, visible: true, fill: true, minWidth: 300, maxWidth: 460 }
 ]
 const hospitalCols = useListColumns({
   storageKey: 'spd-hospital-catalog-cols-v1',
@@ -475,7 +477,7 @@ const DEPARTMENT_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'status', label: '状态', width: 90, visible: true, weight: 2, minWidth: 70, maxWidth: 130 },
   { key: 'updateTime', label: '修改时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
   { key: 'createTime', label: '创建时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
-  { key: 'actions', label: '操作', width: 200, visible: true, fill: true, minWidth: 150, maxWidth: 280 }
+  { key: 'actions', label: '操作', width: 260, visible: true, fill: true, minWidth: 240, maxWidth: 380 }
 ]
 
 /**
@@ -516,7 +518,7 @@ const CATALOG_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'status', label: '状态', width: 71, visible: true, weight: 2, minWidth: 56, maxWidth: 92 },
   { key: 'createTime', label: '创建时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
   { key: 'updateTime', label: '更新时间', width: 126, visible: true, weight: 3, minWidth: 104, maxWidth: 175 },
-  { key: 'actions', label: '操作', width: 200, visible: true, fill: true, minWidth: 150, maxWidth: 260 }
+  { key: 'actions', label: '操作', width: 260, visible: true, fill: true, minWidth: 240, maxWidth: 380 }
 ]
 
 const WAREHOUSE_COL_DEFAULTS: ListColumnConfig[] = [
@@ -532,7 +534,7 @@ const WAREHOUSE_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'updateTime', label: '修改时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
   { key: 'locationCount', label: '货位数量', width: 110, visible: true, weight: 3, minWidth: 90, maxWidth: 160 },
   { key: 'createTime', label: '创建时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
-  { key: 'actions', label: '操作', width: 200, visible: true, fill: true, minWidth: 150, maxWidth: 280 }
+  { key: 'actions', label: '操作', width: 260, visible: true, fill: true, minWidth: 240, maxWidth: 380 }
 ]
 
 const CAMPUS_COL_DEFAULTS: ListColumnConfig[] = [
@@ -544,7 +546,10 @@ const CAMPUS_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'status', label: '状态', width: 90, visible: true, weight: 2, minWidth: 70, maxWidth: 130 },
   { key: 'updateTime', label: '修改时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
   { key: 'createTime', label: '创建时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
-  { key: 'actions', label: '操作', width: 200, visible: true, fill: true, minWidth: 150, maxWidth: 280 }
+  // 科室管理的操作列有「编辑 / 关联库房 / 删除」三个按钮，
+  // 其中「关联库房」是四字按钮，最大字号档（大 18px）下需要更宽的列，
+  // 否则按钮组会被压缩、最后一个按钮被裁切。
+  { key: 'actions', label: '操作', width: 300, visible: true, fill: true, minWidth: 280, maxWidth: 420 }
 ]
 
 const PARTNER_TIME_COLUMNS = [
@@ -563,7 +568,7 @@ const SUPPLIER_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'email', label: '邮箱', width: 160, visible: true, weight: 4, minWidth: 130, maxWidth: 240 },
   { key: 'address', label: '地址', width: 190, visible: true, weight: 5, minWidth: 130, maxWidth: 300 },
   { key: 'status', label: '状态', width: 90, visible: true, weight: 2, minWidth: 70, maxWidth: 130 },
-  { key: 'actions', label: '操作', width: 200, visible: true, fill: true, minWidth: 150, maxWidth: 280 }
+  { key: 'actions', label: '操作', width: 260, visible: true, fill: true, minWidth: 240, maxWidth: 380 }
 ]
 
 const MANUFACTURER_COL_DEFAULTS: ListColumnConfig[] = [
@@ -574,7 +579,7 @@ const MANUFACTURER_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'contact', label: '联系人', width: 130, visible: true, weight: 3, minWidth: 110, maxWidth: 220 },
   { key: 'address', label: '地址', width: 190, visible: true, weight: 5, minWidth: 130, maxWidth: 300 },
   { key: 'status', label: '状态', width: 90, visible: true, weight: 2, minWidth: 70, maxWidth: 130 },
-  { key: 'actions', label: '操作', width: 200, visible: true, fill: true, minWidth: 150, maxWidth: 280 }
+  { key: 'actions', label: '操作', width: 260, visible: true, fill: true, minWidth: 240, maxWidth: 380 }
 ]
 
 const departmentCols = useListColumns({
@@ -659,8 +664,11 @@ const catalogColBinding = (key: string) => catalogCols.columnBinding(key)
  *      避免硬编码像素在不同分辨率下出现大片留白或表格被压扁。
  * ------------------------------------------------------------------ */
 
-/** 表格最大高度（px），由共享 composable 维护 */
-const { maxHeight: catalogTableMaxHeight } = useFillHeightTable({
+/** 表格最大高度（px），由共享 composable 维护
+ *  ⚠️ 不能解构 maxHeight：useFillHeightTable 返回的是 reactive 对象，
+ *     解构会拿到「解包后的普通数字」，失去响应性（表格永远停在 minHeight）。
+ *     必须整体持有 fillHeightCatalog，再在模板里读 .maxHeight。 */
+const fillHeightCatalog = useFillHeightTable({
   tableRef: catalogTableRef,
   minHeight: 260,
   paginationReserve: 76
@@ -848,27 +856,19 @@ const warehouseColSettingsPop = useColSettingsPopover({
   <section
     class="master-page spd-unified-list"
     :class="{
-      'master-page--aligned': isHospitalCatalog || isSupplierManagement || isManufacturerManagement || isCampusManagement || isDepartmentManagement || isDepartmentWarehouseCatalog || isWarehouseManagement
+      'master-page--aligned': isHospitalCatalog || isSupplierManagement || isManufacturerManagement || isCampusManagement || isDepartmentManagement || isDepartmentWarehouseCatalog || isWarehouseManagement,
+      'master-page--partner': isPartnerCombined
     }"
   >
-    <header v-if="isPartnerCombined" class="md-header md-header--partner">
-      <div class="md-header-inner">
-        <div class="md-header-text">
-          <div class="md-header-crumbs">
-            <strong>基础数据管理</strong>
-          </div>
-          <h2 class="md-header-title">供应商厂家管理</h2>
-          <p class="md-header-sub">统一维护供应商与生产厂家档案，切换页签可分别查看供应商、厂家信息。</p>
-        </div>
-        <div class="md-header-actions">
-          <SpdButton label="刷新" tone="neutral" :disabled="loading"
-            aria-label="刷新"
-            @click="loadPage">
-          <template #icon><RefreshCw :size="16" :class="{ 'md-spin': loading }" /></template>
-        </SpdButton>
-        </div>
-      </div>
-    </header>
+    <!-- 顶部 hero 条已移除：标准页（待审批目录 / 医院目录）没有面包屑 + 大标题 +
+         副标题的 hero 条，只有 MdPageHeader 渲染的隐藏无障碍标题 + 右上角「刷新」按钮。
+         这里用同一个组件补上「刷新」，保证功能与标准页一致、外观无 hero 条。 -->
+    <MdPageHeader
+      v-if="isPartnerCombined"
+      title="供应商厂家管理"
+      :loading="loading"
+      @refresh="loadPage"
+    />
 
     <nav v-if="isPartnerCombined" class="md-tabs sys-master-tabs" aria-label="供应商厂家页签">
       <button
@@ -1210,8 +1210,8 @@ ref="hospitalColSettingsPopRef"
                   <RouterLink class="ulc-action is-neutral" :to="{ name: 'hospital-product-detail', params: { productCode: String((row as Record<string, unknown>).code) } }">查看</RouterLink>
                   <button v-if="authStore.canWrite(code)" type="button" class="ulc-action" @click="openEditProduct(String((row as Record<string, unknown>).code), false)">修改</button>
                   <template v-if="authStore.canWrite(code)">
-                    <button v-if="row.status === '停用'" type="button" class="ulc-action is-info" @click="enableProducts([String(row.code)])">启用</button>
-                    <button v-else type="button" class="ulc-action is-danger" @click="disableProducts([String((row as Record<string, unknown>).code)])">停用</button>
+                    <button v-if="row.status === '停用'" type="button" class="ulc-action is-success" @click="enableProducts([String(row.code)])">启用</button>
+                    <button v-else type="button" class="ulc-action is-warning" @click="disableProducts([String((row as Record<string, unknown>).code)])">停用</button>
                   </template>
                 </div>
               </template>
@@ -1249,7 +1249,7 @@ ref="hospitalColSettingsPopRef"
         @refresh="loadPage"
       />
 
-      <SpdFilterBar @submit="loadPage" @reset="resetSupplierQuery">
+      <SpdFilterBar @submit="submitPartnerQuery" @reset="resetSupplierQuery">
         <label>
             <span>供应商名称</span>
             <input
@@ -1289,7 +1289,7 @@ ref="hospitalColSettingsPopRef"
         @refresh="loadPage"
       />
 
-      <SpdFilterBar @submit="loadPage" @reset="resetManufacturerQuery">
+      <SpdFilterBar @submit="submitPartnerQuery" @reset="resetManufacturerQuery">
         <label>
             <span>厂家名称</span>
             <input
@@ -1328,7 +1328,7 @@ ref="hospitalColSettingsPopRef"
         @refresh="loadPage"
       />
 
-      <SpdFilterBar @submit="loadPage" @reset="resetCampusQuery">
+      <SpdFilterBar @submit="submitListQuery" @reset="resetCampusQuery">
         <label>
             <span>院区编码</span>
             <input
@@ -1367,7 +1367,7 @@ ref="hospitalColSettingsPopRef"
         @refresh="loadPage"
       />
 
-      <SpdFilterBar @submit="loadPage" @reset="resetDepartmentQuery">
+      <SpdFilterBar @submit="submitListQuery" @reset="resetDepartmentQuery">
         <label>
             <span>科室名称 / 编码</span>
             <input
@@ -1476,7 +1476,7 @@ ref="hospitalColSettingsPopRef"
         :loading="loading"
         @refresh="loadPage"
       />
-      <SpdFilterBar @submit="loadPage" @reset="resetWarehouseQuery">
+      <SpdFilterBar @submit="submitListQuery" @reset="resetWarehouseQuery">
         <label>
             <span>库房名称 / 编码</span>
             <input
@@ -2352,11 +2352,14 @@ ref="campusColSettingsPopRef"
           <template #icon><Pencil :size="16" /></template>
         </SpdButton>
           <SpdButton label="关联库房" tone="primary" v-if="authStore.canWrite(code)"
-           
-           
+
             :disabled="!selectedCodes.length || loading"
             @click="openDepartmentWarehouseDialog()">
-          <template #icon><Link2 :size="16" /></template>
+          <!-- 【图标】用 Warehouse（库房轮廓）而不是 Link2：
+               Link2 画的是**两段相扣的圆角矩形**，在小尺寸下会被读成
+               「按钮里还有一个带双层边框的方框」，用户报的就是这个
+               「双层边框」。Warehouse 是单一建筑轮廓，无歧义。 -->
+          <template #icon><Warehouse :size="16" /></template>
         </SpdButton>
           <details class="batch-edit-menu">
             <summary class="md-btn md-btn-primary" aria-label="打开科室导入菜单">
@@ -2713,7 +2716,7 @@ ref="catalogColSettingsPopRef"
           style="width: 100%"
           empty-text="暂无符合条件的科室库房目录"
           @selection-change="onCatalogSelectionChange"
-          :max-height="catalogTableMaxHeight"
+          :max-height="fillHeightCatalog.maxHeight"
           @header-dragend="(width: number, oldWidth: number, column: any) => catalogCols.handleHeaderDragEnd(width, oldWidth, column)">
           <el-table-column type="selection" width="48" align="center" :reserve-selection="false" />
           <el-table-column
@@ -2863,9 +2866,11 @@ ref="catalogColSettingsPopRef"
             <template #default="{ row }">
               <div class="ulc-actions">
                 <button type="button" class="ulc-action" @click="openEditDepartmentWarehouseCatalog(row, false)">编辑</button>
+                <!-- 启用走成功绿、停用走警告橙、删除走危险红：三者语义与后果不同，必须有明确区分度 -->
                 <button
                   type="button"
-                  class="ulc-action is-info"
+                  class="ulc-action"
+                  :class="String(row.status) === '停用' ? 'is-success' : 'is-warning'"
                   @click="updateSelectedDepartmentWarehouseCatalogStatus(String(row.status) === '停用' ? 1 : 0, [String(row.code)])"
                 >
                   {{ String(row.status) === '停用' ? '启用' : '停用' }}
@@ -2939,11 +2944,12 @@ ref="catalogColSettingsPopRef"
           <template #icon><Download :size="16" /></template>
         </SpdButton>
           <SpdButton label="维护货位" tone="primary" v-if="authStore.canWrite(code)"
-           
-           
+
             :disabled="selectedCodes.length !== 1 || loading"
             @click="openWarehouseLocationDialog(undefined, true)">
-          <template #icon><Link2 :size="16" /></template>
+          <!-- 【图标】与「关联库房」同理：Link2 是两段相扣的圆角矩形，
+               小尺寸下会被读成「双层边框」；改用单一轮廓的 Warehouse。 -->
+          <template #icon><Warehouse :size="16" /></template>
         </SpdButton>
           <input
             ref="warehouseImportInput"
@@ -3176,13 +3182,17 @@ ref="warehouseColSettingsPopRef"
 
               <template #default="{ row }">
                 <div class="ulc-actions">
+                  <!-- 【图标一致性】同一组操作按钮必须整套带图标：
+                       编辑 → Pencil，货位 → Warehouse（与工具栏「维护货位」同款），
+                       删除 → Trash2。图标全部取自 @lucide/vue，
+                       与兄弟页（证照管理 / 用户角色管理）用的是同一套图标。 -->
                   <button
                     v-if="authStore.canWrite(code)"
                     type="button"
                     class="ulc-action"
                     @click="openEditWarehouse(row, false)"
                   >
-                    编辑
+                    <Pencil :size="14" /> 编辑
                   </button>
                   <button
                     v-if="authStore.canWrite(code)"
@@ -3190,7 +3200,7 @@ ref="warehouseColSettingsPopRef"
                     class="ulc-action is-info"
                     @click="openWarehouseLocationDialog(row)"
                   >
-                    货位
+                    <Warehouse :size="14" /> 货位
                   </button>
                   <button
                     v-if="authStore.canWrite(code)"
@@ -3198,7 +3208,7 @@ ref="warehouseColSettingsPopRef"
                     class="ulc-action is-danger"
                     @click="deleteSelectedWarehouses([String(row.code)])"
                   >
-                    删除
+                    <Trash2 :size="14" /> 删除
                   </button>
                 </div>
               </template>
@@ -3341,8 +3351,6 @@ ref="warehouseColSettingsPopRef"
       :saving="warehouseLocationSaving"
       :product-options="warehouseProductOptions"
       @close="closeWarehouseLocationDialog"
-      @refresh="loadWarehouseLocations"
-      @create="startCreateWarehouseLocation"
       @edit="startEditWarehouseLocation"
       @save="saveWarehouseLocation"
       @remove="removeWarehouseLocation"
@@ -3396,12 +3404,27 @@ ref="warehouseColSettingsPopRef"
 </template>
 
 <style scoped>
+/* ============================================================
+   科室库房目录列表 —— 与标准页（待审批目录 / 医院目录）完全同款
+   ------------------------------------------------------------
+   目标：斑马纹 + 边框 el-table、表头主色底白字、行高与内边距
+   与 styles/list/unified-list.css 一致。
+
+   历史问题（本段曾是本模块唯一「另起一套」的列表样式）：
+   1. 表头写成深色底（--spd-p-text-strong）+ 深灰字，
+      与标准页的「主色底白字」不一致 —— unified-list.css 只好用
+      !important 才能把白字抢回来；这里改成直接用主色令牌，
+      不再依赖 !important 兜底。
+   2. 行高写死 48px / 60px、内边距写死 0 16px / 8px 16px，
+      字号档位切换时不会跟着变；这里改为走统一令牌。
+   3. 横向滚动条被改成 info 蓝，与标准页不一致；这里还原标准样式。
+   ===================================================================== */
 .department-warehouse-catalog-list-card :deep(.el-table) {
-  --el-table-border-color: var(--spd-p-border);
-  --el-table-header-bg-color: var(--spd-p-text-strong);
-  --el-table-header-text-color: var(--spd-p-text-secondary);
-  --el-table-row-hover-bg-color: var(--spd-p-info-bg);
-  --el-table-current-row-bg-color: var(--spd-p-info-bg);
+  --el-table-border-color: var(--ulc-border);
+  --el-table-header-bg-color: var(--ulc-primary);
+  --el-table-header-text-color: var(--spd-c-text-on-primary);
+  --el-table-row-hover-bg-color: var(--ulc-row-hover);
+  --el-table-current-row-bg-color: var(--ulc-row-hover);
   --el-fill-color-lighter: var(--spd-p-bg-muted);
   overflow: visible;
   border-radius: 0;
@@ -3421,37 +3444,8 @@ ref="warehouseColSettingsPopRef"
   box-shadow: none;
 }
 
-.department-warehouse-catalog-list-card :deep(.el-table__body-wrapper .el-scrollbar__bar.is-horizontal) {
-  z-index: 8;
-  height: 12px;
-  bottom: 2px;
-}
-
-.department-warehouse-catalog-list-card :deep(.el-table__body-wrapper .el-scrollbar__bar.is-horizontal .el-scrollbar__thumb) {
-  min-width: 56px;
-  background: var(--spd-p-info);
-  opacity: 0.86;
-}
-
-.department-warehouse-catalog-list-card :deep(.el-table th.el-table__cell) {
-  height: 48px;
-  padding: 0 16px;
-  color: var(--spd-p-text-secondary);
-  background: var(--spd-p-text-strong);
-  font-weight: 700;
-}
-
-.department-warehouse-catalog-list-card :deep(.el-table td.el-table__cell) {
-  height: 60px;
-  padding: 8px 16px;
-  color: var(--spd-p-text-secondary);
-}
-
-.department-warehouse-catalog-list-card :deep(.el-table .cell) {
-  padding: 0;
-  line-height: var(--spd-lh-base);
-}
-
+/* 固定列（操作列）不再画阴影 —— 与标准页一致，
+   固定列底色由 .el-table__fixed 的背景承接，避免出现「框中框」。 */
 .department-warehouse-catalog-list-card :deep(.el-table__fixed),
 .department-warehouse-catalog-list-card :deep(.el-table__fixed-right),
 .department-warehouse-catalog-list-card :deep(.el-table__fixed-left) {
@@ -3692,6 +3686,39 @@ ref="warehouseColSettingsPopRef"
   display: inline-flex;
   align-items: center;
   gap: 3px;
+}
+
+/* ============================================================
+   列表铺满剩余高度（院区 / 科室 / 供应商 / 厂家 / 医院目录 / 库房）
+   ------------------------------------------------------------
+   目标：对齐「待审批目录」与「医院目录」的标准页形态 ——
+   列表卡片占满内容区剩余高度，数据行少时页面不再留大片空白。
+
+   实现要点（完整的高度链说明见
+   styles/master-data/master-data-standard.override.css 第 1 节，
+   那里是全局样式表，scoped 样式改不到 .spd-content-inner）：
+   1. .spd-content-inner 改成纵向 flex 容器（全局样式表）；
+   2. .master-page 用 `flex: 1 1 0%` 拿到**确定高度**
+      —— flex-basis:0 才能让 flex 分配到全部剩余空间，
+         旧写法 `flex: 1 1 auto`（basis:auto=内容高度）在容器高度不确定时
+         分不到任何空间；
+   3. .master-page 内部用 **flex 纵向列**（不是 grid）：
+      本页 DOM 里还有 inline 的弹窗宿主与条件渲染的状态提示，
+      grid 会把它们当成额外的网格行、挤走列表卡片；
+   4. 列表卡片用 flex:1 + min-height:0 承接剩余高度，
+      纵向滚动交给 el-table 自身的 max-height。
+   ===================================================================== */
+.master-page.master-page--aligned {
+  flex: 1 1 0%;
+  height: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 列表卡片（.master-table-card）与其内层 .md-table-card 都要能收缩 */
+.master-page.master-page--aligned > .master-table-card,
+.master-page.master-page--aligned > .master-table-card > .md-table-card {
+  min-height: 0;
 }
 
 /* ============================================================

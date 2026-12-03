@@ -309,7 +309,7 @@ class InventoryAuditMysqlTest {
         long center = id("SELECT warehouse_id FROM warehouse WHERE warehouse_code=?", code + "-DST");
         long balance = id("SELECT balance_id FROM inventory_balance WHERE warehouse_id=? AND batch_id=?", warehouseId, batchId);
 
-        assertThat(stockReturns.candidates(warehouseId, "batch", null, "", code))
+        assertThat(stockReturns.candidates(warehouseId, "batch", "department", null, center, "", code))
                 .singleElement().satisfies(row -> {
                     assertThat(row).containsEntry("unit", "个").containsEntry("specModel", "测试")
                             .containsKeys("registrationNo", "manufacturerName");
@@ -353,7 +353,7 @@ class InventoryAuditMysqlTest {
         jdbc.update("INSERT INTO quota_package_label_source(label_id,batch_id,source_qty,unit_price,warehouse_id) VALUES (?,?,2,10,?)",
                 label, batchId, warehouseId);
         jdbc.update("UPDATE inventory_batch SET batch_unit_price=1.25 WHERE batch_id=?", batchId);
-        assertThat(stockReturns.candidates(warehouseId, "package", null, "", code))
+        assertThat(stockReturns.candidates(warehouseId, "package", "department", null, center, "", code))
                 .singleElement().satisfies(row ->
                         assertThat((BigDecimal) row.get("unitPrice")).isEqualByComparingTo("2.50"));
         var request = new StockReturnService.ReturnRequest("department", warehouseId, center, null, "package", "退包测试",
@@ -381,7 +381,7 @@ class InventoryAuditMysqlTest {
             jdbc.update("INSERT INTO inventory_batch_trace_code (batch_id,trace_code_id,receiving_item_id,current_warehouse_id,lifecycle_status) VALUES (?,?,1,?,'in_stock')",
                     batchId, trace, warehouseId);
         }
-        var candidates = stockReturns.candidates(warehouseId, "trace", supplier, code, "");
+        var candidates = stockReturns.candidates(warehouseId, "trace", "supplier", supplier, null, code, "");
         assertThat(candidates).hasSize(2);
         long chosen = ((Number) candidates.get(0).get("id")).longValue();
         long other = ((Number) candidates.get(1).get("id")).longValue();
@@ -407,8 +407,8 @@ class InventoryAuditMysqlTest {
         long label = id("SELECT label_id FROM quota_package_label WHERE label_no=?", code);
         jdbc.update("INSERT INTO quota_package_label_source(label_id,batch_id,source_qty,unit_price,warehouse_id) VALUES (?,?,2,10,?)",
                 label, batchId, warehouseId);
-        assertThat(stockReturns.candidates(warehouseId, "package", supplier, code, "")).hasSize(1);
-        assertThat((BigDecimal) stockReturns.candidates(warehouseId, "batch", supplier, code, "").get(0).get("availableQuantity"))
+        assertThat(stockReturns.candidates(warehouseId, "package", "supplier", supplier, null, code, "")).hasSize(1);
+        assertThat((BigDecimal) stockReturns.candidates(warehouseId, "batch", "supplier", supplier, null, code, "").get(0).get("availableQuantity"))
                 .isEqualByComparingTo("3");
 
         var request = new StockReturnService.ReturnRequest("supplier", warehouseId, null, supplier, "package", "退包测试",

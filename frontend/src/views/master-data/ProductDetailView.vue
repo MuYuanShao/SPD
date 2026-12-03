@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, onActivated, onDeactivated, onUnmounted, ref, watch } from 'vue'
-import { Teleport } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Eye, FileText, Pencil, X } from '@lucide/vue'
+import { ArrowLeft, Eye, FileText, Pencil } from '@lucide/vue'
 import { formatStatusText } from '../../utils/chineseDisplay'
 import {
   fetchHospitalProductDetail,
@@ -11,6 +10,7 @@ import {
   type ProductDetail
 } from '../../api/masterData'
 import { useAuthStore } from '../../stores/auth'
+import BaseModal from '../../components/common/BaseModal.vue'
 import type { SpdStatusChipTone } from '../../components/common/SpdStatusChip.vue'
 
 interface DetailField {
@@ -303,21 +303,18 @@ watch(productCode, () => { if (active) void loadDetail() })
         <p v-else class="product-detail-empty-state">暂无附件</p>
       </section>
 
-      <Teleport to="body">
-      <div v-if="previewFile" class="attachment-preview-mask" @click.self="closeAttachment">
-        <section class="attachment-preview-dialog" role="dialog" aria-modal="true" aria-label="附件预览">
-          <header>
-            <div>
-              <p>{{ previewFile.category }}</p>
-              <h3>{{ previewFile.fileName }}</h3>
-            </div>
-            <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭附件预览" @click="closeAttachment">
-              <template #icon><X :size="18" /></template>
-            </SpdButton>
-          </header>
+      <BaseModal
+        :open="Boolean(previewFile)"
+        width="1000px"
+        :body-max-height="'76vh'"
+        title="附件预览"
+        :subtitle="previewFile?.category"
+        @close="closeAttachment"
+      >
+        <template #body>
           <p v-if="previewLoading" role="status">正在读取附件...</p>
           <p v-else-if="previewError" role="alert">{{ previewError }}</p>
-          <img v-else-if="previewUrl && previewType.startsWith('image/')" class="product-attachment-image" :src="previewUrl" :alt="previewFile.fileName" />
+          <img v-else-if="previewUrl && previewType.startsWith('image/')" class="product-attachment-image" :src="previewUrl" :alt="previewFile?.fileName" />
           <iframe
             v-else-if="previewUrl && previewType === 'application/pdf'"
             class="attachment-preview-frame"
@@ -326,12 +323,11 @@ watch(productCode, () => { if (active) void loadDetail() })
           ></iframe>
           <div v-else class="attachment-preview-empty">
             <FileText :size="36" aria-hidden="true" />
-            <strong>{{ previewFile.fileName }}</strong>
+            <strong>{{ previewFile?.fileName }}</strong>
             <span>该格式不支持在线预览</span>
           </div>
-        </section>
-      </div>
-      </Teleport>
+        </template>
+      </BaseModal>
     </template>
   </main>
 </template>

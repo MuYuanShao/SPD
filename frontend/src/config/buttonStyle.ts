@@ -179,7 +179,12 @@ export const BUTTON_STYLE_BY_LABEL: Readonly<Record<string, SpdButtonStyle>> = {
   下一页: { tone: 'neutral', variant: 'solid', size: 'default' },
   下一条: { tone: 'neutral', variant: 'solid', size: 'default' },
   重置: { tone: 'neutral', variant: 'solid', size: 'default' },
+  /* 「清除」= 清掉当前选中项（不落库、不破坏数据），
+     语义等同「重置」这类中性次要动作。 */
+  清除: { tone: 'neutral', variant: 'solid', size: 'default' },
   导出: { tone: 'info', variant: 'solid', size: 'default' },
+  '导出 CSV': { tone: 'info', variant: 'solid', size: 'default' },
+  '导出当前页': { tone: 'info', variant: 'solid', size: 'default' },
   导入模板: { tone: 'info', variant: 'solid', size: 'default' },
   下载: { tone: 'neutral', variant: 'solid', size: 'default' },
   下载导入模板: { tone: 'info', variant: 'solid', size: 'default' },

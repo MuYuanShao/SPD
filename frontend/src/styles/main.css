@@ -25,6 +25,12 @@
 @import "./components/pagination.css";
 @import "./components/table-overrides.css";
 @import "./components/modal.css";
+/* 全局弹窗标准化收口（唯一出处）
+   必须排在 components/modal.css 之后：
+   它把遗留自绘弹窗与 el-dialog 统一到 BaseModal 的标准规格
+   （浅色半透明遮罩 / 纯白外壳 / 浅色渐变深字标题 + 3px 主色竖条 /
+    纯白底部 + 1px 上边框），直到各页面迁移到 BaseModal 为止。 */
+@import "./components/modal-standard.css";
 /* 浮层层级（el-select / el-popover / el-date-picker / el-tooltip）
    必须排在 components/modal.css 之后：弹窗遮罩 z-index 为 99999，
    这些 teleport 到 body 的浮层默认只有 2000，需要抬到遮罩之上才可点击。 */
@@ -41,6 +47,23 @@
 @import "./catalog/pending-product-approval-list.override.css";
 @import "./master-data/master-data-all.override.css";
 @import "./master-data/master-data-list.override.css";
+/* 供应商厂家管理样式标准化（列表铺满剩余高度 + 弹窗浅色头深色字）
+   必须排在 master-data-list.override.css 之后：
+   本文件要覆盖 supplier-management.css / manufacturer-management.css
+   里旧弹窗头部的深色渐变 + 浅色文字写法。 */
+@import "./master-data/partner-management.override.css";
+/* 主数据弹窗标准化（el-select 下拉 + 下划线分隔 + 浅色弹窗头）
+   必须排在 master-data/*.css 之后：
+   它要覆盖 supplier-management.css / manufacturer-management.css /
+   campus-management.css / department-management.css 里旧的
+   「分组带边框 + 圆角 + 渐变」写法（框中框的来源）。 */
+@import "./master-data/master-dialog-standard.override.css";
+/* 基础数据管理 · 界面标准化（唯一出处）
+   负责：高度链（列表确定地占满剩余高度）/ 去掉顶部 hero 条 /
+   表格宿主（确定高度）/ 操作列固定与预留宽度 / 表单控件字段令牌。
+   必须排在 master-data/*.css 与 master-dialog-standard.override.css 之后，
+   才能压过组件内 import 的旧样式。 */
+@import "./master-data/master-data-standard.override.css";
 /* 统一列表样式（斑马纹带边框表格 / 列设置 / 状态条 / 4px 圆角按钮）
    全局引入，保证所有采用 .spd-unified-list 的页面样式一致 */
 @import "./list/unified-list.css";
@@ -65,6 +88,13 @@
    本文件同时把 .ulc-chip / .status-pill / .status-badge / .md-status
    收敛到同一规格（迁移期兼容别名），保证列表状态条全站一致。 */
 @import "./components/spd-status-chip.css";
+/* 全站标准弹窗**内容**模板（唯一出处）
+   配套 BaseModal.vue：外壳由组件负责，本文件负责内容层规格，
+   作为全系统「新增 / 编辑 / 详情」弹窗的唯一样式来源。
+   排在 spd-status-chip.css 之后、global-standards.override.css 之前：
+   字段令牌（--spd-p-field-*）与筛选栏同源，
+   但必须早于全局收口文件，避免被其中的旧规则压过。 */
+@import "./components/spd-modal-template.css";
 /* 全站文字过长省略 + 悬浮提示（唯一出处）
    排在 spd-status-chip.css 之后：提供 .spd-ellipsis / .spd-ellipsis-multi /
    .spd-ellipsis-cell 三个工具类，以及 data-tip 纯 CSS 悬浮提示气泡。
@@ -83,6 +113,27 @@
 @import "./layout/content-surface.css";
 /* 列宽策略：方案 B（自适应填充），由 feature/ui-col-b-auto-fit 分支引入 */
 @import "./layout/column-strategy-b.css";
+/* 全站界面标准化 · 非基础数据模块（唯一出处）
+   以「待审批目录」「医院目录」为标准页，把其余页面对齐：
+   高度链（列表占满剩余高度）/ 表头主色实底白字 / 单元格可换行 /
+   操作列固定右侧 / 列设置按钮 warning+ghost / 弹窗浅色头深色字 /
+   分组标题主色竖条 / 表单控件 34px 字段令牌。
+   必须排在 components/* 与 layout/* 之后，才能压过它们的规则。 */
+@import "./global-standards.override.css";
+/* 定数包模块 · UI 标准化（唯一出处）
+   把定数包模块 6 个菜单的工具条（主操作在左、「列设置」在同一行最右）
+   与列表状态条（改用全站通用 SpdStatusChip 令牌）对齐到标准页。
+   全部选择器锚定 .quota-package-page，不影响基础数据等其它模块。
+   必须排在 global-standards.override.css 之后，才能压过
+   supply-chain/quota-package.override.css（它的 import 顺序在前面）。 */
+@import "./supply-chain/quota-package.standard.css";
+/* 供应链业务模块 · UI 标准化（唯一出处，不含定数包模块）
+   把供应链各菜单对齐到标准页（待审批目录 / 医院目录 / 证照管理）：
+   Element Plus 中文日历单边框（无「框中框」）/ 工具条单行（左按钮 + 右「列设置」）/
+   操作列允许换行且宽度足够 / 状态条统一 SpdStatusChip / 筛选栏字段令牌。
+   必须排在 global-standards.override.css 之后，才能覆盖它对
+   .ulc-actions 的 `flex-wrap: nowrap` 通用规则（供应链操作列必须允许换行）。 */
+@import "./supply-chain/supply-chain.standard.css";
 /* 全局配色方案 · 标准白（默认）
    「静墨宣纸」「暗夜黑」两套方案当前暂未开放：
    切换器里灰显不可选，stores/theme.ts 也会把历史残留值迁移回标准白，
@@ -469,7 +520,11 @@ textarea:focus-visible {
   font-weight: 700;
 }
 
-.supplier-form-grid input,
+/* 注意：必须排除 Element Plus 的**内层** input
+   （.el-select__input / .el-input__inner / .el-range-input）。
+   它们的外观由外层 .el-select__wrapper 负责，
+   这里若再画一层实体边框，就会出现「选择框里面还有一个框」。 */
+.supplier-form-grid input:not(.el-select__input):not(.el-input__inner):not(.el-range-input),
 .supplier-form-grid select {
   min-height: 38px;
   border: 1px solid var(--line);
@@ -480,7 +535,7 @@ textarea:focus-visible {
   font: inherit;
 }
 
-.supplier-form-grid input[readonly] {
+.supplier-form-grid input:not(.el-select__input):not(.el-input__inner):not(.el-range-input)[readonly] {
   background: var(--spd-p-bg-muted);
   color: var(--spd-p-text-muted);
   cursor: not-allowed;

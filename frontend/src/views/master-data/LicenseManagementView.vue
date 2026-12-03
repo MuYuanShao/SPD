@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { Teleport } from 'vue'
 import { Check, Columns3, ChevronDown, Eye, FileText, Plus, Search, Trash2, Upload, X, Pencil, Download } from '@lucide/vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import MdDataTableCard from '../../components/master-data/MdDataTableCard.vue'
 import MdEmptyState from '../../components/master-data/MdEmptyState.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
+import BaseModal from '../../components/common/BaseModal.vue'
 import SpdStatusChip, { type SpdStatusChipTone } from '../../components/common/SpdStatusChip.vue'
 import { useNotify } from '../../composables/useNotify'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
@@ -73,6 +73,8 @@ const revisions = ref<Array<LicenseRevision & { snapshot: Record<string, any> }>
 const historyTitle = ref('')
 const historyLicenseId = ref<number | null>(null)
 const historyFileOpen = ref(false)
+/** 历史附件阅览弹窗当前查看的版本号（大图查看器下载历史附件时需要带上） */
+const historyRevisionNo = ref<number | null>(null)
 const ownerSearched = ref(false)
 
 async function searchOwners(pageNumber = 1) {
@@ -120,6 +122,46 @@ const previewBlobUrl = ref('')
 const previewContentType = ref('')
 const previewName = ref('')
 const previewing = ref(false)
+
+/* ===== 大图查看器（点击预览图进入） =====
+   参照标准页「待审批目录 → 资质阅览」的 .qual-viewer 结构：
+   覆盖层 + 头部（文件名 / 来源）+ 大图区 + 底部（序号 + 下载）。
+   用户要求：放大查看界面**只保留下载相关的按钮**，其它按钮去掉
+   （因此不做左右翻看，只保留「下载」与「关闭」）。 */
+const viewerOpen = ref(false)
+
+/** 当前查看的附件（用于大图查看器的文件名 / 下载） */
+const viewerAttachment = ref<LicenseAttachment | null>(null)
+
+/** 大图查看器里正在查看的历史附件（历史弹窗进入时用） */
+const viewerHistoryRevision = ref<number | null>(null)
+
+/** 打开大图查看器 */
+function openViewer(attachment: LicenseAttachment, revision?: number) {
+  viewerAttachment.value = attachment
+  viewerHistoryRevision.value = revision ?? null
+  viewerOpen.value = true
+}
+/** 关闭大图查看器 */
+function closeViewer() {
+  viewerOpen.value = false
+}
+
+/** 判断附件是否支持浏览器内直接渲染（图片） */
+function isPreviewImage(attachment: LicenseAttachment | null) {
+  if (!attachment) return false
+  const type = String(attachment.fileType || '').toLowerCase()
+  const name = String(attachment.fileName || '').toLowerCase()
+  return type.startsWith('image/') || /\.(png|jpe?g|gif|bmp|webp)$/.test(name)
+}
+
+/** 判断附件是否是 PDF */
+function isPreviewPdf(attachment: LicenseAttachment | null) {
+  if (!attachment) return false
+  const type = String(attachment.fileType || '').toLowerCase()
+  const name = String(attachment.fileName || '').toLowerCase()
+  return type.includes('pdf') || name.endsWith('.pdf')
+}
 
 function emptyForm(): LicensePayload {
   return {
@@ -191,6 +233,16 @@ function switchTab(type: LicenseType) {
 }
 
 function onSearch() {
+  page.value = 1
+  loadList()
+}
+
+/**
+ * 重置筛选条件（标准页筛选栏的「重置」按钮）。
+ * 只清空关键字并回到第一页，其余行为与「查询」一致。
+ */
+function onReset() {
+  keyword.value = ''
   page.value = 1
   loadList()
 }
@@ -357,6 +409,9 @@ async function previewAttachment(attachment: LicenseAttachment, revision?: numbe
     previewBlobUrl.value = URL.createObjectURL(blob)
     previewContentType.value = contentType
     previewName.value = attachment.fileName
+    // 记住当前预览的附件，供大图查看器（放大 / 下载）使用
+    viewerAttachment.value = attachment
+    viewerHistoryRevision.value = revision ?? null
   } catch (err) {
     notify.error(err instanceof Error ? err.message : '附件预览失败')
   } finally {
@@ -369,11 +424,37 @@ function closePreview() {
   previewBlobUrl.value = ''
   previewContentType.value = ''
   previewName.value = ''
+  viewerAttachment.value = null
+  viewerHistoryRevision.value = null
 }
 
 async function downloadAttachment(attachment: LicenseAttachment) {
   try {
     const { blob } = await fetchLicenseAttachmentBlob(attachment.id)
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = attachment.fileName
+    link.click()
+    URL.revokeObjectURL(url)
+  } catch (err) {
+    notify.error(err instanceof Error ? err.message : '附件下载失败')
+  }
+}
+
+/**
+ * 大图查看器里的下载：历史附件需要带 licenseId + revision 参数，
+ * 否则会下载到最新版本的文件而不是当时的那一版。
+ */
+async function downloadViewerAttachment() {
+  const attachment = viewerAttachment.value
+  if (!attachment) return
+  try {
+    const revision = viewerHistoryRevision.value
+    const { blob } = await fetchLicenseAttachmentBlob(
+      attachment.id,
+      revision !== null && historyLicenseId.value !== null ? { licenseId: historyLicenseId.value, revision } : undefined
+    )
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
@@ -398,7 +479,11 @@ const LICENSE_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'attachmentCount', label: '附件', width: 80, visible: true, weight: 2, minWidth: 70, maxWidth: 120 },
   { key: 'createTime', label: '创建时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
   { key: 'updateTime', label: '修改时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
-  { key: 'actions', label: '操作', width: 200, visible: true, fill: true, minWidth: 150, maxWidth: 280 }
+  // 操作列：证照管理一行有 5 个按钮（编辑 / 续证 / 历史 / 附件 / 删除），
+  // 按钮多 → 宽度按「能放下 3 个 + 换行 2 个」预留，
+  // 换行后不再溢出到相邻列（配合 master-data-standard.override.css 第 4 节
+  // 的 .license-page .ulc-actions { flex-wrap: wrap }）。
+  { key: 'actions', label: '操作', width: 260, visible: true, fill: true, minWidth: 220, maxWidth: 440 }
 ]
 
 const licenseCols = useListColumns({
@@ -503,32 +588,33 @@ onUnmounted(closePreview)
       </button>
     </div>
 
-    <div class="license-toolbar md-table-toolbar">
-      <div class="license-search md-table-toolbar-main">
+    <!-- 筛选区：统一走 SpdFilterBar（与标准页「待审批目录 / 医院目录」同款）。
+         操作区由组件统一渲染「重置 → 查询」，本页不再自绘按钮，
+         保证全站查询 / 重置按钮的配色、图标与排列顺序完全一致。 -->
+    <SpdFilterBar :loading="loading" @submit="onSearch" @reset="onReset">
+      <label>
+        <span>关键字</span>
         <input
           v-model.trim="keyword"
+          class="md-input"
+          type="search"
           :placeholder="`搜索证照名称、编号、${activeTabInfo.ownerLabel}名称或编码`"
           @keyup.enter="onSearch"
         />
-        <SpdButton label="查询" tone="primary" @click="onSearch">
-          <template #icon><Search :size="16" /></template>
-        </SpdButton>
-      </div>
-      <div class="md-table-toolbar-main">
-        <SpdButton tone="primary" @click="openCreateModal">
-          <template #icon><Plus :size="16" /></template>
-          新增{{ activeTabInfo.label }}
-        </SpdButton>
-      </div>
-    </div>
+      </label>
+    </SpdFilterBar>
 
     <!-- 请求失败统一由通用消息接口（Element Plus 消息弹层）抛出，
          不再在页面上方渲染内联错误条。 -->
 
     <MdDataTableCard>
       <template #toolbar>
+        <SpdButton tone="primary" @click="openCreateModal">
+          <template #icon><Plus :size="16" /></template>
+          新增{{ activeTabInfo.label }}
+        </SpdButton>
         <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="licenseColSettingsAnchorRef"
+          <SpdButton label="列设置" tone="warning" variant="ghost" ref="licenseColSettingsAnchorRef"
            
            
             @click="licenseCols.settingsOpen.value = !licenseCols.settingsOpen.value">
@@ -750,22 +836,22 @@ ref="licenseColSettingsPopRef"
     </MdDataTableCard>
 
     <!-- 新增 / 编辑证照 -->
-    <Teleport to="body">
-    <div v-if="showFormModal" class="attachment-preview-mask" @click.self="closeFormModal">
-      <section class="license-form-dialog" role="dialog" aria-modal="true">
-        <header class="lf-dialog-header">
-          <div class="lf-dialog-title">
-            <p>{{ activeTabInfo.label }}</p>
-            <h3>{{ renewalMode ? '续证' : editId === null ? '新增' : '编辑' }}{{ activeTabInfo.label }}</h3>
-            <span v-if="renewalMode" class="lf-dialog-tag lf-dialog-tag-renew">续证模式</span>
-            <span v-else-if="editId !== null" class="lf-dialog-tag lf-dialog-tag-edit">编辑模式</span>
-          </div>
-          <SpdButton label="" tone="primary" aria-label="关闭" :disabled="saving" @click="closeFormModal">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-        </header>
+    <BaseModal
+      :open="showFormModal"
+      width="900px"
+      :body-max-height="'76vh'"
+      :title="renewalMode ? '续证' : editId === null ? '新增' : '编辑'"
+      :subtitle="`证照管理 · ${activeTabInfo.label}`"
+      :loading="saving"
+      @close="closeFormModal"
+    >
+      <template #status>
+        <span v-if="renewalMode" class="lf-dialog-tag lf-dialog-tag-renew">续证模式</span>
+        <span v-else-if="editId !== null" class="lf-dialog-tag lf-dialog-tag-edit">编辑模式</span>
+      </template>
+      <template #body>
         <form class="lf-dialog-form" @submit.prevent="submitForm">
-          <div class="lf-dialog-form-grid">
+          <div class="spd-modal-form lf-dialog-form-grid">
             <label class="lf-field wide">
               <span>证照名称</span>
               <input v-model.trim="form.licenseName" required />
@@ -818,7 +904,17 @@ ref="licenseColSettingsPopRef"
               </label>
               <label class="lf-field">
                 <span>签发日期</span>
-                <input v-model="form.issueDate" type="date" />
+                <el-date-picker
+                  v-model="form.issueDate"
+                  type="date"
+                  value-format="YYYY-MM-DD"
+                  format="YYYY-MM-DD"
+                  placeholder="请选择签发日期"
+                  :clearable="true"
+                  :disabled="saving"
+                  popper-class="spd-select-popper"
+                  class="lf-date-picker"
+                />
               </label>
             </template>
             <template v-else>
@@ -836,13 +932,34 @@ ref="licenseColSettingsPopRef"
               </label>
               <label class="lf-field">
                 <span>签订日期</span>
-                <input v-model="form.issueDate" type="date" />
+                <el-date-picker
+                  v-model="form.issueDate"
+                  type="date"
+                  value-format="YYYY-MM-DD"
+                  format="YYYY-MM-DD"
+                  placeholder="请选择签订日期"
+                  :clearable="true"
+                  :disabled="saving"
+                  popper-class="spd-select-popper"
+                  class="lf-date-picker"
+                />
               </label>
             </template>
 
             <label class="lf-field">
               <span>有效期至</span>
-              <input v-model="form.expireDate" type="date" :required="renewalMode" />
+              <el-date-picker
+                v-model="form.expireDate"
+                type="date"
+                value-format="YYYY-MM-DD"
+                format="YYYY-MM-DD"
+                placeholder="请选择有效期至"
+                :clearable="true"
+                :disabled="saving"
+                :required="renewalMode"
+                popper-class="spd-select-popper"
+                class="lf-date-picker"
+              />
               <small v-if="renewalMode">原有效期：{{ previousExpiry || '未维护' }}；续证须填写新有效期</small>
             </label>
             <label class="lf-field">
@@ -874,39 +991,36 @@ ref="licenseColSettingsPopRef"
               <li v-for="(file, index) in formAttachmentFiles" :key="`${file.name}-${file.size}-${file.lastModified}`">
                 <span class="lf-file-name" :title="file.name">{{ file.name }}</span>
                 <span class="lf-file-size">{{ (file.size / 1024).toFixed(1) }} KB</span>
-                <SpdButton label="移除" @click="formAttachmentFiles.splice(index, 1)">
+                <SpdButton label="移除" tone="danger" class="lf-file-remove"
+                  @click="formAttachmentFiles.splice(index, 1)">
           <template #icon><X :size="14" /></template>
         </SpdButton>
               </li>
             </ul>
             <small v-else-if="!uploadedFormAttachmentCount" class="lf-upload-hint">尚未选择附件</small>
           </div>
+        </form>
+      </template>
 
-          <div class="lf-dialog-actions">
-            <SpdButton label="取消" tone="neutral" :disabled="saving" @click="closeFormModal"></SpdButton>
-            <SpdButton tone="success" type="submit" :disabled="saving">
+      <template #footer>
+        <SpdButton label="取消" tone="neutral" :disabled="saving" @click="closeFormModal"></SpdButton>
+        <SpdButton tone="success" type="button" :disabled="saving" :loading="saving" @click="submitForm">
           <template #icon><Check :size="16" /></template>
           {{ saving ? '保存中...' : '保存' }}
         </SpdButton>
-          </div>
-        </form>
-      </section>
-    </div>
-    </Teleport>
+      </template>
+    </BaseModal>
 
     <!-- 证照历史 -->
-    <Teleport to="body">
-    <div v-if="historyOpen" class="attachment-preview-mask" @click.self="historyOpen = false">
-      <section class="lh-dialog" role="dialog" aria-modal="true">
-        <header class="lh-dialog-header">
-          <div class="lh-dialog-title">
-            <p>历史记录</p>
-            <h3>证照历史：{{ historyTitle }}</h3>
-          </div>
-          <SpdButton label="" tone="primary" aria-label="关闭" @click="historyOpen = false">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-        </header>
+    <BaseModal
+      :open="historyOpen"
+      width="900px"
+      :body-max-height="'76vh'"
+      title="证照历史"
+      :subtitle="historyTitle"
+      @close="historyOpen = false"
+    >
+      <template #body>
         <div class="lh-dialog-body">
           <p v-if="historyLoading" class="approval-empty">正在加载历史...</p>
           <p v-else-if="!revisions.length" class="approval-empty">该历史证照尚未产生版本记录；首次编辑或续证时会保留原版本。</p>
@@ -956,13 +1070,11 @@ ref="licenseColSettingsPopRef"
                 <span class="lh-rev-label">当时附件</span>
                 <span class="lh-rev-value lh-rev-files">
                   <template v-if="revision.snapshot.attachments?.length">
-                    <SpdButton tone="primary" size="small" v-for="file in revision.snapshot.attachments"
+                    <SpdButton tone="primary" label="查看附件" size="small" v-for="file in revision.snapshot.attachments"
                       :key="file.id"
-                     
-                     
-                      @click="historyFileOpen = true; closePreview(); previewAttachment(file, revision.revisionNo)">
+                      class="lh-rev-file-btn"
+                      @click="historyRevisionNo = revision.revisionNo; historyFileOpen = true; closePreview(); previewAttachment(file, revision.revisionNo)">
           <template #icon><Eye :size="13" /></template>
-          {{ file.fileName }}
         </SpdButton>
                   </template>
                   <span v-else class="lh-rev-no-files">无</span>
@@ -971,29 +1083,28 @@ ref="licenseColSettingsPopRef"
             </div>
           </article>
         </div>
-      </section>
-    </div>
-    </Teleport>
+      </template>
+    </BaseModal>
 
     <!-- 历史附件阅览 -->
-    <Teleport to="body">
-    <div v-if="historyFileOpen" class="attachment-preview-mask" @click.self="historyFileOpen = false; closePreview()">
-      <section class="license-attachment-dialog" role="dialog" aria-modal="true">
-        <header class="la-dialog-header">
-          <div class="la-dialog-title">
-            <p>历史附件</p>
-            <h3>{{ previewName || '历史附件阅览' }}</h3>
-          </div>
-          <SpdButton label="" tone="primary" aria-label="关闭" @click="historyFileOpen = false; closePreview()">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-        </header>
+    <BaseModal
+      :open="historyFileOpen"
+      width="1000px"
+      :body-max-height="'76vh'"
+      title="历史附件"
+      :subtitle="previewName || '历史附件阅览'"
+      @close="historyFileOpen = false; closePreview()"
+    >
+      <template #body>
         <div class="la-dialog-body">
           <div class="la-attachment-preview la-full-preview">
             <p v-if="previewing" class="approval-empty">正在加载附件...</p>
             <img
               v-else-if="previewBlobUrl && previewContentType.startsWith('image/')"
+              class="la-preview-image"
               :src="previewBlobUrl" :alt="previewName"
+              title="点击图片可放大查看"
+              @click="openViewer(viewerAttachment!, historyRevisionNo ?? undefined)"
             />
             <iframe
               v-else-if="previewBlobUrl && previewContentType.includes('pdf')"
@@ -1002,23 +1113,19 @@ ref="licenseColSettingsPopRef"
             <p v-else class="approval-empty">该格式请从历史记录中下载查看</p>
           </div>
         </div>
-      </section>
-    </div>
-    </Teleport>
+      </template>
+    </BaseModal>
 
     <!-- 附件阅览 -->
-    <Teleport to="body">
-    <div v-if="showAttachmentModal" class="attachment-preview-mask" @click.self="closePreview(); showAttachmentModal = false">
-      <section class="license-attachment-dialog" role="dialog" aria-modal="true">
-        <header class="la-dialog-header">
-          <div class="la-dialog-title">
-            <p>附件阅览</p>
-            <h3>{{ attachmentLicense?.licenseName }}</h3>
-          </div>
-          <SpdButton label="" tone="primary" aria-label="关闭" @click="closePreview(); showAttachmentModal = false">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-        </header>
+    <BaseModal
+      :open="showAttachmentModal"
+      width="1100px"
+      :body-max-height="'76vh'"
+      title="附件阅览"
+      :subtitle="attachmentLicense?.licenseName"
+      @close="closePreview(); showAttachmentModal = false"
+    >
+      <template #body>
         <div class="la-dialog-body">
           <div class="la-attachment-list">
             <p v-if="attachmentLicense?.sourceSystem === 'MCP-UI'">来源证照由MCP下发并经院内审批生效，变更请在MCP-UI发起。</p>
@@ -1050,7 +1157,15 @@ ref="licenseColSettingsPopRef"
           </div>
           <div class="la-attachment-preview">
             <template v-if="previewBlobUrl">
-              <img v-if="previewContentType.startsWith('image/')" :src="previewBlobUrl" :alt="previewName" />
+              <!-- 图片：直接展示 + 点击放大查看 -->
+              <img
+                v-if="previewContentType.startsWith('image/')"
+                class="la-preview-image"
+                :src="previewBlobUrl"
+                :alt="previewName"
+                title="点击图片可放大查看"
+                @click="openViewer(viewerAttachment!)"
+              />
               <iframe v-else-if="previewContentType.includes('pdf')" :src="previewBlobUrl" :title="previewName" />
               <p v-else class="approval-empty">该文件类型不支持在线预览，请下载后查看：{{ previewName }}</p>
             </template>
@@ -1058,11 +1173,52 @@ ref="licenseColSettingsPopRef"
               <Eye :size="40" />
               <p>点击左侧「阅览」查看证照附件</p>
             </div>
+            <p v-if="previewBlobUrl && previewContentType.startsWith('image/')" class="la-preview-tip">
+              点击图片可放大查看，放大后可下载原文件。
+            </p>
           </div>
         </div>
-      </section>
-    </div>
-    </Teleport>
+      </template>
+    </BaseModal>
+
+    <!-- 大图查看器（覆盖层）：只保留「下载」相关的按钮 -->
+    <BaseModal
+      :open="viewerOpen && Boolean(viewerAttachment)"
+      width="1100px"
+      :body-max-height="'76vh'"
+      title="附件大图查看"
+      :subtitle="viewerAttachment?.fileName"
+      @close="closeViewer"
+    >
+      <template #body>
+        <div class="la-viewer-body">
+          <div class="la-viewer-head-text">
+            <strong :title="viewerAttachment?.fileName">{{ viewerAttachment?.fileName }}</strong>
+            <span>证照附件 · {{ ((viewerAttachment?.size ?? 0) / 1024).toFixed(1) }} KB</span>
+          </div>
+          <img
+            v-if="previewBlobUrl && previewContentType.startsWith('image/')"
+            class="la-viewer-image"
+            :src="previewBlobUrl"
+            :alt="previewName"
+          />
+          <iframe
+            v-else-if="previewBlobUrl && previewContentType.includes('pdf')"
+            class="la-viewer-pdf"
+            :src="previewBlobUrl"
+            :title="previewName"
+          />
+          <p v-else class="approval-empty">该文件格式不支持在线预览，请下载后查看。</p>
+        </div>
+      </template>
+
+      <template #footer>
+        <span class="la-viewer-foot-label">证照附件</span>
+        <SpdButton label="下载" tone="neutral" @click="downloadViewerAttachment">
+          <template #icon><Download :size="15" /></template>
+        </SpdButton>
+      </template>
+    </BaseModal>
   </div>
 </template>
 
@@ -1074,10 +1230,11 @@ ref="licenseColSettingsPopRef"
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 32px;
-  padding: 5px 14px;
+  /* 与字段令牌同高（34px），与标准页弹窗里的次要按钮一致 */
+  min-height: var(--spd-p-field-height);
+  padding: 0 var(--spd-p-field-padding-x);
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--spd-p-field-radius);
   font-size: var(--spd-font-size-base);
   font-weight: 600;
   cursor: pointer;
@@ -1107,13 +1264,22 @@ ref="licenseColSettingsPopRef"
   box-shadow: var(--spd-p-shadow-2);
 }
 
+/* 「选择附件 / 上传附件」按钮：外层用 <label> 包着隐藏的 file input，
+   不能换成 SpdButton 组件（那样点击不到 input），
+   但配色必须与标准页弹窗里的次要按钮一致：
+   浅底 + 1px 描边 + 深色文字，hover 走主色（不再是旧的渐变实心）。 */
 .lf-btn-secondary {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--spd-p-primary) 10%, transparent), color-mix(in srgb, var(--spd-p-success-text) 10%, transparent));
-  color: var(--spd-p-primary-hover); border-color: color-mix(in srgb, var(--spd-p-primary) 20%, transparent);
+  background: var(--spd-p-btn-neutral-bg);
+  color: var(--spd-p-btn-neutral-text);
+  border-color: var(--spd-p-btn-neutral-border);
 }
+
 .lf-btn-secondary:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-hover));
-  color: var(--spd-p-bg); box-shadow: var(--spd-p-shadow-2);
+  background: var(--spd-p-btn-neutral-hover-bg);
+  color: var(--spd-p-primary);
+  border-color: var(--spd-p-primary-border);
+  box-shadow: none;
+  transform: none;
 }
 
 .lf-btn-info {
@@ -1193,99 +1359,26 @@ ref="licenseColSettingsPopRef"
   font-weight: 700;
 }
 
-.license-toolbar {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 0;
-  background: var(--spd-p-bg);
-  border: 1px solid var(--spd-p-border);
-  border-radius: 8px;
-  padding: 12px 16px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-
-/* 搜索区：与统一列表工具栏保持一致的输入框样式 */
-.license-search {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex: 1;
-  max-width: 520px;
-}
-.license-search input {
-  flex: 1;
-  min-width: 0;
-  /* 与标准列表页一致：控件总高 38px（box-sizing 统一后由 min-height 决定） */
-  box-sizing: border-box;
-  min-height: 38px;
-  padding: 0 12px;
-  /* 与标准列表页（科室库房目录）一致：边框走 --ulc-border 令牌 */
-  border: 1px solid var(--ulc-border, var(--spd-p-border));
-  border-radius: var(--ulc-radius, 4px);
-  background: var(--ulc-bg-container, var(--spd-p-bg));
-  color: var(--spd-text-primary);
-  font-size: var(--spd-font-size-base);
-  line-height: var(--spd-lh-base);
-}
-.license-search input:focus {
-  outline: none;
-  border-color: var(--ulc-primary, var(--spd-p-primary));
-  box-shadow: var(--spd-p-shadow-1);
-}
+/* ============================================================
+   筛选区与工具条
+   ------------------------------------------------------------
+   筛选区已迁移为统一组件 <SpdFilterBar>，
+   「新增」按钮已移入 MdDataTableCard 的 #toolbar 插槽，
+   因此本页不再需要 .license-toolbar / .license-search 这两套局部样式
+   （旧的 .license-search 还带 38px 控件高度与独立描边，
+     与 styles/components/spd-input.css 的 34px 字段令牌不一致，
+     正是「框中框」的来源之一，已随模板一并移除）。
+   ============================================================ */
 
 .license-message { color: var(--spd-p-success-strong); font-size: var(--spd-font-size-sm); margin: 0 0 8px; }
 .license-error { color: var(--spd-p-danger-strong); font-size: var(--spd-font-size-sm); margin: 0 0 8px; }
 
 /* ============================================================
-   新增/编辑证照弹窗
+   新增/编辑证照弹窗（内容层）
+   ------------------------------------------------------------
+   弹窗外壳（遮罩 / 头部 / 底部操作条）由 BaseModal 统一提供，
+   这里只描述**内容层**的补充样式。
    ============================================================ */
-.license-form-dialog {
-  width: min(1280px, calc(100vw - 32px)) !important;
-  max-height: 92vh !important;
-  display: flex !important;
-  flex-direction: column;
-  background: var(--spd-p-bg);
-  border: 0 !important;
-  border-radius: 16px !important;
-  box-shadow: var(--spd-p-shadow-dialog);
-  overflow: hidden;
-}
-
-.lf-dialog-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 18px 24px;
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-strong));
-  color: var(--spd-p-bg);
-}
-
-.lf-dialog-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.lf-dialog-title p {
-  width: 100%;
-  margin: 0 0 4px;
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-  letter-spacing: 0.5px;
-  opacity: 0.85;
-}
-
-.lf-dialog-title h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-xl);
-  font-weight: 600;
-  color: var(--spd-p-bg);
-}
-
 .lf-dialog-tag {
   padding: 3px 10px;
   border-radius: 999px;
@@ -1293,12 +1386,12 @@ ref="licenseColSettingsPopRef"
   font-weight: 600;
 }
 .lf-dialog-tag-renew {
-  background: color-mix(in srgb, var(--spd-p-warning) 30%, transparent);
-  color: var(--spd-p-warning-bg);
+  background: var(--spd-p-warning-bg);
+  color: var(--spd-p-warning-text);
 }
 .lf-dialog-tag-edit {
-  background: color-mix(in srgb, var(--spd-p-success) 30%, transparent);
-  color: var(--spd-p-primary-bg);
+  background: var(--spd-p-success-bg);
+  color: var(--spd-p-success-text);
 }
 
 .lf-dialog-form {
@@ -1313,9 +1406,8 @@ ref="licenseColSettingsPopRef"
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px 18px;
-  padding: 18px 24px 12px;
-  background: var(--spd-p-bg-subtle);
-  border-bottom: 1px solid var(--spd-p-border);
+  padding: 0;
+  background: var(--spd-p-bg);
   overflow-y: auto;
 }
 
@@ -1337,15 +1429,20 @@ ref="licenseColSettingsPopRef"
 
 .lf-field.wide { grid-column: 1 / -1; }
 
+/* 字段控件统一到 styles/components/spd-input.css 的字段令牌
+   （34px 高 / 字段圆角 / 1px 描边 / 0 var(--spd-p-field-padding-x) 内边距），
+   与标准页弹窗里的输入框完全同款。 */
 .lf-field input,
 .lf-field select,
 .lf-field textarea {
-  min-height: 32px;
-  padding: 5px 10px;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 6px;
-  background: var(--spd-p-bg);
-  color: var(--spd-p-text);
+  box-sizing: border-box;
+  min-height: var(--spd-p-field-height);
+  height: var(--spd-p-field-height);
+  padding: 0 var(--spd-p-field-padding-x);
+  border: var(--spd-p-field-border-width) solid var(--spd-p-field-border);
+  border-radius: var(--spd-p-field-radius);
+  background: var(--spd-p-field-bg);
+  color: var(--spd-p-field-text);
   font-size: var(--spd-font-size-base);
   transition: border-color 0.18s, box-shadow 0.18s;
 }
@@ -1357,8 +1454,124 @@ ref="licenseColSettingsPopRef"
   box-shadow: var(--spd-p-shadow-1);
 }
 .lf-field input[readonly] { background: var(--spd-p-bg-muted); color: var(--spd-p-text-secondary); cursor: not-allowed; }
-.lf-field textarea { min-height: 60px; resize: vertical; }
+.lf-field textarea {
+  height: auto;
+  min-height: 72px;
+  padding: 8px var(--spd-p-field-padding-x);
+  line-height: var(--spd-lh-base);
+  resize: vertical;
+}
 .lf-field small { color: var(--spd-p-text-muted); font-size: var(--spd-font-size-xs); }
+
+/* el-select：只把**外层 .el-select** 撑满字段宽度，
+   .el-select__wrapper 必须保持 Element Plus 原生的 display:flex
+   （写成 display:block 会破坏 EP 的横向 flex 布局：
+     占位文字上移溢出边框、下拉箭头跑到左上角）。
+   详见 styles/master-data/master-dialog-standard.override.css 第 4 节。 */
+.lf-dialog-form-grid .el-select {
+  display: block;
+  width: 100%;
+}
+
+.lf-dialog-form-grid .el-select__wrapper {
+  display: flex;
+  width: 100%;
+}
+
+.lf-dialog-form-grid .el-select__placeholder,
+.lf-dialog-form-grid .el-select__selected-item {
+  font-size: var(--spd-font-size-base) !important;
+}
+
+/* ============================================================
+   Element Plus 中文日期选择器（el-date-picker）
+   ------------------------------------------------------------
+   原来用的是原生 <input type="date">：浏览器按**本地格式**渲染
+   （中文系统下可能是 2026/11/30，英文系统下是 11/30/2026），
+   与全站其它页面的中文日历不一致。
+
+   换成 el-date-picker 后：
+     - 面板是 Element Plus 的**中文日历**（星期名 / 月份名 / 每周起始日）
+       （中文语言包由 main.ts 的 dayjs/locale/zh-cn + App.vue 的
+        <el-config-provider :locale="zhCn"> 提供）；
+     - value-format="YYYY-MM-DD" 保证 v-model 仍是 'YYYY-MM-DD' 字符串，
+       与后端契约（license_document.issue_date / expire_date 是 DATE）完全一致；
+     - format="YYYY-MM-DD" 保证输入框里显示的也是同一套格式。
+
+   【弹窗内只保留一层边框】
+     el-date-picker 的 DOM 是三层：
+       外层 .el-input.el-date-editor   容器（不画边框）
+       中层 .el-input__wrapper         唯一那一圈描边
+       内层 .el-input__inner           真实输入层（**不能画边框**）
+     若外层也画边框，就会出现「框里还有框」。
+     这里把外层清空、描边交给 wrapper、内层彻底透明化。
+
+   【弹层不被弹窗裁掉】
+     日期面板被 teleport 到 body（popper-layer.css 已把 z-index 抬到遮罩之上），
+     弹窗 body 的 overflow 只影响弹窗内部滚动，不会裁掉 body 上的浮层。
+   ============================================================ */
+.lf-dialog-form-grid .el-date-editor.el-input {
+  display: block;
+  width: 100%;
+  /* 外层容器不画任何描边 */
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+}
+
+.lf-dialog-form-grid .el-date-editor .el-input__wrapper,
+.lf-dialog-form-grid .el-date-editor.el-input__wrapper {
+  display: flex;
+  width: 100%;
+  box-sizing: border-box;
+  height: var(--spd-p-field-height) !important;
+  min-height: var(--spd-p-field-height) !important;
+  max-height: var(--spd-p-field-height) !important;
+  /* 唯一那一圈描边 */
+  border: 0 !important;
+  border-radius: var(--spd-p-field-radius) !important;
+  background: var(--spd-p-field-bg) !important;
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border) inset !important;
+  padding: 0 var(--spd-p-field-padding-x) !important;
+  font-size: var(--spd-font-size-base) !important;
+}
+
+.lf-dialog-form-grid .el-date-editor .el-input__wrapper:hover {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border-hover) inset !important;
+}
+
+.lf-dialog-form-grid .el-date-editor .el-input__wrapper.is-focus {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-focus-border) inset,
+    0 0 0 var(--spd-p-focus-width) var(--spd-p-field-focus-ring) !important;
+}
+
+/* 内层输入层：彻底排除在实体边框之外（“框中框”的关键防线） */
+.lf-dialog-form-grid .el-date-editor .el-input__inner,
+.lf-dialog-form-grid .el-date-editor input {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  outline: none !important;
+  padding: 0 !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  color: var(--spd-p-field-text) !important;
+  font-size: var(--spd-font-size-base) !important;
+}
+
+/* 占位文字颜色 */
+.lf-dialog-form-grid .el-date-editor .el-input__inner::placeholder {
+  color: var(--spd-p-field-placeholder, var(--spd-p-text-muted)) !important;
+}
+
+/* 日期选择器撑满字段宽度 */
+.lf-date-picker {
+  display: block;
+  width: 100%;
+}
 
 .lf-remark { }
 
@@ -1375,7 +1588,28 @@ ref="licenseColSettingsPopRef"
   gap: 8px;
   align-items: center;
 }
-.lf-owner-search input { flex: 1; min-width: 0; }
+
+/* 主体搜索框同样走字段令牌（34px / 字段圆角 / 1px 描边） */
+.lf-owner-search input {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  height: var(--spd-p-field-height);
+  min-height: var(--spd-p-field-height);
+  padding: 0 var(--spd-p-field-padding-x);
+  border: var(--spd-p-field-border-width) solid var(--spd-p-field-border);
+  border-radius: var(--spd-p-field-radius);
+  background: var(--spd-p-field-bg);
+  color: var(--spd-p-field-text);
+  font-size: var(--spd-font-size-base);
+  transition: border-color 0.18s, box-shadow 0.18s;
+}
+
+.lf-owner-search input:focus {
+  outline: none;
+  border-color: var(--spd-p-primary);
+  box-shadow: var(--spd-p-shadow-1);
+}
 
 .lf-owner-options {
   display: grid;
@@ -1483,9 +1717,29 @@ ref="licenseColSettingsPopRef"
   align-items: center;
   gap: 10px;
   padding: 8px 12px;
-  background: var(--spd-p-bg-subtle);
+  /* 附件行：纯白底 + 细分隔线边框，不再是灰底卡片（去掉框中框） */
+  background: var(--spd-p-bg);
   border-radius: 8px;
-  border: 1px solid var(--spd-p-bg-muted);
+  border: 1px solid var(--spd-p-border-subtle);
+}
+
+/* 「移除」按钮：常态浅底 + 深色图标，hover 才转危险红
+   （绝不能用纯黑 / 黑底黑字，浅色弹窗底上会看不清）。 */
+.lf-file-remove {
+  border-color: var(--spd-p-border) !important;
+  background: var(--spd-p-bg) !important;
+  color: var(--spd-p-text-secondary) !important;
+}
+
+.lf-file-remove:hover:not(:disabled):not(.is-loading) {
+  border-color: var(--spd-p-danger-border) !important;
+  background: var(--spd-p-danger-bg) !important;
+  color: var(--spd-p-danger) !important;
+}
+
+.lf-file-remove .spd-btn__icon,
+.lf-file-remove svg {
+  color: currentColor;
 }
 
 .lf-file-name {
@@ -1515,61 +1769,11 @@ ref="licenseColSettingsPopRef"
   margin: 0;
 }
 
-.lf-dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  padding: 14px 24px 18px;
-  background: var(--spd-p-bg-subtle);
-  border-top: 1px solid var(--spd-p-border);
-}
-
 /* ============================================================
-   附件阅览弹窗
+   附件阅览弹窗（内容层）
+   ------------------------------------------------------------
+   外壳由 BaseModal 提供。
    ============================================================ */
-.license-attachment-dialog {
-  width: min(1100px, calc(100vw - 32px)) !important;
-  max-height: 92vh !important;
-  display: flex !important;
-  flex-direction: column;
-  background: var(--spd-p-bg);
-  border: 0 !important;
-  border-radius: 16px !important;
-  box-shadow: var(--spd-p-shadow-dialog);
-  overflow: hidden;
-}
-
-.la-dialog-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 18px 24px;
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-hover));
-  color: var(--spd-p-bg);
-}
-
-.la-dialog-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-.la-dialog-title p {
-  width: 100%;
-  margin: 0 0 4px;
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-  letter-spacing: 0.5px;
-  opacity: 0.85;
-}
-.la-dialog-title h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-xl);
-  font-weight: 600;
-  color: var(--spd-p-bg);
-}
-
 .la-dialog-body {
   display: grid;
   grid-template-columns: 340px 1fr;
@@ -1652,11 +1856,15 @@ ref="licenseColSettingsPopRef"
 .la-attachment-preview {
   flex: 1;
   min-height: 0;
-  overflow: hidden;
+  /* 内容区可滚动：整图超出时内部滚动，不再被裁掉 */
+  overflow: auto;
   background: var(--spd-p-bg-muted);
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 10px;
+  padding: 16px;
 }
 
 .la-full-preview {
@@ -1676,6 +1884,20 @@ ref="licenseColSettingsPopRef"
   object-fit: contain;
 }
 
+/* 预览图片：可点击放大 */
+.la-preview-image {
+  cursor: zoom-in;
+  border-radius: 6px;
+  background: var(--spd-p-bg);
+}
+
+.la-preview-tip {
+  margin: 0;
+  flex-shrink: 0;
+  color: var(--spd-p-text-muted);
+  font-size: var(--spd-font-size-sm);
+}
+
 .la-preview-placeholder {
   display: flex;
   flex-direction: column;
@@ -1689,56 +1911,76 @@ ref="licenseColSettingsPopRef"
 }
 
 /* ============================================================
-   证照历史弹窗
+   附件大图查看器（内容层）
+   ---------------------------------------------------------------------
+   参照标准页「待审批目录 → 资质阅览」的 .qual-viewer 结构：
+     内容区（大图区）
+   用户要求：放大查看界面**只保留下载相关的按钮**，其它按钮去掉，
+   因此这里没有左右翻看导航，只有「下载」与「关闭」。
+   外壳（遮罩 / 头部 / 底部条）由 BaseModal 统一提供。
    ============================================================ */
-.lh-dialog {
-  width: min(1100px, calc(100vw - 32px)) !important;
-  max-height: 92vh !important;
-  display: flex !important;
-  flex-direction: column;
-  background: var(--spd-p-bg);
-  border: 0 !important;
-  border-radius: 16px !important;
-  box-shadow: var(--spd-p-shadow-dialog);
+.la-viewer-head-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  margin-bottom: 8px;
+}
+
+.la-viewer-head-text strong {
   overflow: hidden;
+  color: var(--spd-p-text-strong);
+  font-size: var(--spd-font-size-base);
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.lh-dialog-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 18px 24px;
-  background: linear-gradient(135deg, var(--spd-p-text-secondary), var(--spd-p-text-secondary));
-  color: var(--spd-p-bg);
+.la-viewer-head-text span {
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-xs);
 }
 
-.lh-dialog-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
+.la-viewer-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: var(--spd-p-bg);
+  overflow: auto;
 }
-.lh-dialog-title p {
+
+.la-viewer-image {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 220px);
+  object-fit: contain;
+}
+
+.la-viewer-pdf {
+  display: block;
   width: 100%;
-  margin: 0 0 4px;
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-  letter-spacing: 0.5px;
-  opacity: 0.85;
-}
-.lh-dialog-title h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-xl);
-  font-weight: 600;
-  color: var(--spd-p-bg);
+  height: calc(100vh - 220px);
+  border: 0;
 }
 
+/* 底部：一条上边框 + 纯白底，右下角只放「下载」 */
+.la-viewer-foot-label {
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+
+/* ============================================================
+   证照历史弹窗（内容层）
+   ============================================================ */
 .lh-dialog-body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 20px 24px;
+  padding: 0;
+  /* 内容区纯白底 */
+  background: var(--spd-p-bg);
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -1821,6 +2063,36 @@ ref="licenseColSettingsPopRef"
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
+}
+
+/* 「查看附件」按钮：
+   旧写法把文件名（.png 等长文本）直接塞进按钮，
+   SpdButton 的 icon 槽与文字槽在窄列里会挤在一起 → 图标与文字重叠、
+   文案溢出按钮。改为固定文案「查看附件」，
+   并约束图标不收缩 + 文字省略号，保证图标与文字不重叠。
+   ⚠️ 按钮几何（高度 / 圆角 / 字号）一律由 SpdButton + palette.css 提供，
+      这里不覆写 display / height，避免与全站统一几何漂移。 */
+.lh-rev-file-btn {
+  gap: 4px;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.lh-rev-file-btn .spd-btn__icon,
+.lh-rev-file-btn svg {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: currentColor;
+}
+
+/* 文字槽（SpdButton 的默认插槽直接落在 button 上，这里约束其内的文本节点） */
+.lh-rev-file-btn > span:not(.spd-btn__icon):not(.spd-btn__spinner) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .lh-rev-no-files {

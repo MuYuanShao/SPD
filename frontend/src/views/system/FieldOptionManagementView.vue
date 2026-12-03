@@ -1,18 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { Teleport } from 'vue'
 import {
-  AlertOctagon,
-  Check,
-  FileCog,
   ListTree,
   Plus,
-  RefreshCw,
-  Save,
-  Search,
-  Settings,
-  Tags,
-  X
+  Save
 } from '@lucide/vue'
 import {
   createFieldOption,
@@ -23,8 +14,8 @@ import {
   type FieldOption,
   type FieldOptionField
 } from '../../api/fieldOptions'
-import PageHeader from '../../components/common/PageHeader.vue'
-import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
+import BaseModal from '../../components/common/BaseModal.vue'
+import SpdFilterBar from '../../components/common/SpdFilterBar.vue'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
 import { useActionColumnFix } from '../../composables/useActionColumnFix'
 import { useColSettingsPopover } from '../../composables/useColSettingsPopover'
@@ -274,39 +265,19 @@ const fieldOptionColSettingsPop = useColSettingsPopover({
 <template>
   <div class="sys-page spd-unified-list">
 
-    <MdPageHeader
-      title="字段管理"
-      :loading="loading"
-      :show-refresh="false"
-      @refresh="loadFields(false)"
-    />
-
-    <!-- 工具栏（顶部条不放按钮，全部动作放这里） -->
-    <div class="sys-toolbar-panel">
-      <div class="sys-toolbar-search">
-        <i class="sys-toolbar-search-icon"><Search :size="15" /></i>
+    <!-- 筛选区：统一使用 SpdFilterBar（按钮顺序「重置 → 查询」） -->
+    <SpdFilterBar :loading="loading" @submit="filterFields" @reset="resetFilter">
+      <label>
+        <span>字段名称 / 字段键</span>
         <input
-          v-model="filterText"
+          v-model.trim="filterText"
+          class="md-input"
           placeholder="搜索字段名称 / 字段键"
+          aria-label="字段名称或字段键"
           @keyup.enter="filterFields"
         />
-      </div>
-      <div class="sys-toolbar-actions">
-        <SpdButton label="重置" tone="neutral" @click="resetFilter">
-          <template #icon><RefreshCw :size="15" /></template>
-        </SpdButton>
-        <i class="sys-toolbar-sep"></i>
-        <SpdButton label="新增字段" tone="primary" @click="openNewFieldDialog">
-          <template #icon><Plus :size="15" /></template>
-        </SpdButton>
-        <SpdButton label="新增选项" tone="primary" v-if="activeField"
-         
-         
-          @click="openNewOptionDialog">
-          <template #icon><Plus :size="15" /></template>
-        </SpdButton>
-      </div>
-    </div>
+      </label>
+    </SpdFilterBar>
 
     <!-- 消息 -->
     <!-- 消息：操作反馈统一走顶部 ElMessage 弹层 -->
@@ -337,17 +308,23 @@ const fieldOptionColSettingsPop = useColSettingsPopover({
       </aside>
 
       <section class="sys-table-card">
-        <div class="sys-table-card-header">
-          <div>
-            <h4>{{ activeField?.fieldLabel ?? '未选择字段' }}</h4>
-            <p v-if="activeField">字段键 <code>{{ activeField.fieldKey }}</code>，该下拉字段的可用选项如下。</p>
-          </div>
-        </div>
-        <div v-if="options.length">
-                  <MdDataTableCard class="master-table-card">
+        <MdDataTableCard class="master-table-card sys-table-card-inner">
           <template #toolbar>
+            <div class="sys-table-card-head">
+              <div>
+                <h4>{{ activeField?.fieldLabel ?? '未选择字段' }}</h4>
+                <p v-if="activeField">字段键 <code>{{ activeField.fieldKey }}</code>，该下拉字段的可用选项如下。</p>
+              </div>
+            </div>
+            <!-- 「新增字段 / 新增选项」排在「列设置」之前；「列设置」固定为最后一个元素。 -->
+            <SpdButton label="新增字段" tone="primary" @click="openNewFieldDialog">
+              <template #icon><Plus :size="16" /></template>
+            </SpdButton>
+            <SpdButton label="新增选项" tone="primary" v-if="activeField" @click="openNewOptionDialog">
+              <template #icon><Plus :size="16" /></template>
+            </SpdButton>
             <div class="ulc-col-settings">
-              <SpdButton label="列设置" tone="neutral" ref="fieldOptionColSettingsAnchorRef"
+              <SpdButton label="列设置" tone="warning" variant="ghost" ref="fieldOptionColSettingsAnchorRef"
                
                
                 @click="fieldOptionCols.settingsOpen.value = !fieldOptionCols.settingsOpen.value">
@@ -370,6 +347,7 @@ ref="fieldOptionColSettingsPopRef"
           <template #meta-extra>
             <span class="md-chip primary">共 {{ options.length }} 条</span>
           </template>
+          <template v-if="options.length">
         <div class="ulc-table-wrap">
           <el-table
             ref="fieldOptionTableRef"
@@ -505,69 +483,67 @@ ref="fieldOptionColSettingsPopRef"
             </el-table-column>
           </el-table>
         </div>
+          </template>
+          <template v-else>
+            <p class="text-center muted" style="padding:48px 16px">
+              {{ activeField ? '该字段暂无选项，点击"新增选项"添加。' : '请选择左侧字段查看选项' }}
+            </p>
+          </template>
         </MdDataTableCard>
-        </div>
-        <p v-else class="text-center muted" style="padding:48px 16px">
-          {{ activeField ? '该字段暂无选项，点击"新增选项"添加。' : '请选择左侧字段查看选项' }}
-        </p>
       </section>
 
     </div>
 
-    <!-- 弹窗 -->
-    <Teleport to="body">
-    <div v-if="dialogOpen" class="sys-dialog-mask" @click.self="dialogOpen = false">
-      <div class="sys-dialog">
-        <div class="sys-dialog-header">
-          <h3>{{ dialogMode === 'edit-option' ? '编辑选项' : dialogMode === 'new-field' ? '新增字段' : '新增选项' }}</h3>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" @click="dialogOpen = false">
-          <template #icon><X :size="16" /></template>
-        </SpdButton>
+    <!-- 弹窗：统一使用全站标准弹窗组件 BaseModal -->
+    <BaseModal
+      :open="dialogOpen"
+      :title="dialogMode === 'edit-option' ? '编辑选项' : dialogMode === 'new-field' ? '新增字段' : '新增选项'"
+      subtitle="字段管理"
+      size="md"
+      @close="dialogOpen = false"
+    >
+      <template #body>
+        <div class="sys-form-grid">
+          <label v-if="dialogMode === 'new-field'">
+            <span>字段键</span>
+            <input v-model.trim="dialogForm.fieldKey" class="sys-input" placeholder="如 supplier_type" />
+          </label>
+          <label>
+            <span>字段名称</span>
+            <input v-model.trim="dialogForm.fieldLabel" class="sys-input" placeholder="如 供应商类型" />
+          </label>
+          <label>
+            <span>选项值</span>
+            <input v-model="dialogForm.optionValue" :readonly="dialogMode === 'edit-option'" class="sys-input" placeholder="保存到数据库的值" />
+          </label>
+          <label>
+            <span>显示名</span>
+            <input v-model.trim="dialogForm.optionLabel" class="sys-input" placeholder="界面展示的文字" />
+          </label>
+          <label>
+            <span>排序</span>
+            <input v-model.number="dialogForm.sortOrder" type="number" min="0" step="1" class="sys-input" />
+          </label>
+          <label>
+            <span>状态</span>
+            <el-select v-model="dialogForm.status" popper-class="spd-select-popper" placeholder="请选择状态">
+              <el-option label="启用" :value="1" />
+              <el-option label="停用" :value="0" />
+            </el-select>
+          </label>
+          <label class="wide">
+            <span>备注</span>
+            <input v-model.trim="dialogForm.remark" class="sys-input" placeholder="选项说明（可选）" />
+          </label>
         </div>
-        <div class="sys-dialog-body">
-          <div class="sys-form-grid">
-            <label v-if="dialogMode === 'new-field'">
-              <span>字段键</span>
-              <input v-model.trim="dialogForm.fieldKey" class="sys-input" placeholder="如 supplier_type" />
-            </label>
-            <label>
-              <span>字段名称</span>
-              <input v-model.trim="dialogForm.fieldLabel" class="sys-input" placeholder="如 供应商类型" />
-            </label>
-            <label>
-              <span>选项值</span>
-              <input v-model="dialogForm.optionValue" :readonly="dialogMode === 'edit-option'" class="sys-input" placeholder="保存到数据库的值" />
-            </label>
-            <label>
-              <span>显示名</span>
-              <input v-model.trim="dialogForm.optionLabel" class="sys-input" placeholder="界面展示的文字" />
-            </label>
-            <label>
-              <span>排序</span>
-              <input v-model.number="dialogForm.sortOrder" type="number" min="0" step="1" class="sys-input" />
-            </label>
-            <label>
-              <span>状态</span>
-              <el-select v-model="dialogForm.status" popper-class="spd-select-popper">
-                <el-option label="启用" :value="1" />
-                <el-option label="停用" :value="0" />
-              </el-select>
-            </label>
-            <label class="wide">
-              <span>备注</span>
-              <input v-model.trim="dialogForm.remark" class="sys-input" placeholder="选项说明（可选）" />
-            </label>
-          </div>
-        </div>
-        <div class="sys-dialog-footer">
-          <SpdButton label="取消" tone="neutral" @click="dialogOpen = false"></SpdButton>
-          <SpdButton label="保存" tone="success" @click="submitDialog">
+      </template>
+      <template #footer>
+        <SpdButton label="取消" tone="neutral" @click="dialogOpen = false"></SpdButton>
+        <SpdButton label="保存" tone="success" @click="submitDialog">
           <template #icon><Save :size="15" /></template>
         </SpdButton>
-        </div>
-      </div>
-    </div>
-    </Teleport>
+      </template>
+    </BaseModal>
 
   </div>
 </template>
@@ -576,12 +552,11 @@ ref="fieldOptionColSettingsPopRef"
 /* =====================================================================
    系统管理 · 字段管理
    ---------------------------------------------------------------------
-   设计目标：
-   1. 顶部 4 张主题色 KPI 卡。
-   2. 顶部条不放按钮：所有动作（重置 / 新增字段 / 新增选项）全部进工具栏。
-   3. 工具栏：左侧搜索框 + 右侧动作按钮组。
-   4. 左：字段侧栏（绿点激活态）；右：选项表（绿渐变表头）。
-   5. 弹窗：统一表单控件。
+   设计目标（统一列表页标准）：
+   1. 无页面标题、无 KPI 概览卡片：筛选区（SpdFilterBar）→ 列表（MdDataTableCard）。
+   2. 动作按钮统一放在 MdDataTableCard #toolbar，「列设置」固定最后一位。
+   3. 左：字段侧栏（绿点激活态）；右：选项表（绿渐变表头）。
+   4. 弹窗：统一使用全站标准组件 BaseModal。
    ===================================================================== */
 .sys-page {
   display: flex;
@@ -591,170 +566,13 @@ ref="fieldOptionColSettingsPopRef"
   min-width: 0;
   padding: 16px 20px 24px;
   box-sizing: border-box;
+  flex: 1 1 0%;
+  min-height: 0;
 }
 
-/* ---------- 顶部 4 项 KPI ---------- */
-.sys-kpi-card {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.sys-kpi-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 18px;
-  border: 1px solid;
-  border-radius: var(--spd-radius-md, 10px);
-  background: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-1);
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
-}
-
-.sys-kpi-item:hover {
-  transform: translateY(-1px);
-  box-shadow: var(--spd-p-shadow-2);
-}
-
-.sys-kpi-item.is-blue {
-  background: linear-gradient(180deg, var(--spd-p-border) 0%, var(--spd-p-info-border) 100%);
-  border-color: var(--spd-p-info-border);
-}
-.sys-kpi-item.is-green {
-  background: linear-gradient(180deg, var(--spd-p-success-bg) 0%, var(--spd-p-success-border) 100%);
-  border-color: var(--spd-p-success);
-}
-.sys-kpi-item.is-red {
-  background: linear-gradient(180deg, var(--spd-p-danger-bg) 0%, var(--spd-p-danger-border) 100%);
-  border-color: var(--spd-p-danger-border);
-}
-.sys-kpi-item.is-orange {
-  background: linear-gradient(180deg, var(--spd-p-warning-bg) 0%, var(--spd-p-warning-border) 100%);
-  border-color: var(--spd-p-warning-border);
-}
-
-.sys-kpi-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--spd-p-bg) 65%, transparent);
-  flex-shrink: 0;
-  border: 1px solid color-mix(in srgb, var(--spd-p-bg) 90%, transparent);
-}
-
-.sys-kpi-item.is-blue   .sys-kpi-icon { color: var(--spd-p-info-strong); }
-.sys-kpi-item.is-green  .sys-kpi-icon { color: var(--spd-p-success-strong); }
-.sys-kpi-item.is-red    .sys-kpi-icon { color: var(--spd-p-danger-strong); }
-.sys-kpi-item.is-orange .sys-kpi-icon { color: var(--spd-p-warning-text); }
-
-.sys-kpi-item > div {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  flex: 1;
-}
-
-.sys-kpi-label {
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-  opacity: 0.85;
-}
-
-.sys-kpi-value {
-  font-size: var(--spd-font-size-2xl);
-  font-weight: 700;
-  line-height: var(--spd-lh-tight);
-  font-variant-numeric: tabular-nums;
-}
-
-.sys-kpi-hint {
-  font-size: var(--spd-font-size-xs);
-  font-weight: 400;
-  line-height: var(--spd-lh-tight);
-  opacity: 0.75;
-}
-
-.sys-kpi-item.is-blue   .sys-kpi-label,
-.sys-kpi-item.is-blue   .sys-kpi-value,
-.sys-kpi-item.is-blue   .sys-kpi-hint { color: var(--spd-p-info-strong); }
-.sys-kpi-item.is-green  .sys-kpi-label,
-.sys-kpi-item.is-green  .sys-kpi-value,
-.sys-kpi-item.is-green  .sys-kpi-hint { color: var(--spd-p-primary-strong); }
-.sys-kpi-item.is-red    .sys-kpi-label,
-.sys-kpi-item.is-red    .sys-kpi-value,
-.sys-kpi-item.is-red    .sys-kpi-hint { color: var(--spd-p-danger-strong); }
-.sys-kpi-item.is-orange .sys-kpi-label,
-.sys-kpi-item.is-orange .sys-kpi-value,
-.sys-kpi-item.is-orange .sys-kpi-hint { color: var(--spd-p-warning-strong); }
-
-/* ---------- 工具栏 ---------- */
-.sys-toolbar-panel {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
-  background: var(--spd-p-bg);
-  border: 1px solid var(--spd-p-border);
-  border-radius: var(--spd-radius-md, 10px);
-  box-shadow: var(--spd-p-shadow-1);
-  flex-wrap: wrap;
-}
-
-.sys-toolbar-search {
-  display: flex;
-  align-items: center;
-  gap: 0;
-  border: 1px solid var(--spd-p-border-strong);
-  border-radius: 7px;
-  background: var(--spd-p-bg);
-  overflow: hidden;
-  flex: 0 0 280px;
-  min-width: 0;
-}
-
-.sys-toolbar-search-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  color: var(--spd-p-text-secondary);
-  background: var(--spd-p-bg-muted);
-  border-right: 1px solid var(--spd-p-border);
-  flex-shrink: 0;
-}
-
-.sys-toolbar-search input {
-  flex: 1;
-  min-width: 0;
-  height: 34px;
-  border: none;
-  background: transparent;
-  color: var(--spd-p-text);
-  padding: 0 10px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 500;
-}
-
-.sys-toolbar-search input::placeholder { color: var(--spd-p-text-muted); }
-.sys-toolbar-search input:focus { outline: none; }
-
-.sys-toolbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.sys-toolbar-sep {
-  width: 1px;
-  height: 22px;
-  background: var(--spd-p-border);
-  margin: 0 4px;
+/* 筛选区与列表之间留出略大的纵向间距；列表占满剩余高度 */
+.sys-page > .spd-filter-bar {
+  margin-bottom: 6px;
 }
 
 /* ---------- 按钮 ---------- */
@@ -871,12 +689,21 @@ ref="fieldOptionColSettingsPopRef"
   box-shadow: var(--spd-p-shadow-1);
 }
 
-/* ---------- 左右双栏 ---------- */
+/* ---------- 左右双栏 ----------
+   高度链：列表必须占满页面剩余高度。
+   .sys-page 已经是 flex 列（由 global-standards.override.css 收口为 flex:1 1 0%），
+   这里让 .sys-field-layout 吃掉剩余高度，右侧 .sys-table-card 再把高度传给
+   MdDataTableCard → .md-table-wrap → .ulc-table-wrap（表格宿主）。
+   ⚠️ 原来写的是 align-items: start —— 双栏各自按内容高度收缩，
+      表格停在内容高度（“列表没占满”）。改成 stretch 才能把高度传下去。 */
 .sys-field-layout {
   display: grid;
   grid-template-columns: 280px minmax(0, 1fr);
   gap: 12px;
-  align-items: start;
+  align-items: stretch;
+  /* 关键：双栏容器吃掉页面剩余高度 */
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .sys-field-side {
@@ -887,6 +714,8 @@ ref="fieldOptionColSettingsPopRef"
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  /* 侧栏与右侧列表等高（双栏 stretch），内部自己滚动 */
+  min-height: 0;
 }
 
 .sys-field-side-header {
@@ -936,7 +765,9 @@ ref="fieldOptionColSettingsPopRef"
   flex-direction: column;
   gap: 4px;
   padding: 8px;
-  max-height: 600px;
+  /* 侧栏列表吃掉侧栏剩余高度并内部滚动（不再写死 600px 上限） */
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
 }
 
@@ -979,41 +810,70 @@ ref="fieldOptionColSettingsPopRef"
   font-family: var(--spd-font-family-mono);
 }
 
-/* ---------- 表格 ---------- */
+/* ---------- 表格 ----------
+   【单一卡片原则】
+     右侧面板 .sys-table-card 曾经自己画了一圈「边框 + 圆角 + 阴影」，
+     里面又套了 MdDataTableCard（.md-table-card，同样有边框 + 圆角 + 阴影），
+     于是屏幕上出现**两层嵌套的卡片边框**。
+   现在：外层 .sys-table-card 变成「无边框 / 无阴影 / 透明」的纯布局容器，
+         唯一可见的那一圈边框由内层 MdDataTableCard 承担 —— 与标准页一致。 */
 .sys-table-card {
-  background: var(--spd-p-bg);
-  border: 1px solid var(--spd-p-border);
-  border-radius: var(--spd-radius-md, 10px);
-  overflow: hidden;
-  box-shadow: var(--spd-p-shadow-1);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+  display: flex;
+  flex-direction: column;
+  /* 高度链：把双栏分配到的剩余高度继续传给内层卡片 */
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 内层 MdDataTableCard：撑满右栏高度，并把高度传到表格宿主 */
+.sys-table-card > .master-table-card {
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
 
-.sys-table-card-header {
+.sys-table-card > .master-table-card > .md-table-wrap,
+.sys-table-card > .master-table-card > .md-table-wrap > .ulc-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sys-table-card > .master-table-card .ulc-table-wrap > .el-table {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 字段标题条：并入卡片工具条，不再单独画一条卡片边 */
+.sys-table-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--spd-p-border);
-  background: var(--spd-p-bg);
+  min-width: 0;
   gap: 12px;
 }
 
-.sys-table-card-header h4 {
+.sys-table-card-head h4 {
   margin: 0;
   font-size: var(--spd-font-size-base);
   font-weight: 700;
   color: var(--spd-text-heading);
 }
 
-.sys-table-card-header p {
+.sys-table-card-head p {
   margin: 3px 0 0;
   font-size: var(--spd-font-size-sm);
   color: var(--spd-text-tertiary);
 }
 
-.sys-table-card-header code {
+.sys-table-card-head code {
   /* 浅底深字（此前误用近黑底配深灰字，几乎不可见） */
   background: var(--spd-p-bg-muted);
   border: 1px solid var(--spd-p-border);
@@ -1022,6 +882,54 @@ ref="fieldOptionColSettingsPopRef"
   font-family: var(--spd-font-family-mono);
   font-size: var(--spd-font-size-xs);
   color: var(--spd-p-text-secondary);
+}
+
+/* ---------- 表格单元格：全部列自动换行，不超出列宽 ----------
+   与标准页（待审批目录 / 医院目录）完全一致：
+     white-space: normal + overflow-wrap: anywhere + word-break: break-word
+   ⚠️ 用 !important 收口：全局 unified-list.css / global-standards.override.css
+      里的换行规则虽然存在，但页面 scoped 的 .sys-tag.is-code 等写法
+      特异度相当、且打包顺序更靠后，会把它们压掉。
+   这里统一以「页面 scoped + !important」的方式保证最终生效。 */
+.sys-table-card .ulc-table td.el-table__cell,
+.sys-table-card .ulc-table th.el-table__cell {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  overflow-wrap: anywhere !important;
+  word-break: break-word !important;
+  vertical-align: top;
+}
+
+.sys-table-card .ulc-table td.el-table__cell .cell {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  overflow-wrap: anywhere !important;
+  word-break: break-word !important;
+  line-height: var(--spd-lh-base, 1.5);
+}
+
+.sys-table-card .ulc-table td.el-table__cell .cell .ulc-wrap-text,
+.sys-table-card .ulc-table td.el-table__cell .cell .ulc-strong,
+.sys-table-card .ulc-table td.el-table__cell .cell .sys-tag,
+.sys-table-card .ulc-table td.el-table__cell .cell .md-audit-time {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  overflow-wrap: anywhere !important;
+  word-break: break-word !important;
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* 表头同样允许换行（长表头不截断） */
+.sys-table-card .ulc-table th.el-table__cell .cell,
+.sys-table-card .ulc-table th.el-table__cell .ulc-th-text {
+  white-space: normal !important;
+  overflow-wrap: anywhere !important;
+  word-break: break-word !important;
+  text-overflow: clip !important;
 }
 
 .sys-table-scroll { overflow-x: auto; }
@@ -1061,16 +969,23 @@ ref="fieldOptionColSettingsPopRef"
 .text-center { text-align: center; }
 .muted { color: var(--spd-p-text-muted); padding: 32px 16px; font-size: var(--spd-font-size-base); }
 
-/* 选项值 monospace tag */
+/* 选项值 monospace tag
+   【自动换行 —— 与标准页一致】
+     原来写死 `white-space: nowrap`，长选项值会溢出列宽 / 被表格裁掉。
+     标准页要求「所有列的文本都能自动换行、不超出列宽」。
+     这里改成 normal + overflow-wrap: anywhere + word-break: break-word，
+     并且 inline-flex 会让子项无法换行，改成 inline-block 容器 + 内部换行。 */
 .sys-tag.is-code {
-  display: inline-flex;
-  align-items: center;
+  display: inline-block;
+  max-width: 100%;
   border: 1px solid var(--spd-p-border);
   border-radius: 6px;
   padding: 1px 8px;
   font-size: var(--spd-font-size-base);
   font-weight: 500;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   color: var(--spd-p-text-secondary);
   /* 浅底深字（此前误用近黑底配深灰字，几乎不可见） */
   background: var(--spd-p-bg-muted);
@@ -1097,68 +1012,6 @@ ref="fieldOptionColSettingsPopRef"
   color: var(--spd-p-danger-strong);
   background: var(--spd-p-danger-bg);
   border: 1px solid var(--spd-p-danger-border);
-}
-
-/* ---------- 弹窗 ---------- */
-.sys-dialog-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: color-mix(in srgb, var(--spd-p-text-strong) 50%, transparent);
-  backdrop-filter: blur(2px);
-}
-
-.sys-dialog {
-  background: var(--spd-p-bg);
-  border-radius: var(--spd-radius-lg, 14px);
-  box-shadow: var(--spd-p-shadow-dialog);
-  width: 100%;
-  max-width: 520px;
-  max-height: 88vh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  animation: dialog-in 0.2s ease;
-}
-
-@keyframes dialog-in {
-  from { opacity: 0; transform: scale(0.95) translateY(-8px); }
-  to   { opacity: 1; transform: scale(1) translateY(0); }
-}
-
-.sys-dialog-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--spd-p-border);
-}
-
-.sys-dialog-header h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-lg);
-  font-weight: 700;
-  color: var(--spd-text-heading);
-}
-
-.sys-dialog-body {
-  padding: 18px 20px;
-  overflow-y: auto;
-  flex: 1;
-  min-height: 0;
-}
-
-.sys-dialog-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 14px 20px;
-  border-top: 1px solid var(--spd-p-border);
-  background: var(--spd-p-bg);
 }
 
 /* ---------- 表单 ---------- */
@@ -1207,17 +1060,11 @@ ref="fieldOptionColSettingsPopRef"
 }
 
 /* ---------- 响应式 ---------- */
-@media (max-width: 1200px) {
-  .sys-kpi-card { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
 @media (max-width: 900px) {
   .sys-field-layout { grid-template-columns: 1fr; }
   .sys-form-grid { grid-template-columns: 1fr; }
-  .sys-toolbar-panel { gap: 10px; }
-  .sys-toolbar-search { flex: 1; min-width: 0; }
 }
 @media (max-width: 640px) {
-  .sys-kpi-card { grid-template-columns: 1fr; }
   .sys-page { padding: 12px; }
 }
 </style>

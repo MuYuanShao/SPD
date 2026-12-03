@@ -31,7 +31,16 @@ public class ManufacturerService {
 
     /** 分页查询厂家列表 */
     public MasterDataPage manufacturers(Map<String, String> params) {
-        PageRequest pageReq = PageRequest.from(params);
+        return manufacturers(params, PageRequest.from(params));
+    }
+
+    /**
+     * 按指定分页参数查询厂家列表。
+     *
+     * <p>导出场景传入 {@link PageRequest#forExport()}（不分页），
+     * 保证导出的是「当前筛选条件下的全部数据」而不是当前页。
+     */
+    private MasterDataPage manufacturers(Map<String, String> params, PageRequest pageReq) {
         List<Object> args = new ArrayList<>();
         StringBuilder where = new StringBuilder("""
                 WHERE deleted = 0
@@ -133,9 +142,14 @@ public class ManufacturerService {
         return Map.of("updatedRows", updatedRows);
     }
 
-    /** 导出厂家 */
+    /**
+     * 导出厂家
+     *
+     * <p>【BUG 修复】原实现复用分页查询，导出的只是**当前页**的数据。
+     * 现在改用不分页查询，导出「当前筛选条件下的全部数据」。
+     */
     public List<Map<String, Object>> exportManufacturers(Map<String, String> params) {
-        return manufacturers(params).rows();
+        return manufacturers(params, PageRequest.forExport()).rows();
     }
 
     /** 导入厂家 */

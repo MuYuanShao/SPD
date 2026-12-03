@@ -129,10 +129,22 @@ export function useMasterDataExchange(deps: ExchangeDeps) {
     downloadCsv(template.fileName, template.rows)
   }
 
+  /**
+   * 【BUG 修复】导出必须导出「当前筛选下的全部数据」，而不是当前页。
+   *
+   * queryParams 里带着后端分页参数（page / size）。
+   * 原来直接把 queryParams 传给导出接口，后端就按 page/size 切片，
+   * 于是用户在第 3 页点「导出」，导出的文件里只有第 3 页那 20 条，
+   * 前面两页的数据全部丢失。
+   *
+   * 医院目录的导出（useHospitalProductManagement.exportHospitalCatalog）
+   * 早已剔除了 page / size，这里补齐供应商 / 厂家 / 科室 / 库房四处。
+   */
   async function exportRows(kind: ExchangeKind) {
     deps.clearActionState()
     try {
-      const rows = await exporters[kind](deps.queryParams.value)
+      const { page: _page, size: _size, ...filters } = deps.queryParams.value
+      const rows = await exporters[kind](filters)
       downloadCsv(exportFileNames[kind], rows)
       deps.actionMessage.value = `已导出 ${rows.length} 条${labels[kind]}`
     } catch (err) {

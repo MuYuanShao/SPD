@@ -280,364 +280,309 @@
   background: var(--spd-p-text-strong);
 }
 
+/* =====================================================================
+ * 科室库房目录 · 弹窗（新增 / 编辑 / 批量维护）
+ * ---------------------------------------------------------------------
+ * 与「待审批目录」「医院目录」两个标准页保持同一套弹窗结构：
+ *   .supplier-dialog.product-dialog  弹窗外壳
+ *     > header.supplier-dialog-header  浅色头 + kicker + 标题 + 关闭按钮
+ *     > form.product-dialog-form
+ *         > .product-dialog-scroll     可滚动表单区
+ *             > .product-dialog-section 分区卡片（h4 标题 + 字段网格）
+ *         > .product-dialog-actions    底部固定操作条
+ *
+ * 【关于「框中框」】
+ *   分区之间不再各自套外边框 + 圆角 + 渐变底，
+ *   只保留分区自身的浅底卡片与一条细分隔线。
+ * ===================================================================== */
+
 .catalog-dialog,
 .batch-catalog-dialog {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--spd-p-bg);
   border: 1px solid var(--spd-p-border);
   border-radius: 12px;
   box-shadow: var(--spd-p-shadow-dialog);
 }
 
+/* 新增 / 编辑：宽度放宽（选择框里是长商品名，需要更多横向空间）
+   ⚠️ 必须带 !important：supplier-management.css / main.css 里
+      `.supplier-dialog { width: min(820px, ...) !important }` 会压过这里的普通声明。 */
 .catalog-dialog {
-  width: min(1040px, calc(100vw - 32px));
+  width: min(960px, calc(100vw - 32px)) !important;
+  /* 弹窗整体加高：内容区不再挤在一条窄带里，
+     下拉浮层的可选项更多、更容易看全（配合 el-select 的远程搜索）。 */
+  min-height: min(72vh, 720px);
   max-height: calc(100vh - 32px);
-  overflow: hidden;
-  background: var(--spd-p-bg);
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 10px;
-  box-shadow: var(--spd-p-shadow-dialog);
 }
 
-.catalog-dialog > header {
-  flex: none;
-  display: flex !important;
-  align-items: flex-start !important;
-  justify-content: space-between !important;
-  gap: 12px;
-  padding: 12px 18px !important;
-  border-bottom: 1px solid var(--spd-p-border) !important;
-  background: linear-gradient(180deg, var(--spd-p-bg-muted) 0%, var(--spd-p-bg) 100%);
+/* 批量维护：多商品勾选，需要更宽的布局 */
+.batch-catalog-dialog {
+  width: min(1080px, calc(100vw - 32px)) !important;
+  min-height: min(76vh, 780px);
+  max-height: calc(100vh - 32px);
 }
 
-.catalog-dialog > header > div {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.catalog-dialog > header > div > p {
-  margin: 0;
-  color: var(--spd-p-success-text);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.catalog-dialog > header > div > h3 {
-  margin: 0;
-  color: var(--spd-p-text);
-  /* O-02 自绘弹窗标题：--spd-font-size-2xl，与批量维护弹窗标题一致 */
-  font-size: var(--spd-font-size-2xl);
-  font-weight: 700;
-  line-height: var(--spd-lh-tight);
-}
-
-.catalog-dialog > header > div > span {
-  color: var(--spd-p-text-muted);
-  font-size: var(--spd-font-size-sm);
-  line-height: var(--spd-lh-tight);
-}
-
-.catalog-dialog > header > .btn-icon {
-  flex: none;
-  width: 32px;
-  height: 32px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 6px;
-  background: var(--spd-p-bg);
-  color: var(--spd-p-text-muted);
-  cursor: pointer;
-  transition: all 160ms ease;
-}
-
-.catalog-dialog > header > .btn-icon:hover {
-  border-color: var(--spd-p-success-text);
-  color: var(--spd-p-success-text);
-  background: var(--spd-p-primary-bg);
-}
-
-.catalog-dialog-kicker,
-.batch-catalog-kicker {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  margin: 0 0 7px;
-  color: var(--spd-p-success-text);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 800;
-  letter-spacing: 0.06em;
-}
-
-.catalog-dialog-form {
+/* ===== 表单区 ===== */
+.catalog-dialog .product-dialog-form,
+.batch-catalog-dialog .product-dialog-form {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  gap: 12px;
-  padding: 14px 18px 0;
+  overflow: hidden;
 }
 
-.catalog-dialog-section {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px 12px;
-  padding: 12px;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 8px;
-  background: var(--spd-p-bg);
-}
-
-.catalog-dialog-section-heading,
-.batch-catalog-scope-heading {
-  grid-column: 1 / -1;
+.catalog-dialog .product-dialog-scroll,
+.batch-catalog-dialog .product-dialog-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding-bottom: 4px;
-  border-bottom: 1px dashed var(--spd-p-border);
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 18px !important;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
 }
 
-.catalog-dialog-section-heading svg,
-.batch-catalog-scope-heading svg {
-  flex: none;
-  color: var(--spd-p-success-text);
+/* ===== 分区卡片 ===== */
+.catalog-dialog .product-dialog-section,
+.batch-catalog-dialog .product-dialog-section {
+  display: grid;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--spd-p-bg-subtle);
+  border: 1px solid var(--spd-p-border-subtle);
+  border-radius: 8px;
 }
 
-.catalog-dialog-section-heading strong,
-.batch-catalog-scope-heading strong {
-  color: var(--spd-p-text-secondary);
-  font-size: var(--spd-font-size-sm);
+.catalog-dialog .product-dialog-section h4,
+.batch-catalog-dialog .product-dialog-section h4 {
+  margin: 0;
+  padding: 0 0 8px;
+  border-bottom: 1px solid var(--spd-p-border-subtle);
+  color: var(--spd-p-text-strong);
+  font-size: var(--spd-font-size-base);
   font-weight: 700;
+  line-height: var(--spd-lh-tight);
 }
 
-.catalog-dialog-section-heading span,
-.batch-catalog-scope-heading span {
-  color: var(--spd-p-text-muted);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 400;
+/* 字段网格：两列自适应，长字段（商品）可占满整行 */
+.catalog-dialog .product-dialog-section .supplier-form-grid,
+.batch-catalog-dialog .product-dialog-section .supplier-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px 12px;
+  padding: 0;
 }
 
-.catalog-dialog-form label,
-.batch-catalog-fields label {
+.catalog-dialog .product-dialog-section .supplier-form-grid label,
+.batch-catalog-dialog .product-dialog-section .supplier-form-grid label {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  color: var(--spd-p-text-muted);
-  font-weight: 500;
-  font-size: var(--spd-font-size-sm);
   min-width: 0;
 }
 
-.catalog-dialog-form label > span {
-  color: var(--spd-p-text-muted);
+.catalog-dialog .product-dialog-section .supplier-form-grid label > span,
+.batch-catalog-dialog .product-dialog-section .supplier-form-grid label > span {
+  color: var(--spd-p-text-secondary);
   font-size: var(--spd-font-size-sm);
   font-weight: 500;
 }
 
-.catalog-dialog-form input,
-.catalog-dialog-form select,
-.batch-catalog-fields select {
-  min-height: 32px !important;
-  height: 32px !important;
-  border: 1px solid var(--spd-p-primary-border) !important;
-  border-radius: 6px !important;
-  padding: 0 10px !important;
-  background: var(--spd-p-bg) !important;
-  color: var(--spd-p-text-secondary) !important;
-  font: inherit !important;
-  font-size: var(--spd-font-size-base) !important;
-  transition: border-color 180ms ease, box-shadow 180ms ease;
+/* ===== 底部操作条 ===== */
+.catalog-dialog .product-dialog-actions,
+.batch-catalog-dialog .product-dialog-actions {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--spd-p-border-subtle);
+  background: var(--spd-p-bg);
+}
+
+/* =====================================================================
+ * 科室库房目录弹窗 · 下拉框「框中框」修复
+ * ---------------------------------------------------------------------
+ * 【症状】
+ *   「科室」「关联库房」下拉框出现**两层嵌套边框**（框中框）。
+ *
+ * 【根因】
+ *   Element Plus 的 el-select 是两层 DOM：
+ *     外层 .el-select            容器（不该画边框）
+ *     内层 .el-select__wrapper   真正显示输入框与描边的那一层
+ *     最内 .el-select__input     过滤用 input（**绝不能画边框**）
+ *
+ *   历史上有三条规则会同时命中，导致描边叠成两圈：
+ *     1) styles/main.css
+ *          .supplier-form-grid input:not(.el-select__input)…
+ *        → 特异度不高，但 main.css 里带 !important 的变体可能命中；
+ *     2) styles/master-data/master-data-list.override.css
+ *          .supplier-form-grid input:not(.el-select__input)…
+ *            { border: 1px solid var(--spd-border-default) !important }
+ *        → **!important + 特异度 (0,2,1)**，是最凶的一条；
+ *     3) styles/components/spd-input.css（**最后**引入）
+ *          input:not([type=…]):not(.el-input__inner):not(.el-select__input)…
+ *        → 特异度 (0,6,1)，但同样排除 .el-select__input。
+ *
+ *   只要任何一条的排除清单漏掉 .el-select__input，
+ *   内层 input 就会被画上实体边框 → 外层 wrapper 一圈 + 内层 input 一圈
+ *   = 用户看到的「框中框」。
+ *
+ * 【修法 —— 只保留一层】
+ *   1) 外层 .el-select：border:0 / background:transparent / box-shadow:none；
+ *   2) 内层 .el-select__input：**强制排除**在所有实体边框规则之外
+ *      （border/box-shadow/background 全部清零），高度交给 wrapper；
+ *   3) 唯一那一圈描边由 .el-select__wrapper 承担（1px inset 描边 + 34px 字段令牌）。
+ *
+ * ⚠️ 这里必须用 !important：spd-input.css 是 main.ts 里**最后**引入的全局样式，
+ *    组件内 scoped 样式压不过它。
+ * ===================================================================== */
+.catalog-dialog .el-select,
+.batch-catalog-dialog .el-select {
+  /* 外层容器：只负责布局，不画任何描边 */
+  display: block;
+  width: 100%;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.catalog-dialog .el-select__wrapper,
+.batch-catalog-dialog .el-select__wrapper {
+  /* 唯一那一圈描边 + 字段令牌高度（34px）
+     ⚠️ 绝不能写 display:block —— EP 的 wrapper 是 flex 横向布局
+        （左：占位/选中项，右：箭头），改成 block 会让箭头跑位、
+        占位文字上移出框（根因见 master-dialog-standard.override.css 第 4 节）。 */
+  display: flex;
   width: 100%;
   box-sizing: border-box;
+  height: var(--spd-p-field-height) !important;
+  min-height: var(--spd-p-field-height) !important;
+  max-height: var(--spd-p-field-height) !important;
+  border: 0 !important;
+  border-radius: var(--spd-p-field-radius) !important;
+  background: var(--spd-p-field-bg) !important;
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border) inset !important;
 }
 
-.catalog-dialog-form input:focus,
-.catalog-dialog-form select:focus,
-.batch-catalog-fields select:focus,
-.product-search:focus-within {
-  border-color: var(--spd-p-success-text) !important;
-  box-shadow: var(--spd-p-shadow-1);
-  outline: 0 !important;
+.catalog-dialog .el-select__wrapper:hover,
+.batch-catalog-dialog .el-select__wrapper:hover {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border-hover) inset !important;
 }
 
-.catalog-dialog-form select:disabled,
-.catalog-dialog-form input:disabled {
-  background: var(--spd-p-bg-muted) !important;
-  color: var(--spd-p-text-muted) !important;
-  cursor: not-allowed;
+.catalog-dialog .el-select__wrapper.is-focused,
+.batch-catalog-dialog .el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-focus-border) inset,
+    0 0 0 var(--spd-p-focus-width) var(--spd-p-field-focus-ring) !important;
 }
 
-.catalog-field-hint {
-  margin: -1px 0 0;
-  color: var(--spd-p-neutral);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 400;
+.catalog-dialog .el-select__wrapper.is-disabled,
+.batch-catalog-dialog .el-select__wrapper.is-disabled {
+  background: var(--spd-p-field-disabled-bg) !important;
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-disabled-border) inset !important;
 }
 
-.catalog-dialog-actions,
-.batch-catalog-actions {
-  position: sticky;
-  bottom: 0;
-  z-index: 3;
-  flex: none;
-  margin: 0 -18px;
-  padding: 10px 18px;
-  border-top: 1px solid var(--spd-p-border);
-  background: color-mix(in srgb, var(--spd-p-bg) 97%, transparent);
-  backdrop-filter: blur(8px);
-  display: flex !important;
-  justify-content: flex-end !important;
-  align-items: center !important;
-  gap: 8px;
+/* 内层 input：彻底排除在实体边框之外（这是「框中框」的关键防线） */
+.catalog-dialog .el-select__input,
+.batch-catalog-dialog .el-select__input,
+.catalog-dialog .el-select__input:focus,
+.batch-catalog-dialog .el-select__input:focus {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  outline: none !important;
+  padding: 0 !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  max-height: none !important;
 }
 
-.catalog-dialog-actions .btn,
-.batch-catalog-actions .btn {
-  min-height: 32px !important;
-  height: 32px !important;
-  padding: 0 16px !important;
+/* 兜底：任何落在 el-select 内部的原生 input 一律排除 */
+.catalog-dialog .el-select input,
+.batch-catalog-dialog .el-select input {
+  border: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+
+/* 选中 / 占位文字字号与同表单原生输入一致 */
+.catalog-dialog .el-select__placeholder,
+.catalog-dialog .el-select__selected-item,
+.batch-catalog-dialog .el-select__placeholder,
+.batch-catalog-dialog .el-select__selected-item {
   font-size: var(--spd-font-size-base) !important;
-  border-radius: 6px !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  gap: 6px;
-  cursor: pointer;
-  box-sizing: border-box;
 }
 
-.catalog-dialog-actions .btn {
-  border: 1px solid var(--spd-p-border) !important;
-  background: var(--spd-p-bg) !important;
-  color: var(--spd-p-text-strong) !important;
-  font-weight: 500 !important;
-}
-
-.catalog-dialog-actions .btn:hover {
-  border-color: var(--spd-p-success-text) !important;
-  color: var(--spd-p-success-text) !important;
-  background: var(--spd-p-primary-bg) !important;
-}
-
-.catalog-dialog-actions .btn.btn-primary,
-.batch-catalog-actions .btn.btn-primary {
-  background: var(--spd-primary) !important;
-  border-color: var(--spd-primary) !important;
-  color: var(--spd-p-bg) !important;
-  font-weight: 700 !important;
-  box-shadow: 0 2px 6px -2px color-mix(in srgb, var(--spd-primary) 45%, transparent) !important;
-}
-
-.catalog-dialog-actions .btn.btn-primary:hover,
-.batch-catalog-actions .btn.btn-primary:hover {
-  background: var(--spd-primary-dark) !important;
-  border-color: var(--spd-primary-dark) !important;
-  color: var(--spd-p-bg) !important;
-}
-
-/* 批量维护弹窗底部按钮：取消 / 保存都必须有背景色。
-   弹窗挂在 .master-page 内，会被 master-data-list.override.css 的
-   .master-page .btn:not(...) 白底 !important 规则压住（特异性同为 0,4,0），
-   这里多一层容器提高特异性到 0,5,0，保证主题色生效。 */
-.master-page .batch-catalog-dialog .batch-catalog-actions .btn,
-.master-page .batch-catalog-dialog .batch-catalog-actions .btn.btn-secondary {
-  min-height: 36px !important;
-  height: 36px !important;
+/* 弹窗挂在 .master-page 内，会被 master-data-list.override.css 的
+   .master-page .btn:not(...) 白底 !important 规则压住，
+   这里多一层容器提高特异性，保证主题色生效。 */
+.master-page .catalog-dialog .product-dialog-actions .btn,
+.master-page .batch-catalog-dialog .product-dialog-actions .btn {
+  min-height: 34px !important;
+  height: 34px !important;
   padding: 0 18px !important;
   border-radius: 6px !important;
   font-size: var(--spd-font-size-base) !important;
-  font-weight: 700 !important;
+  font-weight: 600 !important;
 }
 
-.master-page .batch-catalog-dialog .batch-catalog-actions .btn.btn-secondary {
+.master-page .catalog-dialog .product-dialog-actions .btn:not(.btn-primary),
+.master-page .batch-catalog-dialog .product-dialog-actions .btn:not(.btn-primary) {
   background: var(--spd-p-bg) !important;
-  border: 1px solid var(--spd-primary-border, var(--spd-p-border-strong)) !important;
-  color: var(--spd-primary) !important;
+  border: 1px solid var(--spd-p-border) !important;
+  color: var(--spd-p-text-strong) !important;
 }
 
-.master-page .batch-catalog-dialog .batch-catalog-actions .btn.btn-secondary:hover:not(:disabled) {
-  background: var(--spd-primary-bg, var(--spd-p-primary-bg)) !important;
-  border-color: var(--spd-primary) !important;
-  color: var(--spd-primary) !important;
+.master-page .catalog-dialog .product-dialog-actions .btn:not(.btn-primary):hover:not(:disabled),
+.master-page .batch-catalog-dialog .product-dialog-actions .btn:not(.btn-primary):hover:not(:disabled) {
+  background: var(--spd-p-primary-bg) !important;
+  border-color: var(--spd-p-primary) !important;
+  color: var(--spd-p-primary) !important;
 }
 
-.master-page .batch-catalog-dialog .batch-catalog-actions .btn.btn-primary {
+.master-page .catalog-dialog .product-dialog-actions .btn.btn-primary,
+.master-page .batch-catalog-dialog .product-dialog-actions .btn.btn-primary {
   background: var(--spd-primary) !important;
   border: 1px solid var(--spd-primary) !important;
   color: var(--spd-p-bg) !important;
 }
 
-.master-page .batch-catalog-dialog .batch-catalog-actions .btn.btn-primary:hover:not(:disabled) {
+.master-page .catalog-dialog .product-dialog-actions .btn.btn-primary:hover:not(:disabled),
+.master-page .batch-catalog-dialog .product-dialog-actions .btn.btn-primary:hover:not(:disabled) {
   background: var(--spd-primary-dark) !important;
   border-color: var(--spd-primary-dark) !important;
   color: var(--spd-p-bg) !important;
 }
 
-.master-page .batch-catalog-dialog .batch-catalog-actions .btn:disabled {
+/* ===== 批量维护：商品选择工具栏 ===== */
+.master-page .batch-catalog-dialog .catalog-picker-toolbar .btn.btn-primary {
+  background: var(--spd-primary) !important;
+  border: 1px solid var(--spd-primary) !important;
+  color: var(--spd-p-bg) !important;
+  border-radius: 6px !important;
+  font-weight: 700 !important;
+}
+
+.master-page .batch-catalog-dialog .catalog-picker-toolbar .btn.btn-primary:hover:not(:disabled) {
+  background: var(--spd-primary-dark) !important;
+  color: var(--spd-p-bg) !important;
+}
+
+.master-page .catalog-dialog .btn:disabled,
+.master-page .batch-catalog-dialog .btn:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
 
-/* 批量维护弹窗工具栏「全选」按钮同样使用主题色 */
-.master-page .batch-catalog-dialog .product-picker-toolbar .btn.btn-primary {
-  background: var(--spd-primary) !important;
-  border: 1px solid var(--spd-primary) !important;
-  color: var(--spd-p-bg) !important;
-  border-radius: 6px !important;
-  font-weight: 700 !important;
-}
-
-.master-page .batch-catalog-dialog .product-picker-toolbar .btn.btn-primary:hover:not(:disabled) {
-  background: var(--spd-primary-dark) !important;
-  color: var(--spd-p-bg) !important;
-}
-
-.batch-catalog-fields {
-  padding: 14px;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 10px;
-  background: var(--spd-p-bg);
-}
-
-.product-picker {
-  border-color: var(--spd-p-primary-border);
-  border-radius: 10px;
-}
-
-.product-picker-toolbar {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--spd-p-bg-subtle);
-}
-
-.product-picker-count {
-  display: inline-flex;
-  align-items: center;
-  min-height: 30px;
-  padding: 3px 9px;
-  border: 1px solid var(--spd-p-info-border);
-  border-radius: 999px;
-  background: var(--spd-p-success-bg);
-  color: var(--spd-p-success-text);
-  white-space: nowrap;
-}
-
-.product-option:has(input:checked) {
-  background: var(--spd-p-primary-bg);
-}
-
-.product-option:focus-within {
-  outline: 2px solid var(--spd-p-success-text);
-  outline-offset: -2px;
-}
 
 @media (max-width: 1180px) {
   .department-warehouse-catalog-query-grid {

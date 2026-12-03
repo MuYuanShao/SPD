@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { Landmark, ReceiptText, UserRound, Users, X } from '@lucide/vue'
+import { ReceiptText, UserRound } from '@lucide/vue'
 import type { CampusOption, DepartmentPayload } from '../../api/masterData'
+import BaseModal from '../common/BaseModal.vue'
+import SpdButton from '../common/SpdButton.vue'
 
 defineProps<{
   open: boolean
@@ -16,31 +18,14 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div v-if="open" class="attachment-preview-mask" @click.self="emit('close')" @keydown.esc="emit('close')">
-    <section
-      class="supplier-dialog department-dialog"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="department-dialog-title"
-      aria-describedby="department-dialog-description"
-    >
-      <header class="department-dialog-header">
-        <div>
-          <p class="department-dialog-kicker">
-            <Users :size="15" aria-hidden="true" />
-            科室组织档案
-          </p>
-          <h3 id="department-dialog-title" class="department-dialog-title">
-            {{ mode === 'create' ? '新增科室' : '编辑科室' }}
-          </h3>
-          <p id="department-dialog-description" class="department-dialog-subtitle">
-            带 <span class="required-mark">*</span> 的字段为必填项，院区和财务映射会影响后续业务归属。
-          </p>
-        </div>
-        <SpdButton :icon-only="true" class="department-dialog-close" aria-label="关闭科室弹窗" @click="emit('close')">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-      </header>
+  <BaseModal
+    :open="open"
+    size="md"
+    :title="mode === 'create' ? '新增科室' : '编辑科室'"
+    subtitle="科室组织档案"
+    @close="emit('close')"
+  >
+    <template #body>
       <form class="supplier-form-grid department-dialog-form" @submit.prevent="emit('save')">
         <section class="department-form-section" aria-labelledby="department-basic-heading">
           <div id="department-basic-heading" class="department-form-section-title">
@@ -73,20 +58,17 @@ const emit = defineEmits<{
           </label>
           <label>
             <span>所属院区</span>
-            <select v-model.trim="form.campusName" name="campusName" required>
-              <option value="">请选择院区</option>
-              <option v-for="campus in campusOptions" :key="campus.code" :value="campus.name">
-                {{ campus.name }}
-              </option>
-            </select>
+            <el-select v-model.trim="form.campusName" popper-class="spd-select-popper" placeholder="请选择院区" aria-label="所属院区">
+              <el-option v-for="campus in campusOptions" :key="campus.code" :label="campus.name" :value="campus.name" />
+            </el-select>
             <small class="department-form-hint">院区选项来源于启用中的院区档案</small>
           </label>
           <label>
             <span>科室状态</span>
-            <select v-model.number="form.status" name="status">
-              <option :value="1">正常</option>
-              <option :value="0">停用</option>
-            </select>
+            <el-select v-model.number="form.status" popper-class="spd-select-popper" aria-label="科室状态">
+              <el-option label="正常" :value="1" />
+              <el-option label="停用" :value="0" />
+            </el-select>
           </label>
         </section>
 
@@ -134,14 +116,18 @@ const emit = defineEmits<{
             <input v-model.trim="form.address" name="address" autocomplete="street-address" />
           </label>
         </section>
-
-        <div class="department-dialog-actions">
-          <SpdButton label="取消" tone="neutral" @click="emit('close')"></SpdButton>
-          <SpdButton tone="primary" type="submit">
-          {{ mode === 'create' ? '创建科室' : '保存修改' }}
-        </SpdButton>
-        </div>
       </form>
-    </section>
-  </div>
+    </template>
+
+    <template #foot-hint>
+      带 <span class="required-mark">*</span> 的字段为必填项，院区和财务映射会影响后续业务归属。
+    </template>
+
+    <template #footer>
+      <SpdButton label="取消" tone="neutral" @click="emit('close')"></SpdButton>
+      <SpdButton tone="primary" type="button" @click="emit('save')">
+        {{ mode === 'create' ? '创建科室' : '保存修改' }}
+      </SpdButton>
+    </template>
+  </BaseModal>
 </template>

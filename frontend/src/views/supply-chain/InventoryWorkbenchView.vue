@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { Teleport } from 'vue'
-import { ElDialog } from 'element-plus/es/components/dialog/index.mjs'
-import 'element-plus/theme-chalk/el-dialog.css'
 import { useRoute } from 'vue-router'
 import { CheckCircle2, ClipboardCheck, Eye, PackageSearch, Plus, RefreshCw, Save, Search, X } from '@lucide/vue'
 import InventoryEventLedger from '../../components/inventory/InventoryEventLedger.vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import PageHeader from '../../components/common/PageHeader.vue'
+import BaseModal from '../../components/common/BaseModal.vue'
 import type { SpdStatusChipTone } from '../../components/common/SpdStatusChip.vue'
 import {
   approveBatchPriceAdjustment,
@@ -29,7 +28,7 @@ import {
   type StocktakingSheetItem
 } from '../../api/inventory'
 import { fetchClosureOptions, type ClosureOptions } from '../../api/operationalClosure'
-import { useNotify } from '../../composables/useNotify'
+import { useNotify, resolveErrorMessage } from '../../composables/useNotify'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
 import { useActionColumnFix } from '../../composables/useActionColumnFix'
 import { useColSettingsPopover } from '../../composables/useColSettingsPopover'
@@ -55,6 +54,18 @@ const stocktakingScopeOptions = [
   { key: 'nonChargeable', label: '不可收费耗材' },
   { key: 'quotaPackage', label: '定数包' }
 ] as const
+/**
+ * 已勾选的商品范围中文名（弹窗内「已选 N / 4 项」摘要用）。
+ *
+ * 多选框（el-checkbox-group）勾选后，用户需要一眼确认「到底勾了哪几项」，
+ * 这里把 key 映射回中文标签，按选项定义顺序输出，避免出现
+ * 「未勾选项也混在摘要里」或顺序跳变。
+ */
+const selectedScopeLabels = computed(() =>
+  stocktakingScopeOptions
+    .filter((option) => stocktakingSheetForm.scopes.includes(option.key))
+    .map((option) => option.label)
+)
 const stocktakingSheetOpen = ref(false)
 const stocktakingSheetForm = reactive({
   warehouseName: '',
@@ -67,24 +78,33 @@ const stocktakingDetailNo = ref('')
 const stocktakingDetailRows = ref<StocktakingSheetItem[]>([])
 const stocktakingDetailLoading = ref(false)
 const stocktakingDetailSaving = ref(false)
+/** 复核进行中（弹窗内「复核通过」按钮的 loading 态） */
+const stocktakingApproving = ref(false)
+/** 明细弹窗当前对应的盘点单状态（draft 才可复核） */
+const stocktakingDetailStatus = ref('')
 const stocktakingPreviewRows = ref<StocktakingSheetItem[]>([])
 const stocktakingPreviewLoading = ref(false)
 
-/** 盘点明细差异数量 = 库存数量 - 盘点数量 */
+/**
+ * 明细弹窗内是否显示「复核通过」按钮。
+ * 条件与列表页操作列一致：单据必须处于 draft（待复核）状态。
+ */
+const stocktakingDetailCanApprove = computed(() => stocktakingDetailStatus.value === 'draft')
+
+/**
+ * 盘点明细差异数量 = 实盘数量 - 库存数量（正数盘盈、负数盘亏）。
+ *
+ * ⚠️ 符号口径必须与后端一致：
+ *   后端 inventory_stocktaking_item.diff_qty = actual_qty - system_qty
+ *   （见 InventoryService.updateStocktakingItems 的 SET si.diff_qty = ? - si.system_qty）
+ *   列表页的「差异」列也是 SUM(si.diff_qty)。
+ *   早期前端写成 system_qty - actual_qty（反号），
+ *   会让弹窗里的差异数字与列表页的差异数字互相矛盾、颜色也对不上，
+ *   因此这里统一按 actual - system 计算。
+ */
 function stocktakingRowDiff(row: StocktakingSheetItem) {
   if (row.actualQty == null) return null
-  return Number(row.systemQty) - Number(row.actualQty)
-}
-
-function toggleSheetScope(key: string) {
-  const scopes = new Set(stocktakingSheetForm.scopes)
-  if (scopes.has(key)) {
-    scopes.delete(key)
-  } else {
-    scopes.add(key)
-  }
-  stocktakingSheetForm.scopes = [...scopes]
-  void loadStocktakingPreview()
+  return Number(row.actualQty) - Number(row.systemQty)
 }
 
 async function loadStocktakingPreview() {
@@ -104,11 +124,6 @@ async function loadStocktakingPreview() {
     stocktakingPreviewLoading.value = false
   }
 }
-
-const selectedScopeLabels = computed(() =>
-  stocktakingSheetForm.scopes
-    .map((key) => stocktakingScopeOptions.find((item) => item.key === key)?.label ?? key)
-)
 
 async function openStocktakingSheet() {
   if (!stocktakingOptions.value.warehouses.length) {
@@ -157,6 +172,11 @@ async function openStocktakingDetail(stocktakingNo: string) {
   try {
     const result = await fetchStocktakingItems(stocktakingNo)
     stocktakingDetailRows.value = result.rows
+    // 明细弹窗的「复核通过」按钮依赖单据状态：
+    // 后端随明细一并返回 status（draft 才可复核），
+    // 取不到时回退到列表数据，保证不会给已复核的单据留复核入口。
+    stocktakingDetailStatus.value = result.status
+      ?? String(stocktakingRows.value.find((row) => String(row.stocktakingNo) === stocktakingNo)?.status ?? '')
   } catch (err) {
     notify.error(err instanceof Error ? err.message : '盘点明细加载失败')
   } finally {
@@ -182,6 +202,52 @@ async function saveStocktakingDetail() {
     notify.error(err instanceof Error ? err.message : '盘点数量保存失败')
   } finally {
     stocktakingDetailSaving.value = false
+  }
+}
+
+/**
+ * 明细弹窗内直接复核。
+ *
+ * 复核前必须先把未保存的实盘数量落库 —— 后端复核校验的是
+ * inventory_stocktaking_item.actual_qty / diff_qty，
+ * 只在输入框里改了数字但没点「保存盘点数量」的话，后端看到的仍是旧值，
+ * 会直接拒绝（请先填写全部明细的合法实盘数量）。
+ * 因此这里先保存再复核。
+ */
+async function approveStocktakingFromDetail() {
+  const no = stocktakingDetailNo.value
+  if (!no) return
+  const hasUnsaved = stocktakingDetailRows.value.some((row) => row.actualQty != null)
+  if (hasUnsaved) {
+    const items = stocktakingDetailRows.value
+      .filter((row) => row.actualQty != null)
+      .map((row) => ({ itemId: row.itemId, actualQty: Number(row.actualQty) }))
+    try {
+      await updateStocktakingItems(no, items)
+    } catch (err) {
+      notify.error(resolveErrorMessage(err, '盘点数量保存失败'))
+      return
+    }
+  }
+  stocktakingApproving.value = true
+  try {
+    const result = await approveStocktaking(no)
+    if (result.status === 'draft') {
+      notify.info(`${result.stocktakingNo} 已提交复核审批，等待下一级审批`)
+    } else {
+      notify.success(`${result.stocktakingNo} 已复核通过并生成库存事件`)
+    }
+    await loadData()
+    // 复核后单据不再是 draft，刷新明细让「复核通过」按钮自动收起
+    await openStocktakingDetail(no)
+  } catch (err) {
+    const message = resolveErrorMessage(err, '盘点单复核失败')
+    notify.error(message)
+    if (message.includes('实盘数量') || message.includes('盘点数量')) {
+      await openStocktakingDetail(no)
+    }
+  } finally {
+    stocktakingApproving.value = false
   }
 }
 const priceRows = ref<Record<string, unknown>[]>([])
@@ -402,10 +468,41 @@ function changeInventoryTab(tab: InventoryTab) {
   void loadData()
 }
 
+/**
+ * 复核盘点单。
+ *
+ * ⚠️ 修复记录（复核「点了没反应」）：
+ *   1) 原实现**没有 try/catch**，后端返回业务错误时 axios 拦截器抛出的异常
+ *      变成 unhandledrejection —— 页面上既不弹提示、也不刷新，
+ *      看起来就是「按钮点了完全没反应」。
+ *      现在统一 catch 并用 notifyError 抛出后端的中文原因。
+ *   2) 后端 approveStocktaking 的返回有两种：
+ *        - status = 'approved'：复核通过，已生成库存事件；
+ *        - status = 'draft'    ：审批流程尚未走完（多级审批的中间节点），
+ *          已记录审批意见但单据仍待审。此时**不能**提示「已复核通过」，
+ *          否则会误导使用者以为已经生效。
+ *   3) 复核失败的最常见原因是「还没填实盘数量」
+ *      （后端：请先填写全部明细的合法实盘数量，再复核盘点单）。
+ *      这时直接自动打开明细弹窗并聚焦到录入动作，
+ *      使用者不必先关弹窗、再去列表里点「明细」。
+ */
 async function approveStocktakingRow(no: string) {
-  const result = await approveStocktaking(no)
-  notify.success(`${result.stocktakingNo} 已复核通过并生成库存事件`)
-  await loadData()
+  try {
+    const result = await approveStocktaking(no)
+    if (result.status === 'draft') {
+      notify.info(`${result.stocktakingNo} 已提交复核审批，等待下一级审批`)
+    } else {
+      notify.success(`${result.stocktakingNo} 已复核通过并生成库存事件`)
+    }
+    await loadData()
+  } catch (err) {
+    const message = resolveErrorMessage(err, '盘点单复核失败')
+    notify.error(message)
+    // 未填实盘数量 → 直接引导到明细录入
+    if (message.includes('实盘数量') || message.includes('盘点数量')) {
+      await openStocktakingDetail(no)
+    }
+  }
 }
 
 async function submitPriceAdjustment() {
@@ -446,11 +543,11 @@ const INVPRICEADJUST_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'status', label: '状态', width: 90, visible: true, weight: 2, minWidth: 70, maxWidth: 130 },
   { key: 'reason', label: '原因', width: 190, visible: true, weight: 5, minWidth: 130, maxWidth: 320 },
   { key: 'createTime', label: '创建时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
-  { key: 'actions', label: '操作', width: 170, visible: true, fill: true, minWidth: 140, maxWidth: 300 }
+  { key: 'actions', label: '操作', width: 210, visible: true, fill: true, minWidth: 180, maxWidth: 340 }
 ]
 
 const invPriceAdjustCols = useListColumns({
-  storageKey: 'spd-inv-price-adjust-cols-v1',
+  storageKey: 'spd-inv-price-adjust-cols-v2',
   defaults: INVPRICEADJUST_COL_DEFAULTS,
   fitMode: 'hybrid',
   reservedWidth: 0
@@ -501,11 +598,14 @@ const INVSTOCKTAKING_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'status', label: '状态', width: 90, visible: true, weight: 2, minWidth: 70, maxWidth: 130 },
   { key: 'reason', label: '原因', width: 190, visible: true, weight: 5, minWidth: 130, maxWidth: 320 },
   { key: 'createTime', label: '创建时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
-  { key: 'actions', label: '操作', width: 170, visible: true, fill: true, minWidth: 140, maxWidth: 300 }
+  /* 【G6】操作列：盘点表有「明细 / 复核」两个按钮。
+     按标准页口径（4 个按钮 → 340px）放大到 340px 下限，
+     保证任何字号档位下按钮都保持同一行、不折行、不溢出列宽。 */
+  { key: 'actions', label: '操作', width: 340, visible: true, fill: true, minWidth: 340, maxWidth: 460 }
 ]
 
 const invStocktakingCols = useListColumns({
-  storageKey: 'spd-inv-stocktaking-cols-v1',
+  storageKey: 'spd-inv-stocktaking-cols-v3',
   defaults: INVSTOCKTAKING_COL_DEFAULTS,
   fitMode: 'hybrid',
   reservedWidth: 0
@@ -772,7 +872,7 @@ const invBalanceColSettingsPop = useColSettingsPopover({
                 <MdDataTableCard>
           <template #toolbar>
           <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="neutral" ref="invBalanceColSettingsAnchorRef"
+            <SpdButton label="列设置" tone="warning" variant="ghost" ref="invBalanceColSettingsAnchorRef"
              
              
               @click="invBalanceCols.settingsOpen.value = !invBalanceCols.settingsOpen.value">
@@ -1004,7 +1104,7 @@ ref="invBalanceColSettingsPopRef"
                 <MdDataTableCard>
           <template #toolbar>
           <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="neutral" ref="invQuotaStockColSettingsAnchorRef"
+            <SpdButton label="列设置" tone="warning" variant="ghost" ref="invQuotaStockColSettingsAnchorRef"
              
              
               @click="invQuotaStockCols.settingsOpen.value = !invQuotaStockCols.settingsOpen.value">
@@ -1308,7 +1408,7 @@ ref="invQuotaStockColSettingsPopRef"
                 <MdDataTableCard>
           <template #toolbar>
           <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="neutral" ref="invCodeStockColSettingsAnchorRef"
+            <SpdButton label="列设置" tone="warning" variant="ghost" ref="invCodeStockColSettingsAnchorRef"
              
              
               @click="invCodeStockCols.settingsOpen.value = !invCodeStockCols.settingsOpen.value">
@@ -1576,7 +1676,7 @@ ref="invCodeStockColSettingsPopRef"
                 <MdDataTableCard>
           <template #toolbar>
           <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="neutral" ref="invLooseStockColSettingsAnchorRef"
+            <SpdButton label="列设置" tone="warning" variant="ghost" ref="invLooseStockColSettingsAnchorRef"
              
              
               @click="invLooseStockCols.settingsOpen.value = !invLooseStockCols.settingsOpen.value">
@@ -1771,20 +1871,27 @@ ref="invLooseStockColSettingsPopRef"
       </template>
     </section>
 
-    <section v-if="mode === 'stocktaking'" class="hospital-catalog-panel stocktaking-workspace">
-      <div class="section-title stocktaking-title">
-        <ClipboardCheck :size="20" />
-        <h3>盘点管理</h3>
+    <!-- 【标准化 / 单边框】盘点管理不再套一层带边框的面板外壳：
+         原先 .hospital-catalog-panel 自带 1px 边框 + 阴影 + 内边距，
+         里面又放了一张自带 1px 边框的 .md-table-card（标准列表卡片），
+         于是列表被「套了两个边框」。
+         这里把外壳改成透明的扁平容器（与标准页「医院目录 / 待审批目录」
+         的 .master-table-card-flat 同一套写法），
+         让全页只剩 .md-table-card 这一圈标准边框。 -->
+    <section v-if="mode === 'stocktaking'" class="hospital-catalog-panel stocktaking-workspace stocktaking-workspace-flat">
+      <!-- 【T6】区块标题只保留语义：主操作「新增盘点表」已移入下方列表工具条，
+           与「列设置」同一行（标准页顺序：主操作在左、「列设置」在最右）。
+           【标准化】盘点管理不再显示页面级标题块（标准页没有这一层标题），
+           也不显示提示文案，页面直接进入「筛选 → 列表 → 分页」的工作流。 -->
+
+              <MdDataTableCard>
+        <template #toolbar>
+        <!-- 【T6】主操作「新增盘点表」与「列设置」同一行、全部靠左 -->
         <SpdButton label="新增盘点表" tone="primary" class="stocktaking-create-btn" @click="openStocktakingSheet">
           <template #icon><Plus :size="16" /></template>
         </SpdButton>
-      </div>
-      <p class="stocktaking-hint">盘点复核后生成盘盈/盘亏库存事件，禁止形成负库存。</p>
-      
-              <MdDataTableCard>
-        <template #toolbar>
         <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="invStocktakingColSettingsAnchorRef"
+          <SpdButton label="列设置" tone="warning" variant="ghost" ref="invStocktakingColSettingsAnchorRef"
            
            
             @click="invStocktakingCols.settingsOpen.value = !invStocktakingCols.settingsOpen.value">
@@ -1977,7 +2084,7 @@ ref="invStocktakingColSettingsPopRef"
               <MdDataTableCard>
         <template #toolbar>
         <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="invPriceAdjustColSettingsAnchorRef"
+          <SpdButton label="列设置" tone="warning" variant="ghost" ref="invPriceAdjustColSettingsAnchorRef"
            
            
             @click="invPriceAdjustCols.settingsOpen.value = !invPriceAdjustCols.settingsOpen.value">
@@ -2150,166 +2257,275 @@ ref="invPriceAdjustColSettingsPopRef"
       </MdDataTableCard>
     </section>
 
-    <Teleport to="body">
-    <div v-if="stocktakingSheetOpen" class="attachment-preview-mask" @click.self="stocktakingSheetOpen = false">
-      <section class="supplier-dialog product-dialog stocktaking-sheet-dialog" role="dialog" aria-modal="true">
-        <header>
-          <div>
-            <p>盘点管理</p>
-            <h3>新增盘点表</h3>
+    <!-- 「新增盘点表」弹窗：全站标准弹窗（BaseModal）。
+         外壳（遮罩 / 头部 / 底部操作条）由 BaseModal 统一提供，
+         内容层使用标准两段式结构：
+           · 表单段：基本信息（两个筛选条件同一行）+ 盘点商品范围（多选框）；
+           · 列表段：待盘点商品预览（.spd-modal-table，浅灰表头 + 纯白行 + Hover 高亮）。
+         控件全部走 Element 标准组件（el-select / el-checkbox-group），
+         只有一层描边，不存在「框套框」。 -->
+    <BaseModal
+      :open="stocktakingSheetOpen"
+      width="900px"
+      :body-max-height="'76vh'"
+      :body-flex="true"
+      title="新增盘点表"
+      subtitle="盘点管理"
+      @close="stocktakingSheetOpen = false"
+    >
+      <template #body>
+        <div class="spd-modal-split">
+          <div class="spd-modal-split__form">
+            <form class="stocktaking-sheet-form" @submit.prevent="submitStocktakingSheet">
+              <!-- ===== 基本信息：两个筛选条件同一行（.spd-modal-form-grid--2） =====
+                   「盘点库房」与「盘点科室」并排一行；
+                   窄屏（≤720px）由全局标准栅格自动降为 1 列。 -->
+              <div class="spd-modal-section-title">基本信息</div>
+              <div class="spd-modal-form-grid spd-modal-form-grid--2">
+                <label>
+                  <span>盘点库房 <b class="required-mark" aria-hidden="true">*</b></span>
+                  <el-select v-model="stocktakingSheetForm.warehouseName" popper-class="spd-select-popper" placeholder="请选择库房" aria-label="盘点库房" @change="loadStocktakingPreview">
+                    <el-option label="" value="" />
+                    <el-option v-for="item in stocktakingOptions.warehouses" :key="item.warehouseName" :label="item.warehouseName" :value="item.warehouseName" />
+                  </el-select>
+                </label>
+                <label>
+                  <span>盘点科室</span>
+                  <el-select v-model="stocktakingSheetForm.deptName" popper-class="spd-select-popper" placeholder="全院" aria-label="盘点科室">
+                    <el-option label="全院" value="" />
+                    <el-option v-for="item in stocktakingOptions.departments" :key="item.deptCode" :label="item.deptName" :value="item.deptName" />
+                  </el-select>
+                </label>
+              </div>
+
+              <el-divider class="stocktaking-divider" />
+
+              <!-- ===== 盘点商品范围：多选框直接勾选 =====
+                   选项只有 4 个（商品范围分类），适合用
+                   <el-checkbox-group> 平铺勾选，一目了然，
+                   不需要再展开下拉面板做二次选择。 -->
+              <div class="spd-modal-section-title">盘点商品范围</div>
+              <div class="spd-modal-form stocktaking-scope-field">
+                <label class="is-required">
+                  <span>商品范围 <b class="required-mark" aria-hidden="true">*</b></span>
+                  <!-- Element 标准多选框组：每一项都可独立勾选，
+                       勾选后立即刷新下方「待盘点商品预览」。 -->
+                  <el-checkbox-group
+                    v-model="stocktakingSheetForm.scopes"
+                    class="stocktaking-scope-group"
+                    aria-label="盘点商品范围"
+                    @change="loadStocktakingPreview"
+                  >
+                    <el-checkbox
+                      v-for="option in stocktakingScopeOptions"
+                      :key="option.key"
+                      :value="option.key"
+                      :label="option.key"
+                      border
+                      class="stocktaking-scope-check"
+                    >
+                      {{ option.label }}
+                    </el-checkbox>
+                  </el-checkbox-group>
+                </label>
+                <!-- 已选范围摘要：让用户一眼看到当前勾了哪几项 -->
+                <p class="stocktaking-scope-summary">
+                  已选 <strong>{{ stocktakingSheetForm.scopes.length }}</strong> / {{ stocktakingScopeOptions.length }} 项
+                  <template v-if="stocktakingSheetForm.scopes.length">
+                    ：{{ selectedScopeLabels.join('、') }}
+                  </template>
+                </p>
+              </div>
+            </form>
           </div>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" @click="stocktakingSheetOpen = false">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-        </header>
-        <form @submit.prevent="submitStocktakingSheet">
-          <div class="supplier-form-grid compact">
-            <label>
-              <span>盘点库房</span>
-              <el-select v-model="stocktakingSheetForm.warehouseName" popper-class="spd-select-popper" placeholder="请选择库房" @change="loadStocktakingPreview">
-                <el-option label="" value="" />
-                <el-option v-for="item in stocktakingOptions.warehouses" :key="item.warehouseName" :label="item.warehouseName" :value="item.warehouseName" />
-              </el-select>
-            </label>
-            <label>
-              <span>盘点科室</span>
-              <el-select v-model="stocktakingSheetForm.deptName" popper-class="spd-select-popper" placeholder="全院">
-                <el-option label="全院" value="" />
-                <el-option v-for="item in stocktakingOptions.departments" :key="item.deptCode" :label="item.deptName" :value="item.deptName" />
-              </el-select>
-            </label>
-          </div>
-          <div class="stocktaking-scope-picker">
-            <div class="stocktaking-scope-head">
-              <strong>选择商品范围（可多选）</strong>
-              <span>按所选范围生成盘点明细，支持多个范围合并盘点</span>
+
+          <!-- 待盘点商品预览：弹窗内列表标准规格（.spd-modal-table） -->
+          <div class="spd-modal-split__table">
+            <div class="spd-modal-table-toolbar">
+              <span class="spd-modal-table-toolbar__title">待盘点商品预览</span>
+              <span class="spd-modal-table-toolbar__count">共 {{ stocktakingPreviewRows.length }} 条</span>
             </div>
-            <div class="stocktaking-scope-options">
-              <label v-for="option in stocktakingScopeOptions" :key="option.key" class="stocktaking-scope-option">
-                <input
-                  type="checkbox"
-                  :checked="stocktakingSheetForm.scopes.includes(option.key)"
-                  @change="toggleSheetScope(option.key)"
-                />
-                <span>{{ option.label }}</span>
-              </label>
-            </div>
-            <div class="stocktaking-scope-selected">
-              <span>已选范围：</span>
-              <template v-if="selectedScopeLabels.length">
-                <span v-for="label in selectedScopeLabels" :key="label" class="stocktaking-scope-chip">{{ label }}</span>
-              </template>
-              <em v-else>未选择任何范围</em>
-            </div>
-          </div>
-          <div class="table-scroll stocktaking-detail-scroll">
-            <table class="master-table stocktaking-detail-table">
+            <table class="spd-modal-table stocktaking-preview-table">
               <thead>
                 <tr>
-                  <th>商品编码</th><th>商品名称</th><th>规格型号</th><th>厂家</th><th>单位</th><th>当前库存</th>
+                  <th>商品</th>
+                  <th>规格型号</th>
+                  <th>生产厂家</th>
+                  <th>单位</th>
+                  <th class="is-num">当前库存</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-if="stocktakingPreviewLoading"><td colspan="6" class="approval-empty">正在加载当前库房库存...</td></tr>
-                <tr v-else-if="stocktakingSheetForm.scopes.length && !stocktakingPreviewRows.length">
-                  <td colspan="6" class="approval-empty">所选范围暂无库存明细</td>
+                <tr v-if="stocktakingPreviewLoading">
+                  <td colspan="5" class="is-empty">正在加载当前库房库存...</td>
                 </tr>
-                <tr v-else-if="!stocktakingSheetForm.scopes.length"><td colspan="6" class="approval-empty">选择商品范围后展示当前库存明细</td></tr>
-                <tr v-for="row in stocktakingPreviewRows" v-else :key="row.productCode">
-                  <td class="stocktaking-code-cell">{{ row.productCode }}</td><td>{{ row.productName }}</td><td>{{ row.specModel || '-' }}</td>
-                  <td>{{ row.manufacturerName || '-' }}</td><td>{{ row.unit || '-' }}</td><td class="stocktaking-qty-cell">{{ row.systemQty }}</td>
+                <tr v-else-if="!stocktakingPreviewRows.length">
+                  <td colspan="5" class="is-empty">选择商品范围后展示当前库存明细</td>
                 </tr>
+                <template v-else>
+                  <tr v-for="row in stocktakingPreviewRows" :key="row.productCode">
+                    <td>
+                      <span class="cell-stack">
+                        <span class="cell-stack__main">{{ row.productName || '-' }}</span>
+                        <span class="cell-stack__sub">{{ row.productCode }}</span>
+                      </span>
+                    </td>
+                    <td>{{ row.specModel || '-' }}</td>
+                    <td>{{ row.manufacturerName || '-' }}</td>
+                    <td>{{ row.unit || '-' }}</td>
+                    <td class="is-num">{{ row.systemQty }}</td>
+                  </tr>
+                </template>
               </tbody>
             </table>
           </div>
-          <div class="dialog-actions">
-            <SpdButton label="取消" tone="neutral" @click="stocktakingSheetOpen = false"></SpdButton>
-            <SpdButton label="确认生成盘点明细" tone="primary" type="submit">
+        </div>
+      </template>
+
+      <template #footer>
+        <SpdButton label="取消" tone="neutral" @click="stocktakingSheetOpen = false"></SpdButton>
+        <SpdButton label="确认生成盘点明细" tone="primary" type="button" @click="submitStocktakingSheet">
           <template #icon><CheckCircle2 :size="16" /></template>
         </SpdButton>
-          </div>
-        </form>
-      </section>
-    </div>
-    </Teleport>
-    <ElDialog v-model="quotaCodesOpen" title="定数包唯一码" width="min(560px, calc(100vw - 32px))"
-      class="quota-stock-codes-dialog" align-center append-to-body destroy-on-close>
-      <div class="quota-stock-code-list" role="region" aria-label="定数包唯一码列表" tabindex="0">
-        <ul>
-          <li v-for="code in selectedQuotaCodes" :key="code"><code>{{ code }}</code></li>
-        </ul>
-      </div>
+      </template>
+    </BaseModal>
+
+    <BaseModal
+      :open="quotaCodesOpen"
+      width="560px"
+      :body-max-height="'76vh'"
+      title="定数包唯一码"
+      @close="quotaCodesOpen = false"
+    >
+      <template #body>
+        <div class="quota-stock-code-list" role="region" aria-label="定数包唯一码列表" tabindex="0">
+          <ul>
+            <li v-for="code in selectedQuotaCodes" :key="code"><code>{{ code }}</code></li>
+          </ul>
+        </div>
+      </template>
       <template #footer>
         <SpdButton label="关闭" tone="neutral" @click="quotaCodesOpen = false"></SpdButton>
       </template>
-    </ElDialog>
+    </BaseModal>
 
-    <Teleport to="body">
-    <div v-if="stocktakingDetailOpen" class="attachment-preview-mask" @click.self="stocktakingDetailOpen = false">
-      <section class="supplier-dialog stocktaking-detail-dialog" role="dialog" aria-modal="true">
-        <header>
-          <div>
-            <p>盘点明细</p>
-            <h3>{{ stocktakingDetailNo }}</h3>
-          </div>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" @click="stocktakingDetailOpen = false">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-        </header>
-        <div class="table-scroll stocktaking-detail-scroll">
-          <table class="master-table stocktaking-detail-table">
-            <thead>
-              <tr>
-                <th>商品编码</th>
-                <th>商品名称</th>
-                <th>规格型号</th>
-                <th>厂家</th>
-                <th>单位</th>
-                <th>库存数量</th>
-                <th>盘点数量</th>
-                <th>差异数量</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-if="stocktakingDetailLoading">
-                <td colspan="8" class="approval-empty">正在加载盘点明细...</td>
-              </tr>
-              <tr v-else-if="!stocktakingDetailRows.length">
-                <td colspan="8" class="approval-empty">所选范围内暂无库存商品</td>
-              </tr>
-              <tr v-for="row in stocktakingDetailRows" v-else :key="row.itemId">
-                <td class="code-cell">{{ row.productCode }}</td>
-                <td>{{ row.productName }}</td>
-                <td>{{ row.specModel || '-' }}</td>
-                <td>{{ row.manufacturerName || '-' }}</td>
-                <td>{{ row.unit || '-' }}</td>
-                <td class="number-cell">{{ row.systemQty }}</td>
-                <td>
-                  <input v-integer-quantity
-                    v-model.number="row.actualQty"
-                    class="stocktaking-qty-input"
-                    type="number"
-                    min="0" step="1"
-                    placeholder="待盘点"
-                  />
-                </td>
-                <td class="number-cell" :class="{ profit: stocktakingRowDiff(row) !== null && Number(stocktakingRowDiff(row)) < 0, loss: stocktakingRowDiff(row) !== null && Number(stocktakingRowDiff(row)) > 0 }">
-                  {{ stocktakingRowDiff(row) == null ? '-' : stocktakingRowDiff(row) }}
-                </td>
-              </tr>
-            </tbody>
-          </table>
+    <!-- 「盘点明细」弹窗：与「新增盘点表」同一套标准弹窗外壳。 -->
+    <BaseModal
+      :open="stocktakingDetailOpen"
+      width="1200px"
+      :body-max-height="'76vh'"
+      :body-flex="true"
+      title="盘点明细"
+      :subtitle="stocktakingDetailNo"
+      @close="stocktakingDetailOpen = false"
+    >
+      <template #body>
+        <!-- 盘点明细：弹窗内列表标准规格（.spd-modal-el-table）
+             · 浅灰表头（#F5F7FA）+ 700 字重 + 深色字
+             · 纯白行底、**无斑马纹**（去掉 stripe）
+             · 保留 Hover 行高亮
+             max-height 让表体成为独立滚动区，避免明细很多时把弹窗撑出视口。
+             ⚠️ 弹窗内列表与页面级列表是两条并行轨道：
+                页面级 .ulc-table 用主色实底白字表头，弹窗内必须换成浅灰表头，
+                因此这里用 .spd-modal-el-table（全局 spd-modal-template.css 提供）。 -->
+        <div class="stocktaking-detail-table-wrap">
+          <el-table
+            :data="stocktakingDetailRows"
+            row-key="itemId"
+            border
+            class="spd-modal-el-table"
+            v-loading="stocktakingDetailLoading"
+            style="width: 100%"
+            :max-height="520"
+            :empty-text="'所选范围内暂无库存商品'"
+          >
+            <!-- 【列表精简到 6 列】原为 8 列（商品编码 / 商品名称 / 规格型号 /
+                 生产厂家 / 单位 / 库存数量 / 盘点数量 / 差异数量），
+                 商品编码与名称并入「商品」格，单位并入「库存数量」格。
+                 「盘点数量」是表单项（可输入），保留为独立列。 -->
+            <el-table-column prop="productCode" label="商品" min-width="200">
+              <template #default="{ row }">
+                <span class="cell-stack">
+                  <span class="cell-stack__main">{{ row.productName }}</span>
+                  <span class="cell-stack__sub">{{ row.productCode }}</span>
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="specModel" label="规格型号" min-width="130">
+              <template #default="{ row }">{{ row.specModel || '-' }}</template>
+            </el-table-column>
+            <el-table-column prop="manufacturerName" label="生产厂家" min-width="170">
+              <template #default="{ row }">{{ row.manufacturerName || '-' }}</template>
+            </el-table-column>
+            <el-table-column prop="systemQty" label="库存数量" width="130">
+              <template #default="{ row }">
+                <span class="cell-stack cell-stack--num">
+                  <span class="cell-stack__main">{{ row.systemQty }}</span>
+                  <span class="cell-stack__sub">{{ row.unit || '-' }}</span>
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column label="盘点数量" width="140">
+              <template #default="{ row }">
+                <input
+                  v-integer-quantity
+                  v-model.number="row.actualQty"
+                  class="stocktaking-qty-input"
+                  type="number"
+                  min="0"
+                  step="1"
+                  placeholder="待盘点"
+                  :aria-label="`${row.productName} 盘点数量`"
+                />
+              </template>
+            </el-table-column>
+            <el-table-column label="差异数量" width="150">
+              <template #default="{ row }">
+                <!-- 差异口径：实盘 - 库存（与后端 diff_qty 一致）。
+                     正数 = 盘盈（绿），负数 = 盘亏（红），0 = 平（中性）。 -->
+                <span
+                  class="stocktaking-diff-value"
+                  :class="{
+                    'stocktaking-diff-profit': (stocktakingRowDiff(row) ?? 0) > 0,
+                    'stocktaking-diff-loss': (stocktakingRowDiff(row) ?? 0) < 0
+                  }"
+                >
+                  <template v-if="stocktakingRowDiff(row) == null">-</template>
+                  <template v-else-if="Number(stocktakingRowDiff(row)) > 0">
+                    +{{ stocktakingRowDiff(row) }}
+                    <em class="stocktaking-diff-tag">盘盈</em>
+                  </template>
+                  <template v-else-if="Number(stocktakingRowDiff(row)) < 0">
+                    {{ stocktakingRowDiff(row) }}
+                    <em class="stocktaking-diff-tag">盘亏</em>
+                  </template>
+                  <template v-else>0</template>
+                </span>
+              </template>
+            </el-table-column>
+          </el-table>
         </div>
-        <div class="dialog-actions">
-          <SpdButton label="关闭" tone="neutral" @click="stocktakingDetailOpen = false"></SpdButton>
-          <SpdButton tone="primary" :disabled="stocktakingDetailSaving" @click="saveStocktakingDetail">
+      </template>
+
+      <template #footer>
+        <SpdButton label="关闭" tone="neutral" @click="stocktakingDetailOpen = false"></SpdButton>
+        <SpdButton tone="primary" :disabled="stocktakingDetailSaving" @click="saveStocktakingDetail">
           <template #icon><Save :size="15" /></template>
           {{ stocktakingDetailSaving ? '保存中...' : '保存盘点数量' }}
         </SpdButton>
-        </div>
-      </section>
-    </div>
-    </Teleport>
+        <!-- 复核入口直接放在明细弹窗里：盘点人录完实盘数量、保存后
+             就能就地复核，不必关弹窗再回列表找「复核」按钮。
+             仅草稿状态可复核（与列表页操作列的可见条件一致）。 -->
+        <SpdButton
+          tone="success"
+          :disabled="stocktakingDetailSaving || stocktakingApproving || !stocktakingDetailCanApprove"
+          @click="approveStocktakingFromDetail"
+        >
+          <template #icon><CheckCircle2 :size="15" /></template>
+          {{ stocktakingApproving ? '复核中...' : '复核通过' }}
+        </SpdButton>
+      </template>
+    </BaseModal>
   </section>
 </template>
 
@@ -2322,6 +2538,230 @@ ref="invPriceAdjustColSettingsPopRef"
 
 :global(.el-dialog.quota-stock-codes-dialog) {
   width: min(560px, calc(100vw - 32px)) !important;
+}
+
+/* =====================================================================
+   「新增盘点表」弹窗（BaseModal + 标准内容层）
+   ---------------------------------------------------------------------
+   外壳（遮罩 / 浅色渐变头部 + 3px 主色竖条 / 纯白主体 / 标准底栏右对齐）
+   全部由 components/common/BaseModal.vue 提供；
+   内容层使用全局 styles/components/spd-modal-template.css 的标准类：
+     · .spd-modal-split / .spd-modal-split__form / .spd-modal-split__table
+     · .spd-modal-form-grid--2   基本信息两个筛选条件同排一行
+     · .spd-modal-form            表单区（控件单层描边、34px 等高）
+     · .spd-modal-table           待盘点商品预览（浅灰表头 + 纯白行 + Hover）
+     · .spd-modal-section-title   小节标题
+
+   ⚠️ 【消除嵌套边框】
+     本文件**不再**给表单区 / 勾选组 / 列表容器加任何 border / box-shadow：
+       · 基本信息栅格直接用全局 .spd-modal-form-grid--2（自带无外框 + 2 列）；
+       · 勾选项自身只有一圈描边（Element el-checkbox[border] 自带），
+         外层 .stocktaking-scope-field 保持透明，不画框；
+       · 预览列表用 .spd-modal-table（表格线本身就是唯一那一圈）。
+     因此弹窗内不存在「框套框」。
+
+   这里只补页面级的三处排版：
+     1) 表单区内的栅格与标准栅格的微调（标签字重、行距）；
+     2) 盘点商品范围的多选框排布（横向可勾选项 + 单层描边 + 已选摘要）；
+     3) 盘点明细弹窗的表格宿主与差异色。
+   ===================================================================== */
+
+/* 表单区：与全局标准栅格对齐（标签在上、控件在下、间距统一） */
+.stocktaking-sheet-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* 标准栅格内的标签：字重与行距对齐全站字段口径 */
+.stocktaking-sheet-form .spd-modal-form-grid--2 > label {
+  gap: 5px;
+}
+
+/* 标准栅格内的下拉：与全站字段同高（34px）+ 单层描边。
+   ⚠️ 全局 styles/components/spd-input.css 已经给 .el-select__wrapper
+   写了 height: var(--spd-p-field-height) 与单层 inset 描边，
+   这里再显式写一遍是为了**在弹窗内锁定口径**：
+     · 高度严格等于 --spd-p-field-height；
+     · 描边只有 wrapper 那一圈（去掉可能残留的实体 border）；
+     · hover / focus 同样只有一圈。
+   ⚠️ el-select 是子组件，内部的 .el-select / .el-select__wrapper
+      不带本组件的 scoped 标记，必须用 :deep() 才能命中。 */
+.stocktaking-sheet-form .spd-modal-form-grid--2 :deep(.el-select) {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.stocktaking-sheet-form .spd-modal-form-grid--2 :deep(.el-select__wrapper) {
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--spd-p-field-height);
+  min-height: var(--spd-p-field-height);
+  max-height: var(--spd-p-field-height);
+  border: 0;
+  border-radius: var(--spd-p-field-radius);
+  background: var(--spd-p-field-bg);
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border) inset;
+}
+
+.stocktaking-sheet-form .spd-modal-form-grid--2 :deep(.el-select__wrapper:hover) {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border-hover) inset;
+}
+
+.stocktaking-sheet-form .spd-modal-form-grid--2 :deep(.el-select__wrapper.is-focused) {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-focus-border) inset,
+    0 0 0 var(--spd-p-focus-width) var(--spd-p-field-focus-ring);
+}
+
+/* 必填星号：红色（与基准弹窗同一口径）。
+   ⚠️ 这里只在 .is-required 上补星号前缀，
+      而基本信息里的「盘点库房」用的是标准的
+      <b class="required-mark">*</b> 写法（见模板），
+      两者都是红色，不会出现黑色星号。 */
+.stocktaking-sheet-form label.is-required > span::before {
+  content: "*";
+  color: var(--spd-p-danger-strong, #c0392b);
+  font-weight: 700;
+  margin-right: 2px;
+}
+
+/* 分块分隔线：浅色横线（基本信息 | 盘点商品范围） */
+.stocktaking-divider {
+  margin: 0 !important;
+}
+
+.stocktaking-divider :deep(.el-divider__text) {
+  display: none;
+}
+
+/* 盘点商品范围：可勾选多选框组（横向排列）
+   —— 外层保持**无边框、无背景**，只做布局，不形成第二层描边。 */
+.stocktaking-scope-field {
+  gap: 8px;
+}
+
+.stocktaking-scope-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* 每个可勾选项：单层描边 + 与全站字段同高。
+   ⚠️ el-checkbox[border] 自身就带一圈描边（Element 原生），
+      这里只统一几何（高度 / 圆角 / 内边距 / 底色），
+      **不再额外画第二圈边框**，避免「框套框」。
+   ⚠️ el-checkbox 是子组件：根元素带本组件的 scoped 标记（可直接命中），
+      但内部的 .el-checkbox__label 必须用 :deep()。 */
+.stocktaking-scope-check.el-checkbox {
+  height: var(--spd-p-field-height, 34px);
+  margin-right: 0;
+  padding: 0 14px;
+  border-radius: var(--spd-p-field-radius, 6px);
+  background: var(--spd-p-field-bg, #fff);
+}
+
+.stocktaking-scope-check.el-checkbox :deep(.el-checkbox__label) {
+  padding-left: 8px;
+  color: var(--spd-p-text);
+  font-size: var(--spd-font-size-base);
+}
+
+/* 勾选态：主色浅底 + 主色描边（仍然只有一层边框） */
+.stocktaking-scope-check.el-checkbox.is-checked {
+  border-color: var(--spd-p-primary);
+  background: var(--spd-p-primary-bg);
+}
+
+.stocktaking-scope-check.el-checkbox.is-checked :deep(.el-checkbox__label) {
+  color: var(--spd-p-primary);
+  font-weight: 600;
+}
+
+/* 已选范围摘要：弱化文字，不加边框 / 背景（保持只有一层描边） */
+.stocktaking-scope-summary {
+  margin: 0;
+  color: var(--spd-p-text-muted, #6b7b86);
+  font-size: var(--spd-p-font-size-sm, var(--spd-font-size-sm));
+  line-height: var(--spd-lh-base);
+}
+
+.stocktaking-scope-summary strong {
+  color: var(--spd-p-primary);
+  font-weight: 700;
+}
+
+/* 预览列表：弹窗内列表规格（浅灰表头 + 纯白行 + Hover 高亮） */
+.stocktaking-preview-table {
+  min-width: 620px;
+}
+
+/* =====================================================================
+   「盘点明细」弹窗：弹窗内列表标准规格
+   ---------------------------------------------------------------------
+   表格本体用全局 .spd-modal-el-table（浅灰表头 + 纯白行 + 无斑马纹 + Hover），
+   这里只补表格宿主的排版（吃满剩余高度、表体独立滚动）。
+   ⚠️ 宿主**不画边框**（.ulc-table-wrap 自带 1px 边框 + 圆角 + 阴影，
+      与弹窗内容区叠在一起会变成「框套框」），所以这里 border: 0。 */
+.stocktaking-detail-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+/* 单元格长文本：自动换行不截断（与全站统一列表同一口径）。
+   之前这一段用的是页面级 .ulc-wrap-text，
+   换成弹窗标准表后该类不再命中，这里在弹窗内补齐等价规则。 */
+.stocktaking-detail-table-wrap :deep(.el-table__cell .cell) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* 数值：等宽数字 + 居中（与全站统一列表同一口径） */
+.stocktaking-detail-table-wrap :deep(.cell-stack--num .cell-stack__main) {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 商品编码（次级说明行）：等宽字体弱化显示 */
+.stocktaking-detail-table-wrap :deep(.cell-stack__sub) {
+  font-family: var(--spd-p-field-font-family, var(--spd-font-family-mono, ui-monospace, monospace));
+  font-variant-numeric: tabular-nums;
+}
+
+/* 差异数值：正数盘盈 / 负数盘亏（口径 = 实盘 - 库存，与后端 diff_qty 一致） */
+.stocktaking-diff-value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.stocktaking-diff-profit {
+  color: var(--spd-p-success, #1f6f6d);
+}
+
+.stocktaking-diff-loss {
+  color: var(--spd-p-danger, #c0392b);
+}
+
+/* 差异数值后面的「盘盈 / 盘亏」小标签 */
+.stocktaking-diff-tag {
+  margin-left: 4px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--spd-p-bg-page, #f7fafb);
+  color: var(--spd-p-text-muted, #6b7b86);
+  font-size: var(--spd-font-size-xs, 13px);
+  font-style: normal;
+  font-weight: 500;
+  vertical-align: 1px;
 }
 
 .quota-stock-code-list {
@@ -2459,6 +2899,102 @@ ref="invPriceAdjustColSettingsPopRef"
   gap: 12px;
 }
 
+/* 【单边框】去掉盘点管理的外层面板边框。
+   ---------------------------------------------------------------
+   .hospital-catalog-panel 在全局样式里带有 1px 边框 + 阴影 + 内边距
+   （styles/main.css、styles/master-data/master-data-all.override.css、
+   styles/master-data/master-data-list.override.css、styles/theme.css 等），
+   而盘点管理的列表本身已经是一张自带 1px 边框的
+   .md-table-card（标准列表卡片），两者叠加就会出现「套了两个边框」。
+
+   这里把盘点管理的外壳改成**扁平透明容器** —— 与标准页「医院目录 /
+   待审批目录」的 .master-table-card-flat 同一套写法：
+     · border: 0        → 去掉外圈边框，只剩列表卡片那一圈
+     · background       → 透明，不再出现「卡片里的卡片」底色差
+     · padding: 0       → 内边距交给 .md-table-card 自己
+     · box-shadow: none → 去掉外壳阴影
+   列表卡片（.md-table-card）保持标准外观：白底 + 1px 边框 + 圆角 + 浅阴影，
+   因此盘点管理最终只看得见**一圈**边框。
+
+   ⚠️ 【为什么要写两遍选择器】
+     全局 .hospital-catalog-panel 的边框 / 底色 / 阴影都带 !important，
+     单靠本页这一条 (0,2,0)+[data-v] 的规则能压住它，但那是**靠特指度
+     险胜**，一旦全局那边再叠一条更高特指度的规则就会回退成「框套框」。
+     这里额外补一条 `.inventory-page .stocktaking-workspace-flat`
+     ——它与页面壳 .inventory-page 组合后特指度更高，
+     两条规则作用完全相同，互为兜底。
+   --------------------------------------------------------------- */
+.inventory-page .stocktaking-workspace.stocktaking-workspace-flat,
+.inventory-page .stocktaking-workspace-flat {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  margin-bottom: 0 !important;
+  gap: 0;
+  overflow: visible !important;
+}
+
+/* 【单边框】去掉列表外层（.ulc-table-wrap）多余的边框。
+   ---------------------------------------------------------------
+   统一列表的表格外壳 .ulc-table-wrap 自带
+   `border: 1px solid var(--ulc-border)` + `border-radius: 12px`
+   + `box-shadow`（styles/list/unified-list.css 第 64 行）。
+   它被放在 .md-table-card（本身已有 1px 边框 + 圆角 + 浅阴影）内部，
+   于是盘点管理出现「卡片边框 + 表格外壳边框」两圈嵌套描边。
+
+   这里只去掉**外层描边**，不动表格自身的网格线：
+     · border: 0        → 外壳不再画框，表格的单元格网格线保留
+     · border-radius: 0 → 与卡片的圆角对齐，避免双圆角错位
+     · box-shadow: none → 去掉外壳阴影，只留卡片那一层
+   ⚠️ 只改边框，不改 flex / min-height / display：
+   高度链（.md-table-card > .md-table-wrap > .ulc-table-wrap 的
+   flex: 1 1 auto，以及 useFillHeightTable 读取宿主的 clientHeight）
+   完全不受影响，表格仍按可用高度撑满。 */
+.inventory-page .stocktaking-workspace.stocktaking-workspace-flat .ulc-table-wrap,
+.inventory-page .stocktaking-workspace-flat .ulc-table-wrap {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+
+/* 【无外框】去掉盘点管理列表的**最外层卡片边框**
+   ---------------------------------------------------------------
+   用户诉求：「盘点管理的列表外面不要再有一个边框」。
+
+   现状：.stocktaking-workspace（外壳）已经拍平（border:0 / 透明 / 无阴影），
+   .ulc-table-wrap（表格外壳）也已经拍平，
+   但两者中间还夹着一张 **.md-table-card** —— 标准列表卡片，
+   它自带 `border: 1px solid var(--md-border)` + `border-radius: 12px`
+   + `box-shadow`（styles/master-data.theme.css 第 1029 行）。
+   正是这一圈让列表外面仍然「套着一个边框卡片」。
+
+   这里把 .md-table-card 也拍平，列表就**直接坐在页面底色上**：
+     · border: 0        → 去掉外圈描边
+     · border-radius: 0 → 去掉圆角，避免与表格自身圆角错位
+     · box-shadow: none → 去掉卡片阴影
+     · background       → 保持白底（表格区仍需可读的白底）
+
+   ⚠️ 只去掉**外圈**描边，不动表格自身的网格线：
+   .el-table 的 border 属性与单元格边框线保持原样，
+   表格依旧有完整的行 / 列分隔线，可读性不受影响。
+
+   ⚠️ 高度链不受影响：.md-table-card 的 display:flex / flex-direction:column
+   / flex: 1 1 auto 保持原样，useFillHeightTable 读取宿主的 clientHeight
+   依然正常，表格仍按可用高度撑满。
+
+   写法与本页 .stocktaking-workspace-flat / .ulc-table-wrap 的兜底思路一致：
+   两条选择器作用完全相同，靠「.inventory-page + 更深层级」提高特指度，
+   防止全局再叠规则时回退成「框套框」。 */
+.inventory-page .stocktaking-workspace.stocktaking-workspace-flat .md-table-card,
+.inventory-page .stocktaking-workspace-flat .md-table-card {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
 .inventory-page .stocktaking-title {
   display: flex;
   align-items: center;
@@ -2473,9 +3009,17 @@ ref="invPriceAdjustColSettingsPopRef"
   font-weight: 600;
 }
 
-/* 「新增盘点表」按钮：完全服从 SpdButton 统一几何，仅保留靠右布局。 */
+/* 「新增盘点表」按钮：完全服从 SpdButton 统一几何，仅保留靠右布局。
+   ⚠️ 【T6】该按钮已移入列表工具条的第一位（与「列设置」同一行、靠左），
+      这里必须去掉 margin-left:auto，否则它会被推到工具条最右、
+      跑到「列设置」后面，与标准页顺序相反。 */
 .inventory-page .stocktaking-create-btn {
   margin-left: auto;
+}
+
+/* 工具条里的「新增盘点表」：靠左，与其它主操作按钮一致 */
+.md-table-toolbar-main > .stocktaking-create-btn {
+  margin-left: 0;
 }
 
 .inventory-page .stocktaking-hint {
@@ -2668,322 +3212,46 @@ ref="invPriceAdjustColSettingsPopRef"
    控件高度 / 圆角 / 边框走 --spd-p-field-* 令牌，不再单独写死 32px。 */
 
 /* =====================================================================
-   新增盘点表弹窗
+   盘点弹窗（新增盘点表 / 盘点明细）
    ---------------------------------------------------------------------
-   把 dialog 改成宽屏 + 高度撑满视口、内部 flex 列布局，
-   让「选择商品范围 + 库存明细表」能同时显示更多行。 */
-.stocktaking-sheet-dialog {
-  width: min(1380px, 98vw) !important;
-  max-width: 1380px;
-  max-height: min(94vh, 1080px);
-  display: flex !important;
-  flex-direction: column;
-  border-radius: 12px;
-  background: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-dialog);
-  overflow: hidden;
-}
+   两个弹窗均已迁移到全站唯一外壳 components/common/BaseModal.vue
+   （居中 / 浅色渐变头 + 3px 主色竖条 / 纯白主体 / 1px 上边框底栏右对齐），
+   内容层用全局 styles/components/spd-modal-template.css 的标准类。
 
-.stocktaking-sheet-dialog > header {
-  flex: 0 0 auto;
-  padding: 14px 20px;
-  border-bottom: 1px solid var(--spd-p-bg-muted);
-  background: linear-gradient(120deg, var(--spd-p-info-bg) 0%, var(--spd-p-bg) 65%, var(--spd-p-bg) 100%);
-}
+   ⚠️ BaseModal 通过 <Teleport to="body"> 渲染，
+   但**调用方模板里的内容节点**（.spd-modal-split / 表格 / 表单）
+   仍然带本组件的 scoped 标记（data-v-xxx），
+   因此本文件 scoped 样式可以直接命中这些内容节点 —— 不必再写 :global()。
 
-.stocktaking-sheet-dialog > header p {
-  margin: 0 0 2px;
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-  letter-spacing: 0.5px;
-  /* 辅助说明文字：中性次级文字（此前用信息语义蓝，发蓝且偏淡） */
-  color: var(--spd-p-text-secondary);
-  text-transform: none;
-}
+   这里只保留**页面内**的少量补充规则（数量输入框、差异色）。
+   ===================================================================== */
 
-.stocktaking-sheet-dialog > header h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-xl);
-  font-weight: 600;
-  color: var(--spd-p-text);
-}
-
-.stocktaking-sheet-dialog form {
-  display: flex;
-  flex: 1 1 auto;
-  min-height: 0;
-  flex-direction: column;
-  gap: 12px;
-  padding: 14px 20px 0;
-  overflow: hidden;
-}
-
-.stocktaking-sheet-dialog .supplier-form-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 12px;
-  margin: 0;
-}
-
-.stocktaking-sheet-dialog .supplier-form-grid label {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0;
-}
-
-.stocktaking-sheet-dialog .supplier-form-grid label > span {
-  font-size: var(--spd-font-size-sm);
-  font-weight: 600;
-  color: var(--spd-p-text-secondary);
-}
-
-.stocktaking-sheet-dialog .supplier-form-grid select {
-  min-height: 34px;
-  padding: 0 10px;
-  border: 1px solid var(--spd-p-border-strong);
-  border-radius: 6px;
-  background: var(--spd-p-bg);
-  font-size: var(--spd-font-size-base);
-  /* 输入文字：深色（此前误用边框浅色作文字，几乎不可见） */
-  color: var(--spd-p-text);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.stocktaking-sheet-dialog .supplier-form-grid select:focus {
-  outline: 0;
-  border-color: var(--spd-p-info);
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-.stocktaking-scope-picker {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 10px;
-  background: linear-gradient(180deg, var(--spd-p-info-bg) 0%, var(--spd-p-bg) 100%);
-}
-
-.stocktaking-scope-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.stocktaking-scope-head strong {
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-  color: var(--spd-p-info-strong);
-}
-
-.stocktaking-scope-head span {
-  font-size: var(--spd-font-size-sm);
-  color: var(--spd-p-text-secondary);
-}
-
-.stocktaking-scope-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.stocktaking-scope-option {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border: 1px solid var(--spd-p-info-border);
-  border-radius: 999px;
-  background: var(--spd-p-bg);
-  font-size: var(--spd-font-size-sm);
-  /* 选项文字：深色（此前误用浅色底令牌作文字，对比度仅 1.12:1） */
-  color: var(--spd-p-text);
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.stocktaking-scope-option:hover {
-  border-color: var(--spd-p-info);
-  color: var(--spd-p-info-strong);
-  background: var(--spd-p-info-bg);
-}
-
-.stocktaking-scope-option input[type="checkbox"] {
-  width: 14px;
-  height: 14px;
-  accent-color: var(--spd-p-info);
-  cursor: pointer;
-}
-
-.stocktaking-scope-selected {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-height: 22px;
-  font-size: var(--spd-font-size-sm);
-  color: var(--spd-p-text-secondary);
-}
-
-.stocktaking-scope-selected > span:first-child {
-  font-weight: 500;
-  color: var(--spd-p-text-secondary);
-}
-
-.stocktaking-scope-selected em {
-  font-style: normal;
-  color: var(--spd-p-text-muted);
-}
-
-.stocktaking-scope-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 10px;
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-  color: var(--spd-p-info-strong);
-  background: var(--spd-p-border);
-  border: 1px solid var(--spd-p-info-border);
-  border-radius: 999px;
-}
-
-.stocktaking-detail-scroll {
-  flex: 1 1 auto;
-  min-height: 360px;
-  max-height: 100%;
-  overflow: auto;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 10px;
-  background: var(--spd-p-bg);
-  scrollbar-width: thin;
-  scrollbar-color: var(--spd-p-border-strong) transparent;
-}
-
-.stocktaking-detail-scroll::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-.stocktaking-detail-scroll::-webkit-scrollbar-thumb {
-  background: var(--spd-p-border-strong);
-  border-radius: 4px;
-}
-
-.stocktaking-detail-scroll::-webkit-scrollbar-thumb:hover {
-  background: var(--spd-p-text-muted);
-}
-
-.stocktaking-detail-table {
+/* 盘点数量输入框：与弹窗内其它控件同高（字段令牌），单边框。 */
+.stocktaking-qty-input {
+  box-sizing: border-box;
   width: 100%;
-  min-width: 1200px;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: var(--spd-font-size-base) !important;
-}
-
-.stocktaking-detail-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  padding: 10px 14px !important;
-  font-size: var(--spd-font-size-table-head) !important;
-  font-weight: 700 !important;
-  /* 表头文字：深色强调文字（深字浅底，保证可读）。
-     此前误用 --spd-p-bg-muted（浅灰）配浅蓝底，导致表头文字几乎不可见。 */
-  color: var(--spd-p-text-strong) !important;
-  background: linear-gradient(180deg, var(--spd-p-bg-subtle) 0%, var(--spd-p-primary-bg) 100%) !important;
-  border-bottom: 1px solid var(--spd-p-border) !important;
-  text-align: left;
-  white-space: nowrap;
-}
-
-.stocktaking-detail-table tbody td {
-  padding: 9px 14px !important;
-  border-bottom: 1px solid var(--spd-p-text-strong) !important;
-  color: var(--spd-p-text-secondary) !important;
-  font-size: var(--spd-font-size-base) !important;
-  background: var(--spd-p-bg);
-  vertical-align: middle;
-}
-
-.stocktaking-detail-table tbody tr:nth-child(even) td {
-  background: var(--spd-p-row-stripe) !important;
-}
-
-.stocktaking-detail-table tbody tr:hover td {
-  background: var(--spd-p-info-bg) !important;
-}
-
-.stocktaking-detail-table .stocktaking-qty-cell {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  color: var(--spd-p-info-strong) !important;
-}
-
-.stocktaking-detail-table .stocktaking-code-cell {
-  font-family: var(--spd-font-family-mono);
-  font-size: var(--spd-font-size-base) !important;
-  color: var(--spd-p-text-secondary) !important;
-  white-space: nowrap;
-}
-
-.stocktaking-detail-table .approval-empty {
-  padding: 56px 16px !important;
+  min-width: 0;
+  height: var(--spd-p-field-height);
+  min-height: var(--spd-p-field-height);
+  max-height: var(--spd-p-field-height);
+  padding: 0 8px;
+  border: 1px solid var(--spd-p-field-border, #d5e0e5);
+  border-radius: var(--spd-p-field-radius, 6px);
+  background: var(--spd-p-field-bg, #fff);
+  color: var(--spd-p-text-strong, #101820);
+  font-family: var(--spd-font-family-mono, ui-monospace, monospace);
+  font-size: var(--spd-font-size-base);
+  line-height: var(--spd-lh-base);
   text-align: center;
-  color: var(--spd-p-text-muted);
-  font-size: var(--spd-font-size-base);
 }
 
-.stocktaking-sheet-dialog .dialog-actions {
-  flex: 0 0 auto;
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 10px;
-  margin: 0 -20px;
-  padding: 12px 20px;
-  border-top: 1px solid var(--spd-p-bg-muted);
-  background: linear-gradient(180deg, var(--spd-p-bg) 0%, var(--spd-p-bg-muted) 100%);
+.stocktaking-qty-input:focus {
+  outline: none;
+  border-color: var(--spd-p-field-focus-border, var(--spd-p-primary));
+  box-shadow: 0 0 0 var(--spd-focus-width, 2px) var(--spd-p-field-focus-ring, rgba(31, 111, 109, 0.16));
 }
 
-.stocktaking-sheet-dialog .dialog-actions .btn {
-  min-width: 100px;
-  height: 34px;
-  padding: 0 16px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 500;
-  border-radius: 6px;
-}
-
-.stocktaking-sheet-dialog .dialog-actions .btn-primary {
-  background: linear-gradient(135deg, var(--spd-p-info) 0%, var(--spd-p-info) 100%);
-  border-color: var(--spd-p-info);
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-.stocktaking-sheet-dialog .dialog-actions .btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--spd-p-info-strong) 0%, var(--spd-p-info) 100%);
-  box-shadow: var(--spd-p-shadow-2);
-}
-
-@media (max-width: 1280px) {
-  .stocktaking-sheet-dialog {
-    width: min(96vw, 1280px) !important;
-  }
-}
-
-@media (max-width: 900px) {
-  .stocktaking-sheet-dialog {
-    width: 96vw !important;
-    max-height: 92vh;
-  }
-  .stocktaking-detail-scroll {
-    min-height: 260px;
-  }
+.stocktaking-qty-input::placeholder {
+  color: var(--spd-p-field-placeholder, var(--spd-text-muted));
 }
 </style>

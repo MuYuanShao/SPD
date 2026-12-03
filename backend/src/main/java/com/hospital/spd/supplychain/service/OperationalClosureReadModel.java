@@ -177,31 +177,10 @@ public class OperationalClosureReadModel {
                     """, pageReq.size(), pageReq.offset()), countLong("shortage_replenishment_task", "1 = 1"), pageReq);
             case "delivery" -> deliveryRecords(params, pageReq);
             case "requisition" -> requisitionRecords(params, pageReq);
-            case "consumption" -> PageResponse.of(jdbcTemplate.queryForList("""
-                    SELECT dc.consumption_no AS bizNo, sd.dept_name AS deptName, p.product_code AS productCode,
-                           p.product_name AS productName, dci.quantity, dci.unit_price AS unitPrice, dci.amount,
-                           dci.requisition_type AS requisitionType,
-                           COALESCE(requisition_option.option_label, dci.requisition_type) AS requisitionTypeLabel,
-                           dc.status, DATE_FORMAT(dc.consume_time, '%Y-%m-%d %H:%i') AS createTime
-                      FROM department_consumption dc
-                      JOIN sys_dept sd ON sd.dept_id = dc.dept_id
-                      JOIN department_consumption_item dci ON dci.consumption_id = dc.consumption_id
-                      JOIN product p ON p.product_id = dci.product_id
-                      LEFT JOIN sys_field_option requisition_option ON requisition_option.field_key = 'requisition_type'
-                        AND requisition_option.option_value = dci.requisition_type
-                     ORDER BY dc.consume_time DESC LIMIT ? OFFSET ?
-                    """, pageReq.size(), pageReq.offset()), countJoinedRows("""
-                    SELECT COUNT(*)
-                      FROM department_consumption dc
-                      JOIN department_consumption_item dci ON dci.consumption_id = dc.consumption_id
-                    """), pageReq);
+            case "consumption" -> consumptionRecords(pageReq);
             case "red-flush" -> redFlushRecords(params, pageReq);
             case "settlement" -> settlementDetails(params, pageReq);
-            case "pda" -> PageResponse.of(jdbcTemplate.queryForList("""
-                    SELECT record_no AS bizNo, device_no AS deviceNo, operation_type AS operationType,
-                           payload, status, DATE_FORMAT(upload_time, '%Y-%m-%d %H:%i') AS createTime
-                      FROM pda_offline_record ORDER BY upload_time DESC LIMIT ? OFFSET ?
-                    """, pageReq.size(), pageReq.offset()), countLong("pda_offline_record", "1 = 1"), pageReq);
+            case "pda" -> pdaRecords(params, pageReq);
             case "cold-chain" -> PageResponse.of(jdbcTemplate.queryForList("""
                     SELECT event_no AS bizNo, warehouse_name AS warehouseName, product_code AS productCode,
                            product_name AS productName, temperature, severity, status,
@@ -354,6 +333,85 @@ public class OperationalClosureReadModel {
         }
     }
 
+    /**
+     * 科室消耗记录（登记 / 反消耗 / 红冲）。
+     *
+     * 【为什么用 UNION 而不是只查 department_consumption】
+     *   产品诉求：「消耗记录按时间倒序展示登记、反消耗及红冲结果」。
+     *   登记事实落在 department_consumption；反消耗会写 consumption_red_flush，
+     *   并把原消耗单 status 置为 'reversed'。只查消耗单时，
+     *   反消耗与红冲这两类结果在列表里**看不见**（红冲单本身是另一张表）。
+     *   因此这里把两类事实合并成一张结果集，并统一按发生时间倒序。
+     *
+     * 【结果形态】
+     *   - recordType = 'consumption' → 登记（消耗单明细行）
+     *   - recordType = 'reverse'     → 反消耗（红冲单行，携带原消耗单号）
+     *   - recordType = 'red_flush'   → 红冲（红冲单行，携带红冲单号）
+     *   反消耗与红冲在业务上是同一张红冲单的两种表述：
+     *   「反消耗」是业务动作，「红冲」是结算侧的结果单据，
+     *   因此两者都从 consumption_red_flush 取数，用不同的 recordType 区分展示。
+     */
+    private Map<String, Object> consumptionRecords(PageRequest pageReq) {
+        String from = """
+                FROM department_consumption dc
+                JOIN department_consumption_item dci ON dci.consumption_id = dc.consumption_id
+                JOIN product p ON p.product_id = dci.product_id
+                JOIN sys_dept sd ON sd.dept_id = dc.dept_id
+                LEFT JOIN warehouse w ON w.warehouse_id = dc.warehouse_id
+                LEFT JOIN sys_field_option requisition_option ON requisition_option.field_key = 'requisition_type'
+                  AND requisition_option.option_value = dci.requisition_type
+                """;
+        // 反消耗 / 红冲行：以红冲单为主表，左关联回原消耗单与原明细。
+        String flushFrom = """
+                FROM consumption_red_flush flush
+                JOIN department_consumption source ON source.consumption_no = flush.source_consumption_no
+                JOIN sys_dept sd ON sd.dept_id = source.dept_id
+                LEFT JOIN warehouse w ON w.warehouse_id = source.warehouse_id
+                LEFT JOIN department_consumption_item dci ON dci.consumption_id = source.consumption_id
+                LEFT JOIN product p ON p.product_id = dci.product_id
+                LEFT JOIN sys_field_option requisition_option ON requisition_option.field_key = 'requisition_type'
+                  AND requisition_option.option_value = dci.requisition_type
+                """;
+
+        String unionSql = """
+                SELECT dc.consumption_no AS bizNo, 'consumption' AS recordType,
+                       dc.consumption_no AS sourceConsumptionNo, NULL AS flushNo,
+                       sd.dept_name AS deptName, w.warehouse_name AS warehouseName,
+                       p.product_code AS productCode, p.product_name AS productName,
+                       dci.quantity, dci.unit_price AS unitPrice, dci.amount,
+                       dci.requisition_type AS requisitionType,
+                       COALESCE(requisition_option.option_label, dci.requisition_type) AS requisitionTypeLabel,
+                       dc.status, 'consumption' AS recordSource,
+                       DATE_FORMAT(dc.consume_time, '%Y-%m-%d %H:%i') AS createTime,
+                       dc.consume_time AS sortTime
+                """ + from + """
+                UNION ALL
+                SELECT flush.source_consumption_no AS bizNo,
+                       CASE WHEN flush.flush_type = 'reverse_consumption' THEN 'reverse' ELSE 'red_flush' END AS recordType,
+                       flush.source_consumption_no AS sourceConsumptionNo, flush.flush_no AS flushNo,
+                       sd.dept_name AS deptName, w.warehouse_name AS warehouseName,
+                       p.product_code AS productCode, p.product_name AS productName,
+                       dci.quantity, dci.unit_price AS unitPrice, dci.amount,
+                       dci.requisition_type AS requisitionType,
+                       COALESCE(requisition_option.option_label, dci.requisition_type) AS requisitionTypeLabel,
+                       flush.status, 'red_flush' AS recordSource,
+                       DATE_FORMAT(flush.create_time, '%Y-%m-%d %H:%i') AS createTime,
+                       flush.create_time AS sortTime
+                """ + flushFrom;
+
+        Long consumptionTotal = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*)" + from, Long.class);
+        Long flushTotal = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*)" + flushFrom, Long.class);
+        long total = (consumptionTotal == null ? 0 : consumptionTotal)
+                + (flushTotal == null ? 0 : flushTotal);
+
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "SELECT * FROM (" + unionSql + ") records ORDER BY sortTime DESC, bizNo DESC LIMIT ? OFFSET ?",
+                pageReq.size(), pageReq.offset());
+        return PageResponse.of(rows, total, pageReq);
+    }
+
     private Map<String, Object> scopedDepartmentRecords(String type, PageRequest page) {
         String select;
         String from;
@@ -366,21 +424,7 @@ public class OperationalClosureReadModel {
             dept = "(SELECT CASE WHEN COUNT(*) = 1 THEN MIN(d.dept_id) ELSE NULL END FROM sys_dept d WHERE d.dept_name = task.dept_name AND d.deleted = 0)";
             owner = null; order = "task.create_time DESC, task.task_id DESC";
         } else {
-            select = """
-                    dc.consumption_no AS bizNo, d.dept_name AS deptName, p.product_code AS productCode,
-                    p.product_name AS productName, item.quantity, item.unit_price AS unitPrice, item.amount,
-                    dc.status, dc.consume_time AS createTime, item.requisition_type AS requisitionType,
-                    COALESCE(requisition_option.option_label, item.requisition_type) AS requisitionTypeLabel
-                    """;
-            from = """
-                    FROM department_consumption dc
-                    JOIN department_consumption_item item ON item.consumption_id = dc.consumption_id
-                    JOIN product p ON p.product_id = item.product_id
-                    JOIN sys_dept d ON d.dept_id = dc.dept_id
-                    LEFT JOIN sys_field_option requisition_option ON requisition_option.field_key = 'requisition_type'
-                      AND requisition_option.option_value = item.requisition_type
-                    """;
-            dept = "dc.dept_id"; owner = "dc.consume_by"; order = "dc.consume_time DESC";
+            return scopedConsumptionRecords(page);
         }
         StringBuilder where = new StringBuilder(" WHERE 1 = 1");
         List<Object> args = new ArrayList<>();
@@ -388,6 +432,103 @@ public class OperationalClosureReadModel {
         Long total = jdbcTemplate.queryForObject("SELECT COUNT(*) " + from + where, Long.class, args.toArray());
         args.add(page.size()); args.add(page.offset());
         return PageResponse.of(jdbcTemplate.queryForList("SELECT " + select + from + where + " ORDER BY " + order + " LIMIT ? OFFSET ?", args.toArray()), total == null ? 0 : total, page);
+    }
+
+    /**
+     * 科室受限时把「反消耗 / 红冲」结果并入消耗记录列表，
+     * 否则受限账号只能看到登记行，看不到冲销结果。
+     * 作用域条件分别落在两条查询上（消耗单用 dc.dept_id / dc.consume_by，
+     * 红冲单用其来源消耗单的 source.dept_id / source.consume_by）。
+     */
+    private Map<String, Object> scopedConsumptionRecords(PageRequest page) {
+        StringBuilder where = new StringBuilder(" WHERE 1 = 1");
+        List<Object> args = new ArrayList<>();
+        requisitionAccess.appendScope(where, args, "dc.dept_id", "dc.consume_by");
+        String consumptionSql = """
+                SELECT dc.consumption_no AS bizNo, 'consumption' AS recordType,
+                       dc.consumption_no AS sourceConsumptionNo, NULL AS flushNo,
+                       d.dept_name AS deptName, w.warehouse_name AS warehouseName,
+                       p.product_code AS productCode, p.product_name AS productName,
+                       item.quantity, item.unit_price AS unitPrice, item.amount,
+                       item.requisition_type AS requisitionType,
+                       COALESCE(requisition_option.option_label, item.requisition_type) AS requisitionTypeLabel,
+                       dc.status, 'consumption' AS recordSource,
+                       DATE_FORMAT(dc.consume_time, '%Y-%m-%d %H:%i') AS createTime,
+                       dc.consume_time AS sortTime
+                  FROM department_consumption dc
+                  JOIN department_consumption_item item ON item.consumption_id = dc.consumption_id
+                  JOIN product p ON p.product_id = item.product_id
+                  JOIN sys_dept d ON d.dept_id = dc.dept_id
+                  LEFT JOIN warehouse w ON w.warehouse_id = dc.warehouse_id
+                  LEFT JOIN sys_field_option requisition_option ON requisition_option.field_key = 'requisition_type'
+                    AND requisition_option.option_value = item.requisition_type
+                """ + where;
+
+        StringBuilder flushWhere = new StringBuilder(" WHERE 1 = 1");
+        List<Object> flushArgs = new ArrayList<>();
+        requisitionAccess.appendScope(flushWhere, flushArgs, "source.dept_id", "source.consume_by");
+        String flushSql = """
+                SELECT flush.source_consumption_no AS bizNo,
+                       CASE WHEN flush.flush_type = 'reverse_consumption' THEN 'reverse' ELSE 'red_flush' END AS recordType,
+                       flush.source_consumption_no AS sourceConsumptionNo, flush.flush_no AS flushNo,
+                       d.dept_name AS deptName, w.warehouse_name AS warehouseName,
+                       p.product_code AS productCode, p.product_name AS productName,
+                       item.quantity, item.unit_price AS unitPrice, item.amount,
+                       item.requisition_type AS requisitionType,
+                       COALESCE(requisition_option.option_label, item.requisition_type) AS requisitionTypeLabel,
+                       flush.status, 'red_flush' AS recordSource,
+                       DATE_FORMAT(flush.create_time, '%Y-%m-%d %H:%i') AS createTime,
+                       flush.create_time AS sortTime
+                  FROM consumption_red_flush flush
+                  JOIN department_consumption source ON source.consumption_no = flush.source_consumption_no
+                  JOIN sys_dept d ON d.dept_id = source.dept_id
+                  LEFT JOIN warehouse w ON w.warehouse_id = source.warehouse_id
+                  LEFT JOIN department_consumption_item item ON item.consumption_id = source.consumption_id
+                  LEFT JOIN product p ON p.product_id = item.product_id
+                  LEFT JOIN sys_field_option requisition_option ON requisition_option.field_key = 'requisition_type'
+                    AND requisition_option.option_value = item.requisition_type
+                """ + flushWhere;
+
+        Long consumptionTotal = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM department_consumption dc " + where, Long.class, args.toArray());
+        Long flushTotal = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*)
+                  FROM consumption_red_flush flush
+                  JOIN department_consumption source ON source.consumption_no = flush.source_consumption_no
+                """ + flushWhere, Long.class, flushArgs.toArray());
+        long total = (consumptionTotal == null ? 0 : consumptionTotal)
+                + (flushTotal == null ? 0 : flushTotal);
+
+        // 两条查询各自带自己的作用域参数，因此分页也必须分两次执行，
+        // 再在内存里按时间倒序合并、按分页区间截取。
+        List<Map<String, Object>> consumptionRows = jdbcTemplate.queryForList(
+                "SELECT * FROM (" + consumptionSql + ") records ORDER BY sortTime DESC, bizNo DESC LIMIT ? OFFSET ?",
+                concat(args, page.size(), page.offset()));
+        List<Map<String, Object>> flushRows = jdbcTemplate.queryForList(
+                "SELECT * FROM (" + flushSql + ") records ORDER BY sortTime DESC, bizNo DESC LIMIT ? OFFSET ?",
+                concat(flushArgs, page.size(), page.offset()));
+        List<Map<String, Object>> merged = new ArrayList<>();
+        merged.addAll(consumptionRows);
+        merged.addAll(flushRows);
+        merged.sort((a, b) -> {
+            Object at = a.get("sortTime");
+            Object bt = b.get("sortTime");
+            String as = at == null ? "" : String.valueOf(at);
+            String bs = bt == null ? "" : String.valueOf(bt);
+            return bs.compareTo(as);
+        });
+        int fromIndex = Math.min(page.offset(), merged.size());
+        int toIndex = Math.min(fromIndex + page.size(), merged.size());
+        return PageResponse.of(merged.subList(fromIndex, toIndex), total, page);
+    }
+
+    /** 把额外的分页参数追加到已有参数列表尾部（不修改入参列表）。 */
+    private static Object[] concat(List<Object> base, Object... extra) {
+        Object[] result = new Object[base.size() + extra.length];
+        int index = 0;
+        for (Object item : base) result[index++] = item;
+        for (Object item : extra) result[index++] = item;
+        return result;
     }
 
     public Map<String, Object> redFlushOptions() {
@@ -471,6 +612,43 @@ public class OperationalClosureReadModel {
                        (SELECT GROUP_CONCAT(DISTINCT e.dept_name_snapshot ORDER BY e.dept_name_snapshot SEPARATOR '、')
                 """ + sourceEvents + ") AS sourceDepartments" + from
                 + " ORDER BY r.create_time DESC, r.recall_id DESC LIMIT ? OFFSET ?", args.toArray());
+        return PageResponse.of(rows, total == null ? 0 : total, pageReq);
+    }
+
+    /**
+     * PDA 离线记录台账。
+     * ---------------------------------------------------------------------
+     * 离线记录的业务字段（科室 / 库房 / 商品 / 数量）保存在 JSON payload 里，
+     * 直接把 payload 透给前端会导致列表里的商品列显示成操作类型、
+     * 数量列全是「-」。这里用 MySQL 的 JSON 提取函数把业务字段投影成列，
+     * 并让筛选条件（科室 / 库房 / 商品 / 设备号）真正生效。
+     *
+     * 老数据（payload 里没有这些键）不报错，只是这些列为空。
+     */
+    private Map<String, Object> pdaRecords(Map<String, String> params, PageRequest pageReq) {
+        StringBuilder where = new StringBuilder(" WHERE 1 = 1");
+        List<Object> args = new ArrayList<>();
+        appendLike(where, args, "r.device_no", params.get("deviceNo"));
+        appendLike(where, args, "JSON_UNQUOTE(JSON_EXTRACT(r.payload, '$.deptName'))", params.get("deptName"));
+        appendLike(where, args, "JSON_UNQUOTE(JSON_EXTRACT(r.payload, '$.warehouseName'))", params.get("warehouseName"));
+        appendLike(where, args, "JSON_UNQUOTE(JSON_EXTRACT(r.payload, '$.productCode'))", params.get("productCode"));
+        appendLike(where, args, "JSON_UNQUOTE(JSON_EXTRACT(r.payload, '$.productName'))", params.get("productName"));
+        appendDateRange(where, args, "r.upload_time", params);
+        String from = " FROM pda_offline_record r" + where;
+        Long total = jdbcTemplate.queryForObject("SELECT COUNT(*)" + from, Long.class, args.toArray());
+        args.add(pageReq.size());
+        args.add(pageReq.offset());
+        var rows = jdbcTemplate.queryForList("""
+                SELECT r.record_no AS bizNo, r.device_no AS deviceNo, r.operation_type AS operationType,
+                       JSON_UNQUOTE(JSON_EXTRACT(r.payload, '$.deptName')) AS deptName,
+                       JSON_UNQUOTE(JSON_EXTRACT(r.payload, '$.warehouseName')) AS warehouseName,
+                       JSON_UNQUOTE(JSON_EXTRACT(r.payload, '$.productCode')) AS productCode,
+                       JSON_UNQUOTE(JSON_EXTRACT(r.payload, '$.productName')) AS productName,
+                       JSON_UNQUOTE(JSON_EXTRACT(r.payload, '$.quantity')) AS quantity,
+                       JSON_UNQUOTE(JSON_EXTRACT(r.payload, '$.amount')) AS amount,
+                       r.payload, r.status,
+                       DATE_FORMAT(r.upload_time, '%Y-%m-%d %H:%i') AS createTime
+                """ + from + " ORDER BY r.upload_time DESC, r.record_id DESC LIMIT ? OFFSET ?", args.toArray());
         return PageResponse.of(rows, total == null ? 0 : total, pageReq);
     }
 

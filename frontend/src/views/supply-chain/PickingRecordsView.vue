@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref, watch, computed } from 'vue'
-import { History, RotateCcw, Search } from '@lucide/vue'
+import { RotateCcw, Search } from '@lucide/vue'
 import EmptyState from '../../components/common/EmptyState.vue'
+import BaseModal from '../../components/common/BaseModal.vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
 import StatusMessage from '../../components/common/StatusMessage.vue'
@@ -127,6 +128,34 @@ function quantityText(value: unknown) {
   return Number.isFinite(parsed) ? parsed.toLocaleString('zh-CN') : '-'
 }
 
+/* ===== 【T1】中文日期选择器的联动约束 =====
+   ---------------------------------------------------------------------
+   el-date-picker 不支持原生 <input type="date"> 的 :min / :max，
+   改用 disabled-date 回调保持「开始日期 ≤ 结束日期」的同一体验。
+   --------------------------------------------------------------------- */
+
+/** 把 'YYYY-MM-DD' 解析成当天 00:00 的时间戳（本地时区）。 */
+function pickingRecordDateStart(value: string): number {
+  const parsed = new Date(`${value}T00:00:00`)
+  return Number.isNaN(parsed.getTime()) ? NaN : parsed.getTime()
+}
+
+/** 结束日期早于开始日期时，禁用开始日期之后的日期。 */
+function pickingRecordDisableAfterEnd(date: Date) {
+  const end = pickingRecordDateStart(query.dateTo)
+  if (!Number.isFinite(end)) return false
+  const candidate = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+  return candidate > end
+}
+
+/** 开始日期晚于结束日期时，禁用结束日期之前的日期。 */
+function pickingRecordDisableBeforeStart(date: Date) {
+  const start = pickingRecordDateStart(query.dateFrom)
+  if (!Number.isFinite(start)) return false
+  const candidate = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+  return candidate < start
+}
+
 function showLabelDetail(row: PickingRecord) {
   labelDetail.value = row
   labelDetailOpen.value = true
@@ -234,33 +263,64 @@ const pickingRecordsColSettingsPop = useColSettingsPopover({
         <label><span>定数包码</span><input v-model.trim="query.labelNo" class="md-input" placeholder="请输入定数包码" /></label>
         <label>
           <span>状态</span>
-          <select v-model="query.status" class="md-select">
-            <option value="">全部</option>
-            <option value="picked">待签收</option>
-            <option value="signed">已签收</option>
-          </select>
+          <!-- 【G2】统一标准 el-select（单边框），不再使用原生 select -->
+          <el-select v-model="query.status" placeholder="全部" popper-class="spd-select-popper" aria-label="状态">
+            <el-option label="全部" value="" />
+            <el-option label="待签收" value="picked" />
+            <el-option label="已签收" value="signed" />
+          </el-select>
         </label>
         <label>
           <span>时间口径</span>
-          <select v-model="query.dateType" class="md-select">
-            <option value="picking">配送单拣配时间</option>
-            <option value="approval">申领单审批通过时间</option>
-          </select>
+          <!-- 【G2】统一标准 el-select（单边框），不再使用原生 select -->
+          <el-select v-model="query.dateType" placeholder="配送单拣配时间" popper-class="spd-select-popper" aria-label="时间口径">
+            <el-option label="配送单拣配时间" value="picking" />
+            <el-option label="申领单审批通过时间" value="approval" />
+          </el-select>
         </label>
-        <label><span>开始日期</span><input v-model="query.dateFrom" class="md-input" type="date" /></label>
-        <label><span>结束日期</span><input v-model="query.dateTo" class="md-input" type="date" /></label>
+        <!-- 【T1】日期区间统一改用 Element Plus 中文日历（el-date-picker）。
+             value-format="YYYY-MM-DD" 保证 v-model 仍是 'YYYY-MM-DD' 字符串，
+             与后端 OperationalClosureReadModel 的 LocalDate.parse 契约一致。 -->
+        <label>
+          <span>开始日期</span>
+          <el-date-picker
+            v-model="query.dateFrom"
+            type="date"
+            format="YYYY-MM-DD"
+            value-format="YYYY-MM-DD"
+            placeholder="选择日期"
+            clearable
+            popper-class="spd-select-popper"
+            class="picking-record-date-picker"
+            :disabled-date="pickingRecordDisableAfterEnd"
+          />
+        </label>
+        <label>
+          <span>结束日期</span>
+          <el-date-picker
+            v-model="query.dateTo"
+            type="date"
+            format="YYYY-MM-DD"
+            value-format="YYYY-MM-DD"
+            placeholder="选择日期"
+            clearable
+            popper-class="spd-select-popper"
+            class="picking-record-date-picker"
+            :disabled-date="pickingRecordDisableBeforeStart"
+          />
+        </label>
       </SpdFilterBar>
 
-      <div class="record-table-title">
-        <History :size="19" />
-        <h3>拣配记录列表</h3>
-        <span>共 {{ total }} 条</span>
-      </div>
+      <!-- 【标准化 / T2】「拣配记录列表」标题行（含右侧「共 N 条」计数）已整体删除。
+           标准页顶部不放页面级标题块，计数改由列表卡片的 meta-extra 承载
+           （与其它统一列表页一致）。删除这一个容器同时消除了：
+             1) 标题行本身（「拣配记录列表」+ 图标）；
+             2) 右上角的「共 N 条」。 -->
 
             <MdDataTableCard>
         <template #toolbar>
         <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="pickingRecordsColSettingsAnchorRef"
+          <SpdButton label="列设置" tone="warning" variant="ghost" ref="pickingRecordsColSettingsAnchorRef"
            
            
             @click="pickingRecordsCols.settingsOpen.value = !pickingRecordsCols.settingsOpen.value">
@@ -522,17 +582,26 @@ ref="pickingRecordsColSettingsPopRef"
       </MdDataTableCard>
     </section>
 
-    <el-dialog v-model="labelDetailOpen" title="定数包码详情" width="min(560px, 92vw)" append-to-body destroy-on-close>
-      <template v-if="labelDetail">
-        <p class="label-detail-summary">配送单号 {{ labelDetail.bizNo || '-' }} · 共 {{ labelDetail.labelCodes.length }} 个</p>
-        <div class="label-detail-scroll" role="region" aria-label="完整定数包码列表" tabindex="0">
-          <ol class="label-detail-list">
-            <li v-for="code in labelDetail.labelCodes" :key="code"><code>{{ code }}</code></li>
-          </ol>
-        </div>
+    <BaseModal
+      :open="labelDetailOpen"
+      title="定数包码详情"
+      subtitle="拣配记录"
+      size="sm"
+      cancel-text="关闭"
+      @close="labelDetailOpen = false"
+    >
+      <template #body>
+        <template v-if="labelDetail">
+          <p class="label-detail-summary">配送单号 {{ labelDetail.bizNo || '-' }} · 共 {{ labelDetail.labelCodes.length }} 个</p>
+          <div class="label-detail-scroll" role="region" aria-label="完整定数包码列表" tabindex="0">
+            <ol class="label-detail-list">
+              <li v-for="code in labelDetail.labelCodes" :key="code"><code>{{ code }}</code></li>
+            </ol>
+          </div>
+        </template>
       </template>
       <template #footer><SpdButton label="关闭" tone="neutral" @click="labelDetailOpen = false"></SpdButton></template>
-    </el-dialog>
+    </BaseModal>
   </section>
 </template>
 
@@ -584,7 +653,17 @@ ref="pickingRecordsColSettingsPopRef"
   border-radius: var(--spd-radius-md, 10px);
 }
 
-/* ---------- 工作区卡片：查询 + 列表 ---------- */
+/* ---------- 工作区：查询 + 列表 ----------
+   【标准化 / T2 · 单边框】
+   原先 .record-workspace 自己画了一圈 1px 边框 + 阴影 + 白底，
+   里面又挂着 .md-table-card（自带 1px 边框）与 SpdFilterBar（自带 1px 边框），
+   形成「框中框」的多层嵌套。
+
+   收敛后的边框层级只有两圈，且互不嵌套：
+     1) SpdFilterBar —— 筛选卡片，1px 边框（保留）
+     2) .md-table-card —— 列表卡片，1px 边框（保留）
+   .record-workspace 退化为**纯布局容器**（只负责纵向排列与间距），
+   不再有自己的边框 / 阴影 / 背景。 */
 .record-workspace {
   box-sizing: border-box;
   display: flex;
@@ -592,11 +671,19 @@ ref="pickingRecordsColSettingsPopRef"
   flex-direction: column;
   gap: 14px;
   min-height: 420px;
-  padding: 16px 18px 18px;
-  background: var(--md-bg-card, var(--spd-p-bg));
-  border: 1px solid var(--md-border, var(--spd-border-subtle));
-  border-radius: var(--md-radius-md, 10px);
-  box-shadow: var(--spd-p-shadow-1);
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* 表格宿主不再自己画外边框 —— 列表卡片（.md-table-card）已提供唯一边框，
+   避免出现「卡片边框 + 表格边框」的紧邻双线。 */
+.record-workspace .md-table-wrap > .ulc-table-wrap {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 /* ---------- 查询区 ----------
@@ -604,29 +691,6 @@ ref="pickingRecordsColSettingsPopRef"
    栅格列数 / 换行规则 / 控件高度 / 操作区位置全部由
    styles/components/spd-filter-bar.css 的「标准规则」统一控制，
    本页不再覆写列数与间距（避免各页各写一套换行规则）。 */
-
-/* ---------- 列表标题 ---------- */
-.record-table-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  color: var(--md-primary, var(--primary));
-}
-
-.record-table-title h3 {
-  margin: 0;
-  color: var(--md-text-heading, var(--spd-text-heading));
-  font-size: var(--spd-font-size-lg);
-  font-weight: 600;
-}
-
-.record-table-title > span {
-  margin-left: auto;
-  color: var(--md-text-muted, var(--spd-text-tertiary));
-  font-size: var(--spd-font-size-sm);
-  font-variant-numeric: tabular-nums;
-}
 
 /* ---------- 表格：md 密度 + sticky ---------- */
 .record-table-viewport {
@@ -742,7 +806,7 @@ ref="pickingRecordsColSettingsPopRef"
   }
 
   .record-workspace {
-    padding: 14px;
+    padding: 0;
   }
 }
 </style>

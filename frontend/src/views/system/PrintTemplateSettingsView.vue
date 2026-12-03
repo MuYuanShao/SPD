@@ -9,6 +9,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { ArrowDown, ArrowUp, Plus, RotateCcw, Trash2 } from '@lucide/vue'
 import {
+  createPrintTemplate,
   fetchPrintTemplates,
   parseTemplateFields,
   updatePrintTemplate,
@@ -20,6 +21,7 @@ import MdEmptyState from '../../components/master-data/MdEmptyState.vue'
 import MdFormDialog from '../../components/master-data/MdFormDialog.vue'
 import MdFormSection from '../../components/master-data/MdFormSection.vue'
 import MdStatus from '../../components/master-data/MdStatus.vue'
+import SpdFilterBar from '../../components/common/SpdFilterBar.vue'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
 import { useActionColumnFix } from '../../composables/useActionColumnFix'
 import { useColSettingsPopover } from '../../composables/useColSettingsPopover'
@@ -31,13 +33,54 @@ import {
 } from '@lucide/vue'
 import StatusMessage from '../../components/common/StatusMessage.vue'
 import { useFillHeightTable } from '../../composables/useFillHeightTable'
+import { defaultPrintConfig } from '../../utils/zebraBrowserPrint'
+import { useAuthStore } from '../../stores/auth'
+
+const auth = useAuthStore()
 
 const rows = ref<PrintTemplateRow[]>([])
 const loading = ref(false)
 
+/* ===== 筛选区（前端过滤）=====
+   ---------------------------------------------------------------------
+   后端 GET /print-templates 不接受任何筛选参数，一次性返回全部模板，
+   因此本页的「查询 / 重置」在前端完成过滤：
+     - 关键字：匹配模板编码、模板名称、模板类型；
+     - 状态：启用 / 停用。
+   ===================================================================== */
+const filterKeyword = ref('')
+const filterStatus = ref<'' | '1' | '0'>('')
+
+/** 应用筛选条件后的列表；空条件返回全部。 */
+const filteredRows = computed(() => {
+  const keyword = filterKeyword.value.trim().toLowerCase()
+  const status = filterStatus.value
+  return rows.value.filter(row => {
+    if (status !== '' && String(row.status) !== status) return false
+    if (!keyword) return true
+    return (
+      String(row.templateCode || '').toLowerCase().includes(keyword) ||
+      String(row.templateName || '').toLowerCase().includes(keyword) ||
+      templateTypeText(row).toLowerCase().includes(keyword)
+    )
+  })
+})
+
+/** 点击「查询」：把输入同步进筛选状态（数据源已在 computed 中过滤）。 */
+function applyFilter() {
+  filterKeyword.value = filterKeyword.value.trim()
+}
+
+/** 点击「重置」：清空全部筛选条件。 */
+function resetFilter() {
+  filterKeyword.value = ''
+  filterStatus.value = ''
+}
+
 const showEditor = ref(false)
 const editing = ref<PrintTemplateRow | null>(null)
 const fields = ref<PrintTemplateField[]>([])
+const templateCode = ref('')
 const templateName = ref('')
 const paperWidthMm = ref(40)
 const paperHeightMm = ref(60)
@@ -50,6 +93,12 @@ const newFieldLabel = ref('')
 const newFieldError = ref('')
 const newFieldFeedback = ref('')
 const fieldFeedback = ref<HTMLElement>()
+
+/** 新建模式：没有既有模板行，编辑弹窗需要额外填写模板编码。 */
+const isCreating = computed(() => editing.value === null)
+const canWriteTemplates = computed(() => auth.canWrite('print-template-settings'))
+/** 模板编码规则：1 至 50 位字母、数字、下划线或短横线。 */
+const TEMPLATE_CODE_PATTERN = /^[\w-]{1,50}$/
 
 watch([newFieldError, newFieldFeedback], () => {
   fieldFeedback.value?.scrollIntoView({ block: 'nearest' })
@@ -81,14 +130,19 @@ async function loadList() {
   }
 }
 
-function openEditor(row: PrintTemplateRow) {
+/**
+ * 打开模板编辑器。
+ * @param row 传入既有模板行 = 调整模式；传 null = 新建模式（需填写模板编码）
+ */
+function openEditor(row: PrintTemplateRow | null) {
   editing.value = row
-  templateName.value = row.templateName
-  paperWidthMm.value = Number(row.paperWidthMm) || 40
-  paperHeightMm.value = Number(row.paperHeightMm) || 60
-  status.value = Number(row.status ?? 1)
-  remark.value = row.remark ?? ''
-  fields.value = parseTemplateFields(row.fieldsJson)
+  templateCode.value = row?.templateCode ?? ''
+  templateName.value = row?.templateName ?? ''
+  paperWidthMm.value = Number(row?.paperWidthMm) || 40
+  paperHeightMm.value = Number(row?.paperHeightMm) || 60
+  status.value = Number(row?.status ?? 1)
+  remark.value = row?.remark ?? ''
+  fields.value = row ? parseTemplateFields(row.fieldsJson) : defaultPrintConfig().fields
   resetNewField()
   formError.value = ''
   showEditor.value = true
@@ -148,22 +202,42 @@ function removeField(field: PrintTemplateField) {
 }
 
 async function saveTemplate() {
-  if (!editing.value) return
+  if (saving.value || !canWriteTemplates.value) return
+  // 新建模式必须先给出合法且未被占用的模板编码，否则无法落库。
+  if (isCreating.value && !TEMPLATE_CODE_PATTERN.test(templateCode.value.trim())) {
+    formError.value = '模板编码须为 1 至 50 位字母、数字、下划线或短横线'
+    return
+  }
   if (!templateName.value.trim()) {
     formError.value = '模板名称为必填项'
+    return
+  }
+  if (![paperWidthMm.value, paperHeightMm.value].every(value =>
+    Number.isFinite(value) && value > 0
+  )) {
+    formError.value = '纸张宽度和高度必须大于 0'
     return
   }
   saving.value = true
   formError.value = ''
   try {
-    await updatePrintTemplate(editing.value.templateType, {
+    const payload = {
       templateName: templateName.value.trim(),
       fieldsJson: JSON.stringify(fields.value),
       paperWidthMm: paperWidthMm.value,
       paperHeightMm: paperHeightMm.value,
       status: status.value,
       remark: remark.value.trim()
-    })
+    }
+    if (editing.value) {
+      await updatePrintTemplate(editing.value.templateType, payload)
+    } else {
+      await createPrintTemplate({
+        ...payload,
+        templateCode: templateCode.value.trim(),
+        templateType: 'quota_label'
+      })
+    }
     showEditor.value = false
     await loadList()
   } catch (err) {
@@ -242,10 +316,36 @@ const printTemplateColSettingsPop = useColSettingsPopover({
     <!-- 请求失败统一由通用消息接口（Element Plus 消息弹层）抛出，
          不再在页面上方渲染内联错误条。 -->
 
-    <MdDataTableCard :meta-count="`共 ${rows.length} 个模板`" :loading="loading">
+    <!-- 筛选区：统一使用 SpdFilterBar（按钮顺序「重置 → 查询」） -->
+    <SpdFilterBar :loading="loading" @submit="applyFilter" @reset="resetFilter">
+      <label>
+        <span>模板编码 / 名称</span>
+        <input
+          v-model.trim="filterKeyword"
+          class="md-input"
+          placeholder="搜索模板编码、名称或类型"
+          aria-label="模板编码或名称"
+          @keyup.enter="applyFilter"
+        />
+      </label>
+      <label>
+        <span>状态</span>
+        <el-select v-model="filterStatus" class="md-select" popper-class="spd-select-popper" placeholder="全部" aria-label="状态">
+          <el-option label="全部" value="" />
+          <el-option label="启用" value="1" />
+          <el-option label="停用" value="0" />
+        </el-select>
+      </label>
+    </SpdFilterBar>
+
+    <MdDataTableCard :meta-count="`共 ${filteredRows.length} 个模板`" :loading="loading">
       <template #toolbar>
+          <!-- 「新建模板」排在「列设置」之前；「列设置」固定为工具条最后一个元素。 -->
+          <SpdButton label="新建模板" tone="primary" v-if="canWriteTemplates" @click="openEditor(null)">
+            <template #icon><Plus :size="16" /></template>
+          </SpdButton>
           <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="neutral" ref="printTemplateColSettingsAnchorRef"
+            <SpdButton label="列设置" tone="warning" variant="ghost" ref="printTemplateColSettingsAnchorRef"
              
              
               @click="printTemplateCols.settingsOpen.value = !printTemplateCols.settingsOpen.value">
@@ -270,7 +370,7 @@ ref="printTemplateColSettingsPopRef"
         <el-table
           ref="printTemplateTableRef"
           v-loading="loading"
-          :data="rows"
+          :data="filteredRows"
           row-key="id"
           border
           stripe
@@ -426,8 +526,8 @@ ref="printTemplateColSettingsPopRef"
     <MdFormDialog
       :open="showEditor"
       size="lg"
-      :title="editing?.templateName || '打印模板调整'"
-      :subtitle="editing ? `${editing.templateCode} · ${templateTypeText(editing)}` : ''"
+      :title="editing ? editing.templateName : '新建模板'"
+      :subtitle="editing ? `${editing.templateCode} · ${templateTypeText(editing)}` : '定数包标签'"
       :loading="saving"
       save-text="保存模板"
       @close="showEditor = false"
@@ -438,6 +538,17 @@ ref="printTemplateColSettingsPopRef"
 
         <MdFormSection title="基本信息">
           <div class="md-form-grid">
+            <!-- 模板编码只在新建时出现：调整既有模板时编码不可变。 -->
+            <label v-if="isCreating">
+              <span>模板编码 <em class="md-required">*</em></span>
+              <input
+                v-model.trim="templateCode"
+                class="md-input"
+                maxlength="50"
+                placeholder="模板编码，如 quota-label-alt"
+                required
+              />
+            </label>
             <label>
               <span>模板名称 <em class="md-required">*</em></span>
               <input v-model.trim="templateName" class="md-input" required />

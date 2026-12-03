@@ -3,26 +3,25 @@ import { computed, onActivated, onDeactivated, onMounted, reactive, ref, watch }
 import { Teleport } from 'vue'
 import { packageReferencePrice } from '../../utils/quotaPackagePricing'
 import { useRoute, useRouter } from 'vue-router'
-import { ElDialog, ElOption, ElSelect } from 'element-plus'
+import { ElOption, ElSelect } from 'element-plus'
 import { notifyError as notifyErrorShared, notifyWarning } from '../../composables/useNotify'
 import {
   ArchiveRestore,
   ArrowRight,
   Ban,
   CheckCircle2,
+  CircleAlert,
   ClipboardList,
   Columns3,
   Download,
   Edit3,
   FileDown,
-  History,
   PackageCheck,
   Plus,
   Printer,
   RefreshCw,
   Save,
   Search,
-  ShieldCheck,
   Upload,
   X
 } from '@lucide/vue'
@@ -31,7 +30,7 @@ import { useAuthStore } from '../../stores/auth'
 import { fetchMasterDataPage } from '../../api/masterData'
 import { useQuotaPackageDataLoader } from '../../composables/useQuotaPackageDataLoader'
 import { useQuotaPackagePagination } from '../../composables/useQuotaPackagePagination'
-import { useQuotaPackingTaskActions } from '../../composables/useQuotaPackingTaskActions'
+import { useQuotaPackingTaskActions, type ConfirmRequest } from '../../composables/useQuotaPackingTaskActions'
 import { useQuotaPackageViewState } from '../../composables/useQuotaPackageViewState'
 import { useQuotaProductSelector } from '../../composables/useQuotaProductSelector'
 import { useQuotaSafetyCatalog } from '../../composables/useQuotaSafetyCatalog'
@@ -39,7 +38,6 @@ import { useQuotaSafetyDialog } from '../../composables/useQuotaSafetyDialog'
 import { useQuotaSafetyImportExport } from '../../composables/useQuotaSafetyImportExport'
 import { useQuotaTemplateActions, type QuotaActionResult } from '../../composables/useQuotaTemplateActions'
 import { useQuotaTemplateSelector } from '../../composables/useQuotaTemplateSelector'
-import { useSpdConfirm } from '../../composables/useSpdConfirm'
 import {
   labelStatusText,
   taskStatusText
@@ -59,9 +57,13 @@ import QuotaSafetyDialog from '../../components/supply-chain/QuotaSafetyDialog.v
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
 import { useActionColumnFix } from '../../composables/useActionColumnFix'
 import { useColSettingsPopover } from '../../composables/useColSettingsPopover'
+import BaseModal from '../../components/common/BaseModal.vue'
+import BaseConfirmModal from '../../components/common/BaseConfirmModal.vue'
 import MdDataTableCard from '../../components/master-data/MdDataTableCard.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
 import MdEmptyState from '../../components/master-data/MdEmptyState.vue'
+import SpdStatusChip, { type SpdStatusChipTone } from '../../components/common/SpdStatusChip.vue'
+import SpdFilterBar from '../../components/common/SpdFilterBar.vue'
 
 import {
   ChevronDown
@@ -100,6 +102,44 @@ const taskReservations = ref<Record<string, unknown>[]>([])
 const taskLoading = ref(false)
 const packingCreateOpen = ref(false)
 const safetyImporting = ref(false)
+
+/* ============================================================
+ * 二次确认弹窗（全站标准 BaseConfirmModal）
+ * ------------------------------------------------------------
+ * 【为什么不用 ElMessageBox】
+ *   本项目里 `ElMessageBox` 被 styles/components/modal.css 覆写后，
+ *   `.el-overlay-message-box` 退化成 position: static / display: block，
+ *   弹窗被挤到视口左上角（实测 dCenterX=-160px、dCenterY=-329px），
+ *   既不居中也不可用。
+ *   因此定数包模块所有实质操作（终止 / 确认 / 取消 …）统一走
+ *   BaseConfirmModal —— 复用 BaseModal 的绝对居中外壳。
+ * ============================================================ */
+const confirmOpen = ref(false)
+const confirmLoading = ref(false)
+const confirmRequest = ref<ConfirmRequest>({ title: '请确认', description: '' })
+/** 确认弹窗的 resolve 句柄：用户点「确定」= true，取消 / 关闭 = false */
+let confirmResolver: ((value: boolean) => void) | null = null
+
+function requestConfirm(request: ConfirmRequest): Promise<boolean> {
+  // 同一时刻只允许一个确认弹窗；重复触发时让上一次按「取消」收口
+  if (confirmResolver) {
+    confirmResolver(false)
+    confirmResolver = null
+  }
+  confirmRequest.value = request
+  confirmOpen.value = true
+  return new Promise<boolean>((resolve) => {
+    confirmResolver = resolve
+  })
+}
+
+function resolveConfirm(result: boolean) {
+  const resolver = confirmResolver
+  confirmResolver = null
+  confirmOpen.value = false
+  confirmLoading.value = false
+  resolver?.(result)
+}
 
 const query = reactive({
   warehouseName: '',
@@ -150,27 +190,182 @@ function selectSafetyWarehouse(warehouse: { name: string; dept: string; deptCode
   safetyForm.deptCode = warehouse.deptCode
 }
 
-// ── 按验收单分配散货 ──
+/**
+ * 【重新设计】分配操作区（打包任务确认 section）
+ * ---------------------------------------------------------------------
+ * 用户诉求：「为什么又要查询又要分配，这不合理，如果是筛选条件应该不要有查询，
+ * 而是直接分配；分配为什么又分为单个和全部」。
+ *
+ * 因此本区域的设计原则：
+ *   1. 打包任务 / 验收单号 / 分配数量是**筛选条件**，没有「查询」按钮；
+ *   2. 选中打包任务 → 自动加载该任务的分配明细；
+ *      输入验收单号 → 自动（防抖）加载该验收单的候选散货；
+ *   3. 只有**一个**「分配」按钮：
+ *        - 填写了分配数量 → 按填写的数量分配；
+ *        - 未填写分配数量 → 分配全部可用数量（后端 quantity == null 语义）；
+ *   4. 按钮不做「永久置灰」：条件不满足时点击给出明确中文提示。
+ */
 const allocateTaskNo = ref('')
 const receivingNo = ref('')
 const allocateQty = ref<number | null>(null)
 const looseStockRows = ref<Record<string, unknown>[]>([])
 const receivingAllocations = ref<Record<string, unknown>[]>([])
+/** 分配提交中，避免重复点击 */
+const allocating = ref(false)
+/** 散货明细加载中 */
+const looseStockLoading = ref(false)
+/** 分配失败时的行内提示（就近显示在操作区，toast 之外的第二道反馈） */
+const allocateError = ref('')
+/** 分配成功的行内提示（就近显示在操作区，紧挨「分配」按钮） */
+const allocateSuccess = ref('')
 
-async function searchReceivingLooseStock() {
-  const no = receivingNo.value.trim()
+/**
+ * 可分配的打包任务 = 状态为「待确认 / 需重算」的任务。
+ * 后端 PackingTaskService.allocateFromReceiving 只接受这两种状态，
+ * 其余状态（已确认 / 已取消 / 已终止）永远分配不了，
+ * 因此不再把它们放进下拉框，避免用户选了一个注定失败的选项。
+ */
+const ALLOCATABLE_TASK_STATUSES = ['pending_confirm', 'need_recalculate'] as const
+
+/** 分配下拉框使用的任务列表：只保留后端允许分配的状态 */
+const allocatableTasks = computed(() =>
+  tasks.value.filter((task) => (ALLOCATABLE_TASK_STATUSES as readonly string[]).includes(task.status))
+)
+
+/** 当前选中的可分配任务 */
+const selectedAllocatableTask = computed(() =>
+  allocatableTasks.value.find((task) => task.taskNo === allocateTaskNo.value) ?? null
+)
+
+/** 当前任务的每包数量（分配数量必须是它的整数倍） */
+const selectedPackageQuantity = computed(() => Number(selectedAllocatableTask.value?.packageQuantity ?? 0) || 0)
+
+/**
+ * 分配数量是否已填写且为正数。
+ * 空值 = 分配全部可用数量；填了但 <= 0 属于非法输入，点击分配时给出提示。
+ */
+const allocateQtyFilled = computed(() => {
+  const value = allocateQty.value
+  return value !== null && value !== undefined && `${value}`.trim() !== ''
+})
+
+const allocateQtyValid = computed(() => {
+  const value = allocateQty.value
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+})
+
+/** 候选散货是否有内容 */
+const hasLooseStock = computed(() => looseStockRows.value.length > 0)
+
+/** 候选散货的可用数量合计 */
+const looseStockTotalQty = computed(() =>
+  looseStockRows.value.reduce((sum, row) => sum + Number(row.availableQty ?? 0), 0)
+)
+
+/**
+ * 分配前置条件检查。返回中文提示；全部满足时返回空串。
+ * 按钮不因为「缺前置条件」而永久置灰——缺失时点击会给出明确中文提示。
+ */
+function allocatePrerequisiteMessage(): string {
+  if (!allocateTaskNo.value) {
+    return '请先选择待确认的打包任务'
+  }
+  if (!selectedAllocatableTask.value) {
+    return `打包任务 ${allocateTaskNo.value} 的状态不可分配，请重新选择待确认 / 需重算的任务`
+  }
+  if (!receivingNo.value.trim()) {
+    return '请先输入验收单号'
+  }
+  if (!hasLooseStock.value) {
+    return '该验收单没有匹配当前打包任务商品与库房的散货库存，请核对验收单号或先完成收货验收'
+  }
+  return ''
+}
+
+/** 「分配」按钮的可用性：始终可点击，条件不满足时点击给出中文提示 */
+const canAllocate = computed(() => !allocating.value)
+
+/**
+ * 「分配」按钮的提示文案（同时用于 tooltip 与行内说明）。
+ * 明确区分「填了数量 = 按数量分配」与「留空 = 分配全部」。
+ */
+const allocateButtonTitle = computed(() => {
+  if (allocateQtyFilled.value && !allocateQtyValid.value) {
+    return '分配数量必须大于零'
+  }
+  if (allocateQtyFilled.value && selectedPackageQuantity.value > 0) {
+    const divisible = Number(allocateQty.value) % selectedPackageQuantity.value === 0
+    if (!divisible) {
+      return `分配数量必须是每包数量 ${selectedPackageQuantity.value} 的整数倍`
+    }
+    return `按填写的分配数量 ${allocateQty.value} 分配（每包数量 ${selectedPackageQuantity.value}）`
+  }
+  return '分配数量留空时分配全部可用数量'
+})
+
+/** 按钮下方的行内说明文案 */
+const allocateHintText = computed(() => {
+  if (allocateQtyFilled.value) {
+    if (!allocateQtyValid.value) {
+      return '分配数量必须大于零，清空该输入框可改为分配全部可用数量'
+    }
+    if (selectedPackageQuantity.value > 0 && Number(allocateQty.value) % selectedPackageQuantity.value !== 0) {
+      return `分配数量必须是每包数量 ${selectedPackageQuantity.value} 的整数倍，留空则分配全部可用数量`
+    }
+    return `将按分配数量 ${allocateQty.value} 分配，留空则分配全部可用数量`
+  }
+  return '分配数量留空时分配全部可用数量'
+})
+
+/** 清空筛选条件 */
+function resetPackingAllocateQuery() {
+  allocateTaskNo.value = ''
+  receivingNo.value = ''
+  allocateQty.value = null
+  looseStockRows.value = []
+  allocateError.value = ''
+  allocateSuccess.value = ''
+}
+
+/**
+ * 自动加载验收单的候选散货（无「查询」按钮，输入即加载）。
+ * 结果直接呈现在操作区下方的紧凑明细面板里，用户在点「分配」前就能看到将要分配什么。
+ */
+async function loadReceivingLooseStock(receivingNoValue: string) {
+  const no = receivingNoValue.trim()
   if (!no) {
-    notifyError('请输入验收单号', 'warning')
+    looseStockRows.value = []
     return
   }
+  looseStockLoading.value = true
   try {
     looseStockRows.value = await fetchReceivingLooseStock(no)
-    if (!looseStockRows.value.length) {
-      notifyError('该验收单没有可分配的散货库存', 'warning')
-    }
   } catch (error: any) {
-    notifyError(error?.response?.data?.message || error?.message || '验收单散货查询失败')
+    looseStockRows.value = []
+    allocateError.value = error?.response?.data?.message || error?.message || '验收单散货查询失败'
+  } finally {
+    looseStockLoading.value = false
   }
+}
+
+/** 验收单号输入防抖：停止输入 400ms 后自动查询候选散货 */
+let looseStockDebounceTimer: ReturnType<typeof setTimeout> | null = null
+
+function onReceivingNoInput(value: string) {
+  if (looseStockDebounceTimer) {
+    clearTimeout(looseStockDebounceTimer)
+    looseStockDebounceTimer = null
+  }
+  const no = value.trim()
+  if (!no) {
+    looseStockRows.value = []
+    allocateError.value = ''
+    return
+  }
+  looseStockDebounceTimer = setTimeout(() => {
+    looseStockDebounceTimer = null
+    void loadReceivingLooseStock(no)
+  }, 400)
 }
 
 async function loadReceivingAllocations() {
@@ -185,32 +380,70 @@ async function loadReceivingAllocations() {
   }
 }
 
-async function doAllocateFromReceiving(full: boolean) {
-  if (!allocateTaskNo.value || !receivingNo.value.trim()) {
-    notifyError('请先选择打包任务并输入验收单号', 'warning')
+/**
+ * 【重新设计】唯一的分配动作。
+ *   - 填写了分配数量 → 按填写的数量分配（quantity = 输入值）；
+ *   - 未填写分配数量 → 分配全部可用数量（quantity = null，后端按全量处理）。
+ * 条件不满足时**不置灰**，而是给出明确的中文提示。
+ */
+async function doAllocateFromReceiving() {
+  if (allocating.value) return
+
+  const prerequisite = allocatePrerequisiteMessage()
+  if (prerequisite) {
+    allocateError.value = prerequisite
+    notifyError(prerequisite, 'warning')
     return
   }
+  if (allocateQtyFilled.value && !allocateQtyValid.value) {
+    const message = '分配数量必须大于零；清空分配数量可改为分配全部可用数量'
+    allocateError.value = message
+    notifyError(message, 'warning')
+    return
+  }
+  if (
+    allocateQtyFilled.value
+    && selectedPackageQuantity.value > 0
+    && Number(allocateQty.value) % selectedPackageQuantity.value !== 0
+  ) {
+    const message = `分配数量必须是每包数量 ${selectedPackageQuantity.value} 的整数倍`
+    allocateError.value = message
+    notifyError(message, 'warning')
+    return
+  }
+
+  allocating.value = true
+  allocateError.value = ''
+  allocateSuccess.value = ''
   try {
     const result = await allocatePackingTaskFromReceiving(allocateTaskNo.value, {
       receivingNo: receivingNo.value.trim(),
-      quantity: full ? null : allocateQty.value
+      quantity: allocateQtyFilled.value ? allocateQty.value : null
     })
-    notifySuccess(
-      full
-        ? `${result.taskNo} 已按验收单 ${result.receivingNo} 全部打包分配 ${result.allocatedQty}`
-        : `${result.taskNo} 已按验收单 ${result.receivingNo} 分配 ${result.allocatedQty}，剩余保持散货库存`
-    )
+    const allocatedQty = result.allocatedQty
+    const successText = allocateQtyFilled.value
+      ? `${result.taskNo} 已按验收单 ${result.receivingNo} 分配 ${allocatedQty}，剩余保持散货库存`
+      : `${result.taskNo} 已按验收单 ${result.receivingNo} 全部打包分配 ${allocatedQty}`
+    allocateSuccess.value = successText
+    notifySuccess(successText)
     allocateQty.value = null
     await loadReceivingAllocations()
-    await searchReceivingLooseStock()
+    await loadReceivingLooseStock(receivingNo.value)
     await loadData()
   } catch (error: any) {
-    notifyError(error?.response?.data?.message || error?.message || '按验收单分配失败')
+    const message = error?.response?.data?.message || error?.message || '按验收单分配失败'
+    allocateError.value = message
+    notifyError(message)
+  } finally {
+    allocating.value = false
   }
 }
 
+/** 选择打包任务 → 自动加载该任务的分配明细（无需点击查询） */
 watch(allocateTaskNo, () => {
   void loadReceivingAllocations()
+  allocateError.value = ''
+  allocateSuccess.value = ''
 })
 const packingForm = reactive({
   templateCode: '',
@@ -347,16 +580,7 @@ async function openPackingTaskForTemplate(row: QuotaTemplateRow) {
   }
 }
 
-/* ===== 定数包标签与解包：工具条概览 + 查询辅助 ===== */
-
-/** 当前页各状态标签数量，用于工具条状态概览 */
-const labelStat = computed(() => {
-  const stat = { pending_print: 0, available: 0, void: 0 }
-  for (const row of labels.value) {
-    if (row.status in stat) stat[row.status as keyof typeof stat] += 1
-  }
-  return stat
-})
+/* ===== 定数包标签与解包：查询辅助 ===== */
 
 /** 是否填写了标签查询条件（用于禁用「重置」） */
 const hasLabelQuery = computed(() =>
@@ -477,15 +701,6 @@ function resetSnapshotQuery() {
   loadData()
 }
 
-/** 固定列的对齐方式：金额与数量右对齐，其余左对齐 */
-function snpColumnClass(key: string) {
-  if (key === 'batchUnitPrice' || key === 'availableQty') return 'snp-col-num'
-  if (key === 'expireDate') return 'snp-col-expire'
-  if (key === 'warehouseName') return 'snp-col-warehouse'
-  if (key === 'productCode' || key === 'productionBatchNo' || key === 'systemBatchNo') return 'snp-col-code'
-  return ''
-}
-
 /** 距到期天数；无法解析时返回 null */
 function daysToExpire(raw: unknown): number | null {
   const text = String(raw ?? '').trim()
@@ -495,14 +710,19 @@ function daysToExpire(raw: unknown): number | null {
   return Math.ceil((target.getTime() - Date.now()) / 86_400_000)
 }
 
-/** 有效期语义色调：已过期 / 30 天内到期 / 90 天内到期 / 正常 */
-function expiryTone(raw: unknown) {
+/**
+ * 有效期语义色调：已过期 / 30 天内到期 / 90 天内到期 / 正常 / 未知。
+ * 【标准化】返回值直接对应全站通用状态条 SpdStatusChip 的 tone 枚举
+ * （success / danger / warning / info / primary / neutral），
+ * 底色与文字色全部由标准页令牌决定，本页不再自定义配色。
+ */
+function expiryTone(raw: unknown): SpdStatusChipTone {
   const days = daysToExpire(raw)
-  if (days === null) return 'is-unknown'
-  if (days < 0) return 'is-expired'
-  if (days <= 30) return 'is-critical'
-  if (days <= 90) return 'is-warning'
-  return 'is-normal'
+  if (days === null) return 'neutral'
+  if (days < 0) return 'danger'
+  if (days <= 30) return 'warning'
+  if (days <= 90) return 'info'
+  return 'success'
 }
 
 /** 有效期悬浮提示：补充剩余天数 */
@@ -526,15 +746,6 @@ function formatSnapshotQty(raw: unknown) {
   const value = Number(raw)
   return Number.isFinite(value) ? String(Number(value.toFixed(4))) : '-'
 }
-
-/** 本页可用散货合计（仅统计当前页，不代表全量） */
-const pageAvailableQty = computed(() => {
-  const total = candidates.value.reduce((sum, row) => {
-    const value = Number(row.availableQty)
-    return sum + (Number.isFinite(value) ? value : 0)
-  }, 0)
-  return formatSnapshotQty(total)
-})
 
 /* ===== 打印模板调整（定数包模板维护） ===== */
 
@@ -613,8 +824,12 @@ function safetyRangeStyle(row: { minQty: number; maxQty: number }) {
   return { width: `${(ratio * 100).toFixed(1)}%` }
 }
 
-const { ask, ConfirmHost: SpdConfirmHost } = useSpdConfirm()
-
+/**
+ * 【标准化】定数包模块的简单是-否确认（停用 / 启用 / 取消 / 终止）
+ * 统一走 Element Plus `ElMessageBox.confirm`（见
+ * composables/useQuotaTemplateActions.ts 与 useQuotaPackingTaskActions.ts），
+ * 不再挂载自绘确认框宿主。
+ */
 const {
   fillTemplate,
   resetTemplateForm,
@@ -640,7 +855,7 @@ const {
   importInput,
   message: actionResult,
   reload: loadData,
-  askConfirm: ask
+  requestConfirm
 })
 
 const {
@@ -662,7 +877,8 @@ const {
 const {
   submitPackingTask: submitPackingTaskRaw,
   approveTask,
-  cancelTask,
+  /* 【标准化】取消入口已下线（与「终止」业务效果重复，且在 need_recalculate
+     行上会被后端拒绝）—— 终态统一由「终止」承担。 */
   terminateTask,
   recalculateTask,
   viewTaskReservations,
@@ -680,8 +896,18 @@ const {
   selectedTaskNo,
   taskReservations,
   reload: loadData,
-  showGeneratedLabels
+  showGeneratedLabels,
+  requestConfirm
 })
+
+/**
+ * 【T2】关闭预占明细弹窗：清空选中任务与明细，
+ * 保证下次打开时不会残留上一次的数据（弹窗只有一层，不会套弹窗）。
+ */
+function closeTaskReservationDialog() {
+  selectedTaskNo.value = ''
+  taskReservations.value = []
+}
 
 /* =====================================================================
    统一反馈出口
@@ -796,11 +1022,11 @@ const QUOTASAFETY_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'status', label: '状态', width: 110, visible: true, weight: 2, minWidth: 80, maxWidth: 150 },
   { key: 'createTime', label: '创建时间', width: 170, visible: true, weight: 3, minWidth: 130, maxWidth: 210 },
   { key: 'updateTime', label: '更新时间', width: 170, visible: true, weight: 3, minWidth: 130, maxWidth: 210 },
-  { key: 'actions', label: '操作', width: 140, visible: true, fill: true, minWidth: 120, maxWidth: 220 }
+  { key: 'actions', label: '操作', width: 340, visible: true, fill: true, minWidth: 340 }
 ]
 
 const quotaSafetyCols = useListColumns({
-  storageKey: 'spd-quota-safety-cols-v1',
+  storageKey: 'spd-quota-safety-cols-v2',
   defaults: QUOTASAFETY_COL_DEFAULTS,
   fitMode: 'hybrid',
   reservedWidth: 0
@@ -891,11 +1117,11 @@ const QUOTALABEL_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'printCount', label: '打印次数', width: 110, visible: true, weight: 2, minWidth: 80, maxWidth: 150 },
   { key: 'generateTime', label: '生成时间', width: 170, visible: true, weight: 3, minWidth: 130, maxWidth: 210 },
   { key: 'updateTime', label: '修改时间', width: 170, visible: true, weight: 3, minWidth: 130, maxWidth: 210 },
-  { key: 'actions', label: '操作', width: 140, visible: true, fill: true, minWidth: 120, maxWidth: 220 }
+  { key: 'actions', label: '操作', width: 340, visible: true, fill: true, minWidth: 340 }
 ]
 
 const quotaLabelCols = useListColumns({
-  storageKey: 'spd-quota-label-cols-v1',
+  storageKey: 'spd-quota-label-cols-v2',
   defaults: QUOTALABEL_COL_DEFAULTS,
   fitMode: 'hybrid',
   reservedWidth: 0
@@ -948,11 +1174,16 @@ const QUOTAPACKINGTASK_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'planDeduct', label: '计划扣减散货', width: 140, visible: true, weight: 3, minWidth: 110, maxWidth: 200 },
   { key: 'reservedQty', label: '预占散货', width: 120, visible: true, weight: 2, minWidth: 90, maxWidth: 160 },
   { key: 'createTime', label: '创建时间', width: 170, visible: true, weight: 3, minWidth: 130, maxWidth: 210 },
-  { key: 'actions', label: '操作', width: 170, visible: true, fill: true, minWidth: 140, maxWidth: 260 }
+  /* 操作列：本表有 5 个按钮（确认 / 重算 / 取消 / 终止 / 预占明细），
+     「预占明细」是 4 字标签。实测按钮组宽度：
+       16px 字号 → 393px，18px 字号（最大档位）→ 417px。
+     按标准页「待审批目录」的口径（「放宽下限，保证任何字号档位都放得下」），
+     下限取 460px，覆盖最大字号档位并留出单元格内边距余量。 */
+  { key: 'actions', label: '操作', width: 460, visible: true, fill: true, minWidth: 460 }
 ]
 
 const quotaPackingTaskCols = useListColumns({
-  storageKey: 'spd-quota-packing-task-cols-v1',
+  storageKey: 'spd-quota-packing-task-cols-v2',
   defaults: QUOTAPACKINGTASK_COL_DEFAULTS,
   fitMode: 'hybrid',
   reservedWidth: 0
@@ -1032,43 +1263,6 @@ const quotaReceivingAllocColSettingsPop = useColSettingsPopover({
      - 列宽与列显隐持久化到 localStorage；
      - max-height 让表体成为独立滚动区，表头天然固定。
    ===================================================================== */
-const QUOTALOOSESTOCK_COL_DEFAULTS: ListColumnConfig[] = [
-  { key: 'product', label: '商品', width: 200, visible: true, weight: 6, minWidth: 140, maxWidth: 340 },
-  { key: 'systemBatch', label: '系统批号', width: 150, visible: true, weight: 4, minWidth: 110, maxWidth: 240 },
-  { key: 'productionBatch', label: '生产批次', width: 140, visible: true, weight: 4, minWidth: 110, maxWidth: 230 },
-  { key: 'availableQty', label: '可用散货', width: 120, visible: true, weight: 2, minWidth: 90, maxWidth: 160 },
-  { key: 'batchPrice', label: '批次单价', width: 120, visible: true, weight: 2, minWidth: 90, maxWidth: 160 },
-  { key: 'unit', label: '单位', width: 90, visible: true, weight: 1, minWidth: 70, maxWidth: 120, fill: true }
-]
-
-const quotaLooseStockCols = useListColumns({
-  storageKey: 'spd-quota-loose-stock-cols-v1',
-  defaults: QUOTALOOSESTOCK_COL_DEFAULTS,
-  fitMode: 'hybrid',
-  reservedWidth: 0
-})
-
-const quotaLooseStockTableRef = quotaLooseStockCols.tableRef
-const fillHeightQuotaLooseStock = useFillHeightTable({ tableRef: quotaLooseStockTableRef })
-const isQuotaLooseStockColVisible = (key: string) => quotaLooseStockCols.isColumnVisible(key)
-const quotaLooseStockColBinding = (key: string) => quotaLooseStockCols.columnBinding(key)
-
-/** 「列设置」浮层的视口定位（右侧空间不足时自动改为右对齐） */
-const quotaLooseStockColSettingsAnchorRef = ref<HTMLElement | null>(null)
-const quotaLooseStockColSettingsPopRef = ref<HTMLElement | null>(null)
-const quotaLooseStockColSettingsPop = useColSettingsPopover({
-  open: quotaLooseStockCols.settingsOpen,
-  anchorRef: quotaLooseStockColSettingsAnchorRef,
-  popRef: quotaLooseStockColSettingsPopRef
-})
-
-/* ===== 统一列表：列宽拖拽 + 列设置 + localStorage 持久化 =====
-   ---------------------------------------------------------------------
-   与其它统一列表页共用同一套列宽机制（useListColumns）：
-     - fitMode 'hybrid'：按权重铺满内容区，表格 100% 铺满；
-     - 列宽与列显隐持久化到 localStorage；
-     - max-height 让表体成为独立滚动区，表头天然固定。
-   ===================================================================== */
 const QUOTATEMPLATE_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'selection', label: '', width: 60, visible: true, weight: 1, minWidth: 48, maxWidth: 80 },
   { key: 'templateCode', label: '模板编码', width: 160, visible: true, weight: 4, minWidth: 120, maxWidth: 230 },
@@ -1084,11 +1278,15 @@ const QUOTATEMPLATE_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'status', label: '状态', width: 110, visible: true, weight: 2, minWidth: 80, maxWidth: 150 },
   { key: 'createTime', label: '创建时间', width: 170, visible: true, weight: 3, minWidth: 130, maxWidth: 210 },
   { key: 'updateTime', label: '修改时间', width: 170, visible: true, weight: 3, minWidth: 130, maxWidth: 210 },
-  { key: 'actions', label: '操作', width: 180, visible: true, fill: true, minWidth: 150, maxWidth: 280 }
+  /* 操作列：【T4】本表有 4 个按钮（修改 / 停用 / 启用 / 打包）。
+     实测按钮组宽度（16px 字号、含图标、padding 0 9px、gap 4px）：292px；
+     18px 字号（最大档位）≈ 318px。下限取 340px，
+     覆盖最大字号档位并留出单元格内边距余量，任何情况下按钮都不会溢出。 */
+  { key: 'actions', label: '操作', width: 340, visible: true, fill: true, minWidth: 340, maxWidth: 460 }
 ]
 
 const quotaTemplateCols = useListColumns({
-  storageKey: 'spd-quota-template-cols-v1',
+  storageKey: 'spd-quota-template-cols-v3',
   defaults: QUOTATEMPLATE_COL_DEFAULTS,
   fitMode: 'hybrid',
   reservedWidth: 0
@@ -1203,39 +1401,54 @@ const quotaSnapshotColSettingsPop = useColSettingsPopover({
           </div>
         </form>
 
-        <div class="tpl-toolbar">
-          <div class="tpl-toolbar-main">
+        <!-- 【标准化】主操作按钮（原 .tpl-toolbar）与「列设置」同处
+             MdDataTableCard 的 #toolbar 插槽 → 同一行、同一工具条。
+             【T1】用户明确要求：「列设置」放在**最后一项**，
+             其余功能按钮（新增 / 修改 / 停用 / 启用 / 导入 / 导出）
+             在它前面，**整体靠左成一组** —— 任何一个功能按钮都不推到右边缘。
+             「共 N 条」计数 chip 仍留在工具条最右（标准页 .md-table-toolbar-info 行为）。
+             原 .tpl-toolbar 容器已删除，避免同一功能的按钮被拆到两处。 -->
+                <MdDataTableCard>
+          <template #toolbar>
+          <!-- 【T1】列设置在**最右**（用户要求：列设置按钮放在工具条最后一项）；
+               【T2】主操作在前、破坏性居中、导出信息色，全部靠左成一组，
+               没有任何功能按钮被推到右边缘；「共 N 条」计数 chip 仍在工具条最右
+               （标准页 .md-table-toolbar-info 行为）。
+               原 .tpl-toolbar 容器已删除，避免同一功能的按钮被拆到两处。 -->
             <SpdButton label="新增" tone="primary" v-if="authStore.hasPermission('quota-template-maintenance:write')"
-             
-             
+
               aria-label="新增定数包模板"
               title="新增定数包模板"
               @click="openCreateTemplate">
           <template #icon><Plus :size="16" /></template>
         </SpdButton>
             <SpdButton label="修改" tone="primary" v-if="authStore.hasPermission('quota-template-maintenance:write')"
-             
-             
+
+
               :disabled="selectedTemplateCodes.length !== 1"
               @click="openEditTemplate()">
           <template #icon><Edit3 :size="16" /></template>
         </SpdButton>
             <SpdButton label="停用" tone="danger" v-if="authStore.hasPermission('quota-template-maintenance:write')"
-             
-             
+
+
               :disabled="!selectedTemplateCodes.length"
               @click="disableSelectedTemplates()">
           <template #icon><Ban :size="16" /></template>
         </SpdButton>
             <SpdButton label="启用" tone="success" v-if="authStore.hasPermission('quota-template-maintenance:write')"
-             
-             
+
+
               :disabled="!selectedTemplateCodes.length"
               @click="enableSelectedTemplates()">
           <template #icon><CheckCircle2 :size="16" /></template>
         </SpdButton>
             <details class="tpl-import">
-              <summary class="tpl-btn">
+              <!-- 【T2】导入是**数据写入类**主操作，采用标准页（同 待审批目录）
+                   同款的主色按钮外观：md-btn md-btn-primary
+                   → 主色浅底 + 深青玉字 + 1px 主色描边。
+                   之前只用 .tpl-btn（中性灰描边、白底），与标准页不一致。 -->
+              <summary class="tpl-btn md-btn md-btn-primary">
                 <Upload :size="16" />
                 导入
               </summary>
@@ -1248,19 +1461,15 @@ const quotaSnapshotColSettingsPop = useColSettingsPopover({
                 </SpdButton>
               </div>
             </details>
-            <SpdButton label="导出" tone="neutral" @click="exportTemplates">
+            <SpdButton label="导出" tone="info" @click="exportTemplates">
           <template #icon><Download :size="16" /></template>
         </SpdButton>
             <input ref="importInput" class="tpl-file-input" type="file" accept=".csv" @change="handleTemplateImport" />
-          </div>
-        </div>
+            <!-- 【T1】「列设置」放在工具条的**最后一项**（用户明确要求：
+                 列设置按钮排在工具条所有业务按钮之后） -->
+            <div class="ulc-col-settings">
+            <SpdButton label="列设置" tone="warning" variant="ghost" ref="quotaTemplateColSettingsAnchorRef"
 
-                <MdDataTableCard>
-          <template #toolbar>
-          <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="neutral" ref="quotaTemplateColSettingsAnchorRef"
-             
-             
               @click="quotaTemplateCols.settingsOpen.value = !quotaTemplateCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
@@ -1275,7 +1484,7 @@ ref="quotaTemplateColSettingsPopRef"
 @move="quotaTemplateCols.moveColumn"
 @reset="quotaTemplateCols.resetColumns()"
 @confirm="quotaTemplateCols.settingsOpen.value = false"
-          />
+  />
           </div>
           </template>
           <template #meta-extra>
@@ -1548,190 +1757,129 @@ ref="quotaTemplateColSettingsPopRef"
         v-if="packageSection === 'packing-task-confirmation'"
         class="pt-page"
       >
-        <!-- 分配卡片 -->
-        <div class="pt-card receiving-allocate-panel">
-          <div class="pt-card-header">
-            <div class="pt-card-header-left">
-              <span class="pt-card-header-icon">
-                <PackageCheck :size="14" />
-              </span>
-              <h3 class="pt-card-header-title">按验收单分配散货</h3>
-            </div>
-            <div class="pt-card-header-desc-inline">
-              分配数量需为每包数量的整数倍（自动增加打包数量）；部分分配后验收单剩余量保持散货库存
-            </div>
-          </div>
-          <div v-if="authStore.hasPermission('quota-packing-task:create')" class="pt-form-grid pt-form-grid-3">
-            <label class="pt-form-field">
-              <span class="pt-form-label">打包任务</span>
-              <el-select v-model="allocateTaskNo" popper-class="spd-select-popper" placeholder="请选择待确认打包任务">
+        <!-- 【重新设计】分配操作区
+             -------------------------------------------------------------------
+             用户诉求：「为什么又要查询又要分配，这不合理，如果是筛选条件应该
+             不要有查询，而是直接分配；分配为什么又分为单个和全部」。
+
+             因此这里取消独立的「按验收单分配散货」区块，也取消了「查询散货」
+             按钮：打包任务 / 验收单号 / 分配数量三个条件改成**自动响应**——
+               · 选中打包任务 → 自动加载该任务的已分配记录；
+               · 输入验收单号 → 自动（防抖 400ms）加载该验收单的候选散货；
+             并且只保留**一个**「分配」按钮：
+               · 填写分配数量 → 按填写的数量分配；
+               · 未填写分配数量 → 分配全部可用数量。
+
+             候选散货以**紧凑内联面板**呈现（不是第二张带工具条的列表卡片），
+             用户在点「分配」之前就能看到将要分配的是哪些批次、多少数量。 -->
+        <div class="pt-allocate-panel">
+          <div class="pt-allocate-filters">
+            <label class="pt-allocate-field">
+              <span>打包任务</span>
+              <el-select
+                v-model="allocateTaskNo"
+                popper-class="spd-select-popper"
+                placeholder="请选择待确认打包任务"
+                class="pt-allocate-control pt-allocate-task-select"
+              >
                 <el-option
-                  v-for="task in tasks"
+                  v-for="task in allocatableTasks"
                   :key="task.taskNo"
-                  :label="`${task.taskNo}（${task.productName}，已预占 ${task.reservedLooseQty}）`"
+                  :label="`${task.taskNo}（${task.productName}，${taskStatusText[task.status] || task.status}，已预占 ${task.reservedLooseQty}）`"
                   :value="task.taskNo"
                 />
               </el-select>
             </label>
-            <label class="pt-form-field">
-              <span class="pt-form-label">验收单号</span>
-              <input
-                v-model.trim="receivingNo"
+            <label class="pt-allocate-field">
+              <span>验收单号</span>
+              <el-input
+                :model-value="receivingNo"
+                class="pt-allocate-control"
                 placeholder="输入验收单号"
-                class="pt-input"
-                @keydown.enter.prevent="searchReceivingLooseStock"
+                clearable
+                @update:model-value="(value: string) => { receivingNo = value; onReceivingNoInput(value) }"
               />
             </label>
-            <label class="pt-form-field">
-              <span class="pt-form-label">分配数量</span>
-              <input v-integer-quantity
+            <label class="pt-allocate-field">
+              <span>分配数量</span>
+              <el-input
                 v-model.number="allocateQty"
+                class="pt-allocate-control"
                 type="number"
                 min="0"
-                placeholder="留空为全部"
-                class="pt-input"
+                placeholder="留空分配全部"
               />
             </label>
-            <div class="pt-form-actions">
-              <SpdButton label="查询散货" tone="primary" @click="searchReceivingLooseStock">
-          <template #icon><Search :size="14" /></template>
-        </SpdButton>
-              <SpdButton label="分配" tone="primary" :disabled="!allocateTaskNo || !receivingNo || !looseStockRows.length"
-                @click="doAllocateFromReceiving(false)"></SpdButton>
-              <SpdButton label="全部打包分配" tone="primary" :disabled="!allocateTaskNo || !receivingNo || !looseStockRows.length"
-                @click="doAllocateFromReceiving(true)"></SpdButton>
+            <div class="pt-allocate-actions">
+              <SpdButton
+                label="分配"
+                tone="primary"
+                :loading="allocating"
+                :disabled="!canAllocate"
+                :title="allocateButtonTitle"
+                @click="doAllocateFromReceiving"
+              />
+              <SpdButton label="重置" tone="neutral" @click="resetPackingAllocateQuery" />
             </div>
           </div>
 
-          <!-- 散货批次 -->
-          <div v-if="looseStockRows.length" class="pt-sub-group">
-            <div class="pt-sub-group-header">
-              <span class="pt-sub-group-title">
-                <ClipboardList :size="13" />
-                散货批次
-              </span>
-              <span class="pt-chip">共 {{ looseStockRows.length }} 条</span>
-            </div>
-                        <MdDataTableCard>
-              <template #toolbar>
-              <div class="ulc-col-settings">
-                <SpdButton label="列设置" tone="neutral" ref="quotaLooseStockColSettingsAnchorRef"
-                 
-                 
-                  @click="quotaLooseStockCols.settingsOpen.value = !quotaLooseStockCols.settingsOpen.value">
-          <template #icon><Columns3 :size="16" /></template>
-        </SpdButton>
-                <SpdColumnSettings
-v-if="quotaLooseStockCols.settingsOpen.value"
-ref="quotaLooseStockColSettingsPopRef"
-:class="{ 'is-align-right': quotaLooseStockColSettingsPop.align.value === 'right', 'is-align-up': quotaLooseStockColSettingsPop.vertical.value === 'up' }"
-:style="quotaLooseStockColSettingsPop.popStyle.value"
-:columns="quotaLooseStockCols.columns.value"
-:visible-column-count="quotaLooseStockCols.visibleColumnCount.value"
-@toggle="quotaLooseStockCols.setColumnVisible"
-@move="quotaLooseStockCols.moveColumn"
-@reset="quotaLooseStockCols.resetColumns()"
-@confirm="quotaLooseStockCols.settingsOpen.value = false"
-          />
-              </div>
-              </template>
-              <div class="ulc-table-wrap">
-                <el-table
-                  ref="quotaLooseStockTableRef"
-                  :data="looseStockRows"
-                  border
-                  stripe
-                  class="ulc-table is-sticky"
-                  :max-height="fillHeightQuotaLooseStock.maxHeight"
-                  style="width: 100%"
-                  :empty-text="'暂无可分配散货'"
-                  @header-dragend="(width: number, oldWidth: number, column: any) => quotaLooseStockCols.handleHeaderDragEnd(width, oldWidth, column)"
-                >
-                  <el-table-column
-                    column-key="product"
-                    v-if="isQuotaLooseStockColVisible('product')"
-                    label="商品"
-                    v-bind="quotaLooseStockColBinding('product')"
-                  >
-                    <template #header>
-                      <span class="ulc-th-text">商品</span>
-                    </template>
-                    <template #default="{ row }">
-                      <span class="ulc-wrap-text">{{ row.productName }}（{{ row.productCode }}）</span>
-                    </template>
-                  </el-table-column>
-                  <el-table-column
-                    column-key="systemBatch"
-                    v-if="isQuotaLooseStockColVisible('systemBatch')"
-                    label="系统批号"
-                    v-bind="quotaLooseStockColBinding('systemBatch')"
-                  >
-                    <template #header>
-                      <span class="ulc-th-text">系统批号</span>
-                    </template>
-                    <template #default="{ row }">
-                      <span class="ulc-wrap-text">{{ row.systemBatchNo }}</span>
-                    </template>
-                  </el-table-column>
-                  <el-table-column
-                    column-key="productionBatch"
-                    v-if="isQuotaLooseStockColVisible('productionBatch')"
-                    label="生产批次"
-                    v-bind="quotaLooseStockColBinding('productionBatch')"
-                  >
-                    <template #header>
-                      <span class="ulc-th-text">生产批次</span>
-                    </template>
-                    <template #default="{ row }">
-                      <span class="ulc-wrap-text">{{ row.productionBatchNo || '-' }}</span>
-                    </template>
-                  </el-table-column>
-                  <el-table-column
-                    column-key="availableQty"
-                    v-if="isQuotaLooseStockColVisible('availableQty')"
-                    label="可用散货"
-                    v-bind="quotaLooseStockColBinding('availableQty')"
-                  >
-                    <template #header>
-                      <span class="ulc-th-text">可用散货</span>
-                    </template>
-                    <template #default="{ row }">
-                      <span class="ulc-wrap-text">{{ row.availableQty }}</span>
-                    </template>
-                  </el-table-column>
-                  <el-table-column
-                    column-key="batchPrice"
-                    v-if="isQuotaLooseStockColVisible('batchPrice')"
-                    label="批次单价"
-                    v-bind="quotaLooseStockColBinding('batchPrice')"
-                  >
-                    <template #header>
-                      <span class="ulc-th-text">批次单价</span>
-                    </template>
-                    <template #default="{ row }">
-                      <span class="ulc-wrap-text">{{ row.unitPrice }}</span>
-                    </template>
-                  </el-table-column>
-                  <el-table-column
-                    column-key="unit"
-                    v-if="isQuotaLooseStockColVisible('unit')"
-                    label="单位"
-                    v-bind="quotaLooseStockColBinding('unit')"
-                  >
-                    <template #header>
-                      <span class="ulc-th-text">单位</span>
-                    </template>
-                    <template #default="{ row }">
-                      <span class="ulc-wrap-text">{{ row.unit }}</span>
-                    </template>
-                  </el-table-column>
-                  <template #empty>
-                    <MdEmptyState text="暂无可分配散货" />
-                  </template>
-                </el-table>
-              </div>
-            </MdDataTableCard>
+          <div class="pt-allocate-hint">
+            {{ allocateHintText }}
+            <span v-if="selectedPackageQuantity" class="pt-allocate-hint-extra">
+              （每包数量 {{ selectedPackageQuantity }}，分配数量需为其整数倍）
+            </span>
           </div>
+
+          <div v-if="allocateError" class="pt-feedback pt-feedback-error pt-allocate-error">
+            <CircleAlert :size="14" />
+            <span>{{ allocateError }}</span>
+          </div>
+
+          <div v-if="allocateSuccess" class="pt-feedback pt-feedback-success pt-allocate-success">
+            <CheckCircle2 :size="14" />
+            <span>{{ allocateSuccess }}</span>
+          </div>
+
+          <!-- 候选散货：紧凑内联面板，紧挨操作区，让用户点「分配」前就看到将要分配什么 -->
+          <div class="pt-allocate-preview">
+            <div class="pt-allocate-preview-header">
+              <span class="pt-allocate-preview-title">
+                <ClipboardList :size="13" />
+                可分配散货
+              </span>
+              <span v-if="looseStockLoading" class="pt-allocate-preview-meta">加载中…</span>
+              <span v-else-if="looseStockRows.length" class="pt-allocate-preview-meta">
+                共 {{ looseStockRows.length }} 条，合计可用 {{ looseStockTotalQty }}
+              </span>
+            </div>
+            <div v-if="looseStockRows.length" class="pt-allocate-preview-list">
+              <div
+                v-for="row in looseStockRows"
+                :key="`${row.receivingItemId}-${row.batchId}`"
+                class="pt-allocate-preview-row"
+              >
+                <span class="pt-allocate-preview-product">
+                  {{ row.productName }}（{{ row.productCode }}）
+                </span>
+                <span class="pt-allocate-preview-batch">
+                  系统批号 {{ row.systemBatchNo || '-' }}
+                  <template v-if="row.productionBatchNo">／生产批次 {{ row.productionBatchNo }}</template>
+                </span>
+                <span class="pt-allocate-preview-qty">
+                  可用 {{ row.availableQty }} {{ row.unit || '' }}
+                </span>
+                <span class="pt-allocate-preview-price">
+                  单价 {{ row.unitPrice ?? '-' }}
+                </span>
+              </div>
+            </div>
+            <div v-else-if="!looseStockLoading" class="pt-allocate-preview-empty">
+              {{ receivingNo.trim()
+                ? '该验收单暂无匹配当前打包任务商品与库房的散货库存'
+                : '输入验收单号后自动显示可分配的散货批次' }}
+            </div>
+          </div>
+        </div>
 
           <!-- 已分配记录 -->
           <div v-if="receivingAllocations.length" class="pt-sub-group">
@@ -1745,7 +1893,7 @@ ref="quotaLooseStockColSettingsPopRef"
                         <MdDataTableCard>
               <template #toolbar>
               <div class="ulc-col-settings">
-                <SpdButton label="列设置" tone="neutral" ref="quotaReceivingAllocColSettingsAnchorRef"
+                <SpdButton label="列设置" tone="warning" variant="ghost" ref="quotaReceivingAllocColSettingsAnchorRef"
                  
                  
                   @click="quotaReceivingAllocCols.settingsOpen.value = !quotaReceivingAllocCols.settingsOpen.value">
@@ -1875,10 +2023,24 @@ ref="quotaReceivingAllocColSettingsPopRef"
               </div>
             </MdDataTableCard>
           </div>
-        </div>
 
-          <ElDialog v-model="packingCreateOpen" title="新建打包任务" width="min(760px, 94vw)" append-to-body
-            :close-on-click-modal="false" :close-on-press-escape="!taskLoading" :show-close="!taskLoading">
+          <BaseModal
+            :open="packingCreateOpen"
+            title="新建打包任务"
+            subtitle="打包任务确认"
+            size="md"
+            cancel-text="取消"
+            confirm-text="确认创建"
+            :loading="taskLoading"
+            :close-on-overlay="false"
+            @close="packingCreateOpen = false"
+            @confirm="submitPackingTask"
+          >
+            <template #body>
+          <!-- 【标准两段式】本弹窗只有表单、没有列表，
+               因此只用 .spd-modal-split__form 一段。 -->
+          <div class="spd-modal-split">
+          <div class="spd-modal-split__form">
           <div class="pt-page pt-create-form">
           <div class="pt-form-grid">
             <div class="pt-form-field pt-template-controls">
@@ -1888,7 +2050,7 @@ ref="quotaReceivingAllocColSettingsPopRef"
           <template #icon><Search :size="14" /></template>
           {{ selectedPackingTemplate ? '更换打包模板' : '选择打包模板' }}
         </SpdButton>
-                <SpdButton label="清除" tone="primary" v-if="selectedPackingTemplate"
+                <SpdButton label="清除" tone="neutral" v-if="selectedPackingTemplate"
                   :disabled="taskLoading" @click="clearPackingTemplate">
           <template #icon><X :size="14" /></template>
         </SpdButton>
@@ -1951,22 +2113,28 @@ ref="quotaReceivingAllocColSettingsPopRef"
               />
             </label>
           </div>
-          <div class="pt-form-actions">
+          </div>
+          </div>
+          </div>
+            </template>
+            <template #footer>
               <SpdButton label="取消" tone="neutral" :disabled="taskLoading" @click="packingCreateOpen = false"></SpdButton>
               <SpdButton tone="primary" v-if="authStore.hasPermission('quota-packing-task:create')"
-               
-               
+
                 :disabled="taskLoading || !selectedPackingTemplate || !packingForm.warehouseName"
                 :title="!packingForm.templateCode ? '请先选择打包模板' : '创建打包任务'"
                 @click="submitPackingTask">
           <template #icon><Save :size="14" /></template>
           <span>{{ taskLoading ? '创建中...' : '确认创建' }}</span>
         </SpdButton>
-            </div>
-          </div>
-          </ElDialog>
+            </template>
+          </BaseModal>
 
-        <div class="pt-card">
+        <!-- 【T2】列表卡片：直接使用 MdDataTableCard（不再套一层 .pt-card），
+             卡片自身 flex 撑满 section 剩余高度，表格宿主 .ulc-table-wrap
+             再 flex:1 —— 高度链与标准页（「待审批目录」「医院目录」）完全一致，
+             列表不再只占一小截、下方留大片空白。 -->
+        <MdDataTableCard class="pt-list-card">
 
           <!-- 成功提示就地显示；失败统一用 ElMessage 弹出，不占用页面版面 -->
           <div
@@ -1977,27 +2145,21 @@ ref="quotaReceivingAllocColSettingsPopRef"
             <span>{{ packingFeedback }}</span>
           </div>
 
-          <!-- 列表标题条 -->
-          <div class="pt-card-header pt-card-header-list">
-            <div class="pt-card-header-left">
-              <span class="pt-card-header-icon">
-                <PackageCheck :size="14" />
-              </span>
-              <span class="pt-card-header-title">打包任务列表</span>
-              <span class="pt-card-header-desc">待确认与已确认的打包任务，支持确认、重算、取消、终止、预占明细</span>
-            </div>
-            <div class="pt-card-header-right">
-              <span class="pt-chip">共 {{ quotaPagination.tasks.total }} 条</span>
-            </div>
-          </div>
-
+          <!-- 【标准化】原「打包任务列表」独立标题条（.pt-card-header-list）
+               已删除：标题 + 说明 + 计数全部并入列表工具条 / meta-extra，
+               避免同一功能的按钮与标题被拆到两处、顶部出现大型标题条。 -->
           <!-- 表格 -->
-                    <MdDataTableCard>
-            <template #toolbar>
+          <template #toolbar>
+              <!-- 【重新设计】工具条内容：
+                   - 分配动作（唯一的「分配」按钮）已移到上方的分配操作区，
+                     与打包任务 / 验收单号 / 分配数量这三个条件放在一起，
+                     条件与动作不再分处两块区域；
+                   - 「列设置」在**最后一项**（用户明确要求）。 -->
+              <!-- 【T1】「列设置」放在工具条的**最后一项** -->
             <div class="ulc-col-settings">
-              <SpdButton label="列设置" tone="neutral" ref="quotaPackingTaskColSettingsAnchorRef"
-               
-               
+              <SpdButton label="列设置" tone="warning" variant="ghost" ref="quotaPackingTaskColSettingsAnchorRef"
+
+
                 @click="quotaPackingTaskCols.settingsOpen.value = !quotaPackingTaskCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
@@ -2014,6 +2176,9 @@ ref="quotaPackingTaskColSettingsPopRef"
 @confirm="quotaPackingTaskCols.settingsOpen.value = false"
           />
             </div>
+            </template>
+            <template #meta-extra>
+              <span class="md-chip primary">共 {{ quotaPagination.tasks.total }} 条</span>
             </template>
             <div class="ulc-table-wrap">
               <el-table
@@ -2180,20 +2345,52 @@ ref="quotaPackingTaskColSettingsPopRef"
                     <span class="ulc-th-text">操作</span>
                   </template>
                   <template #default="{ row }">
+                  <!-- 【操作列配色 · 全站标准】
+                       多按钮按语义分色（.ulc-action 的语义变体）：
+                         确认   → 成功绿（is-success，写入并推进状态）
+                         重算   → 主色青（is-primary，常规业务动作）
+                         终止   → 危险红（is-danger，终态破坏性操作）
+                         预占明细 → 信息蓝（is-info，只读查看）
+                       这样在密集操作列里一眼可分辨，不再是一排同色文字。 -->
                   <div class="ulc-actions">
                     <button v-if="row.status === 'pending_confirm' && authStore.hasPermission('quota-packing-task:confirm')"
-                        @click="approveTask(row)" class="ulc-action pt-btn-text" type="button"><CheckCircle2 :size="13" />
+                        @click="approveTask(row)" class="ulc-action is-success" type="button"><CheckCircle2 :size="13" />
                         确认</button>
                     <button v-if="(row.status === 'pending_confirm' || row.status === 'need_recalculate') && authStore.hasPermission('quota-packing-task:recalculate')"
-                        @click="recalculateTask(row)" class="ulc-action pt-btn-text" type="button"><RefreshCw :size="13" />
+                        @click="recalculateTask(row)" class="ulc-action is-primary" type="button"><RefreshCw :size="13" />
                         重算</button>
-                    <button v-if="(row.status === 'pending_confirm' || row.status === 'need_recalculate') && authStore.hasPermission('quota-packing-task:cancel')"
-                        @click="cancelTask(row)" class="ulc-action pt-btn-text pt-btn-text-danger" type="button"><X :size="13" />
-                        取消</button>
+                    <!--
+                      【标准化 · 去除重复入口】「取消」与「终止」原本并存，
+                      业务效果完全重复，因此只保留语义更准确的「终止」。
+
+                      【证据】
+                        后端 PackingTaskService.cancelTask 只接受 pending_confirm，
+                        副作用是 releaseReservations(taskId)（释放预占散货）+
+                        状态置 cancelled；
+                        PackingTaskService.terminateTask 接受
+                        pending_confirm / need_recalculate / confirmed，
+                        在 pending_confirm / need_recalculate 下走的
+                        **同一段** releaseReservations(taskId) 代码，
+                        只是把状态置 terminated；
+                        在 confirmed 下额外把未流转的标签退回散货。
+                        全站后端把 cancelled 与 terminated 当作**同一类终态**
+                        （QuotaPackagePricingService.isTerminal、
+                         ProductTraceabilityPolicy 的排除列表）。
+
+                      【结论】
+                        终止是取消的**超集**（覆盖取消能覆盖的全部状态，
+                        并额外多覆盖 need_recalculate / confirmed），
+                        取消按钮属于重复入口；
+                        且取消在 need_recalculate 行上还会被后端直接拒绝
+                        （"只有待确认的打包任务可以取消"），
+                        属于点了必报错的坏入口。
+                        故此处移除「取消」，仅保留「终止」。
+                        后端接口与权限点 quota-packing-task:cancel 均保留不动。
+                    -->
                     <button v-if="(row.status === 'pending_confirm' || row.status === 'need_recalculate' || row.status === 'confirmed') && authStore.hasPermission('quota-packing-task:terminate')"
-                        @click="terminateTask(row)" class="ulc-action pt-btn-text pt-btn-text-danger" type="button"><Ban :size="13" />
+                        @click="terminateTask(row)" class="ulc-action is-danger" type="button"><Ban :size="13" />
                         终止</button>
-                    <button @click="viewTaskReservations(row)" class="ulc-action pt-btn-text" type="button"><ClipboardList :size="13" />
+                    <button @click="viewTaskReservations(row)" class="ulc-action is-info" type="button"><ClipboardList :size="13" />
                         预占明细</button>
                   </div>
                   </template>
@@ -2215,55 +2412,64 @@ ref="quotaPackingTaskColSettingsPopRef"
               />
             </template>
           </MdDataTableCard>
-        </div>
 
-        <!-- 预占明细弹窗 -->
-        <el-dialog
-          :model-value="Boolean(selectedTaskNo)"
+        <!-- 【T2】预占明细弹窗：**唯一**的预占明细查看入口。
+             扁平结构 —— 弹窗内直接就是明细表，不再从弹窗里再弹另一个弹窗；
+             表格改用 el-table，与全站表格样式（实心青绿表头）保持一致。 -->
+        <BaseModal
+          :open="Boolean(selectedTaskNo)"
           title="预占明细"
-          width="min(1000px, 94vw)"
-          append-to-body
-          @close="selectedTaskNo = ''"
+          subtitle="定数包打包任务"
+          size="lg"
+          cancel-text="关闭"
+          @close="closeTaskReservationDialog"
         >
-          <div class="reservation-panel">
-            <div class="section-title compact">
-              <ClipboardList :size="18" />
-              <h3>打包任务：{{ selectedTaskNo }}</h3>
+          <template #body>
+          <!-- 【标准两段式】上方摘要、下方列表 -->
+          <div class="spd-modal-split">
+            <div class="spd-modal-split__form">
+              <div class="spd-modal-section-title">
+                <ClipboardList :size="16" />
+                打包任务：{{ selectedTaskNo }}
+              </div>
             </div>
-            <div class="table-scroll">
-              <table class="master-table compact-table">
+
+            <div class="spd-modal-split__table">
+              <!-- 【弹窗内列表标准】使用 .spd-modal-table：
+                   浅灰表头 + 700 加粗 + 深色字、行底纯白、无斑马纹、保留 Hover 高亮。
+                   列数 6 列，符合「弹窗内列表最多 6 列」。 -->
+              <table class="spd-modal-table">
                 <thead>
                   <tr>
                     <th>系统批次</th>
                     <th>生产批号</th>
                     <th>效期</th>
-                    <th>预占数量</th>
-                    <th>单价</th>
+                    <th class="is-num">预占数量</th>
+                    <th class="is-num">单价</th>
                     <th>预占时间</th>
                   </tr>
                 </thead>
                 <tbody>
-                  <tr
-                    v-for="row in taskReservations"
-                    :key="String(row.reservationId)"
-                  >
+                  <tr v-if="!taskReservations.length">
+                    <td colspan="6" class="is-empty">暂无预占明细</td>
+                  </tr>
+                  <tr v-for="(row, index) in taskReservations" :key="index">
                     <td>{{ row.systemBatchNo }}</td>
                     <td>{{ row.productionBatchNo || '-' }}</td>
                     <td>{{ row.expireDate || '-' }}</td>
-                    <td>{{ row.reservedQty }}</td>
-                    <td>{{ row.unitPrice }}</td>
+                    <td class="is-num">{{ row.reservedQty }}</td>
+                    <td class="is-num">{{ row.unitPrice }}</td>
                     <td>{{ row.createTime }}</td>
                   </tr>
-                  <TableStateRow
-                    v-if="taskReservations.length === 0"
-                    :colspan="6"
-                    message="暂无预占明细"
-                  />
                 </tbody>
               </table>
             </div>
           </div>
-        </el-dialog>
+          </template>
+          <template #footer>
+            <SpdButton label="关闭" tone="neutral" @click="closeTaskReservationDialog" />
+          </template>
+        </BaseModal>
       </section>
 
       <section v-if="packageSection === 'quota-label-unpack'" class="lbl-panel">
@@ -2272,31 +2478,10 @@ ref="quotaPackingTaskColSettingsPopRef"
           <span>{{ packingFeedback }}</span>
         </div>
 
-        <!-- 工具条：标题 + 状态概览 + 操作 -->
-        <header class="lbl-toolbar">
-          <div class="lbl-toolbar-lead">
-            <span class="lbl-toolbar-icon"><ArchiveRestore :size="18" /></span>
-            <div class="lbl-toolbar-text">
-              <h3>定数包标签与解包</h3>
-              <p>打印后可解包退回散货；已解包标签不可复用</p>
-            </div>
-          </div>
-
-          <div class="lbl-stats">
-            <div class="lbl-stat">
-              <span class="lbl-stat-label">待打印</span>
-              <strong class="lbl-stat-value is-pending">{{ labelStat.pending_print }}</strong>
-            </div>
-            <div class="lbl-stat">
-              <span class="lbl-stat-label">可用</span>
-              <strong class="lbl-stat-value is-available">{{ labelStat.available }}</strong>
-            </div>
-            <div class="lbl-stat">
-              <span class="lbl-stat-label">已解包</span>
-              <strong class="lbl-stat-value is-void">{{ labelStat.void }}</strong>
-            </div>
-          </div>
-        </header>
+        <!-- 【标准化】原 .lbl-toolbar（图标 + 「定数包标签与解包」大标题 + 副标题
+             + 「待打印 / 可用 / 已解包」三个统计块）已整体删除：
+             标准页顶部不放大型标题概览卡与统计卡，
+             计数改由列表的 meta-extra 承载，与其它 section 一致。 -->
 
         <!-- 筛选条 -->
         <div class="lbl-filter">
@@ -2321,11 +2506,11 @@ ref="quotaPackingTaskColSettingsPopRef"
             <input v-model="query.deptName" placeholder="模糊查询科室" />
           </label>
           <div class="lbl-filter-actions">
-            <SpdButton label="查询" tone="primary" :disabled="loading" @click="loadData">
-          <template #icon><Search :size="16" /></template>
-        </SpdButton>
             <SpdButton label="重置" tone="neutral" :disabled="loading || !hasLabelQuery" @click="resetLabelQuery">
           <template #icon><RefreshCw :size="15" /></template>
+        </SpdButton>
+            <SpdButton label="查询" tone="primary" :disabled="loading" @click="loadData">
+          <template #icon><Search :size="16" /></template>
         </SpdButton>
           </div>
         </div>
@@ -2334,7 +2519,7 @@ ref="quotaPackingTaskColSettingsPopRef"
                 <MdDataTableCard>
           <template #toolbar>
           <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="neutral" ref="quotaLabelColSettingsAnchorRef"
+            <SpdButton label="列设置" tone="warning" variant="ghost" ref="quotaLabelColSettingsAnchorRef"
              
              
               @click="quotaLabelCols.settingsOpen.value = !quotaLabelCols.settingsOpen.value">
@@ -2353,6 +2538,9 @@ ref="quotaLabelColSettingsPopRef"
 @confirm="quotaLabelCols.settingsOpen.value = false"
           />
           </div>
+          </template>
+          <template #meta-extra>
+            <span class="md-chip primary">共 {{ quotaPagination.labels.total }} 条</span>
           </template>
           <div class="ulc-table-wrap">
             <el-table
@@ -2556,25 +2744,10 @@ ref="quotaLabelColSettingsPopRef"
       </section>
 
       <section v-if="packageSection === 'quota-package-events'" class="evt-panel">
-        <header class="evt-toolbar">
-          <div class="evt-toolbar-lead">
-            <span class="evt-toolbar-icon"><History :size="18" /></span>
-            <div class="evt-toolbar-text">
-              <h3>定数包事件</h3>
-              <p>标签全生命周期追溯记录，仅供追溯不可编辑</p>
-            </div>
-          </div>
-          <div class="evt-stats">
-            <div class="evt-stat">
-              <span class="evt-stat-label">本页事件</span>
-              <strong class="evt-stat-value">{{ events.length }}</strong>
-            </div>
-            <div class="evt-stat">
-              <span class="evt-stat-label">累计</span>
-              <strong class="evt-stat-value">{{ quotaPagination.events.total }}</strong>
-            </div>
-          </div>
-        </header>
+        <!-- 【标准化】原 .evt-toolbar（图标 + 「定数包事件」大标题 +
+             「标签全生命周期追溯记录…」副标题 + 「本页事件 / 累计」统计块）已整体删除：
+             标准页顶部不放大型标题概览卡与统计卡，
+             计数改由列表的 meta-extra 承载，与其它 section 一致。 -->
 
         <div class="evt-filter">
           <label class="evt-field">
@@ -2593,11 +2766,11 @@ ref="quotaLabelColSettingsPopRef"
             </el-select>
           </label>
           <div class="evt-filter-actions">
-            <SpdButton label="查询" tone="primary" :disabled="loading" @click="onEventQuerySubmit">
-          <template #icon><Search :size="16" /></template>
-        </SpdButton>
             <SpdButton label="重置" tone="neutral" :disabled="loading || !hasEventQuery" @click="resetEventQuery">
           <template #icon><RefreshCw :size="15" /></template>
+        </SpdButton>
+            <SpdButton label="查询" tone="primary" :disabled="loading" @click="onEventQuerySubmit">
+          <template #icon><Search :size="16" /></template>
         </SpdButton>
           </div>
         </div>
@@ -2605,7 +2778,7 @@ ref="quotaLabelColSettingsPopRef"
                 <MdDataTableCard>
           <template #toolbar>
           <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="neutral" ref="quotaLabelEventColSettingsAnchorRef"
+            <SpdButton label="列设置" tone="warning" variant="ghost" ref="quotaLabelEventColSettingsAnchorRef"
              
              
               @click="quotaLabelEventCols.settingsOpen.value = !quotaLabelEventCols.settingsOpen.value">
@@ -2624,6 +2797,9 @@ ref="quotaLabelEventColSettingsPopRef"
 @confirm="quotaLabelEventCols.settingsOpen.value = false"
           />
           </div>
+          </template>
+          <template #meta-extra>
+            <span class="md-chip primary">共 {{ quotaPagination.events.total }} 条</span>
           </template>
           <div class="ulc-table-wrap">
             <el-table
@@ -2767,29 +2943,10 @@ ref="quotaLabelEventColSettingsPopRef"
       </section>
 
       <section v-if="packageSection === 'packable-loose-snapshot'" class="snp-panel">
-        <header class="snp-toolbar">
-          <div class="snp-toolbar-lead">
-            <span class="snp-toolbar-icon"><ShieldCheck :size="18" /></span>
-            <div class="snp-toolbar-text">
-              <h3>可打包散货快照</h3>
-              <p>仅统计启用定数管理、非高值、非冷链的一级/中心库可用散货</p>
-            </div>
-          </div>
-          <div class="snp-stats">
-            <div class="snp-stat">
-              <span class="snp-stat-label">本页批次</span>
-              <strong class="snp-stat-value">{{ candidates.length }}</strong>
-            </div>
-            <div class="snp-stat">
-              <span class="snp-stat-label">累计批次</span>
-              <strong class="snp-stat-value">{{ quotaPagination.candidates.total }}</strong>
-            </div>
-            <div class="snp-stat">
-              <span class="snp-stat-label">本页可用量</span>
-              <strong class="snp-stat-value">{{ pageAvailableQty }}</strong>
-            </div>
-          </div>
-        </header>
+        <!-- 【标准化】原 .snp-toolbar（图标 + 「可打包散货快照」大标题 +
+             副标题 + 「本页批次 / 累计批次 / 本页可用量」三个统计块）已整体删除：
+             标准页顶部不放大型标题概览卡与统计卡，
+             计数改由列表的 meta-extra 承载，与其它 section 一致。 -->
 
         <div class="snp-filter">
           <label class="snp-field">
@@ -2805,11 +2962,11 @@ ref="quotaLabelEventColSettingsPopRef"
             <input v-model="query.warehouseName" placeholder="模糊查询库房" @keyup.enter="onSnapshotQuery" />
           </label>
           <div class="snp-filter-actions">
-            <SpdButton label="查询" tone="primary" :disabled="loading" @click="onSnapshotQuery">
-          <template #icon><Search :size="16" /></template>
-        </SpdButton>
             <SpdButton label="重置" tone="neutral" :disabled="loading || !hasSnapshotQuery" @click="resetSnapshotQuery">
           <template #icon><RefreshCw :size="15" /></template>
+        </SpdButton>
+            <SpdButton label="查询" tone="primary" :disabled="loading" @click="onSnapshotQuery">
+          <template #icon><Search :size="16" /></template>
         </SpdButton>
           </div>
         </div>
@@ -2817,7 +2974,7 @@ ref="quotaLabelEventColSettingsPopRef"
         <MdDataTableCard>
           <template #toolbar>
             <div class="ulc-col-settings">
-              <SpdButton label="列设置" tone="neutral" ref="quotaSnapshotColSettingsAnchorRef"
+              <SpdButton label="列设置" tone="warning" variant="ghost" ref="quotaSnapshotColSettingsAnchorRef"
                
                
                 @click="quotaSnapshotCols.settingsOpen.value = !quotaSnapshotCols.settingsOpen.value">
@@ -2837,6 +2994,9 @@ ref="quotaSnapshotColSettingsPopRef"
           />
             </div>
           </template>
+          <template #meta-extra>
+            <span class="md-chip primary">共 {{ quotaPagination.candidates.total }} 条</span>
+          </template>
           <div class="ulc-table-wrap">
             <el-table
               ref="quotaSnapshotTableRef"
@@ -2854,6 +3014,7 @@ ref="quotaSnapshotColSettingsPopRef"
                 :key="snapColumn.key"
                 :column-key="snapColumn.key"
                 :label="snapColumn.label"
+                :align="snapColumn.key === 'expireDate' ? 'center' : undefined"
                 v-bind="quotaSnapshotColBinding(snapColumn.key)"
               >
                 <template #header>
@@ -2872,15 +3033,22 @@ ref="quotaSnapshotColSettingsPopRef"
                   </template>
 
                   <template v-else-if="snapColumn.key === 'expireDate'">
-                    <span
-                      v-if="row.expireDate"
-                      class="ulc-wrap-text snp-expire"
-                      :class="expiryTone(row.expireDate)"
-                      :title="expiryTitle(row.expireDate)"
-                    >
-                      {{ row.expireDate }}
+                    <!-- 【标准化】有效期列改用全站通用状态条 SpdStatusChip：
+                         底色 / 边框 / 文字全部来自标准页令牌
+                         （styles/components/spd-status-chip.css），
+                         不再使用本页自定义的 .snp-expire 配色。
+                         外层加 .snp-expire-cell：保证「有效期」内容居中，
+                         不依赖列序号（列可被列设置隐藏，序号会变）。 -->
+                    <span class="snp-expire-cell">
+                      <SpdStatusChip
+                        v-if="row.expireDate"
+                        :tone="expiryTone(row.expireDate)"
+                        :label="row.expireDate"
+                        size="sm"
+                        :title="expiryTitle(row.expireDate)"
+                      />
+                      <span v-else class="snp-sub">-</span>
                     </span>
-                    <span v-else class="snp-sub">-</span>
                   </template>
 
                   <template v-else-if="snapColumn.key === 'batchUnitPrice'">
@@ -2927,41 +3095,69 @@ ref="quotaSnapshotColSettingsPopRef"
           <span>{{ packingFeedback }}</span>
         </div>
 
-        <div class="saf-toolbar">
-          <div class="saf-toolbar-lead">
-            <span class="saf-toolbar-icon"><ShieldCheck :size="18" /></span>
-            <div class="saf-toolbar-text">
-              <h3>定数安全量</h3>
-              <p>按科室与商品维护定数包上下限，用于补货触发判断</p>
-            </div>
-          </div>
-          <div class="saf-toolbar-actions">
+        <!-- 【标准化】原 .saf-toolbar（图标 + 「定数安全量」大标题 + 副标题
+             + 独立操作区 + 计数 chip）已删除：
+             主操作按钮与「列设置」合并进列表工具条（主操作在左、列设置在右），
+             计数改由列表的 meta-extra 承载，与标准页一致。 -->
+
+        <!-- 【标准化 · T4】筛选区统一改用 <SpdFilterBar>：
+             - 背景色换成标准纯白（--spd-p-bg），不再用 --saf-head（浅灰底）；
+             - 「重置 / 查询」由组件统一渲染为**字段栅格右侧的独立操作区**，
+               不再自绘成一条独立行 —— 彻底解决「搜索按钮单独占一行」；
+             - 按钮顺序「重置 → 查询」由组件保证，与全站标准页一致；
+             - 控件高度锁定 --spd-p-field-height（34px），与全站筛选栏同高。 -->
+        <SpdFilterBar
+          class="saf-filter-bar"
+          aria-label="定数安全量查询条件"
+          :loading="loading"
+          :reset-disabled="loading || !hasSafetyQuery"
+          @submit="onSafetyQuery"
+          @reset="resetSafetyQuery"
+        >
+          <label>
+            <span>科室名称</span>
+            <input v-model.trim="query.deptName" class="md-input" placeholder="模糊查询科室" @keyup.enter="onSafetyQuery" />
+          </label>
+          <label>
+            <span>商品编码</span>
+            <input v-model.trim="query.productCode" class="md-input" placeholder="模糊查询商品编码" @keyup.enter="onSafetyQuery" />
+          </label>
+          <label>
+            <span>商品名称</span>
+            <input v-model.trim="query.productName" class="md-input" placeholder="模糊查询商品名称" @keyup.enter="onSafetyQuery" />
+          </label>
+        </SpdFilterBar>
+
+                <MdDataTableCard>
+          <template #toolbar>
+              <!-- 【T1】列设置在**最右**（用户要求：列设置按钮放在工具条最后一项）；
+                   【T2】主操作在前、导出信息色，全部靠左 -->
             <SpdButton label="新增维护" tone="primary" v-if="authStore.hasPermission('quota-safety-stock:write')"
-             
-             
+
               @click="openSafetyDialog()">
           <template #icon><Plus :size="16" /></template>
         </SpdButton>
             <SpdButton tone="primary" v-if="authStore.hasPermission('quota-safety-stock:write')"
-             
-             
+
               :disabled="safetyImporting"
               @click="triggerSafetyImport">
           <template #icon><Upload :size="16" /></template>
           {{ safetyImporting ? '导入中' : '导入' }}
         </SpdButton>
             <details class="saf-import">
-              <summary class="saf-btn">
+              <!-- 【T2】导入模板是**辅助工具类**动作，但外观对齐标准页工具条
+                   主色按钮（md-btn md-btn-primary），与本页其它主操作按钮同族。 -->
+              <summary class="saf-btn md-btn md-btn-primary">
                 <FileDown :size="16" />
                 导入模板
               </summary>
               <div class="saf-import-menu">
-                <SpdButton label="下载导入模板" tone="neutral" @click="downloadSafetyImportFile">
+                <SpdButton label="下载导入模板" tone="info" @click="downloadSafetyImportFile">
                   <template #icon><FileDown :size="16" /></template>
                 </SpdButton>
               </div>
             </details>
-            <SpdButton label="导出" tone="neutral" @click="exportSafetyRows">
+            <SpdButton label="导出" tone="info" @click="exportSafetyRows">
           <template #icon><Download :size="16" /></template>
         </SpdButton>
             <input
@@ -2971,41 +3167,10 @@ ref="quotaSnapshotColSettingsPopRef"
               accept=".csv,text/csv"
               @change="handleSafetyImport"
             />
-          </div>
-          <div class="saf-toolbar-info">
-            <span class="saf-chip">共 {{ quotaPagination.safety.total }} 条</span>
-          </div>
-        </div>
+            <!-- 【T1】「列设置」放在工具条的**最后一项** -->
+            <div class="ulc-col-settings">
+            <SpdButton label="列设置" tone="warning" variant="ghost" ref="quotaSafetyColSettingsAnchorRef"
 
-        <div class="saf-filter">
-          <label class="saf-field">
-            <span>科室名称</span>
-            <input v-model="query.deptName" placeholder="模糊查询科室" @keyup.enter="onSafetyQuery" />
-          </label>
-          <label class="saf-field">
-            <span>商品编码</span>
-            <input v-model="query.productCode" placeholder="模糊查询商品编码" @keyup.enter="onSafetyQuery" />
-          </label>
-          <label class="saf-field">
-            <span>商品名称</span>
-            <input v-model="query.productName" placeholder="模糊查询商品名称" @keyup.enter="onSafetyQuery" />
-          </label>
-          <div class="saf-filter-actions">
-            <SpdButton label="重置" tone="neutral" :disabled="loading || !hasSafetyQuery" @click="resetSafetyQuery">
-          <template #icon><RefreshCw :size="15" /></template>
-        </SpdButton>
-            <SpdButton label="查询" tone="primary" :disabled="loading" @click="onSafetyQuery">
-          <template #icon><Search :size="16" /></template>
-        </SpdButton>
-          </div>
-        </div>
-
-                <MdDataTableCard>
-          <template #toolbar>
-          <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="neutral" ref="quotaSafetyColSettingsAnchorRef"
-             
-             
               @click="quotaSafetyCols.settingsOpen.value = !quotaSafetyCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
@@ -3022,6 +3187,9 @@ ref="quotaSafetyColSettingsPopRef"
 @confirm="quotaSafetyCols.settingsOpen.value = false"
           />
           </div>
+          </template>
+          <template #meta-extra>
+            <span class="md-chip primary">共 {{ quotaPagination.safety.total }} 条</span>
           </template>
           <div class="ulc-table-wrap">
             <el-table
@@ -3251,20 +3419,26 @@ ref="quotaSafetyColSettingsPopRef"
     />
 
     <Teleport to="body">
-    <div v-if="templateDialogOpen" class="attachment-preview-mask" @click.self="templateDialogOpen = false">
-      <section class="quota-template-dialog" role="dialog" aria-modal="true">
-        <header class="qtd-dialog-header">
-          <div class="qtd-dialog-title">
-            <p>定数包模板维护</p>
-            <h3>{{ templateDialogMode === 'create' ? '新增定数包模板' : '修改定数包模板' }}</h3>
-            <span v-if="templateDialogMode !== 'create'" class="qtd-dialog-tag">编辑模式</span>
-          </div>
-          <SpdButton label="" tone="primary" aria-label="关闭" @click="templateDialogOpen = false">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-        </header>
-        <div class="qtd-dialog-body">
-          <div class="qtd-form-grid">
+      <BaseModal
+        :open="templateDialogOpen"
+        :title="templateDialogMode === 'create' ? '新增定数包模板' : '修改定数包模板'"
+        subtitle="定数包模板维护"
+        size="lg"
+        cancel-text="取消"
+        confirm-text="保存"
+        @close="templateDialogOpen = false"
+        @confirm="submitTemplate"
+      >
+        <template #status>
+          <span v-if="templateDialogMode !== 'create'" class="qtd-dialog-tag">编辑模式</span>
+        </template>
+        <template #body>
+          <!-- 【标准两段式】本弹窗只有表单、没有列表，
+               因此只用 .spd-modal-split__form 一段，
+               不留空的列表段（避免出现大片空白）。 -->
+          <div class="spd-modal-split">
+            <div class="spd-modal-split__form">
+              <div class="qtd-form-grid">
             <label class="qtd-field">
               <span>模板编码</span>
               <input
@@ -3331,17 +3505,18 @@ ref="quotaSafetyColSettingsPopRef"
               <span>套包单位</span>
               <input value="包" readonly />
             </label>
+              </div>
+              <p v-if="templateError" class="qtd-error">{{ templateError }}</p>
+            </div>
           </div>
-          <p v-if="templateError" class="qtd-error">{{ templateError }}</p>
-          <div class="qtd-dialog-actions">
-            <SpdButton label="取消" tone="neutral" @click="templateDialogOpen = false"></SpdButton>
-            <SpdButton label="保存" tone="success" @click="submitTemplate">
-          <template #icon><Save :size="16" /></template>
-        </SpdButton>
-          </div>
-        </div>
-      </section>
-    </div>
+        </template>
+        <template #footer>
+          <SpdButton label="取消" tone="neutral" @click="templateDialogOpen = false"></SpdButton>
+          <SpdButton label="保存" tone="success" @click="submitTemplate">
+            <template #icon><Save :size="16" /></template>
+          </SpdButton>
+        </template>
+      </BaseModal>
       <QuotaProductSelectorDialog
         v-model:open="productSelectorOpen"
         :loading="productLoading"
@@ -3351,19 +3526,35 @@ ref="quotaSafetyColSettingsPopRef"
         @search="searchQuotaProducts()"
         @select="selectProduct"
       />
-    <QuotaTemplateSelectorDialog
-      v-model:open="templateSelectorOpen"
-      v-model:show-all="showAllTemplates"
-      :template-query="templateSelectorQuery"
-      :templates="filteredPackingTemplates"
-      :loading="templateSelectorLoading"
-      :error="templateSelectorError"
-      @retry="loadTemplateChoices"
-      @select="selectPackingTemplate"
+      <QuotaTemplateSelectorDialog
+        v-model:open="templateSelectorOpen"
+        v-model:show-all="showAllTemplates"
+        :template-query="templateSelectorQuery"
+        :templates="filteredPackingTemplates"
+        :loading="templateSelectorLoading"
+        :error="templateSelectorError"
+        @retry="loadTemplateChoices"
+        @select="selectPackingTemplate"
+    />
+
+    <!-- 【二次确认弹窗 · 全站标准】
+         终止 / 确认 / 取消 等实质性操作统一走这一个确认弹窗。
+         外壳复用 BaseModal（绝对居中），避免 ElMessageBox 被本项目
+         样式覆写后挤到视口左上角的问题。 -->
+    <BaseConfirmModal
+      :open="confirmOpen"
+      :title="confirmRequest.title"
+      subtitle="定数包打包任务"
+      :description="confirmRequest.description"
+      :tone="confirmRequest.tone ?? 'warning'"
+      :confirm-text="confirmRequest.confirmText ?? '确定'"
+      :cancel-text="confirmRequest.cancelText ?? '取消'"
+      :loading="confirmLoading"
+      @update:open="(value) => { if (!value) resolveConfirm(false) }"
+      @cancel="resolveConfirm(false)"
+      @confirm="resolveConfirm(true)"
     />
     </Teleport>
-
-    <SpdConfirmHost />
   </section>
 </template>
 
@@ -3372,6 +3563,100 @@ ref="quotaSafetyColSettingsPopRef"
    全部内联到本文件，不依赖任何外部样式表
    ===================================================================== -->
 <style scoped>
+/* =====================================================================
+ * 【标准化】行内操作按钮：让本页的紧凑内边距真正生效
+ * ---------------------------------------------------------------------
+ * 问题：
+ *   全局 unified-list.css 的
+ *     `.spd-unified-list .ulc-actions .ulc-action`（特异度 0,3,0）
+ *   会把行内操作按钮的内边距统一成 `0 12px`，
+ *   而本页 scoped 的 `.pt-btn-text` / `.tpl-act` / `.lbl-act` / `.saf-act`
+ *   （特异度 0,2,0）**压不过它** —— 本页写的紧凑内边距（0 6px / 0 9px）
+ *   实际是死代码，按钮一律按 12px 渲染。
+ *
+ *   后果：按钮组被撑到 431px（5 个按钮 × 75px + 4 段 6px 间距），
+ *   配合 global-standards.override.css 第 5 节的
+ *   `.ulc-actions { min-width: max-content; width: max-content; flex-wrap: nowrap }`，
+ *   按钮组会横向溢出单元格、压到相邻列上。
+ *
+ * 处理：
+ *   参照标准页「待审批目录」的做法
+ *   （styles/catalog/pending-product-approval-list.override.css
+ *     `.approval-page .ulc-table button.ulc-action { padding: 0 10px }`），
+ *   在本页把选择器提到同等精度，让紧凑内边距按设计生效。
+ *   收紧后按钮组宽度：16px 字号 393px、18px 字号 417px，
+ *   与操作列下限（340px / 460px）配合后不再溢出。
+ * ===================================================================== */
+.spd-unified-list .ulc-table td.el-table__cell .cell > .ulc-actions {
+  gap: 4px;
+}
+
+.spd-unified-list .ulc-table td.el-table__cell .cell > .ulc-actions button.ulc-action {
+  padding: 0 9px;
+}
+
+/* =====================================================================
+ * 【标准化】操作列按钮：列宽不足时**在单元格内自动换行**
+ * ---------------------------------------------------------------------
+ * 用户诉求：「操作列也要自动换行，加大宽度，不要让按钮超过列宽」。
+ *
+ * 全局 global-standards.override.css 第 5 节把操作按钮组写成
+ *   min-width: max-content; width: max-content; flex-wrap: nowrap
+ * —— 按钮组永远按内容宽度铺开，列宽被拖窄时按钮会横向溢出单元格、
+ * 压到相邻列上。本页（定数包模块）改为「跟随列宽 + 允许换行」：
+ *   1) 按钮组宽度回到 100%（跟随列宽），不再按内容撑开；
+ *   2) flex-wrap: wrap —— 放不下时按钮换行到第二行，绝不横向溢出；
+ *   3) 单元格同样允许换行，避免按钮组换行后被压回一行。
+ *
+ * ⚠️ 需要 !important：
+ *   global-standards.override.css（main.css 里排在本文件**之后**引入）
+ *   的 `.spd-unified-list .ulc-table td.el-table__cell .cell > .ulc-actions
+ *    { min-width: max-content }` 特异度为 (0,4,2)，
+ *   单靠选择器精度压不住，只能用 !important 收口。
+ *   参照标准页「证照管理」的同类处理（master-data-standard.override.css）。
+ * ===================================================================== */
+.spd-unified-list .ulc-table td.el-table__cell .cell > .ulc-actions {
+  flex-wrap: wrap !important;
+  min-width: 0 !important;
+  width: auto !important;
+  max-width: 100% !important;
+}
+
+.spd-unified-list .ulc-table td.el-table__cell .cell > .ulc-actions > * {
+  max-width: none;
+}
+
+/* 单元格允许换行：按钮组换行后整组落到第二行，不被压回一行 */
+.spd-unified-list .ulc-table td.el-table__cell:has(.ulc-actions) .cell {
+  white-space: normal !important;
+  overflow: hidden;
+  text-overflow: clip;
+  flex-wrap: wrap !important;
+}
+
+/* =====================================================================
+ * 【标准化】列表工具条内的主操作按钮组
+ * ---------------------------------------------------------------------
+ * 标准页（「待审批目录」/「医院目录」）的做法：
+ *   主操作按钮与「列设置」放在 MdDataTableCard 的同一个 #toolbar 插槽里，
+ *   只有一条工具条。
+ *
+ * 本页原先把主操作放在独立的 .tpl-toolbar / .evt-toolbar / .snp-toolbar /
+ * .lbl-toolbar / .saf-toolbar / .pt-form-actions 里，「列设置」却单独在
+ * #toolbar 插槽里 —— 同一功能的按钮被拆到两行，视觉不统一。
+ * 现在统一收敛：主操作按钮与 .ulc-col-settings 互为兄弟节点，
+ * 同处 MdDataTableCard 的 #toolbar 插槽（同一条工具条、同一行），
+ * 与标准页结构、类名完全一致
+ * （.md-table-toolbar-main 本身已是 gap:8px 的 flex 行，无需额外包裹层）。
+ *
+ * 【T1】与标准页不同的是**顺序**（用户明确要求）：
+ *   「列设置」排在**最后一项**，主操作按钮在它前面，
+ *   整组按钮**靠左**，没有任何功能按钮被推到右边缘。
+ *   注意：只有「列设置」一个按钮的工具条（标签列表 / 事件记录 /
+ *   可打包散货快照 / 打包任务的散货批次与已分配记录子列表）保持原样，
+ *   不需要为了「靠后」而调整 —— 它本身就是唯一一项。
+ * ===================================================================== */
+
 .pt-page {
   /* 跟随全局主题色（theme.css → --fli-brand → --primary） */
   --pt-primary: var(--primary, var(--fli-brand, var(--spd-p-primary)));
@@ -3402,6 +3687,202 @@ ref="quotaSafetyColSettingsPopRef"
   box-sizing: border-box;
 }
 
+/* ===== 分配操作区（.pt-allocate-panel） =====
+   ---------------------------------------------------------------------
+   【重新设计】用户诉求：分配条件与分配动作放在同一处，不要「查询 + 分配」
+   两步，也不要拆成「单个 / 全部」两个按钮。
+
+   因此这里是一个自成一体的操作区：
+     - 上排：打包任务 / 验收单号 / 分配数量 + 唯一的「分配」按钮 + 「重置」；
+     - 中间：一行说明文案（分配数量留空 = 分配全部）；
+     - 下方：候选散货的紧凑内联面板（点「分配」前就能看到要分配什么）。
+
+   控件高度沿用全站标准 --spd-p-field-height，与其它筛选控件同高。 */
+.pt-allocate-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  background: var(--pt-bg-card);
+  border: 1px solid var(--pt-border);
+  border-radius: var(--pt-radius);
+  box-shadow: var(--pt-shadow);
+  min-width: 0;
+}
+
+.pt-allocate-filters {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.pt-allocate-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+/* 打包任务下拉要放下「任务号 + 商品 + 状态 + 已预占」，给足宽度 */
+.pt-allocate-task-select {
+  width: 420px;
+  max-width: 100%;
+}
+
+.pt-allocate-field:nth-of-type(2) .pt-allocate-control {
+  width: 220px;
+}
+
+.pt-allocate-field:nth-of-type(3) .pt-allocate-control {
+  width: 160px;
+}
+
+.pt-allocate-field > span {
+  color: var(--spd-p-field-label);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+  line-height: var(--spd-lh-base);
+}
+
+/* 控件统一高度（与全站筛选控件一致） */
+.pt-allocate-panel .el-input__wrapper,
+.pt-allocate-panel .el-select__wrapper {
+  box-sizing: border-box;
+  height: var(--spd-p-field-height);
+  min-height: var(--spd-p-field-height);
+  max-height: var(--spd-p-field-height);
+  border-radius: var(--spd-p-field-radius);
+  background: var(--spd-p-field-bg);
+  font-size: var(--spd-font-size-base);
+}
+
+.pt-allocate-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spd-p-control-gap);
+  flex: 0 0 auto;
+}
+
+.pt-allocate-hint {
+  color: var(--pt-text-secondary);
+  font-size: var(--spd-font-size-sm);
+  line-height: var(--spd-lh-base);
+}
+
+.pt-allocate-hint-extra {
+  color: var(--pt-text-tertiary);
+}
+
+.pt-allocate-error {
+  border: 1px solid color-mix(in srgb, var(--spd-p-danger) 28%, var(--pt-bg-card));
+  border-radius: var(--pt-radius-sm);
+}
+
+/* ----- 候选散货：紧凑内联面板 ----- */
+.pt-allocate-preview {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--pt-border-subtle);
+  border-radius: var(--pt-radius-sm);
+  background: var(--pt-bg-muted);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.pt-allocate-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--pt-border-subtle);
+}
+
+.pt-allocate-preview-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--spd-font-size-base);
+  font-weight: 600;
+  color: var(--pt-text-secondary);
+}
+
+.pt-allocate-preview-title > svg {
+  color: var(--pt-primary);
+  flex: 0 0 13px;
+}
+
+.pt-allocate-preview-meta {
+  font-size: var(--spd-font-size-sm);
+  color: var(--pt-text-tertiary);
+}
+
+.pt-allocate-preview-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 168px;
+  overflow-y: auto;
+}
+
+.pt-allocate-preview-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1.4fr) minmax(0, 0.8fr) minmax(0, 0.7fr);
+  gap: 12px;
+  align-items: center;
+  padding: 7px 12px;
+  font-size: var(--spd-font-size-sm);
+  color: var(--pt-text);
+  border-bottom: 1px solid var(--pt-border-subtle);
+}
+
+.pt-allocate-preview-row:last-child {
+  border-bottom: 0;
+}
+
+.pt-allocate-preview-product {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pt-allocate-preview-batch {
+  color: var(--pt-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pt-allocate-preview-qty {
+  color: var(--pt-primary);
+  font-weight: 600;
+}
+
+.pt-allocate-preview-price {
+  color: var(--pt-text-secondary);
+  text-align: right;
+}
+
+.pt-allocate-preview-empty {
+  padding: 10px 12px;
+  font-size: var(--spd-font-size-sm);
+  color: var(--pt-text-tertiary);
+}
+
+@media (max-width: 1180px) {
+  .pt-allocate-task-select,
+  .pt-allocate-field:nth-of-type(2) .pt-allocate-control,
+  .pt-allocate-field:nth-of-type(3) .pt-allocate-control {
+    width: 100%;
+  }
+
+  .pt-allocate-field {
+    flex: 1 1 180px;
+  }
+}
+
 /* ===== Card ===== */
 .pt-card {
   background: var(--pt-bg-card);
@@ -3413,6 +3894,11 @@ ref="quotaSafetyColSettingsPopRef"
   min-width: 0;
   overflow: hidden;
 }
+
+/* 【标准化 / T2】「按验收单分配散货」的外层卡片已删除。
+   筛选栏现在直接挂在 .pt-page 下，由 SpdFilterBar 自己承担唯一一圈边框。
+   下列 .pt-card.pt-section-card 相关规则（区块标题行、卡片内边距）
+   已随模板一并移除 —— 保留会让样式表与模板脱节。 */
 
 .pt-card-header {
   display: flex;
@@ -3435,8 +3921,12 @@ ref="quotaSafetyColSettingsPopRef"
   min-width: 0;
 }
 
+/* 【弹窗表单标准】弹窗内容区纯白，表单区不再自带灰底 + 下边框 */
 .pt-create-form .pt-form-grid {
   grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  background: transparent;
+  border-bottom: 0;
+  padding: 4px 0 0;
 }
 
 .pt-create-form > .pt-form-actions {
@@ -3490,6 +3980,10 @@ ref="quotaSafetyColSettingsPopRef"
 }
 
 /* ===== Form grid ===== */
+/* 说明：.pt-form-grid 同时被页面级筛选条和「新建打包任务」弹窗复用。
+   页面级筛选条保留灰底（那是筛选区语义），弹窗内则要去掉灰底 + 下边框，
+   否则会在纯白内容区里切出一条灰带（框套框的错觉）。
+   弹窗内的覆盖规则见下方 .pt-create-form .pt-form-grid。 */
 .pt-form-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(160px, 1fr)) auto;
@@ -3853,41 +4347,14 @@ ref="quotaSafetyColSettingsPopRef"
 }
 
 /* ===== Badge ===== */
+/* 状态徽标（打包任务）
+   【标准化】几何规格与语义配色统一由
+   styles/supply-chain/quota-package.standard.css 接管
+   （全站通用 SpdStatusChip 令牌）。 */
 .pt-badge {
   display: inline-flex;
   align-items: center;
-  padding: 1px 8px;
-  border-radius: 999px;
-  font-size: var(--spd-font-size-xs);
-  font-weight: 600;
-  line-height: var(--spd-lh-base);
-  white-space: nowrap;
-  border: 1px solid transparent;
-}
-
-.pt-badge-green {
-  background: var(--spd-p-primary-bg);
-  color: var(--spd-p-success);
-  border-color: var(--spd-p-success-border);
-}
-
-.pt-badge-blue {
-  background: var(--spd-p-border);
-  color: var(--spd-p-info);
-  border-color: var(--spd-p-info-border);
-}
-
-.pt-badge-orange {
-  background: var(--spd-p-warning-bg);
-  color: var(--spd-p-warning);
-  border-color: var(--spd-p-warning-border);
-}
-
-.pt-badge-gray {
-  /* 浅底深字（此前误用近黑底配深灰字，几乎不可见） */
-  background: var(--spd-p-bg-muted);
-  color: var(--spd-p-text-secondary);
-  border-color: var(--spd-p-border);
+  font-weight: var(--spd-p-chip-font-weight);
 }
 
 /* ===== Row actions ===== */
@@ -4061,101 +4528,19 @@ ref="quotaSafetyColSettingsPopRef"
 }
 
 /* ---------- 工具条 ---------- */
-.lbl-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  flex-wrap: wrap;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--lbl-border-soft);
-}
 
-.lbl-toolbar-lead {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
 
-.lbl-toolbar-icon {
-  display: grid;
-  place-items: center;
-  flex: 0 0 34px;
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--lbl-primary) 10%, var(--spd-p-bg));
-  color: var(--lbl-primary);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lbl-primary) 14%, transparent);
-}
 
-.lbl-toolbar-text {
-  min-width: 0;
-}
 
-.lbl-toolbar-text h3 {
-  margin: 0;
-  color: var(--lbl-text);
-  font-size: var(--spd-font-size-lg);
-  font-weight: 700;
-  line-height: var(--spd-lh-tight);
-}
 
-.lbl-toolbar-text p {
-  margin: 2px 0 0;
-  color: var(--lbl-text-3);
-  font-size: var(--spd-font-size-sm);
-  line-height: var(--spd-lh-base);
-}
 
 /* 状态概览（紧凑计数，非大型统计卡） */
-.lbl-stats {
-  display: flex;
-  align-items: stretch;
-  gap: 1px;
-  overflow: hidden;
-  border: 1px solid var(--lbl-border-soft);
-  border-radius: 6px;
-  background: var(--lbl-border-soft);
-}
 
-.lbl-stat {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 1px;
-  min-width: 68px;
-  padding: 5px 12px;
-  background: var(--spd-p-bg);
-}
 
-.lbl-stat-label {
-  color: var(--lbl-text-3);
-  font-size: var(--spd-font-size-xs);
-  font-weight: 500;
-  line-height: 1;
-}
 
-.lbl-stat-value {
-  font-size: var(--spd-font-size-lg);
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-}
 
-.lbl-stat-value.is-pending {
-  color: var(--lbl-warn);
-}
 
-.lbl-stat-value.is-available {
-  color: var(--lbl-ok);
-}
 
-.lbl-stat-value.is-void {
-  color: var(--lbl-text-3);
-}
 
 /* ---------- 筛选条 ---------- */
 .lbl-filter {
@@ -4414,44 +4799,24 @@ ref="quotaSafetyColSettingsPopRef"
   color: var(--spd-p-text-muted);
 }
 
-/* ---------- 状态徽标 ---------- */
+/* ---------- 状态徽标 ----------
+   【标准化】几何规格与语义配色统一由
+   styles/supply-chain/quota-package.standard.css 接管
+   （全站通用 SpdStatusChip 令牌），此处不再重复声明，
+   避免同一页里出现两套状态条规格。 */
 .lbl-status {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 22px;
-  padding: 0 9px 0 7px;
-  border-radius: 11px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-  white-space: nowrap;
-  box-shadow: inset 0 0 0 1px transparent;
+  gap: var(--spd-p-chip-gap);
+  font-weight: var(--spd-p-chip-font-weight);
 }
 
 .lbl-status-dot {
-  width: 6px;
-  height: 6px;
+  width: var(--spd-p-chip-dot-size);
+  height: var(--spd-p-chip-dot-size);
   border-radius: 50%;
   background: currentColor;
-  flex: 0 0 6px;
-}
-
-.lbl-status.is-pending {
-  background: color-mix(in srgb, var(--lbl-warn) 12%, var(--spd-p-bg));
-  color: var(--lbl-warn);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lbl-warn) 22%, transparent);
-}
-
-.lbl-status.is-available {
-  background: color-mix(in srgb, var(--lbl-ok) 12%, var(--spd-p-bg));
-  color: var(--lbl-ok);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lbl-ok) 20%, transparent);
-}
-
-.lbl-status.is-void {
-  background: var(--spd-p-bg-muted);
-  color: var(--spd-p-text-muted);
-  box-shadow: var(--spd-p-shadow-1);
+  flex: 0 0 var(--spd-p-chip-dot-size);
 }
 
 /* ---------- 行内操作 ---------- */
@@ -4518,9 +4883,6 @@ ref="quotaSafetyColSettingsPopRef"
 }
 
 @media (max-width: 900px) {
-  .lbl-toolbar {
-    align-items: flex-start;
-  }
 
   .lbl-filter {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -4537,14 +4899,7 @@ ref="quotaSafetyColSettingsPopRef"
     grid-template-columns: 1fr;
   }
 
-  .lbl-stats {
-    width: 100%;
-  }
 
-  .lbl-stat {
-    flex: 1 1 0;
-    min-width: 0;
-  }
 }
 
 /* =====================================================================
@@ -4578,59 +4933,11 @@ ref="quotaSafetyColSettingsPopRef"
 }
 
 /* ---------- 工具条 ---------- */
-.evt-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  flex-wrap: wrap;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--evt-border-soft);
-}
 
-.evt-toolbar-lead {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
 
-.evt-toolbar-icon {
-  display: grid;
-  place-items: center;
-  flex: 0 0 34px;
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--evt-primary) 10%, var(--spd-p-bg));
-  color: var(--evt-primary);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--evt-primary) 14%, transparent);
-}
 
-.evt-toolbar-text h3 {
-  margin: 0;
-  color: var(--evt-text);
-  font-size: var(--spd-font-size-lg);
-  font-weight: 700;
-  line-height: var(--spd-lh-tight);
-}
 
-.evt-toolbar-text p {
-  margin: 2px 0 0;
-  color: var(--evt-text-3);
-  font-size: var(--spd-font-size-sm);
-  line-height: var(--spd-lh-base);
-}
 
-.evt-stats {
-  display: flex;
-  align-items: stretch;
-  gap: 1px;
-  overflow: hidden;
-  border: 1px solid var(--evt-border-soft);
-  border-radius: 6px;
-  background: var(--evt-border-soft);
-}
 
 .evt-stat {
   display: flex;
@@ -4937,17 +5244,16 @@ ref="quotaSafetyColSettingsPopRef"
   gap: 6px;
 }
 
+/* 状态流转节点
+   【标准化】几何规格（内边距 / 圆角 / 边框 / 字号 / 行高 / 高度下限）
+   统一由 styles/supply-chain/quota-package.standard.css 接管，
+   与全站状态条同源；此处只保留「前一状态 / 后一状态 / 空」的语义配色。 */
 .evt-flow-node {
   display: inline-flex;
   align-items: center;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: 4px;
   background: var(--spd-p-bg-muted);
   color: var(--evt-text-2);
-  font-size: var(--spd-font-size-base);
   font-weight: 500;
-  white-space: nowrap;
 }
 
 .evt-flow-node.is-after {
@@ -4975,19 +5281,16 @@ ref="quotaSafetyColSettingsPopRef"
   color: var(--spd-p-text-secondary);
 }
 
-/* ---------- 数量变化 ---------- */
+/* ---------- 数量变化 ----------
+   几何规格同样由 quota-package.standard.css 统一（圆角 / 内边距 / 边框），
+   这里只保留「增加 / 减少」的语义配色与等宽数字。 */
 .evt-qty {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-width: 62px;
-  height: 22px;
-  padding: 0 9px;
-  border-radius: 11px;
-  font-size: var(--spd-font-size-base);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
 .evt-qty.is-plus {
@@ -5041,9 +5344,6 @@ ref="quotaSafetyColSettingsPopRef"
     grid-template-columns: 1fr;
   }
 
-  .evt-stats {
-    width: 100%;
-  }
 
   .evt-stat {
     flex: 1 1 0;
@@ -5080,59 +5380,11 @@ ref="quotaSafetyColSettingsPopRef"
 }
 
 /* ---------- 工具条 ---------- */
-.snp-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  flex-wrap: wrap;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--snp-border-soft);
-}
 
-.snp-toolbar-lead {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
 
-.snp-toolbar-icon {
-  display: grid;
-  place-items: center;
-  flex: 0 0 34px;
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--snp-primary) 10%, var(--spd-p-bg));
-  color: var(--snp-primary);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--snp-primary) 14%, transparent);
-}
 
-.snp-toolbar-text h3 {
-  margin: 0;
-  color: var(--snp-text);
-  font-size: var(--spd-font-size-lg);
-  font-weight: 700;
-  line-height: var(--spd-lh-tight);
-}
 
-.snp-toolbar-text p {
-  margin: 2px 0 0;
-  color: var(--snp-text-3);
-  font-size: var(--spd-font-size-sm);
-  line-height: var(--spd-lh-base);
-}
 
-.snp-stats {
-  display: flex;
-  align-items: stretch;
-  gap: 1px;
-  overflow: hidden;
-  border: 1px solid var(--snp-border-soft);
-  border-radius: 6px;
-  background: var(--snp-border-soft);
-}
 
 .snp-stat {
   display: flex;
@@ -5450,48 +5702,11 @@ th.snp-col-num {
 }
 
 /* 有效期预警 */
-.snp-expire {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: 4px;
-  font-family: var(--spd-font-family-mono);
-  font-size: var(--spd-font-size-base);
-  white-space: nowrap;
-}
 
-.snp-expire.is-normal {
-  background: var(--spd-p-bg-muted);
-  color: var(--snp-text-2);
-}
 
-.snp-expire.is-warning {
-  background: color-mix(in srgb, var(--snp-warn) 10%, var(--spd-p-bg));
-  color: var(--snp-warn);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--snp-warn) 20%, transparent);
-}
 
-.snp-expire.is-critical {
-  background: color-mix(in srgb, var(--spd-p-warning-strong) 12%, var(--spd-p-bg));
-  color: var(--spd-p-warning-strong);
-  font-weight: 600;
-  box-shadow: var(--spd-p-shadow-1);
-}
 
-.snp-expire.is-expired {
-  background: color-mix(in srgb, var(--snp-danger) 12%, var(--spd-p-bg));
-  color: var(--snp-danger);
-  font-weight: 600;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--snp-danger) 26%, transparent);
-}
 
-.snp-expire.is-unknown {
-  background: transparent;
-  color: var(--snp-text-3);
-  box-shadow: var(--spd-p-shadow-1);
-}
 
 /* ---------- 空状态 ---------- */
 .snp-table :deep(.table-state-row) td {
@@ -5528,9 +5743,6 @@ th.snp-col-num {
     grid-template-columns: 1fr;
   }
 
-  .snp-stats {
-    width: 100%;
-  }
 
   .snp-stat {
     flex: 1 1 0;
@@ -5708,26 +5920,8 @@ th.snp-col-num {
 }
 
 /* ---------- 工具条 ---------- */
-.tpl-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
 
-.tpl-toolbar-main {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
 
-.tpl-toolbar-info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
 
 .tpl-chip {
   display: inline-flex;
@@ -5987,38 +6181,29 @@ th.snp-col-num {
   font-weight: 600;
 }
 
-/* 状态徽标 */
+/* 状态徽标
+   【标准化】几何规格（内边距 / 圆角 / 边框 / 字号 / 行高 / 高度下限）
+   已统一由 styles/supply-chain/quota-package.standard.css 接管，
+   与全站通用 SpdStatusChip 同源；此处只保留「启用 / 禁用」的语义配色。 */
 .tpl-status {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 22px;
-  padding: 0 9px 0 7px;
-  border-radius: 11px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-  white-space: nowrap;
+  gap: var(--spd-p-chip-gap);
+  font-weight: var(--spd-p-chip-font-weight);
 }
 
 .tpl-status-dot {
-  width: 6px;
-  height: 6px;
+  width: var(--spd-p-chip-dot-size);
+  height: var(--spd-p-chip-dot-size);
+  flex: 0 0 var(--spd-p-chip-dot-size);
   border-radius: 50%;
   background: currentColor;
-  flex: 0 0 6px;
 }
 
-.tpl-status.is-enabled {
-  background: color-mix(in srgb, var(--spd-p-success-text) 12%, var(--spd-p-bg));
-  color: var(--spd-p-success-text);
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-.tpl-status.is-disabled {
-  background: var(--spd-p-bg-muted);
-  color: var(--spd-p-text-muted);
-  box-shadow: var(--spd-p-shadow-1);
-}
+/* 「启用 / 禁用」的语义底色与文字色同样由
+   styles/supply-chain/quota-package.standard.css 统一收口
+   （--spd-p-chip-success-* / --spd-p-chip-neutral-*），
+   此处不再重复声明，避免两套配色并存。 */
 
 /* 行内操作 */
 .tpl-actions {
@@ -6102,9 +6287,6 @@ th.snp-col-num {
     grid-template-columns: 1fr;
   }
 
-  .tpl-toolbar-info {
-    width: 100%;
-  }
 }
 
 /* =====================================================================
@@ -6122,15 +6304,27 @@ th.snp-col-num {
   --saf-text-2: var(--spd-p-text-muted);
   --saf-text-3: var(--spd-p-text-muted);
 
+  /* 【标准化 · T4】外层卡片拍平：
+     这一层原本自带 1px 边框 + 8px 圆角 + 浅阴影 + 内边距，
+     里面又装着 <SpdFilterBar>（自带边框 + 圆角）与
+     <MdDataTableCard>（自带边框 + 圆角）
+     → 用户看到的是「框里还有框」三层描边。
+
+     现在按标准页（同「收货验收」「科室消耗」）的做法：
+     外层只作为**布局容器**存在（纵向 flex 列 + 撑满剩余高度），
+     边框 / 圆角 / 阴影 / 背景 / 内边距一律交回给筛选栏与列表卡片自己，
+     由它们各自承担唯一那一圈描边。 */
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 0;
+  flex: 1 1 0%;
+  min-height: 0;
   min-width: 0;
-  border: 1px solid var(--saf-border);
-  border-radius: 8px;
-  background: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-1);
-  padding: 12px 14px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
 }
 
 /* ---------- 顶部提示 ---------- */
@@ -6152,62 +6346,12 @@ th.snp-col-num {
 }
 
 /* ---------- 工具条 ---------- */
-.saf-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--saf-border-soft);
-}
 
-.saf-toolbar-lead {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  margin-right: auto;
-}
 
-.saf-toolbar-icon {
-  display: grid;
-  place-items: center;
-  flex: 0 0 34px;
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--saf-primary) 10%, var(--spd-p-bg));
-  color: var(--saf-primary);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--saf-primary) 14%, transparent);
-}
 
-.saf-toolbar-text h3 {
-  margin: 0;
-  color: var(--saf-text);
-  font-size: var(--spd-font-size-lg);
-  font-weight: 700;
-  line-height: var(--spd-lh-tight);
-}
 
-.saf-toolbar-text p {
-  margin: 2px 0 0;
-  color: var(--saf-text-3);
-  font-size: var(--spd-font-size-sm);
-  line-height: var(--spd-lh-base);
-}
 
-.saf-toolbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
 
-.saf-toolbar-info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
 
 .saf-chip {
   display: inline-flex;
@@ -6222,60 +6366,24 @@ th.snp-col-num {
   white-space: nowrap;
 }
 
-/* ---------- 筛选条 ---------- */
-.saf-filter {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(130px, 1fr)) auto;
-  gap: 8px;
-  align-items: end;
-  border: 1px solid var(--saf-border-soft);
-  border-radius: 6px;
-  background: var(--saf-head);
-  padding: 10px;
-}
+/* ---------- 筛选条 ----------
+   【标准化 · T4】筛选区已迁移到统一筛选栏组件 <SpdFilterBar>，
+   栅格列数 / 换行规则 / 控件高度（34px）/ 标签排版 / 操作区位置
+   全部由 styles/components/spd-filter-bar.css 的「标准规则」统一提供，
+   本页不再另写一套。
 
-.saf-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
+   下列 .saf-filter / .saf-field / .saf-filter-actions 规则已随之移除：
+     · .saf-filter 自带 1px 边框 + 6px 圆角 + --saf-head 浅灰底，
+       而 SpdFilterBar 自带 1px 边框 + 12px 圆角 + --spd-p-bg 纯白底；
+       两套并存会出现「框中框」+ 底色不一致；
+     · .saf-field input 写死 30px 高，与标准 34px（--spd-p-field-height）不符；
+     · .saf-filter-actions 把按钮排在栅格内，窄屏时按钮会被挤到独立一行
+       （用户报「搜索按钮单独一行」的根因）。
 
-.saf-field > span {
-  color: var(--saf-text-2);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 600;
-  line-height: var(--spd-lh-tight);
-}
-
-.saf-field input {
-  height: 30px;
-  padding: 0 9px;
-  border: 1px solid var(--saf-border);
-  border-radius: 5px;
-  background: var(--spd-p-bg);
-  color: var(--saf-text);
-  font-size: var(--spd-font-size-base);
-  font-family: inherit;
-  outline: none;
-  cursor: text;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.saf-field input::placeholder {
-  color: var(--spd-p-text-secondary);
-}
-
-.saf-field input:focus {
-  border-color: var(--saf-primary);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--saf-primary) 13%, transparent);
-}
-
-.saf-filter-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding-bottom: 1px;
+   这里只保留一条：让筛选栏与下方列表卡片之间保持与全站一致的呼吸间距。 */
+.saf-filter-bar {
+  flex: 0 0 auto;
+  margin-bottom: 12px;
 }
 
 /* ---------- 按钮 ---------- */
@@ -6551,36 +6659,23 @@ th.snp-col-num {
 }
 
 /* 状态徽标 */
+/* 状态徽标
+   【标准化】几何规格与语义配色统一由
+   styles/supply-chain/quota-package.standard.css 接管
+   （全站通用 SpdStatusChip 令牌）。 */
 .saf-status {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 22px;
-  padding: 0 9px 0 7px;
-  border-radius: 11px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-  white-space: nowrap;
+  gap: var(--spd-p-chip-gap);
+  font-weight: var(--spd-p-chip-font-weight);
 }
 
 .saf-status-dot {
-  width: 6px;
-  height: 6px;
+  width: var(--spd-p-chip-dot-size);
+  height: var(--spd-p-chip-dot-size);
   border-radius: 50%;
   background: currentColor;
-  flex: 0 0 6px;
-}
-
-.saf-status.is-enabled {
-  background: color-mix(in srgb, var(--spd-p-success-text) 12%, var(--spd-p-bg));
-  color: var(--spd-p-success-text);
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-.saf-status.is-disabled {
-  background: var(--spd-p-bg-muted);
-  color: var(--spd-p-text-muted);
-  box-shadow: var(--spd-p-shadow-1);
+  flex: 0 0 var(--spd-p-chip-dot-size);
 }
 
 /* 行内操作 */
@@ -6624,10 +6719,39 @@ th.snp-col-num {
   padding: 20px 24px;
 }
 
-/* ---------- 分页 ---------- */
-.saf-card :deep(.pagination-controls) {
-  border-top: 1px solid var(--saf-border-soft);
-  padding: 8px 2px 0;
+/* ---------- 分页 ----------
+   【标准化 · T4】分页器已改用标准组件 <MdPagination>（挂在
+   MdDataTableCard 的 #pagination 插槽内），与全站标准页完全一致：
+   Element Plus 原生 el-pagination，整体靠右。
+   旧的 .saf-card :deep(.pagination-controls) 规则针对的是已下线的
+   自绘 PaginationControls，已随之移除，避免两套分页规则并存。 */
+
+/* ---------- 高度链：列表卡片吃掉剩余高度 ----------
+   【标准化 · T4】与标准页「收货验收」完全同构：
+     .saf-card（布局容器，flex:1 1 0%）
+       ├─ .saf-filter-bar（筛选栏，flex:0 0 auto）
+       └─ .md-table-card（列表卡片，flex:1 1 auto; min-height:0）
+            └─ .md-table-wrap / .ulc-table-wrap（flex:1 1 auto）
+                 └─ .el-table（flex:1 1 auto）
+   高度全部交给 CSS，useFillHeightTable 只负责把宿主高度告诉 el-table。 */
+.saf-card > .md-table-card {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.saf-card > .md-table-card > .md-table-wrap,
+.saf-card > .md-table-card > .md-table-wrap > .ulc-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.saf-card > .md-table-card > .md-table-wrap > .ulc-table-wrap > .el-table {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 /* ---------- 响应式 ---------- */
@@ -6647,59 +6771,15 @@ th.snp-col-num {
     grid-template-columns: 1fr;
   }
 
-  .saf-toolbar-lead {
-    margin-right: 0;
-  }
 }
 
 /* ============================================================
-   定数包模板新增/编辑弹窗
+   定数包模板新增/编辑弹窗（内容层）
+   ------------------------------------------------------------
+   弹窗外壳（遮罩 / 头部 / 内容区 / 底部操作条）已统一由
+   frontend/src/components/common/BaseModal.vue 提供，
+   本文件只描述弹窗**内容**的排版规则。
    ============================================================ */
-.quota-template-dialog {
-  width: min(1280px, calc(100vw - 32px)) !important;
-  max-height: 92vh !important;
-  display: flex !important;
-  flex-direction: column;
-  background: var(--spd-p-bg);
-  border: 0 !important;
-  border-radius: 16px !important;
-  box-shadow: var(--spd-p-shadow-dialog);
-  overflow: hidden;
-}
-
-.qtd-dialog-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 18px 24px;
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-strong));
-  color: var(--spd-p-bg);
-}
-
-.qtd-dialog-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.qtd-dialog-title p {
-  width: 100%;
-  margin: 0 0 4px;
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-  letter-spacing: 0.5px;
-  opacity: 0.85;
-}
-
-.qtd-dialog-title h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-xl);
-  font-weight: 600;
-  color: var(--spd-p-bg);
-}
-
 .qtd-dialog-tag {
   padding: 3px 10px;
   border-radius: 999px;
@@ -6717,14 +6797,19 @@ th.snp-col-num {
   overflow: hidden;
 }
 
+/* ================================================================
+   定数包模板弹窗 · 表单区
+   ------------------------------------------------------------
+   【弹窗表单标准】
+   弹窗内容区是纯白的，表单区**不再自带灰底 + 下边框** ——
+   那样会在纯白内容区里切出一条灰带，形成「框套框」的错觉。
+   表单区只用间距分组，控件一律单层描边。
+   网格 3 列（≥2 个一行），窄屏降为 2 列 / 1 列。 */
 .qtd-form-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px 18px;
-  padding: 20px 24px 12px;
-  background: var(--spd-p-bg-subtle);
-  border-bottom: 1px solid var(--spd-p-border);
-  overflow-y: auto;
+  gap: 12px 16px;
+  padding: 4px 0 0;
 }
 
 @media (max-width: 900px) {
@@ -6792,15 +6877,6 @@ th.snp-col-num {
   font-size: var(--spd-font-size-sm);
 }
 
-.qtd-dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  padding: 14px 24px 18px;
-  background: var(--spd-p-bg-subtle);
-  border-top: 1px solid var(--spd-p-border);
-}
-
 /* ============================================================
    Shared buttons
    ============================================================ */
@@ -6861,4 +6937,76 @@ th.snp-col-num {
   color: var(--spd-p-bg); border-color: color-mix(in srgb, var(--spd-p-bg) 30%, transparent);
 }
 .qtd-btn-ghost:hover { background: color-mix(in srgb, var(--spd-p-bg) 30%, transparent); }
+
+/* =====================================================================
+ * 【T2 / T5】定数包模块：列表铺满剩余高度 + 工具条单行
+ * ---------------------------------------------------------------------
+ * 1) 高度链（与标准页「待审批目录」/「医院目录」完全同构）：
+ *      .pt-page（section）→ flex:1 1 0%
+ *      .pt-list-card（MdDataTableCard）→ flex:1 1 auto; min-height:0
+ *      .md-table-wrap / .ulc-table-wrap → flex:1 1 auto; min-height:0
+ *    高度全部交给 CSS，useFillHeightTable 只负责把宿主高度告诉 el-table。
+ *
+ * 2) 工具条单行：定数包模块的 #toolbar 按钮较多（模板页 8 个），
+ *    默认 .md-table-toolbar-main 的 flex-wrap:wrap 会把它们折成 2~3 行，
+ *    导致「列设置」被挤到第二/第三行。这里改为不换行 + 必要时横向滚动，
+ *    保证「所有按钮 + 列设置」始终在同一行。
+ * ===================================================================== */
+.pt-page {
+  flex: 1 1 0%;
+  min-height: 0;
+}
+
+/* 【标准化 / T2】打包任务确认的筛选行已从 .pt-card.pt-section-card 卡片内
+   提升为 .pt-page 的直属子级（外层卡片与「按验收单分配散货」标题一并删除），
+   由 SpdFilterBar 自己承担唯一一圈边框，不再出现「框中框」双边框。
+   flex: 0 0 auto 保证筛选行高度不被列表卡片压缩。 */
+.pt-page > .spd-filter-bar.pt-filter-bar {
+  flex: 0 0 auto;
+}
+
+.pt-page > .md-table-card.pt-list-card {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pt-list-card > .md-table-wrap,
+.pt-list-card > .md-table-wrap > .ulc-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pt-list-card > .md-table-wrap > .ulc-table-wrap > .el-table {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 工具条不换行：按钮多时横向滚动，而不是折行成多排 */
+.pt-page :deep(.md-table-toolbar-main) {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: visible;
+  scrollbar-width: thin;
+}
+
+.pt-page :deep(.md-table-toolbar-main > * ) {
+  flex: 0 0 auto;
+}
+
+/* 【T1】「列设置」排在**最后一项**（用户明确要求：列设置按钮放在工具条最后），
+   主操作按钮在它前面，工具条按钮组整体靠左。
+   实际生效的规则在 styles/supply-chain/quota-package.standard.css：
+   它锚定页面根类 .quota-package-page（覆盖本模块全部 6 个菜单），
+   设置 justify-content: flex-start + gap: 8px（与标准页一致），
+   并把 .md-table-toolbar-main 设为 flex: 0 1 auto（不再用 flex: 1 1 auto
+   把按钮组推到右侧）。
+   此处不再声明 .pt-page 版本 —— .pt-page 只是部分 section 的内部容器，
+   模板维护 / 安全库存等页面的工具条并不在 .pt-page 内，声明了也不生效。 */
+
+/* 筛选区块卡片与列表卡片之间保持 16px 呼吸间距（与标准页一致）。
+   .pt-page 自身是 gap: 16px 的 flex 列，卡片作为直属子元素已自动获得该间距。 */
 </style>

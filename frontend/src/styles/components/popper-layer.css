@@ -2,18 +2,35 @@
  * 浮层层级（Popper Z-Index）
  * ---------------------------------------------------------------------
  * 背景：
- *   自绘弹窗遮罩（.modal-mask / .attachment-preview-mask）使用 z-index: 99999，
- *   而 Element Plus 的下拉浮层（el-select / el-date-picker / el-popover /
- *   el-tooltip）默认 z-index 只有 2000 左右，且这些浮层被 teleport 到 <body>，
- *   不在弹窗的 DOM 子树里 —— 弹窗内的 scoped :deep() 规则无法命中它们。
+ *   自绘弹窗遮罩（.base-modal-mask / .modal-mask / .attachment-preview-mask）
+ *   与 Element Plus 的下拉浮层（el-select / el-date-picker / el-popover /
+ *   el-tooltip）都靠 z-index 决定谁盖住谁。
  *
- *   结果：弹窗里的 el-select 下拉面板被遮罩层整个盖住，看得见但点不到。
+ *   Element Plus 的浮层被 teleport 到 <body>，不在弹窗的 DOM 子树里 ——
+ *   弹窗内的 scoped :deep() 规则无法命中它们，必须靠**全局**层级规则。
  *
- * 方案：
- *   定义全局规则，把所有 Element Plus 浮层的 z-index 抬到遮罩层之上
- *   （--spd-popper-z 令牌，默认 100000，比 .modal-mask 的 99999 高一层）。
- *   同时补上 .spd-select-popper 的定义 —— 该类此前在全站各处被引用
- *   （el-select popper-class="spd-select-popper"），但样式表里从未定义过。
+ * 【问题：弹窗里的下拉框「看得见、点不到」】
+ *   BaseModal 的遮罩层级是**打开时自增**的（见 BaseModal.vue 的
+ *   MODAL_Z_BASE / MODAL_Z_STEP 注释），原先没有上限：
+ *   每打开一次弹窗 +1，于是遮罩层级很快就追平、甚至超过
+ *   本文件给浮层设定的固定层级。结果就是
+ *   「el-select 面板已经渲染出来，但被遮罩整个盖住，
+ *     点选项命中的是遮罩 → 用户看到『下拉没反应』」。
+ *
+ * 【层级分带（自下而上）】
+ *   普通页面内容 ................................ <  99 999
+ *   业务弹窗遮罩 BaseModal ...................... 99 999 ~ 100 099
+ *     （有上限的档位区间，最多 100 层同屏弹窗）
+ *   确认弹窗遮罩 .spd-confirm-mask .............. --spd-confirm-z
+ *   Element Plus 浮层（el-select 等） ........... --spd-popper-z
+ *   全局通知 ElMessage .......................... --spd-toast-z
+ *
+ *   三条关键约束：
+ *     1) 浮层层级必须 **高于弹窗档位区间上界**，
+ *        否则弹窗里的下拉框会被遮罩盖住、点不到；
+ *     2) 确认弹窗层级必须 **高于弹窗、低于浮层**，
+ *        这样「确认框」压住业务弹窗，而「弹窗里的下拉」仍能压住确认框；
+ *     3) 通知层级最高，任何遮罩都压不住它。
  *
  * 注意：
  *   ⚠️ 不要在这里给 .el-overlay 写规则。.el-overlay 同时被 el-dialog 与
@@ -21,8 +38,15 @@
  * ===================================================================== */
 
 :root {
-  /* 浮层层级令牌：必须大于 .modal-mask / .attachment-preview-mask 的 99999 */
-  --spd-popper-z: 100000;
+  /* 弹窗档位区间上界（BaseModal 封顶在同一数值上，两处必须保持一致） */
+  --spd-modal-z-max: 100099;
+
+  /* 确认弹窗遮罩：高于业务弹窗、低于下拉浮层 */
+  --spd-confirm-z: 100100;
+
+  /* 浮层层级：必须大于 --spd-modal-z-max */
+  --spd-popper-z: 100200;
+
   /* Element Plus 消息层级令牌（useNotify 使用 999999，见 composables/useNotify.ts） */
   --spd-toast-z: 999999;
 }

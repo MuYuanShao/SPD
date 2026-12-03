@@ -31,11 +31,26 @@ public class StockReturnController {
         return ApiResponse.ok(returns.options());
     }
 
+    /**
+     * 可退库存候选行。
+     * ---------------------------------------------------------------------
+     * 参数与前端筛选条件一一对应：
+     *   warehouseId          —— 来源库房（必填）
+     *   type                 —— 库存类型：batch / trace / package
+     *   kind                 —— 退货类型：department（科室退库）/ supplier（退货给供应商）
+     *   supplierId           —— 退货供应商（kind=supplier 时必填）
+     *   destinationWarehouseId —— 接收中心库（kind=department 时必填）
+     *   batchNo              —— 系统批号 / 生产批号
+     *   keyword              —— 商品编码 / 商品名称 / 库存码
+     */
     @GetMapping("/candidates")
     public ApiResponse<List<Map<String, Object>>> candidates(@RequestParam long warehouseId, @RequestParam String type,
-            @RequestParam(required = false) Long supplierId, @RequestParam(defaultValue = "") String batchNo,
+            @RequestParam(defaultValue = "department") String kind,
+            @RequestParam(required = false) Long supplierId,
+            @RequestParam(required = false) Long destinationWarehouseId,
+            @RequestParam(defaultValue = "") String batchNo,
             @RequestParam(defaultValue = "") String keyword) {
-        return ApiResponse.ok(returns.candidates(warehouseId, type, supplierId, batchNo, keyword));
+        return ApiResponse.ok(returns.candidates(warehouseId, type, kind, supplierId, destinationWarehouseId, batchNo, keyword));
     }
 
     @GetMapping

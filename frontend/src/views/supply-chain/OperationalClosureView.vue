@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { notifyError as notifyErrorShared, notifyWarning } from '../../composables/useNotify'
+import BaseModal from '../../components/common/BaseModal.vue'
 import { ElDialog } from 'element-plus/es/components/dialog/index.mjs'
 import 'element-plus/theme-chalk/el-dialog.css'
 import 'element-plus/theme-chalk/el-message.css'
@@ -11,7 +12,6 @@ import {
   AlertTriangle,
   Building2,
   CheckCircle2,
-  ClipboardCheck,
   FileCheck2,
   FileText,
   History,
@@ -27,6 +27,7 @@ import {
 } from '@lucide/vue'
 import EmptyState from '../../components/common/EmptyState.vue'
 import StatusMessage from '../../components/common/StatusMessage.vue'
+import SpdConfirmDialog from '../../components/common/ConfirmDialog.vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
 import PageHeader from '../../components/common/PageHeader.vue'
@@ -177,6 +178,75 @@ const packageDetail = ref<PackageLabelDetail | null>(null)
 const packageDetailOpen = ref(false)
 const packageDetailLoading = ref(false)
 
+/* =====================================================================
+ * 【拣配配送】拣配出库弹窗
+ * ---------------------------------------------------------------------
+ * 改造前：待拣配申领单与「散货拣配 / 可用定数包 / 可用唯一码」三张明细表
+ *         **同屏并排**堆叠，页面被拉得很长，且用户无法聚焦「当前在拣哪一单」。
+ * 改造后：页面上**只有一张列表**（待拣配申领单）；
+ *         点击某一行 → 打开标准弹窗 → 在弹窗内完成拣配出库
+ *         （明细表 + 分页 + 确认拣配出库都在弹窗内）。
+ *
+ * 弹窗使用 el-dialog 的标准形态（align-center 居中、浅色标准头 + 3px 主色竖条、
+ * 纯白主体 + 标准底部按钮条），与全站其它标准弹窗一致。
+ * ===================================================================== */
+const pickingDialogOpen = ref(false)
+const pickingDialogRow = ref<Record<string, unknown> | null>(null)
+
+/**
+ * 【拣配出库弹窗】货源明细表的固定高度上限（px）。
+ *
+ * 【根因：为什么不能用 useFillHeightTable 的页面级 maxHeight】
+ *   useFillHeightTable 测的是「表格宿主的 clientHeight」，而宿主的可用高度
+ *   来自**页面**的 flex 分配（.ulc-table-wrap 由页面内容区撑满）。
+ *   拣配出库的明细表在 **BaseModal 内部**：弹窗内容区是
+ *   `max-height: 78vh; overflow-y: auto` 的独立滚动容器，
+ *   页面那套「宿主撑满 → 表格 max-height = 宿主高度」的分配**根本不存在**。
+ *   于是测量结果要么是「上一次页面布局时的陈旧值」，要么是 0，
+ *   最终表现为**列表被截断**（表体比弹窗内容区矮一截，看不全）。
+ *
+ * 【修法】
+ *   弹窗内改用**与弹窗 body-max-height 协调的固定上限**：
+ *   78vh 减去标题栏 / 小节标题 / 分页条 / 底部按钮条的固定占用，
+ *   剩下的高度留给表体；表体超高时由 el-table 自己滚动，
+ *   分页条始终留在可视区内。
+ */
+const PICKING_DIALOG_TABLE_MAX_HEIGHT = 320
+
+/** 弹窗标题：申领单号 + 科室，便于用户确认自己在拣哪一单 */
+const pickingDialogTitle = computed(() => {
+  const row = pickingDialogRow.value
+  if (!row) return '拣配出库'
+  const no = String(row.requisitionNo || '')
+  const dept = String(row.deptName || '')
+  return no ? `拣配出库 · ${no}${dept ? ` · ${dept}` : ''}` : '拣配出库'
+})
+
+/**
+ * 打开拣配弹窗：选中该申领明细并加载货源（散货 / 定数包 / 唯一码）。
+ * 明细表与「确认拣配出库」都在弹窗内完成，页面只保留一张列表。
+ */
+async function openPickingDialog(row: Record<string, unknown>) {
+  pickingDialogRow.value = row
+  pickingDialogOpen.value = true
+  await selectPickingRequisition(row)
+}
+
+/** 关闭弹窗：清空选中态，避免残留上一单的货源与勾选。 */
+function closePickingDialog() {
+  pickingDialogOpen.value = false
+  pickingDialogRow.value = null
+  selectedPickingRequisitionNo.value = ''
+  selectedPickingItemId.value = ''
+  selectedPickingItemType.value = ''
+  selectedPickingLabels.value = []
+  selectedPickingUniqueCodes.value = []
+  pickingPackageRows.value = []
+  pickingUniqueCodeRows.value = []
+  pickingLooseRows.value = []
+  pickingLooseError.value = ''
+}
+
 /** 拣配配送只展示一级库（中心库）库房，出库来源为一级库库存 */
 const primaryWarehouses = computed(() =>
   options.value.warehouses.filter((item) =>
@@ -220,6 +290,303 @@ const form = reactive({
 const consumptionQueryCode = ref('')
 const consumptionResolved = ref<Record<string, unknown> | null>(null)
 const consumptionResolving = ref(false)
+/**
+ * 科室消耗 · 登记前的库存口径。
+ *
+ * 【口径来源】
+ *   后端 /operational-closure/consumptions/resolve 返回：
+ *     consumedQty  = 该商品在该库房已确认、尚未反消耗的消耗数量之和
+ *     availableQty = 该商品在该库房的库存可用量（inventory_balance.available_qty 之和）
+ *   两者都是**真实账本数字**，不是前端根据列表行推算的。
+ */
+const consumptionConsumedQty = computed(() => formatConsumptionQty(consumptionResolved.value?.consumedQty))
+const consumptionAvailableQty = computed(() => formatConsumptionQty(consumptionResolved.value?.availableQty))
+
+/** 把后端返回的数量（数字或字符串）格式化为展示文本；缺省显示 0。 */
+function formatConsumptionQty(value: unknown) {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return '0'
+  return String(Number(num.toFixed(4)))
+}
+
+/* =====================================================================
+ * 【消耗登记确认弹窗】
+ * ---------------------------------------------------------------------
+ * 用户诉求：「登记消耗的时候要有弹窗让用户看到消耗多少数据，
+ *   还能消耗多少」。
+ *
+ * 【数据来源 —— 全部是后端真实账本，不是前端推算】
+ *   商品 / 规格 / 单位  ← resolve 接口返回的 productName / productCode /
+ *                          specModel / unit
+ *   当前库存（可消耗）  ← resolve 接口返回的 availableQty
+ *                          （inventory_balance.available_qty 之和）
+ *   已消耗数量          ← resolve 接口返回的 consumedQty
+ *   本次登记消耗数量    ← 筛选栏里的「数量」字段（form.quantity）
+ *   登记后剩余          ← availableQty - 本次消耗数量（前端做减法）
+ *
+ * 【为什么要弹窗】
+ *   登记消耗会直接扣减库存，扣完就回不去了。
+ *   原来点「登记消耗」直接调接口，用户看不到「这次要扣多少、扣完还剩多少」，
+ *   只能等扣减失败（库存不足）才知道数字不对。
+ * ===================================================================== */
+const consumptionConfirmOpen = ref(false)
+const consumptionSubmitting = ref(false)
+
+/** 本次登记消耗数量（正整数，由后端校验，这里只做展示）。 */
+const consumptionRequestQty = computed(() => {
+  const num = Number(form.quantity)
+  return Number.isFinite(num) && num > 0 ? num : 0
+})
+
+/** 当前库存（可消耗数量）—— 后端 resolve 返回的真实账本数字。 */
+const consumptionStockQty = computed(() => {
+  const num = Number(consumptionResolved.value?.availableQty)
+  return Number.isFinite(num) ? num : 0
+})
+
+/** 登记后剩余（可消耗）= 当前库存 - 本次消耗数量。 */
+const consumptionRemainingQty = computed(() => consumptionStockQty.value - consumptionRequestQty.value)
+
+/** 弹窗里的商品摘要。 */
+const consumptionConfirmProduct = computed(() => {
+  const resolved = consumptionResolved.value
+  return {
+    name: String(resolved?.productName || '-'),
+    code: String(resolved?.productCode || form.productCode || '-'),
+    spec: String(resolved?.specModel || '-'),
+    unit: String(resolved?.unit || '-'),
+    warehouse: String(resolved?.warehouseName || form.warehouseName || '-'),
+    sourceLabel: resolved?.sourceType === 'package' ? '定数包码' : 'UDI / 唯一码'
+  }
+})
+
+/* =====================================================================
+ * 【登记消耗确认弹窗】的选择区
+ * ---------------------------------------------------------------------
+ * 用户原话：「科室消耗的登记消耗有问题，应该点击出现弹窗要用户去做选择，
+ *   再去消耗，点一下报错的流程有问题」。
+ *
+ * 【根因 —— 原实现的流程是错的】
+ *   原 openConsumptionConfirm() 在**没识别到商品**时直接抛错误提示并 return：
+ *     '请先扫码或输入定数包码、UDI、唯一码并点击「查询」识别商品，再登记消耗'
+ *   也就是说：用户点「登记消耗」→ 弹窗**根本不会出现**，
+ *   用户只看到一条红色报错 —— 这正是用户说的「点一下报错的流程有问题」。
+ *   用户期望的是：**点一下 → 弹出弹窗 → 在弹窗里做选择 → 确认后才消耗**。
+ *
+ * 【修法】
+ *   1) openConsumptionConfirm() **无条件打开弹窗**，不再用报错拦人；
+ *   2) 弹窗里给用户**两块选择手段**：
+ *      · 扫码 / 输码 + 「查询」→ 走既有的 resolve 接口精确识别
+ *        （定数包码 / UDI / 唯一码），并带出真实库存口径；
+ *      · 「可选商品」列表 —— 来自 options.balances（当前库房有可用库存的
+ *        商品 + 批次），用户直接点行选中即可，不必扫码；
+ *   3) 弹窗内数量可编辑，确认前实时算出「登记后剩余」；
+ *   4) 未选定商品时，确认按钮禁用并给出说明，而不是抛异常。
+ * ===================================================================== */
+
+/** 弹窗内的扫码 / 输码输入（与页面筛选栏的扫码框相互独立）。 */
+const consumptionDialogCode = ref('')
+
+/** 弹窗内「查询」按钮的 loading 状态。 */
+const consumptionDialogResolving = ref(false)
+
+/** 弹窗内选中的商品行（来自可选商品列表）。 */
+const consumptionDialogSelectedBalance = ref<Record<string, unknown> | null>(null)
+
+/** 弹窗内本次登记消耗数量（独立于页面筛选栏的 form.quantity）。 */
+const consumptionDialogQty = ref<number>(1)
+
+/**
+ * 弹窗内的「可选商品」列表。
+ *
+ * 数据来源：options.balances —— 后端 /operational-closure/options 返回的
+ * 「当前有可用库存的商品 + 批次」明细（availableQty > 0，LIMIT 120）。
+ * 这里按**当前科室库房**过滤，避免选到别的库房的货。
+ */
+const consumptionDialogBalances = computed(() => {
+  const warehouseName = String(form.warehouseName || '').trim()
+  const deptName = String(form.deptName || '').trim()
+  const list = Array.isArray(options.value.balances) ? options.value.balances : []
+  const scoped = list.filter(row => {
+    if (warehouseName && String(row.warehouseName || '') !== warehouseName) return false
+    if (deptName && !String(row.warehouseName || '').includes(deptName)) return false
+    return true
+  })
+  // 过滤后为空时退回全量，避免用户因为库房名没对上而看不到任何可选项。
+  return (scoped.length ? scoped : list).slice(0, 100)
+})
+
+/** 弹窗内当前是否已经选定了商品（扫码识别 或 列表点选 都算）。 */
+const consumptionDialogHasProduct = computed(() => Boolean(consumptionResolved.value || consumptionDialogSelectedBalance.value))
+
+/**
+ * 弹窗内生效的商品摘要：
+ *   扫码识别结果优先（它的库存口径最准），其次是列表点选的行。
+ */
+const consumptionDialogProduct = computed(() => {
+  const resolved = consumptionResolved.value
+  if (resolved) {
+    return {
+      name: String(resolved.productName || '-'),
+      code: String(resolved.productCode || '-'),
+      spec: String(resolved.specModel || '-'),
+      unit: String(resolved.unit || '-'),
+      warehouse: String(resolved.warehouseName || form.warehouseName || '-'),
+      sourceLabel: resolved.sourceType === 'package' ? '定数包码' : 'UDI / 唯一码'
+    }
+  }
+  const picked = consumptionDialogSelectedBalance.value
+  if (picked) {
+    return {
+      name: String(picked.productName || '-'),
+      code: String(picked.productCode || '-'),
+      spec: '-',
+      unit: '-',
+      warehouse: String(picked.warehouseName || form.warehouseName || '-'),
+      sourceLabel: '库存选择'
+    }
+  }
+  return { name: '-', code: '-', spec: '-', unit: '-', warehouse: form.warehouseName || '-', sourceLabel: '-' }
+})
+
+/**
+ * 弹窗内的库存口径。
+ *   · 扫码识别 → resolve 接口返回的真实账本（availableQty / consumedQty）；
+ *   · 列表点选 → 该行的 availableQty（同样是后端账本数字）。
+ */
+const consumptionDialogStockQty = computed(() => {
+  const resolved = consumptionResolved.value
+  if (resolved) {
+    const num = Number(resolved.availableQty)
+    return Number.isFinite(num) ? num : 0
+  }
+  const picked = consumptionDialogSelectedBalance.value
+  if (picked) {
+    const num = Number(picked.availableQty)
+    return Number.isFinite(num) ? num : 0
+  }
+  return 0
+})
+
+/** 弹窗内「已消耗数量」（只有扫码识别口径才有）。 */
+const consumptionDialogConsumedQty = computed(() => {
+  const resolved = consumptionResolved.value
+  if (!resolved) return '-'
+  return formatConsumptionQty(resolved.consumedQty)
+})
+
+/** 弹窗内本次登记消耗数量（正整数）。 */
+const consumptionDialogRequestQty = computed(() => {
+  const num = Number(consumptionDialogQty.value)
+  return Number.isFinite(num) && num > 0 ? num : 0
+})
+
+/** 弹窗内「登记后剩余（可消耗）」= 当前库存 - 本次消耗数量。 */
+const consumptionDialogRemainingQty = computed(() => consumptionDialogStockQty.value - consumptionDialogRequestQty.value)
+
+/**
+ * 打开登记消耗确认弹窗。
+ *
+ * 【修法要点】**不再因为「还没识别商品」就报错拦人**：
+ *   用户点「登记消耗」→ 弹窗一定出现 → 用户在弹窗里选商品 / 填数量 →
+ *   确认后才真正扣减库存。
+ *   没选商品时确认按钮禁用，并给出「请先选择商品」的说明文案。
+ */
+function openConsumptionConfirm() {
+  consumptionDialogCode.value = consumptionQueryCode.value.trim()
+  consumptionDialogQty.value = Number(form.quantity) > 0 ? Number(form.quantity) : 1
+  consumptionDialogSelectedBalance.value = null
+  // 页面侧已经识别出商品时，直接沿用它的口径（数量 / 库存都已经有了）。
+  consumptionConfirmOpen.value = true
+}
+
+/**
+ * 弹窗内「查询」：按定数包码 / UDI / 唯一码精确识别商品。
+ * 识别成功后清掉「列表点选」的选择，两种来源互斥，避免口径打架。
+ */
+async function resolveConsumptionInDialog() {
+  const code = consumptionDialogCode.value.trim()
+  if (!code) {
+    notifyError('请输入定数包码、UDI 或唯一码', 'warning')
+    return
+  }
+  consumptionDialogResolving.value = true
+  try {
+    const result = await resolveConsumptionProduct(code)
+    consumptionResolved.value = result
+    consumptionDialogSelectedBalance.value = null
+    form.productCode = String(result.productCode || '')
+    if (result.sourceType === 'package') {
+      consumptionDialogQty.value = Number(result.packageQuantity || 0) || 1
+    } else if (Number(result.highValue) === 1) {
+      consumptionDialogQty.value = 1
+    }
+    if (result.warehouseName) {
+      const warehouse = warehouseChoices.value.find(item => result.warehouseId
+        ? item.warehouseId === Number(result.warehouseId) : item.warehouseName === result.warehouseName)
+      if (warehouse) {
+        form.warehouseName = warehouse.warehouseName
+        if (warehouse.warehouseId) form.warehouseId = warehouse.warehouseId
+      }
+    }
+    notifySuccess(`已定位商品：${result.productCode} / ${result.productName}`)
+  } catch (error) {
+    notifyError(apiErrorText(error, '查询码解析失败'))
+  } finally {
+    consumptionDialogResolving.value = false
+  }
+}
+
+/**
+ * 弹窗内从「可选商品」列表点选一行。
+ * 选中后清掉扫码识别结果（两者互斥），并按该行库存回填数量。
+ */
+function selectConsumptionDialogBalance(row: Record<string, unknown>) {
+  consumptionDialogSelectedBalance.value = row
+  consumptionResolved.value = null
+  form.productCode = String(row.productCode || '')
+  const available = Number(row.availableQty)
+  consumptionDialogQty.value = Number.isFinite(available) && available > 0 ? Math.min(available, Math.floor(available)) : 1
+  if (row.warehouseName) form.warehouseName = String(row.warehouseName)
+}
+
+/**
+ * 确认登记消耗：弹窗主按钮 → 真正调用后端。
+ * 成功后由 performAction 清空扫码框与识别结果，弹窗随后关闭。
+ */
+async function submitConsumptionConfirm() {
+  if (consumptionSubmitting.value) return
+  if (!consumptionDialogHasProduct.value) {
+    notifyError('请先选择商品：扫码输入定数包码 / UDI / 唯一码，或在下方可选商品列表中点选一行', 'warning')
+    return
+  }
+  if (consumptionDialogRequestQty.value <= 0) {
+    notifyError('消耗数量必须为正整数，不支持小数', 'warning')
+    return
+  }
+  if (!form.deptName || !form.warehouseName) {
+    notifyError('请先在筛选栏选择科室与库房', 'warning')
+    return
+  }
+  // 弹窗内的数量优先于页面筛选栏的数量。
+  form.quantity = consumptionDialogRequestQty.value
+  // 定数包走包级扣减，其余走普通库存扣减 —— 与 performAction 内部分支一致。
+  if (consumptionResolved.value?.sourceType === 'package') {
+    consumptionQueryCode.value = consumptionDialogCode.value.trim()
+  }
+  consumptionSubmitting.value = true
+  try {
+    const ok = await runAction('consumption')
+    if (ok) {
+      consumptionConfirmOpen.value = false
+      consumptionDialogSelectedBalance.value = null
+      consumptionDialogCode.value = ''
+    }
+  } finally {
+    consumptionSubmitting.value = false
+  }
+}
+
 const recallBatches = ref<Array<Record<string, unknown>>>([])
 const recallBatchesLoading = ref(false)
 const recallBatchId = ref<number | null>(null)
@@ -230,10 +597,45 @@ const recallScope = ref<'all' | 'primary' | 'secondary' | 'tertiary'>('all')
 const defaultRecallHistoryFilters = { dateFrom: '', dateTo: '', productName: '', productCode: '', deptName: '' }
 const recallHistoryFilters = reactive({ ...defaultRecallHistoryFilters })
 const appliedRecallHistoryFilters = ref({ ...defaultRecallHistoryFilters })
+/**
+ * PDA 离线记录的筛选条件。
+ * ---------------------------------------------------------------------
+ * 离线记录的业务字段（科室 / 库房 / 商品 / 数量 / 设备号）保存在 JSON payload 里，
+ * 由后端 OperationalClosureReadModel#pdaRecords 用 JSON_EXTRACT 投影成列并参与筛选。
+ * 这里单独维护一份「编辑中」和一份「已应用」的筛选条件，
+ * 与「召回与隔离记录」保持同一套交互：点「查询」才生效，点「重置」清空。
+ */
+const defaultPdaFilters = {
+  deptName: '',
+  warehouseName: '',
+  productCode: '',
+  quantity: '',
+  deviceNo: ''
+}
+const pdaFilters = reactive({ ...defaultPdaFilters })
+const appliedPdaFilters = ref({ ...defaultPdaFilters })
 const recallHistoryError = ref('')
 const receivingRecallNo = ref('')
 const recallBatchNo = ref('')
 const recallInventoryRows = ref<Array<Record<string, unknown>>>([])
+/* 【T7】召回范围库存是非分页接口（一次返回全部行），
+   但标准页要求「每个列表都要有自己的分页器」。这里在前端分页，
+   让列表底部始终有可见的分页条，与其它标准页交互一致。 */
+const recallInventoryPage = ref(1)
+const recallInventorySize = ref(10)
+const recallInventoryTotal = computed(() => recallInventoryRows.value.length)
+const recallInventoryTotalPages = computed(() => Math.max(1, Math.ceil(recallInventoryTotal.value / Math.max(recallInventorySize.value, 1))))
+const pagedRecallInventoryRows = computed(() => {
+  const start = (recallInventoryPage.value - 1) * recallInventorySize.value
+  return recallInventoryRows.value.slice(start, start + recallInventorySize.value)
+})
+function changeRecallInventoryPage(next: number) {
+  recallInventoryPage.value = Math.min(Math.max(next, 1), recallInventoryTotalPages.value)
+}
+function changeRecallInventorySize(next: number) {
+  recallInventorySize.value = next
+  recallInventoryPage.value = 1
+}
 
 const pageCode = computed(() => String(route.meta.operationalType || route.params.code))
 const type = computed(() => {
@@ -249,6 +651,21 @@ const type = computed(() => {
   return 'shortage'
 })
 const isRecallPage = computed(() => pageCode.value === 'recall-isolation')
+
+/**
+ * 【T7】统一筛选栏的无障碍名称。
+ * SpdFilterBar 渲染的是 <div> 而不是 <form>，因此 E2E / 单测无法再用
+ * getByRole('form', { name }) 定位；这里按页面类型给出稳定的 aria-label，
+ * 供自动化脚本按语义锚定筛选栏。
+ */
+const filterBarLabel = computed(() => {
+  if (type.value === 'delivery') return '待拣配申领日期查询'
+  if (type.value === 'consumption') return '科室消耗查询'
+  if (type.value === 'requisition') return '科室申领查询'
+  if (type.value === 'shortage') return '补货任务查询'
+  if (type.value === 'risk') return '冷链异常查询'
+  return '业务单据查询'
+})
 const titleMap: Record<string, string> = {
   shortage: '缺货补货闭环',
   delivery: '拣配配送',
@@ -260,26 +677,6 @@ const titleMap: Record<string, string> = {
   'high-value': '高值使用计费基础'
 }
 const title = computed(() => pageCode.value === 'red-flush-management' ? '红冲管理' : titleMap[type.value])
-
-/**
- * 动作条右侧是否有可显示的按钮。
- *
- * 「动作区」原本是一个始终渲染的 .hospital-action-row 容器，
- * 在红冲 / 结算对账 / PDA 离线补传 / 召回隔离等分支下**没有任何子节点**，
- * 于是在筛选栏下方留下一条「空的有边框白条」（用户诉求：把这个空白边框删掉）。
- *
- * 现在右侧动作区由这个计算属性把关：
- *   - 有按钮 → 渲染 .spd-action-bar__aside；
- *   - 无按钮 → 整块不渲染，页面上不会出现空边框容器。
- */
-const hasActionButtons = computed(() => {
-  if (type.value === 'shortage') return true
-  if (type.value === 'requisition') return true
-  if (type.value === 'delivery') return true
-  if (type.value === 'consumption') return true
-  if (type.value === 'risk' && !isRecallPage.value) return true
-  return false
-})
 
 const replenishmentDayOptions = [5, 7, 15, 30]
 const selectedDepartment = computed(() => options.value.departments.find(item =>
@@ -577,12 +974,22 @@ async function confirmDepartmentReturn(row: ReturnRecord) {
  */
 function applyFilterBarFilters() {
   if (type.value === 'delivery') {
-    // 拣配配送的日期筛选在独立的 picking 筛选表单里
+    // 拣配配送：科室 + 审批日期区间已在同一筛选栏内，一次提交即可。
     void applyPickingFilters()
     return
   }
   if (isRecallPage.value) {
     applyRecallHistoryFilters()
+    return
+  }
+  if (type.value === 'pda') {
+    applyPdaFilters()
+    return
+  }
+  // 【T5】科室消耗：筛选栏右侧的「查询」是本页**唯一**的查询动作。
+  // 扫码框里若有内容，先按码识别耗材，再重新拉取列表。
+  if (type.value === 'consumption' && consumptionQueryCode.value) {
+    void resolveConsumption()
     return
   }
   // 补货任务 / 科室申领 / 科室消耗 / 冷链 / PDA 等页面：列表范围由服务端按
@@ -599,6 +1006,10 @@ function resetFilterBarFilters() {
   }
   if (isRecallPage.value) {
     resetRecallHistoryFilters()
+    return
+  }
+  if (type.value === 'pda') {
+    resetPdaFilters()
     return
   }
   form.deptName = ''
@@ -634,6 +1045,22 @@ function applyRecallHistoryFilters() {
 function resetRecallHistoryFilters() {
   Object.assign(recallHistoryFilters, defaultRecallHistoryFilters)
   applyRecallHistoryFilters()
+}
+
+/**
+ * PDA 离线记录：应用筛选条件。
+ * 与其它列表一致 —— 点「查询」才把编辑中的条件提交给服务端。
+ */
+function applyPdaFilters() {
+  appliedPdaFilters.value = { ...pdaFilters }
+  currentPage.value = 1
+  void loadData()
+}
+
+/** PDA 离线记录：重置筛选条件并重新查询。 */
+function resetPdaFilters() {
+  Object.assign(pdaFilters, defaultPdaFilters)
+  applyPdaFilters()
 }
 
 async function confirmRecallReceipt(row: PendingRecallReceipt) {
@@ -713,6 +1140,69 @@ async function applyPickingFilters() {
 function resetPickingFilters() {
   Object.assign(pickingFilters, { deptCode: '', dateFrom: '', dateTo: '' })
   void applyPickingFilters()
+}
+
+/* ===== 【T1】中文日期选择器的联动约束 =====
+   ---------------------------------------------------------------------
+   原生 <input type="date"> 用 :max / :min 做区间约束，
+   换成 el-date-picker 后这两个属性不生效，
+   改用 disabled-date 回调保持同样的「开始 ≤ 结束」体验。
+   --------------------------------------------------------------------- */
+
+/** 把 'YYYY-MM-DD' 字符串解析成当天 00:00 的时间戳（按本地时区）。 */
+function scDateStart(value: string): number {
+  if (!value) return 0
+  const parts = String(value).split('-').map((item) => Number(item))
+  if (parts.length !== 3 || parts.some((item) => !Number.isFinite(item))) return 0
+  return new Date(parts[0], parts[1] - 1, parts[2]).getTime()
+}
+
+/** 开始日期：禁用晚于结束日期的日期 */
+function pickingDisableAfterEnd(date: Date) {
+  const end = scDateStart(pickingFilters.dateTo)
+  if (!end) return false
+  const target = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+  return target > end
+}
+
+/** 结束日期：禁用早于开始日期的日期 */
+function pickingDisableBeforeStart(date: Date) {
+  const start = scDateStart(pickingFilters.dateFrom)
+  if (!start) return false
+  const target = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+  return target < start
+}
+
+/** 结算对账：开始日期禁用晚于结束日期的日期 */
+function settlementDisableAfterEnd(date: Date) {
+  const end = scDateStart(settlementFilters.dateFrom ? settlementFilters.dateTo : '')
+  if (!end) return false
+  const target = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+  return target > end
+}
+
+/** 结算对账：结束日期禁用早于开始日期的日期 */
+function settlementDisableBeforeStart(date: Date) {
+  const start = scDateStart(settlementFilters.dateFrom)
+  if (!start) return false
+  const target = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+  return target < start
+}
+
+/** 召回与隔离记录：开始日期禁用晚于结束日期的日期 */
+function recallDisableAfterEnd(date: Date) {
+  const end = scDateStart(recallHistoryFilters.dateTo)
+  if (!end) return false
+  const target = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+  return target > end
+}
+
+/** 召回与隔离记录：结束日期禁用早于开始日期的日期 */
+function recallDisableBeforeStart(date: Date) {
+  const start = scDateStart(recallHistoryFilters.dateFrom)
+  if (!start) return false
+  const target = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+  return target < start
 }
 
 /** 申请明细类型展示：唯一码/定数包/散货，与申请单申请的商品明细类型配对 */
@@ -890,6 +1380,8 @@ async function confirmSelectedPicking() {
     })
     notifySuccess(`拣配出库完成：${result.deliveryNo}，唯一码 ${selectedPickingUniqueCodes.value.length} 个`)
     selectedPickingUniqueCodes.value = []
+    /* 拣配完成 → 关闭弹窗并回到列表（列表由 loadData 刷新）。 */
+    closePickingDialog()
     await loadData()
     return
   }
@@ -915,6 +1407,8 @@ async function confirmSelectedPicking() {
   notifySuccess(`拣配出库完成：${done.join('、')}`)
   selectedPickingLabels.value = []
   pickingLooseRows.value = pickingLooseRows.value.map((row) => ({ ...row, pickQty: 0 }))
+  /* 拣配完成 → 关闭弹窗并回到列表（列表由 loadData 刷新）。 */
+  closePickingDialog()
   await loadData()
 }
 
@@ -991,6 +1485,10 @@ async function resolveConsumption() {
       }
     }
     notifySuccess(`已定位商品：${result.productCode} / ${result.productName}（${result.sourceType === 'package' ? '定数包码' : 'UDI/唯一码'}）`)
+    // 【T5】识别成功后同步刷新消耗列表，
+    // 让「查询」这一个动作既完成识别也完成列表刷新。
+    currentPage.value = 1
+    void loadData()
   } catch (error) {
     notifyError(apiErrorText(error, '查询码解析失败'))
   } finally {
@@ -1137,23 +1635,100 @@ async function runAction(action: string, row?: Record<string, unknown>): Promise
   }
 }
 
-async function confirmConsumptionReversal(row: Record<string, unknown>) {
+/**
+ * 【反消耗确认】使用全站标准确认弹窗（SpdConfirmDialog）。
+ *
+ * 之前的实现走 ElMessageBox.confirm：Element Plus 的 MessageBox 默认是
+ * 「top 偏移」定位，弹窗落在视口偏上位置，和标准页的居中确认框不一致
+ * （用户报「反消耗确认弹窗没有居中」）。
+ * 现在改用 components/common/ConfirmDialog.vue —— 遮罩是 grid + place-items:center，
+ * 弹窗严格落在视口正中，标题 / 正文 / 底部按钮位置与标准页完全一致。
+ */
+const reverseConsumptionConfirmOpen = ref(false)
+const reverseConsumptionTarget = ref<Record<string, unknown> | null>(null)
+
+function confirmConsumptionReversal(row: Record<string, unknown>) {
   const sourceNo = String(row.bizNo || '').trim()
   if (!sourceNo || row.status !== 'confirmed' || reversingConsumption.value
     || !auth.hasPermission('reverse-consumption:write')) return
+  reverseConsumptionTarget.value = row
+  reverseConsumptionConfirmOpen.value = true
+}
+
+async function submitConsumptionReversal() {
+  const row = reverseConsumptionTarget.value
+  if (!row || reversingConsumption.value) return
   reversingConsumption.value = true
   try {
-    try {
-      await ElMessageBox.confirm(
-        `确认冲销消耗单「${sourceNo}」？冲销后将恢复原批次库存，并撤销该单待确认的结算明细。`,
-        '确认反消耗', { type: 'warning', confirmButtonText: '确认冲销', cancelButtonText: '取消' }
-      )
-    } catch {
-      return
-    }
+    reverseConsumptionConfirmOpen.value = false
     await runAction('reverse', row)
   } finally {
     reversingConsumption.value = false
+    reverseConsumptionTarget.value = null
+  }
+}
+
+/* =====================================================================
+ * 【红冲管理的消耗】红冲入口
+ * ---------------------------------------------------------------------
+ * 业务含义：对一条**已确认的科室消耗单**执行红冲（反消耗），
+ *           恢复原批次库存并撤销该单待确认的结算明细。
+ *
+ * 为什么放在「红冲管理」页而不是「科室消耗」页：
+ *   红冲管理是财务/结算侧的动作入口 —— 财务在这里发现某笔消耗不该计费，
+ *   需要就地发起冲销，而不是先切到科室消耗页去找那一行。
+ *   历史上「红冲」入口曾以「反消耗/红冲」按钮的形式存在于科室消耗页的
+ *   业务动作面板（git 81f5dc3 / ac6f44c 的模板），标准化时随面板一起下线，
+ *   只在科室消耗列表的操作列保留了行内「反消耗」按钮；
+ *   红冲管理页因此缺少发起入口，这里补齐。
+ *
+ * 实现：复用既有后端接口 PUT /operational-closure/consumptions/{no}/reverse
+ *      （frontend/src/api/operationalClosure.ts → reverseConsumption），
+ *      与「科室消耗」行内「反消耗」按钮走同一条 runAction('reverse') 通道，
+ *      因此库存恢复、结算撤销、审计留痕的行为完全一致。
+ *
+ * 权限：沿用后端 RBAC 的 reverse-consumption:write，
+ *      与科室消耗页行内「反消耗」按钮同一权限口径。
+ * ===================================================================== */
+const redFlushConsumeOpen = ref(false)
+const redFlushConsumeNo = ref('')
+const redFlushConsumeSubmitting = ref(false)
+const redFlushConsumeError = ref('')
+
+/** 打开红冲消耗弹窗（清空上一次的输入与错误提示） */
+function openRedFlushConsumeDialog() {
+  if (reversingConsumption.value || !auth.hasPermission('reverse-consumption:write')) return
+  redFlushConsumeNo.value = ''
+  redFlushConsumeError.value = ''
+  redFlushConsumeOpen.value = true
+}
+
+/**
+ * 提交红冲消耗。
+ * 复用 runAction('reverse')，因此失败文案、库存恢复与结算撤销
+ * 与「科室消耗」页的行内「反消耗」完全同构。
+ */
+async function submitRedFlushConsume() {
+  const sourceNo = redFlushConsumeNo.value.trim()
+  if (!sourceNo) {
+    redFlushConsumeError.value = '请填写要红冲的消耗单号'
+    return
+  }
+  if (reversingConsumption.value) return
+  reversingConsumption.value = true
+  redFlushConsumeSubmitting.value = true
+  redFlushConsumeError.value = ''
+  try {
+    const ok = await runAction('reverse', { bizNo: sourceNo })
+    if (ok) {
+      redFlushConsumeOpen.value = false
+      redFlushConsumeNo.value = ''
+      // 红冲记录列表需要刷新，新生成的冲销单才会出现在列表顶部
+      await loadData()
+    }
+  } finally {
+    reversingConsumption.value = false
+    redFlushConsumeSubmitting.value = false
   }
 }
 
@@ -1178,10 +1753,16 @@ async function performAction(action: string, row?: Record<string, unknown>) {
   }
   if (action === 'consumption') {
     if (!Number.isInteger(Number(form.quantity)) || Number(form.quantity) <= 0) throw new Error('消耗数量必须为正整数，不支持小数')
-    if (consumptionQueryCode.value.trim() && !consumptionResolved.value) throw new Error('请先查询扫码结果，再登记消耗')
+    /* 【登记消耗】两种来源互斥：
+         · 扫码识别（consumptionResolved 非空）→ 定数包走包级扣减，
+           其余走普通库存扣减（高值耗材必须带唯一码）；
+         · 弹窗内列表点选（consumptionResolved 为空）→ 走普通库存扣减，
+           商品编码取自用户点选的那一行（form.productCode）。
+       这里不再用「有码但没识别结果」抛错拦人 —— 弹窗已经把选择过程
+       完整走完，参数不齐时由下面的 requireText 给出后端中文提示。 */
     if (consumptionResolved.value?.sourceType === 'package') {
       result = await consumeQuotaPackageByCode({
-        code: consumptionQueryCode.value.trim(),
+        code: (consumptionQueryCode.value.trim() || consumptionDialogCode.value.trim()),
         deptName: form.deptName || undefined
       })
     } else {
@@ -1194,6 +1775,8 @@ async function performAction(action: string, row?: Record<string, unknown>) {
     notifySuccess(`科室消耗已登记：${result.consumptionNo}${settlementNos.length ? `，结算单：${settlementNos.join('、')}` : ''}`)
     consumptionQueryCode.value = ''
     consumptionResolved.value = null
+    consumptionDialogCode.value = ''
+    consumptionDialogSelectedBalance.value = null
   }
   if (action === 'reverse') {
     const sourceNo = String(row?.bizNo || '').trim()
@@ -1755,9 +2338,13 @@ const ocPickingUniqueCodeColSettingsPop = useColSettingsPopover({
      - fitMode 'hybrid'：按权重铺满内容区，表格 100% 铺满；
      - 列宽与列显隐持久化到 localStorage；
      - max-height 让表体成为独立滚动区，表头天然固定。
-   ===================================================================== */
+
+   【拣配配送改造】新增「状态」独立列（requisitionStatus），
+   状态条从「申领单号」列里拆出来，因此 storageKey 的版本后缀
+   从 v1 升到 v2，让历史用户本地缓存的列宽 / 列显隐失效并按新默认值重建。 */
 const OCPICKINGREQUISITION_COL_DEFAULTS: ListColumnConfig[] = [
-  { key: 'requisitionNo', label: '申领单号', width: 170, visible: true, weight: 4, minWidth: 130, maxWidth: 250 },
+  { key: 'requisitionNo', label: '申领单号', width: 180, visible: true, weight: 4, minWidth: 130, maxWidth: 250 },
+  { key: 'requisitionStatus', label: '状态', width: 110, visible: true, weight: 2, minWidth: 90, maxWidth: 160 },
   { key: 'requisitionCreateTime', label: '申领单创建时间', width: 170, visible: true, weight: 3, minWidth: 130, maxWidth: 210 },
   { key: 'requisitionType', label: '申领类型', width: 120, visible: true, weight: 2, minWidth: 90, maxWidth: 160 },
   { key: 'partialPickingTime', label: '部分拣配完成时间', width: 170, visible: true, weight: 3, minWidth: 130, maxWidth: 210 },
@@ -1771,7 +2358,7 @@ const OCPICKINGREQUISITION_COL_DEFAULTS: ListColumnConfig[] = [
 ]
 
 const ocPickingRequisitionCols = useListColumns({
-  storageKey: 'spd-oc-picking-requisition-cols-v1',
+  storageKey: 'spd-oc-picking-requisition-cols-v2',
   defaults: OCPICKINGREQUISITION_COL_DEFAULTS,
   fitMode: 'hybrid',
   reservedWidth: 0
@@ -1849,9 +2436,26 @@ const ocRecallInventoryColSettingsPop = useColSettingsPopover({
   popRef: ocRecallInventoryColSettingsPopRef
 })
 
+/**
+ * 【消耗记录】记录类型 → 展示文案与色调。
+ *
+ * 后端 consumptionRecords 查询把「登记 / 反消耗 / 红冲」三类结果 UNION 成一张列表，
+ * 用 recordType 区分：consumption=登记、reverse=反消耗、red_flush=红冲。
+ * 这里的映射只负责展示，不参与业务判断。
+ */
+function consumptionRecordType(row: Record<string, unknown>) {
+  const raw = String(row?.recordType ?? '').toLowerCase()
+  if (raw === 'reverse' || raw === 'reverse_consumption') return { label: '反消耗', tone: 'warning' }
+  if (raw === 'red_flush' || raw === 'redflush') return { label: '红冲', tone: 'danger' }
+  return { label: '登记', tone: 'success' }
+}
+
 /* ===== 统一列表：业务单据（消耗 / 申领 / 缺货通用表头） ===== */
 const OCCLOSUREDOC_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'bizNo', label: '单据号', width: 170, visible: true, weight: 4, minWidth: 130, maxWidth: 250 },
+  /* 【消耗记录】记录类型列：区分「登记 / 反消耗 / 红冲」三种结果。
+     放在单据号之后，保证用户一眼看到本行是哪一类记录。 */
+  { key: 'recordType', label: '记录类型', width: 110, visible: true, weight: 2, minWidth: 90, maxWidth: 140 },
   { key: 'requisitionType', label: '申领类型', width: 120, visible: true, weight: 2, minWidth: 90, maxWidth: 160 },
   { key: 'deptWarehouse', label: '科室 / 库房', width: 180, visible: true, weight: 5, minWidth: 130, maxWidth: 280 },
   { key: 'productCode', label: '商品编码', width: 140, visible: true, weight: 3, minWidth: 110, maxWidth: 200 },
@@ -1863,7 +2467,7 @@ const OCCLOSUREDOC_COL_DEFAULTS: ListColumnConfig[] = [
 ]
 
 const ocClosureDocCols = useListColumns({
-  storageKey: 'spd-oc-closure-doc-cols-v1',
+  storageKey: 'spd-oc-closure-doc-cols-v2',
   defaults: OCCLOSUREDOC_COL_DEFAULTS,
   fitMode: 'hybrid',
   reservedWidth: 0
@@ -1927,21 +2531,16 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
     />
 
     <template v-else-if="type === 'pda' || isRecallPage">
+      <!-- 【标准化】页头只保留标题与刷新：
+           「离线补传」/「召回隔离」这两个业务动作已移入各自列表的
+           动作条（筛选栏与表格之间），与「列设置」同一行，
+           不再单独漂在页头右上角。 -->
       <MdPageHeader
         crumb="供应链业务"
         :title="title"
         :loading="loading"
         @refresh="loadData"
-      >
-        <template #actions>
-          <SpdButton label="离线补传" tone="primary" v-if="type === 'pda'" @click="runAction('pda')">
-          <template #icon><Smartphone :size="16" /></template>
-        </SpdButton>
-          <SpdButton label="召回隔离" tone="primary" v-else @click="openRecallDialog">
-          <template #icon><RotateCcw :size="16" /></template>
-        </SpdButton>
-        </template>
-      </MdPageHeader>
+      />
     </template>
 
     <MdPageHeader
@@ -1972,26 +2571,322 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
          结算对账 / 红冲管理属于结算与财务类页面，无关业务统计卡也不展示；
          高值耗材计费操作同样不展示通用运营 KPI。 -->
 
-    <el-dialog v-model="recallDialogOpen" title="登记召回 / 隔离" width="min(960px, 94vw)" append-to-body :close-on-click-modal="!recallSubmitting">
+    <!-- 召回 / 隔离登记弹窗
+         【标准化】与全站标准弹窗同构：
+           · align-center —— 垂直居中（不再顶部对齐）；
+           · 表单控件统一走标准 el-select / 单层边框原生输入框，
+             不再使用浏览器原生 select 的双层边框外观；
+           · 底部操作区右对齐（取消 → 确认登记）。 -->
+    <BaseModal
+      :open="recallDialogOpen"
+      title="登记召回 / 隔离"
+      subtitle="库存隔离"
+      size="lg"
+      body-max-height="72vh"
+      cancel-text="取消"
+      confirm-text="确认登记"
+      :loading="recallSubmitting"
+      :close-on-overlay="!recallSubmitting"
+      @close="recallDialogOpen = false"
+      @confirm="submitRecallDialog"
+    >
+      <template #body>
       <form @submit.prevent="submitRecallDialog">
-        <div class="supplier-form-grid">
-          <label><span>业务类型</span><select v-model="recallBusinessType"><option value="recall">召回退库（待中心库签收）</option><option value="isolate">隔离（原库房隔离）</option></select></label>
-          <label><span>库存范围</span><select v-model="recallScope" @change="applyRecallScope"><option value="all">{{ recallBusinessType === 'recall' ? '全部非中心库' : '全部库房' }}</option><option v-if="recallBusinessType === 'isolate'" value="primary">一级库</option><option value="secondary">二级库</option><option value="tertiary">三级库</option></select></label>
-          <label><span>科室</span><select v-model="form.deptName" :disabled="!['secondary', 'tertiary'].includes(recallScope)" :required="['secondary', 'tertiary'].includes(recallScope)"><option value="">请选择科室</option><option v-for="item in options.departments" :key="item.deptCode" :value="item.deptName">{{ item.deptName }}</option></select></label>
-          <label><span>库房</span><select v-model="form.warehouseName" :disabled="recallScope === 'all'" :required="recallScope !== 'all'"><option value="">请选择库房</option><option v-for="item in warehouseChoices" :key="item.warehouseName" :value="item.warehouseName">{{ item.warehouseName }}</option></select></label>
-          <label class="wide"><span>商品</span><select v-model="form.productCode" required><option value="">请选择商品</option><option v-for="item in options.products" :key="item.productCode" :value="item.productCode">{{ item.productName }}（{{ item.productCode }}）</option></select></label>
-          <label><span>批号</span><input v-model.trim="recallBatchNo" required placeholder="系统批号或生产批号" /></label>
-          <label><span>原因</span><input v-model.trim="form.reason" required placeholder="填写召回或隔离原因" /></label>
+        <div class="supplier-form-grid oc-dialog-form-grid">
+          <label>
+            <span>业务类型</span>
+            <el-select v-model="recallBusinessType" popper-class="spd-select-popper" aria-label="业务类型">
+              <el-option label="召回退库（待中心库签收）" value="recall" />
+              <el-option label="隔离（原库房隔离）" value="isolate" />
+            </el-select>
+          </label>
+          <label>
+            <span>库存范围</span>
+            <el-select v-model="recallScope" popper-class="spd-select-popper" aria-label="库存范围" @change="applyRecallScope">
+              <el-option :label="recallBusinessType === 'recall' ? '全部非中心库' : '全部库房'" value="all" />
+              <el-option v-if="recallBusinessType === 'isolate'" label="一级库" value="primary" />
+              <el-option label="二级库" value="secondary" />
+              <el-option label="三级库" value="tertiary" />
+            </el-select>
+          </label>
+          <label>
+            <span>科室</span>
+            <el-select
+              v-model="form.deptName"
+              popper-class="spd-select-popper"
+              placeholder="请选择科室"
+              aria-label="科室"
+              :disabled="!['secondary', 'tertiary'].includes(recallScope)"
+            >
+              <el-option v-for="item in options.departments" :key="item.deptCode" :label="item.deptName" :value="item.deptName" />
+            </el-select>
+          </label>
+          <label>
+            <span>库房</span>
+            <el-select
+              v-model="form.warehouseName"
+              popper-class="spd-select-popper"
+              placeholder="请选择库房"
+              aria-label="库房"
+              :disabled="recallScope === 'all'"
+            >
+              <el-option v-for="item in warehouseChoices" :key="item.warehouseName" :label="item.warehouseName" :value="item.warehouseName" />
+            </el-select>
+          </label>
+          <label class="wide">
+            <span>商品</span>
+            <el-select v-model="form.productCode" popper-class="spd-select-popper" placeholder="请选择商品" aria-label="商品">
+              <el-option
+                v-for="item in options.products"
+                :key="item.productCode"
+                :label="`${item.productName}（${item.productCode}）`"
+                :value="item.productCode"
+              />
+            </el-select>
+          </label>
+          <label><span>批号</span><input v-model.trim="recallBatchNo" class="md-input" required placeholder="系统批号或生产批号" /></label>
+          <label><span>原因</span><input v-model.trim="form.reason" class="md-input" required placeholder="填写召回或隔离原因" /></label>
         </div>
         <StatusMessage :message="recallDialogError" tone="error" role="alert" />
-        <div class="dialog-actions"><SpdButton label="取消" tone="neutral" :disabled="recallSubmitting" @click="recallDialogOpen = false"></SpdButton><SpdButton tone="primary" type="submit" :disabled="recallSubmitting">
-          {{ recallSubmitting ? '正在提交...' : '确认登记' }}
-        </SpdButton></div>
       </form>
-    </el-dialog>
+      </template>
+
+      <template #footer>
+        <SpdButton label="取消" tone="neutral" :disabled="recallSubmitting" @click="recallDialogOpen = false"></SpdButton>
+        <SpdButton tone="primary" :disabled="recallSubmitting" :loading="recallSubmitting" @click="submitRecallDialog">
+          {{ recallSubmitting ? '正在提交...' : '确认登记' }}
+        </SpdButton>
+      </template>
+    </BaseModal>
+
+    <!-- 登记消耗确认弹窗
+         【标准化】与全站标准弹窗同构：
+           · BaseModal 外壳（align-center —— 垂直居中）；
+           · 标准头部（浅色渐变底 + 深色字 + 3px 主色竖条）；
+           · 纯白主体 + 标准底部按钮条（1px 上边框 + 按钮右对齐）。
+         【交互 —— 用户原话：「应该点击出现弹窗要用户去做选择，再去消耗」
+           点「登记消耗」→ **弹窗一定出现** → 在弹窗里
+             · 扫码 / 输码 + 「查询」精确识别（定数包码 / UDI / 唯一码），或
+             · 在「可选商品」列表里点选一行（不必扫码）
+           → 填本次消耗数量 → 看「当前库存 / 登记后剩余」
+           → 点「确认登记消耗」才真正扣减库存。 -->
+    <BaseModal
+      :open="consumptionConfirmOpen"
+      title="登记消耗"
+      subtitle="科室消耗"
+      size="lg"
+      body-max-height="76vh"
+      cancel-text="取消"
+      confirm-text="确认登记消耗"
+      :loading="consumptionSubmitting"
+      :close-on-overlay="!consumptionSubmitting"
+      @close="consumptionConfirmOpen = false"
+      @confirm="submitConsumptionConfirm"
+    >
+      <template #body>
+      <!-- 【两段式】上：选择区（扫码/选商品 + 数量）；下：确认摘要 -->
+      <div class="spd-modal-split oc-consumption-dialog">
+        <!-- ================= 选择区 ================= -->
+        <div class="spd-modal-split__form">
+          <div class="spd-modal-form oc-consumption-dialog__form">
+            <div class="spd-modal-section-title">选择消耗商品</div>
+
+            <!-- 扫码 / 输码：精确识别（定数包码 / UDI / 唯一码） -->
+            <label class="oc-consumption-dialog__code">
+              <span>定数包码 / UDI / 唯一码</span>
+              <div class="oc-consumption-dialog__code-row">
+                <input
+                  v-model.trim="consumptionDialogCode"
+                  placeholder="扫码或输入定数包码、UDI、唯一码"
+                  @keyup.enter="resolveConsumptionInDialog"
+                />
+                <SpdButton
+                  label="查询"
+                  tone="neutral"
+                  :loading="consumptionDialogResolving"
+                  @click="resolveConsumptionInDialog"
+                ></SpdButton>
+              </div>
+            </label>
+
+            <!-- 本次消耗数量 -->
+            <label>
+              <span>本次登记消耗数量</span>
+              <input
+                v-integer-quantity
+                v-model.number="consumptionDialogQty"
+                type="number"
+                min="1"
+                placeholder="请输入消耗数量"
+              />
+            </label>
+
+            <!-- 可选商品：点选一行即完成选择（不必扫码） -->
+            <div class="spd-modal-section-title oc-consumption-dialog__list-title">
+              可选商品
+              <span class="muted-hint">当前库房有可用库存的商品，点一行即选中</span>
+            </div>
+            <div class="oc-consumption-dialog__list">
+              <table class="spd-modal-table">
+                <thead>
+                  <tr>
+                    <th>商品</th>
+                    <th>系统批次</th>
+                    <th class="is-num">可用库存</th>
+                    <th class="col-action">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr
+                    v-for="row in consumptionDialogBalances"
+                    :key="`${row.productCode}-${row.systemBatchNo}`"
+                    :class="{ 'is-selected': consumptionDialogSelectedBalance?.systemBatchNo === row.systemBatchNo && consumptionDialogSelectedBalance?.productCode === row.productCode }"
+                    @click="selectConsumptionDialogBalance(row)"
+                  >
+                    <td>
+                      <div class="cell-stack">
+                        <span class="cell-stack__main">{{ row.productName }}</span>
+                        <span class="cell-stack__sub">{{ row.productCode }}</span>
+                      </div>
+                    </td>
+                    <td>{{ row.systemBatchNo || '-' }}</td>
+                    <td class="is-num">{{ row.availableQty }}</td>
+                    <td class="col-action">
+                      <SpdButton
+                        label="选择"
+                        tone="primary"
+                        variant="ghost"
+                        @click.stop="selectConsumptionDialogBalance(row)"
+                      ></SpdButton>
+                    </td>
+                  </tr>
+                  <tr v-if="!consumptionDialogBalances.length">
+                    <td colspan="4" class="is-empty">当前库房没有可用库存的商品，请先扫码识别</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- ================= 确认摘要 ================= -->
+        <div class="spd-modal-split__table">
+          <div class="oc-consumption-summary">
+            <dl>
+              <div class="oc-consumption-summary__row">
+                <dt>商品</dt>
+                <dd>
+                  <strong>{{ consumptionDialogProduct.name }}</strong>
+                  <span class="oc-consumption-summary__meta">
+                    编码 {{ consumptionDialogProduct.code }} · 规格 {{ consumptionDialogProduct.spec }} · 来源：{{ consumptionDialogProduct.sourceLabel }}
+                  </span>
+                </dd>
+              </div>
+              <div class="oc-consumption-summary__row">
+                <dt>库房</dt>
+                <dd>{{ consumptionDialogProduct.warehouse }}</dd>
+              </div>
+              <div class="oc-consumption-summary__row">
+                <dt>本次登记消耗数量</dt>
+                <dd class="oc-consumption-summary__value">{{ consumptionDialogRequestQty }} {{ consumptionDialogProduct.unit }}</dd>
+              </div>
+              <!-- 【用户诉求】登记消耗时必须让用户看清「已经消耗掉多少、还能消耗多少」。
+                   两个数字都直接取自后端账本（resolve 接口 / 库存余额列表），
+                   不是前端根据列表行推算的。 -->
+              <div class="oc-consumption-summary__row">
+                <dt>已消耗数量</dt>
+                <dd class="oc-consumption-summary__value">{{ consumptionDialogConsumedQty }} {{ consumptionDialogProduct.unit }}</dd>
+              </div>
+              <div class="oc-consumption-summary__row">
+                <dt>当前库存</dt>
+                <dd class="oc-consumption-summary__value">{{ consumptionDialogStockQty }} {{ consumptionDialogProduct.unit }}</dd>
+              </div>
+              <div class="oc-consumption-summary__row">
+                <dt>登记后剩余（可消耗）</dt>
+                <dd class="oc-consumption-summary__value" :class="{ 'is-danger': consumptionDialogRemainingQty < 0 }">
+                  {{ consumptionDialogRemainingQty }} {{ consumptionDialogProduct.unit }}
+                </dd>
+              </div>
+            </dl>
+            <p v-if="!consumptionDialogHasProduct" class="oc-consumption-summary__warn">
+              还没有选定商品：请在上方扫码输入定数包码 / UDI / 唯一码并点「查询」，或在「可选商品」列表中点选一行。
+            </p>
+            <p v-else-if="consumptionDialogRemainingQty < 0" class="oc-consumption-summary__warn">
+              剩余数量为负，本次登记数量已超过当前库存，无法登记消耗。
+            </p>
+            <p v-else class="oc-consumption-summary__hint">
+              数量来自当前库房的真实库存账本；登记后库存立即扣减，确认无误再提交。
+            </p>
+          </div>
+        </div>
+      </div>
+      </template>
+
+      <template #footer>
+        <SpdButton label="取消" tone="neutral" :disabled="consumptionSubmitting" @click="consumptionConfirmOpen = false"></SpdButton>
+        <SpdButton
+          tone="primary"
+          :loading="consumptionSubmitting"
+          :disabled="!consumptionDialogHasProduct || consumptionDialogRemainingQty < 0"
+          @click="submitConsumptionConfirm"
+        >
+          {{ consumptionSubmitting ? '正在登记...' : '确认登记消耗' }}
+        </SpdButton>
+      </template>
+    </BaseModal>
+
+    <!-- 【红冲管理的消耗】红冲（反消耗）弹窗
+         【标准化】与全站标准弹窗同构：BaseModal 外壳 +
+         单层输入框 + 底部按钮右对齐（取消 → 确认红冲）。
+         提交走既有 runAction('reverse') 通道，
+         与「科室消耗」页行内「反消耗」按钮完全同一条后端链路。 -->
+    <BaseModal
+      :open="redFlushConsumeOpen"
+      title="红冲消耗"
+      subtitle="红冲管理"
+      size="sm"
+      cancel-text="取消"
+      confirm-text="确认红冲"
+      :loading="redFlushConsumeSubmitting"
+      :close-on-overlay="!redFlushConsumeSubmitting"
+      @close="redFlushConsumeOpen = false"
+      @confirm="submitRedFlushConsume"
+    >
+      <template #body>
+      <form class="oc-red-flush-consume-form" @submit.prevent="submitRedFlushConsume">
+        <label>
+          <span>消耗单号</span>
+          <input
+            v-model.trim="redFlushConsumeNo"
+            class="md-input"
+            type="text"
+            placeholder="填写要红冲的科室消耗单号"
+            autocomplete="off"
+          />
+        </label>
+        <p class="oc-red-flush-consume-hint">
+          红冲后将恢复原批次库存，并撤销该单待确认的结算明细。
+        </p>
+        <StatusMessage :message="redFlushConsumeError" tone="error" role="alert" />
+      </form>
+      </template>
+
+      <template #footer>
+        <SpdButton label="取消" tone="neutral" :disabled="redFlushConsumeSubmitting" @click="redFlushConsumeOpen = false"></SpdButton>
+        <SpdButton tone="primary" :loading="redFlushConsumeSubmitting" @click="submitRedFlushConsume">
+          <template #icon><RotateCcw :size="16" /></template>
+          {{ redFlushConsumeSubmitting ? '红冲中...' : '确认红冲' }}
+        </SpdButton>
+      </template>
+    </BaseModal>
 
     <section v-if="type !== 'settlement' && type !== 'red-flush' && type !== 'high-value' && !isRecallPage"
-      class="hospital-catalog-panel" :class="{ 'consumption-entry-card': type === 'consumption', 'delivery-workspace-card': type === 'delivery' }">
+      class="hospital-catalog-panel"
+      :class="{
+        'consumption-entry-card': type === 'consumption',
+        'delivery-workspace-card': type === 'delivery',
+        'shortage-filter-panel': type === 'shortage'
+      }">
       <div v-if="type === 'delivery'" class="subnav-tabs delivery-tabs" role="tablist" aria-label="拣配配送业务">
         <button v-for="tab in visibleDeliveryTabs"
           :id="'delivery-tab-' + tab.key" :key="tab.key" type="button" role="tab"
@@ -2001,95 +2896,195 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
         </button>
       </div>
       <template v-if="type !== 'delivery' || deliveryTab === 'picking'">
-      <!-- 动作条：左侧「业务动作 / 消耗登记 / 拣配出库」分区标题，
-           右侧本区的动作按钮（智能补货分析 / 提交申领 / 确认拣配出库 / 登记消耗 / 冷链异常）。
-           两者同一行，flex space-between 左右分列（用户诉求：不要单独一行）。 -->
-      <div class="spd-action-bar">
-        <div class="spd-action-bar__main">
-          <div class="section-title" :class="{ 'consumption-section-title': type === 'consumption', 'delivery-section-title': type === 'delivery' }">
-            <template v-if="type === 'consumption'">
-              <i class="consumption-section-icon"><ScanLine :size="20" /></i>
-              <div>
-                <h3>消耗登记</h3>
-                <p class="consumption-section-description">扫描追溯码定位耗材，系统将实时校验科室库房库存</p>
-              </div>
-              <span class="consumption-live-badge"><span></span>实时库存校验</span>
-            </template>
-            <template v-else-if="type === 'delivery'">
-              <Truck :size="20" />
-              <div>
-                <h3>拣配出库</h3>
-                <p class="delivery-section-description">选择待拣配申领单，再按定数包、唯一码或散货完成拣配并出库</p>
-              </div>
-            </template>
-            <template v-else>
-              <ClipboardCheck :size="20" />
-              <h3>业务动作</h3>
-            </template>
-          </div>
-          <span v-if="type === 'consumption'" class="consumption-action-hint">登记后将同步扣减所选科室库房库存，并写入追溯记录</span>
-        </div>
-        <!-- 右侧动作区：仅在确有按钮时渲染，避免出现空的有边框容器 -->
-        <div v-if="hasActionButtons" class="spd-action-bar__aside">
-          <span v-if="type === 'delivery'" class="delivery-action-hint">
-            <template v-if="!selectedPickingItemId">请先在下方「待拣配申领单」中选择要拣配的申领明细</template>
-            <template v-else>已选 {{ selectedPickingLabels.length }} 个定数包 / {{ selectedPickingUniqueCodes.length }} 个唯一码 / 散货 {{ selectedPickingTotal }}，待拣配 {{ selectedPendingQty }}</template>
-          </span>
-          <SpdButton label="智能补货分析" tone="primary" v-if="type === 'shortage'" @click="openSmartAnalysis">
-            <template #icon><AlertTriangle :size="18" /></template>
-          </SpdButton>
-          <SpdButton label="提交申领" tone="primary" v-if="type === 'requisition'" @click="runAction('requisition')">
-            <template #icon><Save :size="18" /></template>
-          </SpdButton>
-          <SpdButton label="确认拣配出库" tone="primary" v-if="type === 'delivery'" :disabled="deliverySubmitting || loading || !selectedPickingItemId || Boolean(pickingLooseStatus)" @click="runAction('delivery')">
-            <template #icon><Truck :size="18" /></template>
-          </SpdButton>
-          <SpdButton label="登记消耗" tone="primary" v-if="type === 'consumption'" @click="runAction('consumption')">
-            <template #icon><PackageCheck :size="18" /></template>
-          </SpdButton>
-          <SpdButton label="冷链异常" tone="primary" v-if="type === 'risk' && !isRecallPage" @click="runAction('cold')">
-            <template #icon><AlertTriangle :size="18" /></template>
-          </SpdButton>
-        </div>
-      </div>
-      <SpdFilterBar :class="{ 'consumption-form-grid': type === 'consumption' }" @submit="applyFilterBarFilters" @reset="resetFilterBarFilters">
+      <!-- 【标准化 T1】原「业务动作」面板已整体删除。
+           它的按钮（智能补货分析 / 提交申领 / 确认拣配出库 / 登记消耗 / 冷链异常）
+           已分别移入对应列表的 MdDataTableCard #toolbar，与该列表的「列设置」同一行；
+           面板本身在筛选栏与列表之间留下的空白带一并删除。 -->
+      <SpdFilterBar
+        :class="{ 'consumption-form-grid': type === 'consumption' }"
+        :aria-label="filterBarLabel"
+        @submit="applyFilterBarFilters"
+        @reset="resetFilterBarFilters"
+      >
         <label v-if="isRecallPage">
           <span>召回范围</span>
-          <select v-model="recallScope" @change="applyRecallScope">
-            <option value="all">全部</option><option value="primary">一级库</option>
-            <option value="secondary">二级库</option><option value="tertiary">三级库</option>
-          </select>
+          <!-- 【标准化】下拉统一走标准 el-select（单边框，无「框中框」）。 -->
+          <el-select
+            v-model="recallScope"
+            popper-class="spd-select-popper"
+            placeholder="全部"
+            aria-label="召回范围"
+            @change="applyRecallScope"
+          >
+            <el-option label="全部" value="all" />
+            <el-option label="一级库" value="primary" />
+            <el-option label="二级库" value="secondary" />
+            <el-option label="三级库" value="tertiary" />
+          </el-select>
         </label>
         <label v-if="!isRecallPage || ['secondary', 'tertiary'].includes(recallScope)">
           <span>科室</span>
-          <select v-if="type === 'delivery'" v-model="pickingFilters.deptCode" @change="applyPickingFilters">
-            <option value="">全部授权科室</option>
-            <option v-for="item in options.departments" :key="item.deptCode" :value="item.deptCode">{{ item.deptName }}</option>
-          </select>
-          <select v-else-if="type === 'consumption'" v-model="form.deptCode">
-            <option v-for="item in options.departments" :key="item.deptCode" :value="item.deptCode">{{ item.deptName }}（{{ item.deptCode }}）</option>
-          </select>
-          <select v-else v-model="form.deptName">
-            <option v-if="type === 'shortage'" value="">全院</option>
-            <option v-for="item in options.departments" :key="item.deptName" :value="item.deptName">{{ item.deptName }}</option>
-          </select>
+          <!-- 【G2】拣配配送的科室下拉统一走标准 el-select（单边框，无「框中框」）。 -->
+          <el-select
+            v-if="type === 'delivery'"
+            v-model="pickingFilters.deptCode"
+            popper-class="spd-select-popper"
+            placeholder="全部授权科室"
+            aria-label="科室"
+            @change="applyPickingFilters"
+          >
+            <el-option label="全部授权科室" value="" />
+            <el-option
+              v-for="item in options.departments"
+              :key="item.deptCode"
+              :label="item.deptName"
+              :value="item.deptCode"
+            />
+          </el-select>
+          <!-- 【G2】科室消耗的下拉统一走标准 el-select（单边框，无「框中框」）。 -->
+          <el-select
+            v-else-if="type === 'consumption'"
+            v-model="form.deptCode"
+            popper-class="spd-select-popper"
+            placeholder="请选择科室"
+          >
+            <el-option
+              v-for="item in options.departments"
+              :key="item.deptCode"
+              :label="`${item.deptName}（${item.deptCode}）`"
+              :value="item.deptCode"
+            />
+          </el-select>
+          <!-- 【G2】补货任务的科室下拉统一走标准 el-select（单边框）。 -->
+          <el-select
+            v-else-if="type === 'shortage'"
+            v-model="form.deptName"
+            popper-class="spd-select-popper"
+            placeholder="全院"
+            aria-label="科室"
+          >
+            <el-option label="全院" value="" />
+            <el-option
+              v-for="item in options.departments"
+              :key="item.deptName"
+              :label="item.deptName"
+              :value="item.deptName"
+            />
+          </el-select>
+          <!-- 【标准化】其余类型（科室申领 / 召回隔离 / PDA 离线）的科室下拉
+               统一走标准 el-select（单边框，无「框中框」）。 -->
+          <el-select
+            v-else
+            v-model="form.deptName"
+            popper-class="spd-select-popper"
+            placeholder="全部科室"
+            aria-label="科室"
+          >
+            <el-option
+              v-for="item in options.departments"
+              :key="item.deptName"
+              :label="item.deptName"
+              :value="item.deptName"
+            />
+          </el-select>
         </label>
         <label v-if="!isRecallPage || recallScope !== 'all'">
           <span>库房</span>
-          <select v-if="type === 'consumption'" v-model="form.warehouseId">
-            <option v-for="item in warehouseChoices" :key="item.warehouseId" :value="item.warehouseId">{{ item.warehouseName }}</option>
-          </select>
-          <select v-else v-model="form.warehouseName">
-            <option v-for="item in warehouseChoices" :key="item.warehouseName" :value="item.warehouseName">{{ item.warehouseName }}</option>
-          </select>
+          <!-- 【G2】科室消耗的下拉统一走标准 el-select（单边框，无「框中框」）。 -->
+          <el-select
+            v-if="type === 'consumption'"
+            v-model="form.warehouseId"
+            popper-class="spd-select-popper"
+            placeholder="请选择库房"
+          >
+            <el-option
+              v-for="item in warehouseChoices"
+              :key="item.warehouseId"
+              :label="item.warehouseName"
+              :value="item.warehouseId"
+            />
+          </el-select>
+          <!-- 【G2】拣配配送 / 补货任务的库房下拉统一走标准 el-select（单边框）。 -->
+          <el-select
+            v-else-if="type === 'delivery' || type === 'shortage'"
+            v-model="form.warehouseName"
+            popper-class="spd-select-popper"
+            placeholder="请选择库房"
+            aria-label="库房"
+          >
+            <el-option
+              v-for="item in warehouseChoices"
+              :key="item.warehouseName"
+              :label="item.warehouseName"
+              :value="item.warehouseName"
+            />
+          </el-select>
+          <!-- 【标准化】其余类型（科室申领 / 召回隔离 / PDA 离线）的库房下拉
+               统一走标准 el-select（单边框，无「框中框」）。 -->
+          <el-select
+            v-else
+            v-model="form.warehouseName"
+            popper-class="spd-select-popper"
+            placeholder="全部库房"
+            aria-label="库房"
+          >
+            <el-option
+              v-for="item in warehouseChoices"
+              :key="item.warehouseName"
+              :label="item.warehouseName"
+              :value="item.warehouseName"
+            />
+          </el-select>
         </label>
+        <!-- 【T1 / T2.2】拣配配送的审批日期区间并入本页唯一的筛选栏，
+             与科室 / 库房同处一行；重置 → 查询 由 SpdFilterBar 统一提供。 -->
+        <template v-if="type === 'delivery'">
+          <label>
+            <span>审批开始日期</span>
+            <el-date-picker
+              v-model="pickingFilters.dateFrom"
+              type="date"
+              format="YYYY-MM-DD"
+              value-format="YYYY-MM-DD"
+              placeholder="开始日期"
+              clearable
+              popper-class="spd-select-popper"
+              class="oc-date-picker"
+              :disabled-date="pickingDisableAfterEnd"
+            />
+          </label>
+          <label>
+            <span>审批结束日期</span>
+            <el-date-picker
+              v-model="pickingFilters.dateTo"
+              type="date"
+              format="YYYY-MM-DD"
+              value-format="YYYY-MM-DD"
+              placeholder="结束日期"
+              clearable
+              popper-class="spd-select-popper"
+              class="oc-date-picker"
+              :disabled-date="pickingDisableBeforeStart"
+            />
+          </label>
+        </template>
         <label v-if="!['shortage', 'delivery', 'consumption'].includes(type)">
           <span>商品</span>
-          <select v-model="form.productCode">
-            <option v-for="item in options.products" :key="item.productCode" :value="item.productCode">
-              {{ item.productCode }} / {{ item.productName }}
-            </option>
-          </select>
+          <!-- 【标准化】下拉统一走标准 el-select（单边框，无「框中框」）。 -->
+          <el-select
+            v-model="form.productCode"
+            popper-class="spd-select-popper"
+            filterable
+            placeholder="全部商品"
+            aria-label="商品"
+          >
+            <el-option
+              v-for="item in options.products"
+              :key="item.productCode"
+              :label="`${item.productCode} / ${item.productName}`"
+              :value="item.productCode"
+            />
+          </el-select>
         </label>
         <template v-if="type === 'consumption'">
           <label class="wide-field">
@@ -2098,16 +3093,14 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
               <input
                 v-model.trim="consumptionQueryCode"
                 @input="consumptionResolved = null"
-                placeholder="扫码或输入定数包码、UDI、唯一码，点击「定位」识别商品"
+                placeholder="扫码或输入定数包码、UDI、唯一码，回车或点击「查询」识别商品"
                 @keyup.enter="resolveConsumption"
               />
-              <!-- 这里刻意不叫「查询」：本按钮只做「按码定位耗材」，
-                   与筛选栏右侧的标准「查询」（提交筛选表单）是两个不同动作。
-                   同名会让科室消耗页出现两个「查询」按钮，用户无从分辨。 -->
-              <SpdButton tone="primary" :disabled="consumptionResolving" @click="resolveConsumption">
-                <template #icon><ScanLine :size="15" /></template>
-                {{ consumptionResolving ? '定位中...' : '定位' }}
-              </SpdButton>
+              <!-- 【T5】原「定位」按钮已删除：
+                   本页只保留**一个**查询动作 —— 筛选栏右侧的标准「查询」按钮。
+                   它既提交筛选条件（科室 / 库房），也会在扫码框有内容时
+                   顺带按码识别耗材；扫码框内回车同样触发识别。
+                   这样页面上不再出现两个语义相近的按钮。 -->
             </div>
           </label>
           <label v-if="consumptionResolved" class="wide-field">
@@ -2115,6 +3108,13 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
             <div class="consumption-resolved">
               <strong>{{ consumptionResolved.productCode }} / {{ consumptionResolved.productName }}</strong>
               <small>{{ consumptionResolved.specModel || '-' }} · {{ consumptionResolved.unit || '-' }} · 来源：{{ consumptionResolved.sourceType === 'package' ? '定数包码' : 'UDI/唯一码' }}<template v-if="consumptionResolved.warehouseName"> · 库房 {{ consumptionResolved.warehouseName }}</template></small>
+              <!-- 【消耗登记】登记前必须先看清「已经用掉多少、还能用多少」，
+                   两个数字都取自后端真实账本（resolve 接口返回），
+                   不是前端根据已登记数据自行推算。 -->
+              <span class="consumption-resolved-qty">
+                <em>已消耗数量：{{ consumptionConsumedQty }}</em>
+                <em>还可消耗数量：{{ consumptionAvailableQty }}</em>
+              </span>
             </div>
           </label>
         </template>
@@ -2124,12 +3124,21 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
           <label v-if="!isRecallPage"><span>温度（冷链）</span><input v-model="form.temperature" type="number" placeholder="冷链异常温度" /></label>
           <label v-if="!isRecallPage">
             <span>召回批号</span>
-            <select v-model.number="recallBatchId" :disabled="recallBatchesLoading || !recallBatches.length">
-              <option :value="null" disabled>请先选择商品</option>
-              <option v-for="batch in recallBatches" :key="String(batch.batchId)" :value="Number(batch.batchId)">
-                {{ batch.systemBatchNo }}（可用 {{ batch.availableQty }}）
-              </option>
-            </select>
+            <!-- 【标准化】下拉统一走标准 el-select（单边框，无「框中框」）。 -->
+            <el-select
+              v-model="recallBatchId"
+              popper-class="spd-select-popper"
+              placeholder="请先选择商品"
+              aria-label="召回批号"
+              :disabled="recallBatchesLoading || !recallBatches.length"
+            >
+              <el-option
+                v-for="batch in recallBatches"
+                :key="String(batch.batchId)"
+                :label="`${batch.systemBatchNo}（可用 ${batch.availableQty}）`"
+                :value="Number(batch.batchId)"
+              />
+            </el-select>
           </label>
           <label v-else>
             <span>召回批号</span>
@@ -2147,9 +3156,20 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
         <template v-if="type === 'shortage'">
           <label>
             <span>补货周期</span>
-            <select v-model="form.replenishmentDays">
-              <option v-for="days in replenishmentDayOptions" :key="days" :value="days">{{ days }} 天</option>
-            </select>
+            <!-- 【G2】补货周期统一走标准 el-select（单边框）。 -->
+            <el-select
+              v-model="form.replenishmentDays"
+              popper-class="spd-select-popper"
+              placeholder="请选择补货周期"
+              aria-label="补货周期"
+            >
+              <el-option
+                v-for="days in replenishmentDayOptions"
+                :key="days"
+                :label="`${days} 天`"
+                :value="days"
+              />
+            </el-select>
           </label>
         </template>
       </SpdFilterBar>
@@ -2157,7 +3177,7 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
             <MdDataTableCard v-if="isRecallPage">
         <template #toolbar>
         <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="ocRecallInventoryColSettingsAnchorRef"
+          <SpdButton label="列设置" tone="warning" variant="ghost" ref="ocRecallInventoryColSettingsAnchorRef"
            
            
             @click="ocRecallInventoryCols.settingsOpen.value = !ocRecallInventoryCols.settingsOpen.value">
@@ -2178,9 +3198,9 @@ ref="ocRecallInventoryColSettingsPopRef"
         </div>
         </template>
         <div class="ulc-table-wrap">
-          <el-table
-            ref="ocRecallInventoryTableRef"
-            :data="recallInventoryRows"
+            <el-table
+              ref="ocRecallInventoryTableRef"
+              :data="pagedRecallInventoryRows"
             border
             stripe
             class="ulc-table is-sticky"
@@ -2345,32 +3365,50 @@ ref="ocRecallInventoryColSettingsPopRef"
                 <span class="ulc-wrap-text ulc-number"><strong>{{ row.totalQty }}</strong></span>
               </template>
             </el-table-column>
-            <template #empty>
-              <MdEmptyState text="当前范围暂无可召回库存" />
-            </template>
-          </el-table>
-        </div>
+              <template #empty>
+                <MdEmptyState text="当前范围暂无可召回库存" />
+              </template>
+            </el-table>
+          </div>
+        <!-- 【T7】每个列表都要有自己的分页器 -->
+        <template #pagination>
+          <MdPagination
+            :page="recallInventoryPage"
+            :total-pages="recallInventoryTotalPages"
+            :total="recallInventoryTotal"
+            :size="recallInventorySize"
+            :loading="recallBatchesLoading"
+            @update:page="changeRecallInventoryPage"
+            @update:size="changeRecallInventorySize"
+          />
+        </template>
       </MdDataTableCard>
 
       <div v-if="type === 'delivery'" id="delivery-panel-picking" class="picking-workbench"
         role="tabpanel" aria-labelledby="delivery-tab-picking">
         <section class="picking-panel picking-panel--requisition">
-          <form class="settlement-filters" aria-label="待拣配申领日期查询" @submit.prevent="applyPickingFilters">
-            <label><span>审批开始日期</span><input v-model="pickingFilters.dateFrom" class="md-input" type="date" :max="pickingFilters.dateTo || undefined" /></label>
-            <label><span>审批结束日期</span><input v-model="pickingFilters.dateTo" class="md-input" type="date" :min="pickingFilters.dateFrom || undefined" /></label>
-            <div class="settlement-query-actions">
-              <SpdButton label="查询" tone="primary" type="submit">
-                <template #icon><Search :size="16" /></template>
-              </SpdButton>
-              <SpdButton label="重置" tone="neutral" @click="resetPickingFilters">
-                <template #icon><RefreshCw :size="16" /></template>
-              </SpdButton>
-            </div>
-          </form>
+          <!-- 【拣配配送改造】页面上**只有这一张列表**（待拣配申领单）。
+               原先同屏并排的「散货拣配 / 可用定数包 / 可用唯一码」三张明细表
+               已移入标准弹窗：点击某一行 → 打开「拣配出库」弹窗 →
+               在弹窗内完成拣配（明细表 + 分页 + 确认拣配出库）。
+
+               【单边框 / 扁平化】用户报「拣配配送的拣配管理不要拣配出库副标题，
+               并且列表去掉外层边框」：
+                 · 副标题「拣配出库」与弹窗标题同名，页面上重复；
+                   这里改成能说明列表内容的标题「待拣配申领单」。
+                 · 外层 .picking-panel--requisition 原本自带 1px 边框 + 24px 内边距，
+                   里面的 .md-table-card 又带 1px 边框 → 「框中框」；
+                   现在外壳拍平（边框 / 圆角 / 阴影 / 内边距全清），
+                   只保留 .md-table-card 这一圈标准边框，
+                   与标准页「待审批目录」的结构完全一致。 -->
+          <div class="section-title compact">
+            <h3>待拣配申领单</h3>
+          </div>
                     <MdDataTableCard>
             <template #toolbar>
+            <!-- 「列设置」放在工具条最左（与其它标准页一致）。 -->
             <div class="ulc-col-settings">
-              <SpdButton label="列设置" tone="neutral" ref="ocPickingRequisitionColSettingsAnchorRef"
+              <SpdButton label="列设置" tone="warning" variant="ghost" ref="ocPickingRequisitionColSettingsAnchorRef"
                
                
                 @click="ocPickingRequisitionCols.settingsOpen.value = !ocPickingRequisitionCols.settingsOpen.value">
@@ -2412,14 +3450,25 @@ ref="ocPickingRequisitionColSettingsPopRef"
                     <span class="ulc-th-text">申领单号</span>
                   </template>
                   <template #default="{ row }">
-                    <span class="ulc-cell-stack">
-                      <strong>{{ row.requisitionNo }}</strong>
-                      <SpdStatusChip
-                        v-if="String(row.status || '') === 'partial_picked'"
-                        tone="warning"
-                        :label="formatStatusText(row.status)"
-                      />
-                    </span>
+                    <span class="ulc-wrap-text">{{ row.requisitionNo }}</span>
+                  </template>
+                </el-table-column>
+                <!-- 【拣配配送改造】状态条独立成一列，
+                     不再与「申领单号」挤在同一列里（避免单号被状态条挤断行）。 -->
+                <el-table-column
+                  column-key="requisitionStatus"
+                  v-if="isOcPickingRequisitionColVisible('requisitionStatus')"
+                  label="状态"
+                  v-bind="ocPickingRequisitionColBinding('requisitionStatus')"
+                >
+                  <template #header>
+                    <span class="ulc-th-text">状态</span>
+                  </template>
+                  <template #default="{ row }">
+                    <SpdStatusChip
+                      :tone="String(row.status || '') === 'partial_picked' ? 'warning' : 'neutral'"
+                      :label="formatStatusText(row.status)"
+                    />
                   </template>
                 </el-table-column>
                 <el-table-column
@@ -2562,15 +3611,8 @@ ref="ocPickingRequisitionColSettingsPopRef"
                   </template>
                   <template #default="{ row }">
                   <div class="ulc-actions">
-                    <button :aria-pressed="selectedPickingItemId === String(row.itemId)"
-                      @click="selectPickingRequisition(row)" class="ulc-action" type="button">{{ selectedPickingItemId === String(row.itemId) ? '已选择' : '选择' }}</button>
+                    <button @click="openPickingDialog(row)" class="ulc-action" type="button">拣配出库</button>
                   </div>
-                  <!-- 已选中的散货明细行旁显示查询状态：
-                       加载中 / 查询失败 / 无可用散货，让用户知道为什么不能提交出库。 -->
-                  <span
-                    v-if="selectedPickingItemId === String(row.itemId) && pickingLooseStatus"
-                    class="muted-cell"
-                    :role="pickingLooseError ? 'alert' : 'status'">{{ pickingLooseStatus }}</span>
                   </template>
                 </el-table-column>
                 <template #empty>
@@ -2592,16 +3634,38 @@ ref="ocPickingRequisitionColSettingsPopRef"
           </MdDataTableCard>
         </section>
 
+        <!-- ===================================================================
+             【拣配配送改造】拣配出库弹窗
+             -------------------------------------------------------------------
+             页面上只保留「待拣配申领单」一张列表；
+             以下三张货源明细表（唯一码 / 定数包 / 散货）连同分页与
+             「确认拣配出库」一起移入弹窗，避免多张列表同屏堆叠。
+             =================================================================== -->
+        <BaseModal
+          :open="pickingDialogOpen"
+          :title="pickingDialogTitle"
+          subtitle="拣配出库"
+          size="xl"
+          body-max-height="78vh"
+          cancel-text="取消"
+          confirm-text="确认拣配出库"
+          :loading="deliverySubmitting"
+          :close-on-overlay="!deliverySubmitting"
+          @close="closePickingDialog"
+          @confirm="runAction('delivery')"
+        >
+          <template #body>
+          <div class="picking-dialog__body">
         <!-- 唯一码/UDI 类型：展示申请单绑定的唯一码 -->
         <section v-if="selectedPickingItemType === 'unique_code'" class="picking-panel">
           <div class="section-title compact">
             <h3>可用唯一码 / UDI</h3>
             <span class="muted-hint">已选 {{ selectedPickingUniqueCodes.length }} / 待拣配 {{ selectedPendingQty }}</span>
           </div>
-                    <MdDataTableCard>
+                    <MdDataTableCard class="picking-dialog__card">
             <template #toolbar>
             <div class="ulc-col-settings">
-              <SpdButton label="列设置" tone="neutral" ref="ocPickingUniqueCodeColSettingsAnchorRef"
+              <SpdButton label="列设置" tone="warning" variant="ghost" ref="ocPickingUniqueCodeColSettingsAnchorRef"
                
                
                 @click="ocPickingUniqueCodeCols.settingsOpen.value = !ocPickingUniqueCodeCols.settingsOpen.value">
@@ -2625,11 +3689,10 @@ ref="ocPickingUniqueCodeColSettingsPopRef"
               <el-table
                 ref="ocPickingUniqueCodeTableRef"
                 :data="pagePickingDetails(pickingUniqueCodeRows)"
-                border
-                stripe
-                class="ulc-table is-sticky"
-                :max-height="fillHeightOcPickingUniqueCode.maxHeight"
+                class="ulc-table is-sticky spd-modal-el-table"
+                :max-height="PICKING_DIALOG_TABLE_MAX_HEIGHT"
                 style="width: 100%"
+                border
                 :empty-text="'该申请明细没有可拣配的唯一码/UDI'"
                 @header-dragend="(width: number, oldWidth: number, column: any) => ocPickingUniqueCodeCols.handleHeaderDragEnd(width, oldWidth, column)"
               >
@@ -2733,10 +3796,10 @@ ref="ocPickingUniqueCodeColSettingsPopRef"
           <template #icon><Search :size="15" /></template>
         </SpdButton>
           </div>
-                    <MdDataTableCard>
+                    <MdDataTableCard class="picking-dialog__card">
             <template #toolbar>
             <div class="ulc-col-settings">
-              <SpdButton label="列设置" tone="neutral" ref="ocPickingQuotaPackageColSettingsAnchorRef"
+              <SpdButton label="列设置" tone="warning" variant="ghost" ref="ocPickingQuotaPackageColSettingsAnchorRef"
                
                
                 @click="ocPickingQuotaPackageCols.settingsOpen.value = !ocPickingQuotaPackageCols.settingsOpen.value">
@@ -2760,11 +3823,10 @@ ref="ocPickingQuotaPackageColSettingsPopRef"
               <el-table
                 ref="ocPickingQuotaPackageTableRef"
                 :data="pagePickingDetails(pickingPackageRows)"
-                border
-                stripe
-                class="ulc-table is-sticky"
-                :max-height="fillHeightOcPickingQuotaPackage.maxHeight"
+                class="ulc-table is-sticky spd-modal-el-table"
+                :max-height="PICKING_DIALOG_TABLE_MAX_HEIGHT"
                 style="width: 100%"
+                border
                 :empty-text="'请选择申领单和库房后查看可用定数包'"
                 @header-dragend="(width: number, oldWidth: number, column: any) => ocPickingQuotaPackageCols.handleHeaderDragEnd(width, oldWidth, column)"
               >
@@ -2892,10 +3954,10 @@ ref="ocPickingQuotaPackageColSettingsPopRef"
             <h3>散货拣配</h3>
             <span class="muted-hint">已选合计 {{ selectedPickingTotal }} / 待拣配 {{ selectedPendingQty }}（基础单位）</span>
           </div>
-                    <MdDataTableCard>
+                    <MdDataTableCard class="picking-dialog__card">
             <template #toolbar>
             <div class="ulc-col-settings">
-              <SpdButton label="列设置" tone="neutral" ref="ocPickingLooseColSettingsAnchorRef"
+              <SpdButton label="列设置" tone="warning" variant="ghost" ref="ocPickingLooseColSettingsAnchorRef"
                
                
                 @click="ocPickingLooseCols.settingsOpen.value = !ocPickingLooseCols.settingsOpen.value">
@@ -2919,11 +3981,10 @@ ref="ocPickingLooseColSettingsPopRef"
               <el-table
                 ref="ocPickingLooseTableRef"
                 :data="pagePickingDetails(pickingLooseRows)"
-                border
-                stripe
-                class="ulc-table is-sticky"
-                :max-height="fillHeightOcPickingLoose.maxHeight"
+                class="ulc-table is-sticky spd-modal-el-table"
+                :max-height="PICKING_DIALOG_TABLE_MAX_HEIGHT"
                 style="width: 100%"
+                border
                 :empty-text="'暂无可拣配散货'"
                 @header-dragend="(width: number, oldWidth: number, column: any) => ocPickingLooseCols.handleHeaderDragEnd(width, oldWidth, column)"
               >
@@ -3011,6 +4072,29 @@ ref="ocPickingLooseColSettingsPopRef"
           </MdDataTableCard>
         </section>
         </template>
+          </div>
+
+          </template>
+
+          <template #foot-hint>
+            <span class="delivery-action-hint">
+              已选 {{ selectedPickingLabels.length }} 个定数包 / {{ selectedPickingUniqueCodes.length }} 个唯一码 / 散货 {{ selectedPickingTotal }}，待拣配 {{ selectedPendingQty }}
+            </span>
+          </template>
+
+          <template #footer>
+            <SpdButton label="取消" tone="neutral" :disabled="deliverySubmitting" @click="closePickingDialog"></SpdButton>
+            <SpdButton
+              label="确认拣配出库"
+              tone="primary"
+              :loading="deliverySubmitting"
+              :disabled="deliverySubmitting || loading || !selectedPickingItemId || Boolean(pickingLooseStatus)"
+              @click="runAction('delivery')"
+            >
+              <template #icon><Truck :size="18" /></template>
+            </SpdButton>
+          </template>
+        </BaseModal>
       </div>
       </template>
 
@@ -3020,7 +4104,7 @@ ref="ocPickingLooseColSettingsPopRef"
             <MdDataTableCard>
         <template #toolbar>
         <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="ocReturnQueueColSettingsAnchorRef"
+          <SpdButton label="列设置" tone="warning" variant="ghost" ref="ocReturnQueueColSettingsAnchorRef"
            
            
             @click="ocReturnQueueCols.settingsOpen.value = !ocReturnQueueCols.settingsOpen.value">
@@ -3298,62 +4382,96 @@ ref="ocRecallQueueColSettingsPopRef"
 
     </section>
 
-    <section v-if="type !== 'high-value' && type !== 'delivery'" class="hospital-catalog-panel" :class="{ 'consumption-history-card': type === 'consumption', 'finance-detail-card': type === 'settlement' }">
-      <div class="section-title" :class="{ 'consumption-section-title': type === 'consumption' }">
-        <template v-if="type === 'consumption'">
-          <i class="consumption-section-icon is-history"><History :size="20" /></i>
-          <div>
-            <h3>消耗记录</h3>
-            <p class="consumption-section-description">按时间倒序展示登记、反消耗及红冲结果。成本金额保留原批次口径，供应商结算金额请查看结算对账。</p>
-          </div>
-        </template>
-        <template v-else>
-          <History :size="20" />
-          <h3>{{ isRecallPage ? '召回与隔离记录' : type === 'settlement' ? '结算明细' : '业务单据' }}</h3>
-        </template>
+    <section v-if="type !== 'high-value' && type !== 'delivery'" class="hospital-catalog-panel" :class="{ 'consumption-history-card': type === 'consumption', 'finance-detail-card': type === 'settlement', 'shortage-list-panel': type === 'shortage' }">
+      <!-- 【标准化 · 区块标题整块删除】
+           用户诉求：科室消耗 / 召回与隔离 / PDA 离线记录 / 结算对账 /
+           红冲管理 / 批次调价 各页去掉区块标题，
+           页面直接进入「筛选 → 列表 → 分页」（与标准页「待审批目录 /
+           医院目录」一致）。
+           原先这里渲染的是「消耗记录 / 召回与隔离记录 / 业务单据 /
+           结算明细」标题块，现在整块标题（含图标）删除。
+           ⚠️ 「业务单据」标题原本被多个类型共用，
+              这里按类型精确排除：科室消耗（consumption）、
+              召回与隔离（recall-isolation）、PDA 离线记录（pda）、
+              结算对账（settlement）、红冲管理（red-flush）都不再显示；
+              其余类型（科室申领 / 补货任务等）保留原标题。 -->
+      <div v-if="!['consumption', 'pda', 'settlement', 'red-flush'].includes(type) && !isRecallPage" class="section-title">
+        <History :size="20" />
+        <h3>业务单据</h3>
       </div>
       <div v-if="type === 'settlement'" class="settlement-query">
-        <form class="settlement-filters" aria-label="结算明细查询" @submit.prevent="applySettlementFiltersWithGuard">
-          <label><span>申领开始日期</span><input v-model="settlementFilters.dateFrom" class="md-input" type="date" :max="settlementFilters.dateTo || undefined" /></label>
-          <label><span>申领结束日期</span><input v-model="settlementFilters.dateTo" class="md-input" type="date" :min="settlementFilters.dateFrom || undefined" /></label>
+        <!-- 【T7】结算明细筛选统一改用 SpdFilterBar：
+             字段栅格 + 右侧独立操作区，按钮顺序「重置 → 查询」由组件保证。 -->
+        <SpdFilterBar class="settlement-filters" aria-label="结算明细查询" @submit="applySettlementFiltersWithGuard" @reset="resetSettlementFilters">
+          <label><span>申领开始日期</span>
+            <el-date-picker
+              v-model="settlementFilters.dateFrom"
+              type="date"
+              format="YYYY-MM-DD"
+              value-format="YYYY-MM-DD"
+              placeholder="开始日期"
+              clearable
+              popper-class="spd-select-popper"
+              class="oc-date-picker"
+              :disabled-date="settlementDisableAfterEnd"
+            />
+          </label>
+          <label><span>申领结束日期</span>
+            <el-date-picker
+              v-model="settlementFilters.dateTo"
+              type="date"
+              format="YYYY-MM-DD"
+              value-format="YYYY-MM-DD"
+              placeholder="结束日期"
+              clearable
+              popper-class="spd-select-popper"
+              class="oc-date-picker"
+              :disabled-date="settlementDisableBeforeStart"
+            />
+          </label>
           <label><span>追溯码</span><input v-model.trim="settlementFilters.traceCode" class="md-input" type="search" placeholder="UDI、唯一码或定数包码" /></label>
           <label><span>科室</span><input v-model.trim="settlementFilters.deptName" class="md-input" type="search" placeholder="输入结算科室名称" /></label>
           <label><span>商品信息</span><input v-model.trim="settlementFilters.productKeyword" class="md-input" type="search" placeholder="编码、名称、规格、厂家或注册证" /></label>
           <label>
             <span>结算货型</span>
-            <select v-model="settlementFilters.goodsType" class="md-select" @change="applySettlementFiltersWithGuard">
-              <option value="">全部货型</option>
-              <option value="high_value">高值耗材</option>
-              <option value="quota_package">定数包</option>
-              <option value="loose">散货</option>
-              <option value="unknown">待核对货型</option>
-            </select>
+            <!-- 【标准化】下拉统一走标准 el-select（单边框，无「框中框」）。 -->
+            <el-select
+              v-model="settlementFilters.goodsType"
+              popper-class="spd-select-popper"
+              placeholder="全部货型"
+              aria-label="结算货型"
+              @change="applySettlementFiltersWithGuard"
+            >
+              <el-option label="全部货型" value="" />
+              <el-option label="高值耗材" value="high_value" />
+              <el-option label="定数包" value="quota_package" />
+              <el-option label="散货" value="loose" />
+              <el-option label="待核对货型" value="unknown" />
+            </el-select>
           </label>
           <label>
             <span>排序</span>
-            <select v-model="settlementFilters.sort" class="md-select" @change="applySettlementFiltersWithGuard">
-              <option value="timeDesc">申领时间从新到旧</option>
-              <option value="timeAsc">申领时间从旧到新</option>
-              <option value="departmentAsc">科室名称升序</option>
-              <option value="departmentDesc">科室名称降序</option>
-            </select>
+            <!-- 【标准化】下拉统一走标准 el-select（单边框，无「框中框」）。 -->
+            <el-select
+              v-model="settlementFilters.sort"
+              popper-class="spd-select-popper"
+              placeholder="申领时间从新到旧"
+              aria-label="排序"
+              @change="applySettlementFiltersWithGuard"
+            >
+              <el-option label="申领时间从新到旧" value="timeDesc" />
+              <el-option label="申领时间从旧到新" value="timeAsc" />
+              <el-option label="科室名称升序" value="departmentAsc" />
+              <el-option label="科室名称降序" value="departmentDesc" />
+            </el-select>
           </label>
-          <div class="settlement-query-actions">
-            <SpdButton label="查询" tone="primary" type="submit">
-              <template #icon><Search :size="16" /></template>
-            </SpdButton>
-            <SpdButton label="重置" tone="neutral" @click="resetSettlementFilters">
-              <template #icon><RefreshCw :size="16" /></template>
-            </SpdButton>
-          </div>
-        </form>
+        </SpdFilterBar>
         <StatusMessage :message="settlementFilterError" tone="error" role="alert" />
-        <p class="settlement-query-hint">申领日期仅匹配可关联申领单的明细。同一定数包仅在首条结算明细计 1 包。</p>
       </div>
             <MdDataTableCard v-if="type === 'settlement'">
         <template #toolbar>
         <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="ocSettlementColSettingsAnchorRef"
+          <SpdButton label="列设置" tone="warning" variant="ghost" ref="ocSettlementColSettingsAnchorRef"
            
            
             @click="ocSettlementCols.settingsOpen.value = !ocSettlementCols.settingsOpen.value">
@@ -3684,37 +4802,78 @@ ref="ocSettlementColSettingsPopRef"
             </template>
           </el-table>
         </div>
+        <!-- 【T7】每个列表都要有自己的分页器（与「业务单据」列表共用同一套分页状态） -->
+        <template #pagination>
+          <MdPagination
+            :page="currentPage"
+            :total-pages="Math.max(1, Math.ceil(totalItems / Math.max(pageSize, 1)))"
+            :total="totalItems"
+            :size="pageSize"
+            :loading="loading"
+            @update:page="changePage"
+            @update:size="changePageSize"
+          />
+        </template>
       </MdDataTableCard>
       <div v-else-if="type === 'red-flush'" class="table-scroll">
         <div class="settlement-query">
-          <form class="settlement-filters" aria-label="红冲记录查询" @submit.prevent="applyRedFlushFilters">
+          <!-- 【T7】红冲筛选统一改用标准筛选栏 SpdFilterBar：
+               按钮顺序「重置 → 查询」由组件保证，与其它标准页一致。 -->
+          <SpdFilterBar class="settlement-filters" aria-label="红冲记录查询" @submit="applyRedFlushFilters" @reset="resetRedFlushFilters">
             <label><span>科室</span>
-              <select v-model="redFlushFilters.deptCode" class="md-select" @change="redFlushFilters.warehouseId = ''">
-                <option value="">全部授权科室</option>
-                <option v-for="dept in redFlushOptions.departments" :key="dept.deptCode" :value="dept.deptCode">{{ dept.deptName }}</option>
-              </select>
+              <!-- 【标准化】下拉统一走标准 el-select（单边框，无「框中框」）。 -->
+              <el-select
+                v-model="redFlushFilters.deptCode"
+                popper-class="spd-select-popper"
+                placeholder="全部授权科室"
+                aria-label="科室"
+                @change="redFlushFilters.warehouseId = ''"
+              >
+                <el-option label="全部授权科室" value="" />
+                <el-option
+                  v-for="dept in redFlushOptions.departments"
+                  :key="dept.deptCode"
+                  :label="dept.deptName"
+                  :value="dept.deptCode"
+                />
+              </el-select>
             </label>
             <label><span>库房</span>
-              <select v-model="redFlushFilters.warehouseId" class="md-select" :disabled="!redFlushFilters.deptCode || !redFlushWarehouses.length">
-                <option value="">{{ !redFlushFilters.deptCode ? '请先选择科室' : redFlushWarehouses.length ? '该科室全部库房' : '该科室暂无关联库房' }}</option>
-                <option v-for="warehouse in redFlushWarehouses" :key="warehouse.warehouseId" :value="String(warehouse.warehouseId)">{{ warehouse.warehouseName }}</option>
-              </select>
+              <!-- 【标准化】下拉统一走标准 el-select（单边框，无「框中框」）。 -->
+              <el-select
+                v-model="redFlushFilters.warehouseId"
+                popper-class="spd-select-popper"
+                :placeholder="!redFlushFilters.deptCode ? '请先选择科室' : redFlushWarehouses.length ? '该科室全部库房' : '该科室暂无关联库房'"
+                aria-label="库房"
+                :disabled="!redFlushFilters.deptCode || !redFlushWarehouses.length"
+              >
+                <el-option
+                  v-for="warehouse in redFlushWarehouses"
+                  :key="warehouse.warehouseId"
+                  :label="warehouse.warehouseName"
+                  :value="String(warehouse.warehouseId)"
+                />
+              </el-select>
             </label>
-            <div class="settlement-query-actions">
-              <SpdButton label="查询" tone="primary" type="submit">
-                <template #icon><Search :size="16" /></template>
-              </SpdButton>
-              <SpdButton label="重置" tone="neutral" @click="resetRedFlushFilters">
-                <template #icon><RefreshCw :size="16" /></template>
-              </SpdButton>
-            </div>
-          </form>
+          </SpdFilterBar>
           <StatusMessage :message="redFlushError" tone="error" role="alert" />
         </div>
               <MdDataTableCard>
         <template #toolbar>
+        <!-- 【红冲管理的消耗】发起红冲（反消耗）的入口。
+             动作按钮与「列设置」同一行，且位于「列设置」之前。
+             权限按后端 RBAC 映射：/operational-closure/consumptions/{no}/reverse
+             → reverse-consumption:write。 -->
+        <SpdButton
+          label="红冲消耗"
+          tone="primary"
+          v-if="auth.hasPermission('reverse-consumption:write')"
+          @click="openRedFlushConsumeDialog"
+        >
+          <template #icon><RotateCcw :size="16" /></template>
+        </SpdButton>
         <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="ocRedFlushColSettingsAnchorRef"
+          <SpdButton label="列设置" tone="warning" variant="ghost" ref="ocRedFlushColSettingsAnchorRef"
            
            
             @click="ocRedFlushCols.settingsOpen.value = !ocRedFlushCols.settingsOpen.value">
@@ -3856,31 +5015,67 @@ ref="ocRedFlushColSettingsPopRef"
             </template>
           </el-table>
         </div>
+        <!-- 【T7】每个列表都要有自己的分页器（与「业务单据」列表共用同一套分页状态） -->
+        <template #pagination>
+          <MdPagination
+            :page="currentPage"
+            :total-pages="Math.max(1, Math.ceil(totalItems / Math.max(pageSize, 1)))"
+            :total="totalItems"
+            :size="pageSize"
+            :loading="loading"
+            @update:page="changePage"
+            @update:size="changePageSize"
+          />
+        </template>
       </MdDataTableCard>
       </div>
       <template v-else-if="isRecallPage">
         <div class="settlement-query">
-          <form class="settlement-filters" aria-label="召回与隔离记录查询" @submit.prevent="applyRecallHistoryFilters">
-            <label><span>开始日期</span><input v-model="recallHistoryFilters.dateFrom" type="date" class="md-input" :max="recallHistoryFilters.dateTo || undefined" /></label>
-            <label><span>结束日期</span><input v-model="recallHistoryFilters.dateTo" type="date" class="md-input" :min="recallHistoryFilters.dateFrom || undefined" /></label>
+          <!-- 【T7】召回与隔离记录筛选统一改用 SpdFilterBar：
+               字段栅格 + 右侧独立操作区，按钮顺序「重置 → 查询」由组件保证。 -->
+          <SpdFilterBar class="settlement-filters" aria-label="召回与隔离记录查询" @submit="applyRecallHistoryFilters" @reset="resetRecallHistoryFilters">
+            <label><span>开始日期</span>
+              <el-date-picker
+                v-model="recallHistoryFilters.dateFrom"
+                type="date"
+                format="YYYY-MM-DD"
+                value-format="YYYY-MM-DD"
+                placeholder="开始日期"
+                clearable
+                popper-class="spd-select-popper"
+                class="oc-date-picker"
+                :disabled-date="recallDisableAfterEnd"
+              />
+            </label>
+            <label><span>结束日期</span>
+              <el-date-picker
+                v-model="recallHistoryFilters.dateTo"
+                type="date"
+                format="YYYY-MM-DD"
+                value-format="YYYY-MM-DD"
+                placeholder="结束日期"
+                clearable
+                popper-class="spd-select-popper"
+                class="oc-date-picker"
+                :disabled-date="recallDisableBeforeStart"
+              />
+            </label>
             <label><span>商品名称</span><input v-model.trim="recallHistoryFilters.productName" type="search" class="md-input" /></label>
             <label><span>商品编码</span><input v-model.trim="recallHistoryFilters.productCode" type="search" class="md-input" /></label>
             <label><span>来源科室</span><input v-model.trim="recallHistoryFilters.deptName" type="search" class="md-input" /></label>
-            <div class="settlement-query-actions">
-              <SpdButton label="查询" tone="primary" type="submit">
-                <template #icon><Search :size="16" /></template>
-              </SpdButton>
-              <SpdButton label="重置" tone="neutral" @click="resetRecallHistoryFilters">
-                <template #icon><RefreshCw :size="16" /></template>
-              </SpdButton>
-            </div>
-          </form>
+          </SpdFilterBar>
           <StatusMessage :message="recallHistoryError" tone="error" role="alert" />
         </div>
                 <MdDataTableCard>
           <template #toolbar>
+          <!-- 【标准化】召回隔离业务动作已移入本列表工具条，
+               与「列设置」同一行（列设置保持工具条最后一项）。
+               权限按后端 RBAC 映射：/operational-closure/recalls → recall-isolation:write。 -->
+          <SpdButton label="召回隔离" tone="primary" v-if="auth.canWrite('recall-isolation')" @click="openRecallDialog">
+            <template #icon><RotateCcw :size="16" /></template>
+          </SpdButton>
           <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="neutral" ref="ocRecallHistoryColSettingsAnchorRef"
+            <SpdButton label="列设置" tone="warning" variant="ghost" ref="ocRecallHistoryColSettingsAnchorRef"
              
              
               @click="ocRecallHistoryCols.settingsOpen.value = !ocRecallHistoryCols.settingsOpen.value">
@@ -4048,13 +5243,45 @@ ref="ocRecallHistoryColSettingsPopRef"
               </template>
             </el-table>
           </div>
+          <!-- 【T7】每个列表都要有自己的分页器（与「业务单据」列表共用同一套分页状态） -->
+          <template #pagination>
+            <MdPagination
+              :page="currentPage"
+              :total-pages="Math.max(1, Math.ceil(totalItems / Math.max(pageSize, 1)))"
+              :total="totalItems"
+              :size="pageSize"
+              :loading="loading"
+              @update:page="changePage"
+              @update:size="changePageSize"
+            />
+          </template>
         </MdDataTableCard>
       </template>
       <div v-else>
         <MdDataTableCard>
           <template #toolbar>
+            <!-- 【标准化 T1】原「业务动作」面板的按钮已移入本列表工具条，
+                 与「列设置」同一行。 -->
+            <SpdButton label="智能补货分析" tone="primary" v-if="type === 'shortage'" @click="openSmartAnalysis">
+              <template #icon><AlertTriangle :size="18" /></template>
+            </SpdButton>
+            <SpdButton label="提交申领" tone="primary" v-if="type === 'requisition'" @click="runAction('requisition')">
+              <template #icon><Save :size="18" /></template>
+            </SpdButton>
+            <SpdButton label="登记消耗" tone="primary" v-if="type === 'consumption'" @click="openConsumptionConfirm">
+              <template #icon><PackageCheck :size="18" /></template>
+            </SpdButton>
+            <SpdButton label="冷链异常" tone="primary" v-if="type === 'risk' && !isRecallPage" @click="runAction('cold')">
+              <template #icon><AlertTriangle :size="18" /></template>
+            </SpdButton>
+            <!-- 【标准化】PDA 离线补传业务动作已移入本列表工具条，
+                 与「列设置」同一行（列设置保持工具条最后一项）。
+                 权限按后端 RBAC 映射：/operational-closure/pda/offline-upload → pda-offline-record:write。 -->
+            <SpdButton label="离线补传" tone="primary" v-if="type === 'pda' && auth.canWrite('pda-offline-record')" @click="runAction('pda')">
+              <template #icon><Smartphone :size="16" /></template>
+            </SpdButton>
             <div class="ulc-col-settings">
-              <SpdButton label="列设置" tone="neutral" ref="ocClosureDocColSettingsAnchorRef"
+              <SpdButton label="列设置" tone="warning" variant="ghost" ref="ocClosureDocColSettingsAnchorRef"
                
                
                 @click="ocClosureDocCols.settingsOpen.value = !ocClosureDocCols.settingsOpen.value">
@@ -4098,6 +5325,30 @@ ref="ocClosureDocColSettingsPopRef"
                 </template>
                 <template #default="{ row }">
                   <span class="ulc-wrap-text">{{ row.bizNo }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                column-key="recordType"
+                v-if="type === 'consumption' && isOcClosureDocColVisible('recordType')"
+                label="记录类型"
+                v-bind="ocClosureDocColBinding('recordType')"
+                align="center"
+              >
+                <template #header>
+                  <span class="ulc-th-text">记录类型</span>
+                </template>
+                <template #default="{ row }">
+                  <!-- 【消耗记录】登记 / 反消耗 / 红冲 三类结果各自成行、各自可辨识。
+                       【文字居中】用户报「记录类型的状态条的文字要居中」：
+                       这里改用全站唯一的状态条组件 SpdStatusChip，
+                       它自带 justify-content:center + text-align:center，
+                       文字在状态条内居中、在单元格里也居中。 -->
+                  <SpdStatusChip
+                    :tone="consumptionRecordType(row).tone"
+                    :label="consumptionRecordType(row).label"
+                    size="sm"
+                    class="oc-consumption-record-type"
+                  />
                 </template>
               </el-table-column>
               <el-table-column
@@ -4251,34 +5502,38 @@ ref="ocClosureDocColSettingsPopRef"
               </template>
             </el-table>
           </div>
-        </MdDataTableCard>
-      </div>
-      <div class="oc-closure-pagination">
-        <MdPagination
-          :page="currentPage"
-          :total-pages="Math.max(1, Math.ceil(totalItems / Math.max(pageSize, 1)))"
-          :total="totalItems"
-          :size="pageSize"
-          :loading="loading"
-          @update:page="changePage"
-          @update:size="changePageSize"
-        />
+        <!-- 【T7】分页器放进列表卡片的 #pagination 插槽，
+             与标准页结构一致（卡片底部自带分页条），
+             不再在卡片外单挂一条分页。 -->
+        <template #pagination>
+          <MdPagination
+            :page="currentPage"
+            :total-pages="Math.max(1, Math.ceil(totalItems / Math.max(pageSize, 1)))"
+            :total="totalItems"
+            :size="pageSize"
+            :loading="loading"
+            @update:page="changePage"
+            @update:size="changePageSize"
+          />
+        </template>
+      </MdDataTableCard>
       </div>
     </section>
 
     <HighValueOperationsPanel v-if="type === 'high-value'" />
 
-    <div v-if="analysisDialogOpen" class="attachment-preview-mask" @click.self="analysisDialogOpen = false">
-      <section class="supplier-dialog replenishment-analysis-dialog" role="dialog" aria-modal="true">
-        <header>
-          <div>
-            <p>{{ analysisMeta?.deptName || form.deptName }} / {{ analysisMeta?.warehouseName || form.warehouseName }}</p>
-            <h3>智能补货分析</h3>
-          </div>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" @click="analysisDialogOpen = false">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-        </header>
+    <BaseModal
+      :open="analysisDialogOpen"
+      title="智能补货分析"
+      :subtitle="`${analysisMeta?.deptName || form.deptName} / ${analysisMeta?.warehouseName || form.warehouseName}`"
+      size="xl"
+      body-max-height="78vh"
+      cancel-text="取消"
+      confirm-text="生成补货任务"
+      :loading="analysisLoading"
+      @close="analysisDialogOpen = false"
+    >
+      <template #body>
 
         <div class="analysis-summary">
           <span>分析周期：{{ analysisMeta?.selectedPeriodDays || effectiveReplenishmentDays }} 天</span>
@@ -4290,7 +5545,7 @@ ref="ocClosureDocColSettingsPopRef"
                 <MdDataTableCard>
           <template #toolbar>
           <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="neutral" ref="ocReplenishmentAnalysisColSettingsAnchorRef"
+            <SpdButton label="列设置" tone="warning" variant="ghost" ref="ocReplenishmentAnalysisColSettingsAnchorRef"
              
              
               @click="ocReplenishmentAnalysisCols.settingsOpen.value = !ocReplenishmentAnalysisCols.settingsOpen.value">
@@ -4314,9 +5569,8 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
             <el-table
               ref="ocReplenishmentAnalysisTableRef"
               :data="analysisRows"
-              border
               stripe
-              class="ulc-table is-sticky"
+              class="ulc-table is-sticky spd-modal-el-table"
               :max-height="fillHeightOcReplenishmentAnalysis.maxHeight"
               style="width: 100%"
               :empty-text="'暂无补货分析数据'"
@@ -4463,21 +5717,24 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
             </el-table>
           </div>
         </MdDataTableCard>
-      </section>
-    </div>
+      </template>
 
-    <ElDialog v-model="packageDetailOpen" title="定数包明细" width="min(960px, 94vw)"
-      :show-close="false" destroy-on-close append-to-body>
+      <template #footer>
+        <SpdButton label="取消" tone="neutral" @click="analysisDialogOpen = false"></SpdButton>
+      </template>
+    </BaseModal>
+
+    <BaseModal
+      :open="packageDetailOpen"
+      title="定数包明细"
+      :subtitle="packageDetail?.labelNo || '加载中...'"
+      size="lg"
+      body-max-height="76vh"
+      cancel-text="关闭"
+      @close="closePackageDetail"
+    >
+      <template #body>
       <section class="package-detail-content">
-        <header>
-          <div>
-            <p>定数包明细</p>
-            <h3>{{ packageDetail?.labelNo || '加载中...' }}</h3>
-          </div>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" @click="closePackageDetail">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-        </header>
         <EmptyState v-if="packageDetailLoading" message="正在加载定数包明细..." />
         <template v-else-if="packageDetail">
           <div class="package-detail-info">
@@ -4495,7 +5752,10 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
             <h3>来源批次明细</h3>
           </div>
           <div class="table-scroll">
-            <table class="master-table purchase-table">
+            <!-- 【标准化】弹窗内列表用 .spd-modal-table（浅灰表头 + 加粗 +
+                 纯白行底 + 无斑马纹 + 保留 Hover 高亮），
+                 不再复用页面级的 .master-table（那是页面列表规格）。 -->
+            <table class="spd-modal-table">
               <thead>
                 <tr>
                   <th>系统批次</th>
@@ -4573,7 +5833,25 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
           </div>
         </template>
       </section>
-    </ElDialog>
+      </template>
+
+      <template #footer>
+        <SpdButton label="关闭" tone="neutral" @click="closePackageDetail"></SpdButton>
+      </template>
+    </BaseModal>
+
+    <!-- 【G5】反消耗确认弹窗：使用全站标准确认组件（视口居中），
+         与主数据页的停用/删除确认框完全同构。 -->
+    <SpdConfirmDialog
+      v-model:open="reverseConsumptionConfirmOpen"
+      title="确认反消耗"
+      tone="warning"
+      confirm-text="确认冲销"
+      cancel-text="取消"
+      :loading="reversingConsumption"
+      :description="`确认冲销消耗单「${reverseConsumptionTarget?.bizNo || ''}」？冲销后将恢复原批次库存，并撤销该单待确认的结算明细。`"
+      @confirm="submitConsumptionReversal"
+    />
   </section>
 </template>
 
@@ -4582,14 +5860,10 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   padding: 12px 16px;
 }
 /* 结算 / 拣配 / 红冲 / 召回 各筛选区统一样式 */
+/* 【T7】结算筛选已迁移到 SpdFilterBar：字段栅格与右侧操作区
+   （重置 → 查询）统一由共享样式表 styles/components/spd-filter-bar.css 接管，
+   这里不再重复定义栅格，避免两套规则互相覆盖。 */
 .settlement-filters {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
-  gap: 10px 12px;
-}
-.settlement-filters label {
-  display: grid;
-  gap: 5px;
   min-width: 0;
 }
 .settlement-query-actions {
@@ -4598,9 +5872,14 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   flex-wrap: wrap;
   gap: 8px;
 }
-.settlement-filters span,
-.settlement-query-hint { color: var(--md-text-secondary, var(--spd-p-text-secondary)); font-size: var(--spd-font-size-sm); }
-.settlement-query-hint { margin: 8px 0 0; }
+.settlement-filters span { color: var(--md-text-secondary, var(--spd-p-text-secondary)); font-size: var(--spd-font-size-sm); }
+
+/* 【T1】Element Plus 日期选择器：撑满筛选字段宽度，
+   高度由 styles/components/spd-input.css 的共享规则锁死（34px）。 */
+.oc-date-picker {
+  width: 100%;
+  min-width: 0;
+}
 /* =====================================================================
    拣配配送 delivery-acceptance-page
    ---------------------------------------------------------------------
@@ -4628,16 +5907,50 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   border-radius: var(--spd-radius-md, 10px);
 }
 
-/* ---------- 操作卡片：查询 + 拣配工作台合并为一块 ---------- */
+/* ---------- 操作卡片：查询 + 拣配工作台合并为一块 ----------
+   【单边框 / 扁平化】用户报「拣配配送……列表去掉外层边框」。
+
+   【根因】这一层 .hospital-catalog-panel.delivery-workspace-card 自带
+   1px 边框 + 圆角 + 白底 + 浅阴影 + 16px/18px 内边距，
+   里面又同时装着：
+     · <SpdFilterBar>  —— 自带 1px 边框 + 圆角
+     · .picking-panel--requisition → .md-table-card —— 再自带 1px 边框
+   → 用户看到的是「框里还有框」（实测三层描边）。
+
+   【修法】与标准页「待审批目录」（.approval-list-card 同样拍平）同构：
+     · 外壳拍平（border / 圆角 / 阴影 / 底色 / 内边距全清）；
+     · 只保留 .spd-filter-bar 与 .md-table-card 各自那一圈标准边框；
+     · 两者作为**并列的兄弟节点**坐在页面底色上，中间留 14px 呼吸间距。
+
+   ⚠️ 全局 .hospital-catalog-panel 的边框 / 底色 / 阴影都带 !important，
+      这里同样带 !important，靠
+      「.delivery-acceptance-page > .delivery-workspace-card」(0,2,0)
+      > 全局的 (0,1,0) 稳压。 */
 .delivery-acceptance-page > .delivery-workspace-card {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 16px 18px 18px;
-  background: var(--md-bg-card, var(--spd-p-bg));
-  border: 1px solid var(--md-border, var(--spd-border-subtle));
-  border-radius: var(--md-radius-md, 10px);
-  box-shadow: var(--spd-p-shadow-1);
+  padding: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  /* 【T2】卡片吃掉页面剩余高度，拣配工作台再按比例分给列表，
+     页面因此不会被撑出滚动条，列表也不会留下死区。 */
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 筛选栏与下方列表卡片之间保留可见间距（不贴边）。 */
+.delivery-acceptance-page > .delivery-workspace-card > .spd-filter-bar {
+  margin-bottom: 0;
+}
+
+/* 页签条不再自带分隔线 —— 它上方的筛选栏、下方的列表卡片
+   各自有一圈标准边框，再画一条横线会形成三条紧挨着的横线。 */
+.delivery-acceptance-page > .delivery-workspace-card > .delivery-tabs {
+  border-bottom: 0;
+  padding-bottom: 0;
 }
 
 .delivery-acceptance-page .delivery-section-title {
@@ -4696,33 +6009,102 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   border-radius: var(--spd-radius-sm, 6px);
 }
 
-/* ---------- 拣配工作台：单列三段式 ---------- */
+/* ---------- 拣配工作台：单列表 + 弹窗 ----------
+   【拣配配送改造】
+   页面只保留一张列表（待拣配申领单），占满页面剩余高度；
+   货源明细（散货 / 定数包 / 唯一码）连同分页与「确认拣配出库」
+   全部移入标准弹窗，不再同屏堆叠三张列表。 */
 .delivery-acceptance-page .picking-workbench {
   display: flex;
   flex-direction: column;
   grid-template-columns: none;
   gap: 12px;
+  /* 唯一的列表吃掉页面剩余高度，表格体成为独立滚动区。 */
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ---- 主列表（待拣配申领单）：占满 ---- */
+.delivery-acceptance-page .picking-panel--requisition {
+  flex: 1 1 100%;
+  min-height: 220px;
+}
+
+/* ---- 弹窗内的货源明细面板（散货 / 定数包 / 唯一码） ---- */
+.delivery-acceptance-page .picking-panel:not(.picking-panel--requisition) {
+  flex: 1 1 100%;
+  min-height: 200px;
+}
+
+/* 列表卡片在面板里必须把剩余高度全部让给表格宿主，
+   否则 useFillHeightTable 量到的宿主高度是「内容高度」，
+   表格就停在内容高度、面板下方留下大片死区。 */
+.delivery-acceptance-page .picking-panel > .md-table-card {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .delivery-acceptance-page .picking-panel {
   display: flex;
   flex-direction: column;
   gap: 0;
-  padding: 0;
-  background: transparent;
-  border: 0;
-  box-shadow: none;
   min-width: 0;
+  /* flex 子项默认 min-height:auto（= 内容高度），
+     不置 0 的话面板不会被压缩，表格仍停在内容高度、页面被撑出滚动条。 */
+  min-height: 0;
+  overflow: hidden;
 }
 
+/* ---------------------------------------------------------------------
+ * 【单边框 / 扁平化】拣配管理列表：只保留 .md-table-card 这一圈边框
+ * ---------------------------------------------------------------------
+ * 用户诉求：「拣配配送的拣配管理……列表去掉外层边框」。
+ *
+ * 【根因】三处叠加：
+ *   1) styles/medical-saas.css 把 .picking-panel 统一成
+ *      「24px 内边距 + 1px 边框 + 12px 圆角 + 阴影」的面板外观，
+ *      而且这几条都带 !important；
+ *   2) 面板内的 .md-table-card 自带 1px 边框 + 圆角；
+ *   3) 表格外壳 .ulc-table-wrap 又带 1px 边框 + 圆角 + 阴影。
+ *   → 用户看到的是「框里还有框」两层（实际三层）描边。
+ *
+ * 【修法】与标准页「待审批目录」同构：
+ *   · 外壳 .picking-panel 拍平（边框 / 圆角 / 阴影 / 底色 / 内边距全清）；
+ *   · 表格外壳 .ulc-table-wrap 的描边一并去掉（网格线保留）；
+ *   · 只保留 .md-table-card 这一圈标准边框。
+ *
+ * ⚠️ 这里的 !important 是必须的：全局 medical-saas.css 的那几条
+ *    也带 !important，只能靠「更高特指度 + !important」压过去。
+ *    特异度：.delivery-acceptance-page .picking-panel[data-v-*] = (0,3,0)
+ *    > 全局的 .picking-panel = (0,1,0)。 */
+.delivery-acceptance-page .picking-panel {
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* 表格外壳不再画第二圈框，只保留卡片那一圈。 */
+.delivery-acceptance-page .picking-panel .ulc-table-wrap {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+
+/* 列表标题：保留有意义的标题「待拣配申领单」，
+   但去掉标题下方的分隔线 —— 下方 .md-table-card 自带一圈边框，
+   标题再画一条横线会形成「两条紧挨着的横线」（观感上又是双线）。 */
 .delivery-acceptance-page .picking-panel .section-title.compact {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 8px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--md-border-subtle, var(--spd-border-subtle));
+  padding-bottom: 0;
+  border-bottom: 0;
 }
 
 .delivery-acceptance-page .picking-panel .section-title.compact h3 {
@@ -4732,11 +6114,305 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   font-weight: 600;
 }
 
-.delivery-acceptance-page .picking-panel .muted-hint {
+/* ---------------------------------------------------------------------
+ * 【拣配配送】提示语只允许出现在**弹窗内**的货源明细面板
+ *
+ * 【根因】用户报「点击申领单行进入拣配出库的提示语不需要」——
+ *   页面级「拣配出库」列表（.picking-panel--requisition）曾带一句
+ *   「共 N 条，请选择需要拣配的申领单」的引导语，点开弹窗后又要再读一遍，
+ *   属于重复提示。
+ *
+ * 【现状】页面级列表的引导语已在【拣配配送改造】里随标题一起去掉；
+ *   页面级列表现在只剩标题「待拣配申领单」（原「拣配出库」副标题
+ *   与弹窗标题同名、用户报「不要拣配出库副标题」，已改成能说明
+ *   列表内容的标题）。
+ *
+ * 【修法】把这条 .muted-hint 样式**收窄**到弹窗内的三个货源面板
+ *   （唯一码 / 定数包 / 散货，它们展示「已选 / 待拣配」的进度），
+ *   页面级列表即使再写 .muted-hint 也不会被这条规则兜住，
+ *   避免提示语重新长回页面上。
+ * ------------------------------------------------------------------- */
+.delivery-acceptance-page .picking-panel:not(.picking-panel--requisition) .muted-hint {
   color: var(--md-text-muted, var(--spd-text-tertiary));
   font-size: var(--spd-font-size-xs);
   font-variant-numeric: tabular-nums;
 }
+
+/* ---------- 【拣配配送改造】拣配出库弹窗 ----------
+   标准弹窗形态：
+     - align-center 居中于视口；
+     - 浅色标准头（3px 主色竖条由 global-standards.override.css 统一提供）；
+     - 纯白主体 + 标准底部按钮条（1px 上边框）。
+   弹窗内只放**一张**货源明细表 + 它的分页 + 底部「确认拣配出库」。
+   ------------------------------------------------------------------- */
+
+.picking-dialog__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+/* ---------------------------------------------------------------------
+ * 【拣配出库弹窗】消除「双层边框」
+ * ---------------------------------------------------------------------
+ * 【根因】
+ *   弹窗内的货源明细表用的是页面级列表组件 MdDataTableCard，它自带两层框：
+ *     · .md-table-card    → border: 1px + border-radius + box-shadow
+ *                            （styles/master-data/master-data.theme.css）
+ *     · .ulc-table-wrap   → border: 1px + border-radius + box-shadow
+ *                            （styles/list/unified-list.css）
+ *   BaseModal 的内容区本身是纯白的 → 两者叠在白底上，
+ *   用户看到的就是**框里还有框**（用户原话「不要使用两个边框，
+ *   你列表外层的边框去掉」）。
+ *
+ * 【修法 —— 与标准弹窗内容层同构】
+ *   弹窗内只保留**表格自身**的分隔线：
+ *     · .md-table-card  拍平（border / radius / shadow / 底色全清）
+ *     · .ulc-table-wrap 拍平（border / radius / shadow 全清）
+ *     · 表格的表头下边框 / 行分隔线由 .spd-modal-el-table 保留
+ *
+ * ⚠️ 这里的 !important 是必须的：上面两条全局规则本身没有 !important，
+ *    但 .md-table-card / .ulc-table-wrap 的选择器特指度与本文件里的
+ *    scoped 规则相当，必须靠「.base-modal .picking-dialog__card」这一层
+ *    额外限定（特异度 0,3,0 > 0,1,0）压过去；
+ *    底色/圆角同理，用 !important 兜底。
+ *
+ * ⚠️ 另一个必须用 :deep() 的原因：scoped 样式只给**选择器最后一段**
+ *    打上 data-v-* 标记，而 .md-table-wrap / .ulc-table-wrap /
+ *    .md-table-toolbar / .el-table__body 都是子组件内部节点，
+ *    不带本组件的 data-v-* → 必须用 :deep() 才能命中。
+ * ------------------------------------------------------------------- */
+.base-modal .picking-dialog__card {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  overflow: visible;
+}
+
+/* 表格外壳同样拍平：只留表格自身的分隔线，不再画第二圈框 */
+.base-modal .picking-dialog__card :deep(.md-table-wrap),
+.base-modal .picking-dialog__card :deep(.ulc-table-wrap) {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  overflow: visible;
+}
+
+/* 卡片工具条不再画下边框 —— 表格表头已有自己的分隔线，
+   工具条再画一条会形成「两条紧挨着的横线」（观感上又是双线）。 */
+.base-modal .picking-dialog__card :deep(.md-table-toolbar) {
+  border-bottom: 0 !important;
+  padding: 0 0 8px;
+  background: transparent !important;
+}
+
+/* 弹窗内的列表不做斑马纹：el-table 的 stripe 属性已在模板里去掉，
+   这里再兜底一次，确保历史 localStorage / 其它路径带来的 striped 行
+   也保持纯白（标准：纯白行 + 保留 Hover 高亮）。 */
+.base-modal .picking-dialog__card :deep(.el-table__body tr.el-table__row td.el-table__cell),
+.base-modal .picking-dialog__card :deep(.el-table__body tr.el-table__row--striped td.el-table__cell) {
+  background-color: var(--spd-p-bg) !important;
+}
+
+/* ---------------------------------------------------------------------
+ * 【拣配出库弹窗】列表不被截断
+ * ---------------------------------------------------------------------
+ * 【根因】
+ *   弹窗内容区是 `max-height: 78vh; overflow-y: auto` 的独立滚动容器，
+ *   页面那套「.ulc-table-wrap 由页面 flex 撑满 → 表格 max-height = 宿主高度」
+ *   的分配在弹窗内**根本不存在**；.md-table-card 又是 `overflow: hidden`，
+ *   于是表格高度算错 → 表体被裁掉一截（用户原话「列表被截断了」）。
+ *
+ * 【修法】
+ *   1) 模板里改用固定上限 PICKING_DIALOG_TABLE_MAX_HEIGHT（见脚本区注释）；
+ *   2) 这里让 .md-table-card / .md-table-wrap / .ulc-table-wrap 在弹窗内
+ *      **不参与高度分配**（flex 初始值 + min-height:0 + overflow:visible），
+ *      表格按自己的 max-height 撑开，超出部分由 el-table 内部滚动，
+ *      分页条跟在表格下方正常显示；
+ *   3) 分页条不吸顶、不裁切。
+ * ------------------------------------------------------------------- */
+.base-modal .picking-dialog__card {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  min-height: 0;
+}
+
+.base-modal .picking-dialog__card :deep(.md-table-wrap) {
+  flex: 0 0 auto;
+  min-height: 0;
+}
+
+.base-modal .picking-dialog__card :deep(.ulc-table-wrap) {
+  flex: 0 0 auto;
+  min-height: 0;
+  max-height: none;
+}
+
+/* 表体超出上限时由 el-table 自己滚动（表头保持可见） */
+.base-modal .picking-dialog__card :deep(.el-table__body-wrapper) {
+  overflow-y: auto;
+}
+
+/* 分页条完整显示、不被裁切 */
+.base-modal .picking-dialog__card :deep(.md-pagination) {
+  flex: none;
+  margin-top: 8px;
+}
+
+/* ---------------------------------------------------------------------
+ * 【拣配出库弹窗】货源明细面板外壳也拍平
+ * ---------------------------------------------------------------------
+ * 【根因】
+ *   .picking-panel 的「拍平」规则都带 .delivery-acceptance-page 前缀，
+ *   而 BaseModal 通过 Teleport 渲染到 <body>，**不在页面壳内**，
+ *   于是弹窗里的 .picking-panel 落回全局样式
+ *   （styles/main.css + styles/medical-saas.css）：
+ *   24px 内边距 + 1px 边框 + 12px 圆角 + 浅阴影
+ *   → 弹窗里又出现一圈「框中框」。
+ *
+ * 【修法】
+ *   在 .base-modal 作用域内把 .picking-panel 拍平：
+ *   边框 / 圆角 / 阴影 / 底色 / 内边距全清，只保留小节标题与表格。
+ * ------------------------------------------------------------------- */
+.base-modal .picking-dialog__body .picking-panel {
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  overflow: visible;
+  min-height: 0;
+}
+
+/* 小节标题：保留标题文字，但去掉标题下方的分隔线
+   （下方表格表头已有自己的分隔线，两条线紧挨着会形成「双线」）。 */
+.base-modal .picking-dialog__body .picking-panel :deep(.section-title.compact) {
+  padding: 0 0 8px;
+  border-bottom: 0;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.base-modal .picking-dialog__body .picking-panel :deep(.section-title.compact h3) {
+  margin: 0;
+  font-size: var(--spd-font-size-lg);
+  font-weight: 600;
+  color: var(--md-text-heading, var(--spd-text-heading));
+}
+
+/* 扫码条：弹窗内不留多余下边距 */
+.base-modal .picking-dialog__body .picking-package-scan {
+  margin-bottom: 10px;
+}
+
+/* =====================================================================
+ * 【登记消耗确认弹窗】选择 + 确认两段式
+ * ---------------------------------------------------------------------
+ * 用户原话：「应该点击出现弹窗要用户去做选择，再去消耗，
+ *   点一下报错的流程有问题」。
+ *
+ * 【本段的作用】
+ *   1) 弹窗内容分两段：上「选择商品 / 填数量」，下「消耗摘要」，
+ *      结构与标准弹窗模板 .spd-modal-split 一致；
+ *   2) 弹窗内的表单控件走 .spd-modal-form 的单层边框 + 34px 高度，
+ *      不再出现「框中框」；
+ *   3) 弹窗内的可选商品列表走 .spd-modal-table
+ *      （浅灰表头 + 纯白行 + Hover 高亮 + 无斑马纹），
+ *      列数 4 列，在 6 列上限之内；
+ *   4) 摘要块沿用既有 .oc-consumption-summary 规格
+ *      （全局 supply-chain.standard.css 里那组规则以
+ *      .oc-consumption-dialog 为前缀，这里补上该类名即可复用）。
+ *
+ * ⚠️ scoped 注意事项：弹窗内容通过 Teleport 渲染到 <body>，
+ *    但 scoped 只看**属性标记**不看 DOM 位置，
+ *    所以本组件模板里的节点仍然带 data-v-*，规则照常命中；
+ *    子组件内部节点（.spd-modal-form 的 label / .spd-modal-table 的 th）
+ *    则必须用 :deep()。
+ * ===================================================================== */
+.oc-consumption-dialog {
+  gap: 14px;
+}
+
+/* 选择区：两列栅格，扫码行占满整行 */
+.oc-consumption-dialog .spd-modal-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+
+.oc-consumption-dialog .oc-consumption-dialog__code {
+  grid-column: 1 / -1;
+}
+
+.oc-consumption-dialog .oc-consumption-dialog__list-title {
+  grid-column: 1 / -1;
+}
+
+/* 小节标题：左标题 + 右提示，整体压紧 */
+.oc-consumption-dialog .oc-consumption-dialog__list-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0;
+  font-size: var(--spd-font-size-base);
+  font-weight: 600;
+  color: var(--spd-p-text);
+}
+
+.oc-consumption-dialog .oc-consumption-dialog__list-title .muted-hint {
+  color: var(--spd-p-text-muted, var(--spd-p-text-secondary));
+  font-size: var(--spd-font-size-xs);
+  font-weight: 400;
+}
+
+/* 扫码 / 输码行：输入框 + 查询按钮并排，按钮与输入框同高 */
+.oc-consumption-dialog .oc-consumption-dialog__code-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.oc-consumption-dialog .oc-consumption-dialog__code-row > input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.oc-consumption-dialog .oc-consumption-dialog__code-row .spd-btn {
+  flex: 0 0 auto;
+  height: var(--spd-p-field-height, 34px);
+}
+
+/* 可选商品列表：外层不画框（列表自身有表头下边框） */
+.oc-consumption-dialog .oc-consumption-dialog__list {
+  grid-column: 1 / -1;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  max-height: 260px;
+  overflow: auto;
+}
+
+/* 选中的行：加浅主色底 + 左侧主色竖条，提示「当前选中哪一行」 */
+.oc-consumption-dialog .oc-consumption-dialog__list tbody tr.is-selected td {
+  background: var(--spd-p-primary-bg, #eef4f3) !important;
+  box-shadow: inset 3px 0 0 var(--spd-p-primary, #1f6f6d);
+  font-weight: 600;
+}
+
+/* 摘要块：沿用全局 .oc-consumption-summary 规格（该组规则需要
+   .oc-consumption-dialog 这个祖先类名，模板里已挂上）。 */
+.oc-consumption-dialog .oc-consumption-summary {
+  min-width: 0;
+}
+
+
+
 
 /* 扫码条：定数包类型 */
 .delivery-acceptance-page .picking-package-scan {
@@ -4817,18 +6493,22 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   border-radius: 0;
 }
 
-.delivery-acceptance-page :is(.picking-panel--requisition, .picking-panel--loose) :is(th, td):last-child {
-  position: sticky;
-  right: 0;
-  z-index: 1;
-  background: var(--md-bg-card, var(--spd-p-bg)) !important;
-  box-shadow: -1px 0 0 var(--md-border-subtle, var(--spd-border-subtle));
-}
+/* 【T2 · 修复「最后一列没有表头」】
+   ---------------------------------------------------------------------
+   下面这组规则原本是给**旧版原生表格**（.purchase-detail-table）写的：
+   末列冻结 + 末列表头用浅色底。
+   拣配配送改用 el-table 之后，这些选择器仍然命中了 el-table 的
+   th / td —— 于是「末列表头」被强制刷成浅色底，
+   而表头文字是白色（标准表头规则），结果就是
+   **白字压浅底：最后一列看起来根本没有表头**。
 
-.delivery-acceptance-page :is(.picking-panel--requisition, .picking-panel--loose) thead th:last-child {
-  z-index: 3;
-  background: var(--md-bg-subtle, var(--spd-p-bg-subtle)) !important;
-}
+   现在统一列表的表头配色统一由 styles/list/unified-list.css 的
+   `.spd-unified-list .ulc-table .el-table__header th.el-table__cell`
+   负责（主色实底 + 白字），
+   固定列由 useActionColumnFix（fixed="right"）负责，
+   这里不再重复设置底色与 sticky 定位，避免两套规则互相覆盖。 */
+/* 末列表头配色统一交给统一列表样式表
+   （styles/list/unified-list.css），这里不再重复覆盖。 */
 
 .delivery-acceptance-page .picking-panel--requisition tbody tr.selected td {
   background: color-mix(in srgb, var(--md-primary, var(--primary)) 8%, var(--spd-p-bg)) !important;
@@ -5039,38 +6719,17 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   box-shadow: var(--spd-p-shadow-1);
 }
 
-.consumption-section-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 14px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--consumption-border);
-}
+/* 【已删除 · 科室消耗的区块标题样式】
+   .consumption-section-title / .consumption-section-title > div /
+   .consumption-section-title h3 / .consumption-section-description /
+   .consumption-section-icon.is-history
 
-.consumption-section-title > div {
-  min-width: 0;
-}
-
-.consumption-section-title h3 {
-  margin: 0;
-  color: var(--spd-p-text);
-  font-size: var(--spd-font-size-lg);
-  font-weight: 600;
-}
-
-.consumption-section-description {
-  display: block !important;
-  margin: 4px 0 0;
-  color: var(--consumption-muted);
-  font-size: var(--spd-font-size-sm);
-  line-height: var(--spd-lh-base);
-}
-
-.consumption-section-icon.is-history {
-  color: var(--consumption-green);
-  background: var(--spd-p-success-bg);
-}
+   【根因】科室消耗页的标题块（「消耗记录」+ 说明文字）已按用户诉求删除
+   （模板里改成 v-if="type !== 'consumption'"，页面直接进入
+   「筛选 → 列表 → 分页」，与标准页一致），
+   这些选择器在全站都找不到对应元素，属于死规则。
+   `.consumption-section-icon` 的基础样式仍与 .consumption-stat-icon 共用，
+   故只删掉 .is-history 这个变体（历史列表标题图标已不存在）。 */
 
 .consumption-live-badge {
   display: inline-flex;
@@ -5102,24 +6761,120 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
    字段只能落在唯一一条 1fr 轨道上 → 每个字段仅 106px 宽（低于 160px 下限），
    5 个字段全部竖着叠在一列里（用户报「筛选部分全部叠在一起了」）。
 
-   现在只保留页面需要的「上分隔线 + 顶部留白」，
-   字段排布完全交给 SpdFilterBar 自己的 .spd-filter-bar__fields
-   （repeat(auto-fit, minmax(160px, 1fr))）按容器宽度自动换行。 */
+   现在字段排布完全交给 SpdFilterBar 自己的 .spd-filter-bar__fields
+   （repeat(auto-fit, minmax(160px, 1fr))）按容器宽度自动换行。
+
+   ---------------------------------------------------------------------
+   【根因 · 筛选栏内边距被手写覆盖】
+   `padding-top: 0` 这条是本页**手写覆盖**标准筛选栏内边距的元凶：
+   .consumption-form-grid 这个类是通过 :class 直接挂在 <SpdFilterBar>
+   **根元素**上的（不是挂在里面的字段栅格上），
+   于是 `padding-top: 0` 把 styles/components/spd-filter-bar.css 里
+   标准筛选栏的 `padding: 16px 18px` 的上内边距清成了 0
+   → 筛选栏第一行标签紧贴上边框（实测 padding 变成 "0px 18px 16px"），
+     整个筛选区看上去「上边被切掉一块」。
+
+   【修法】把上内边距恢复成标准值（16px），
+   不再手写覆盖组件的内边距 —— 内边距统一由
+   styles/components/spd-filter-bar.css 提供。
+   （外层 .consumption-entry-card 已经去边框，不再需要靠顶部分隔线
+     来区分层次，因此这里也不需要 border-top。）
+   ------------------------------------------------------------------- */
 .consumption-saas-page .consumption-form-grid {
-  padding-top: 20px;
-  /* 顶部分隔线用标准边框色（--spd-p-border），
-     此前用 --spd-p-bg-muted（#eef3f5）覆盖了 <SpdFilterBar> 的
-     1px solid var(--spd-p-border) 边框，导致筛选栏上边框偏淡、与其它页面不一致。 */
-  border-top: 1px solid var(--spd-p-border);
+  /* 恢复标准筛选栏内边距（16px 18px）；不再手写覆盖组件内边距。 */
+  padding: 16px 18px;
 }
 
-/* 字段标签：与 SpdFilterBar 的标准标签规则（--spd-p-field-label / sm / 600）一致，
-   这里只保留页面需要的标签与控件间距，不再另立一套颜色与字号。 */
-.consumption-saas-page .consumption-form-grid > label {
+/* ---------------------------------------------------------------------
+ * 【G4 / 筛选区不要两个边框】
+ *
+ * 现状：科室消耗的登记区被包在 .hospital-catalog-panel.consumption-entry-card 里，
+ *       而 .hospital-catalog-panel 自身带 1px 边框 + 圆角 + 阴影，
+ *       里面的 <SpdFilterBar> 又带 1px 边框 + 圆角
+ *       → 用户看到的是「框里还有框」两层边框。
+ *
+ * 现在：登记区外层不再画边框 / 圆角 / 阴影 / 背景，
+ *       只保留内边距与栅格间距；
+ *       视觉边界完全交给筛选栏自己与下方表格卡片（两者是并列的兄弟节点，
+ *       与标准页 PendingProductCatalogView 的结构一致）。
+ * ------------------------------------------------------------------- */
+.consumption-saas-page .consumption-entry-card {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding: 0 !important;
+  gap: 14px;
+}
+
+/* 登记区内的表格卡片与筛选栏之间保留外边距（标准页同样有这段留白）。 */
+.consumption-saas-page .consumption-entry-card > .spd-filter-bar {
+  margin-bottom: 16px;
+}
+
+/* ---------------------------------------------------------------------
+ * 【标准化 · 消耗记录列表：单边框 + 与筛选栏的呼吸间距】
+ *
+ * 科室消耗去掉区块标题后，这一层外壳里只剩一张 .md-table-card，
+ * 而 .hospital-catalog-panel 自身带 1px 边框 + 圆角 + 白底 + 浅阴影，
+ * .md-table-card 又带 1px 边框，.ulc-table-wrap 再带 1px 边框
+ * → 实测是**三层描边**（用户报「框套框」）。
+ *
+ * 现在与标准页「待审批目录」完全同构：
+ *   · 外壳拍平（border/圆角/阴影/背景/内边距全清）
+ *   · 只保留 .md-table-card 这一圈标准边框
+ *   · 表格外壳 .ulc-table-wrap 的描边一并去掉（网格线保留）
+ *   · 筛选栏与列表卡片之间留 16px 呼吸间距（同标准页）
+ * ------------------------------------------------------------------- */
+.consumption-saas-page .consumption-history-card {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  gap: 0;
+}
+
+/* 表格外壳（.ulc-table-wrap）不再画第二圈框，只保留卡片那一圈。 */
+.consumption-saas-page .consumption-history-card .ulc-table-wrap {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+
+/* ---------------------------------------------------------------------
+ * 【标准化 · 科室消耗：筛选栏标签与控件的间距（10px）】
+ *
+ * ⚠️ 这里**必须**用 :deep() 才能命中：
+ *   .spd-filter-bar__fields 是 <SpdFilterBar> 组件**内部**的元素，
+ *   它不会带父组件的 data-v-xxxx 属性；
+ *   而 scoped CSS 编译后会把属性选择器加到**最后一个**复合选择器上，
+ *   写成 `.consumption-form-grid .spd-filter-bar__fields > label[data-v-x]`
+ *   时属性落在 label 上（label 是插槽内容，属父作用域，确实带属性），
+ *   但中间的 .spd-filter-bar__fields 仍需匹配 —— 这条其实成立。
+ *   真正空转的历史原因有二：
+ *     ① 曾写成 `.consumption-form-grid > label`（直接子选择），
+ *        而 label 实际在 .spd-filter-bar__fields 里 → 匹配不到；
+ *     ② .spd-filter-bar__fields 上没有 data-v 属性，
+ *        改用 :deep() 包裹后代部分即可稳定命中。
+ *
+ * 目标：标准筛选栏字段栅格是 `display: grid; gap: 5px`，
+ *      标签文字与控件之间只有 5px，实测文字几乎贴着控件上边框
+ *      （用户报「文字离边框的距离要加大」）。
+ *      这里把本页的标签→控件间距放大到 10px：
+ *        · 只加「标签与控件之间」的间距，栅格的行间距 / 列间距不变；
+ *        · 标签字号、行高仍走标准令牌，不另立一套排版。
+ *      ⚠️ 写在 label 上而不是 .spd-filter-bar__fields 上：
+ *         后者是**栅格容器**，那里的 gap 是「行间距 + 列间距」，
+ *         在那里加大会把整个字段栅格拉散，不是用户要的效果。
+ * ------------------------------------------------------------------- */
+.consumption-saas-page .consumption-form-grid :deep(.spd-filter-bar__fields > label) {
   min-width: 0;
+  gap: 10px;
 }
 
-.consumption-saas-page .consumption-form-grid > label > span {
+.consumption-saas-page .consumption-form-grid :deep(.spd-filter-bar__fields > label > span) {
   margin-bottom: 0;
   color: var(--spd-p-field-label);
   font-size: var(--spd-font-size-sm);
@@ -5180,6 +6935,45 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
 .consumption-saas-page .consumption-resolved small {
   color: var(--spd-p-success);
 }
+
+/* 【消耗登记】已消耗数量 / 还可消耗数量
+   —— 两个数字来自后端账本，标签与数值用不同字重区分，
+   数值使用等宽数字，避免跳动。 */
+.consumption-saas-page .consumption-resolved-qty {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--spd-p-success-border);
+}
+
+.consumption-saas-page .consumption-resolved-qty em {
+  font-style: normal;
+  font-size: var(--spd-font-size-sm);
+  color: var(--spd-p-text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 【消耗记录】登记 / 反消耗 / 红冲 三类结果的标签
+   ---------------------------------------------------------------------
+   用户报「记录类型的状态条的文字要居中」。
+   现在这一列改用全站唯一的状态条组件 SpdStatusChip，
+   它的几何 / 配色全部来自 styles/components/spd-status-chip.css，
+   本身已经带 justify-content:center + text-align:center；
+   这里只做两件事：
+     1. 把状态条在单元格里水平居中（列已设 align="center"，
+        再兜一层 margin 保险，避免 el-table 的 align 只作用于表头）；
+     2. 不再自带底色 / 文字色 —— 配色交给状态条组件，
+        避免本页另立一套「状态条配色」造成全站不一致。 */
+.oc-consumption-record-type {
+  margin: 0 auto;
+  justify-content: center;
+  text-align: center;
+}
+
+/* 【G5】反消耗确认弹窗使用全站标准组件 SpdConfirmDialog（视口居中），
+   这里不需要额外的页面级覆盖。 */
 
 .consumption-action-row {
   display: flex;
@@ -5675,6 +7469,104 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
 }
 
 /* =====================================================================
+   召回与隔离 / PDA 离线记录 / 结算对账 / 红冲管理
+   ---------------------------------------------------------------------
+   【标准化 · 筛选区与列表之间不要「嵌套边框」】
+   这四页的筛选区（SpdFilterBar）与列表卡片（MdDataTableCard）
+   都被包在同一个 .hospital-catalog-panel 外壳里，而外壳自带
+   1px 边框 + 圆角 + 白底 + 浅阴影（全局 styles/main.css、
+   styles/spd-override.css、styles/theme.css 均带 !important），
+   内层的筛选栏与列表卡片又各自带一圈边框
+   → 实测是「框里还有框」的多层描边（用户报「框套框」）。
+
+   【修法】与标准页「待审批目录」（.approval-list-card 拍平）
+   及本页「科室消耗」（.consumption-history-card 拍平）完全同构：
+     · 外壳拍平：border / 圆角 / 阴影 / 底色 / 内边距全清，
+       视觉边界完全交给内层的筛选栏与列表卡片；
+     · 只保留 .md-table-card 与 .spd-filter-bar 各自那一圈标准边框；
+     · 表格外壳 .ulc-table-wrap 不再画第二圈框（表格网格线保留）；
+     · 筛选栏与列表卡片之间留 16px 呼吸间距（同标准页）。
+
+   ⚠️ 特异度说明：全局 .hospital-catalog-panel 的边框 / 底色 / 阴影
+      都带 !important，本页这条覆盖同样带 !important，
+      靠「.recall-isolation-page > .hospital-catalog-panel」(0,2,0)
+      > 全局的 (0,1,0) 稳压。
+   ===================================================================== */
+.recall-isolation-page > .hospital-catalog-panel,
+.pda-offline-page > .hospital-catalog-panel,
+.finance-settlement-page > .hospital-catalog-panel {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  gap: 0;
+}
+
+/* 表格外壳不再画第二圈框，只保留列表卡片那一圈。 */
+.recall-isolation-page > .hospital-catalog-panel .ulc-table-wrap,
+.pda-offline-page > .hospital-catalog-panel .ulc-table-wrap,
+.finance-settlement-page > .hospital-catalog-panel .ulc-table-wrap {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+
+/* 筛选栏与列表卡片之间的呼吸间距（标准页口径 16px）。 */
+.recall-isolation-page > .hospital-catalog-panel .spd-filter-bar,
+.pda-offline-page > .hospital-catalog-panel .spd-filter-bar,
+.finance-settlement-page > .hospital-catalog-panel .spd-filter-bar {
+  margin-bottom: 16px;
+}
+
+/* ---------------------------------------------------------------------
+ * 【标准化 · 结算 / 红冲的筛选区外壳】
+ *
+ * 结算对账与红冲管理的筛选区被包在 .settlement-query 里，
+ * 而 .settlement-query 之前带 12px/16px 内边距 —— 筛选栏因此
+ * 被「内缩」在面板里，与标准页（筛选栏直接坐在页面底色上）不一致。
+ * 现在把这一层也拍平：内边距清零，只保留筛选栏自己那一圈，
+ * 间距交给上面那条 margin-bottom: 16px。
+ * ------------------------------------------------------------------- */
+.finance-settlement-page .settlement-query {
+  padding: 0 !important;
+  background: transparent !important;
+}
+
+/* ---------------------------------------------------------------------
+ * 【红冲消耗弹窗】表单排版
+ *
+ * 弹窗外壳（遮罩 / 头部 / 内容区 / 底部操作条）由
+ * frontend/src/components/common/BaseModal.vue 统一提供，
+ * 这里只描述**内容**的排版规则。
+ * ------------------------------------------------------------------- */
+.oc-red-flush-consume-form {
+  display: grid;
+  gap: 12px;
+}
+
+.oc-red-flush-consume-form label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.oc-red-flush-consume-form label > span {
+  color: var(--spd-p-field-label);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+  line-height: var(--spd-lh-base);
+}
+
+.oc-red-flush-consume-hint {
+  margin: 0;
+  color: var(--spd-p-text-muted);
+  font-size: var(--spd-font-size-sm);
+  line-height: var(--spd-lh-base);
+}
+
+/* =====================================================================
    补货任务 shortage-task-page
    ---------------------------------------------------------------------
    范围：仅 type === 'shortage'（补货任务 / 缺货提醒共用同一 type）。
@@ -5747,6 +7639,61 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   box-shadow: var(--spd-p-shadow-1);
 }
 
+/* ---------- 筛选区：不要「框套框」 ----------
+   【根因】补货任务的筛选栏被包在 .hospital-catalog-panel 里，
+   而 .hospital-catalog-panel 在全局样式里自带
+   1px 边框 + 圆角 + 白底 + 浅阴影 + 18px/20px 内边距
+   （styles/main.css、styles/master-data/master-data-all.override.css、
+   styles/master-data/master-data-list.override.css、styles/theme.css），
+   里面的 <SpdFilterBar> 又自带 1px 边框 + 圆角
+   → 用户看到的是「框里还有框」两层描边（用户报「框套框」）。
+
+   【修法】把筛选区这一层外壳拍平：
+     · border: 0        → 去掉外圈描边，只剩筛选栏自己那一圈
+     · box-shadow: none → 去掉外壳阴影
+     · background       → 透明，不再出现「卡片里的卡片」底色差
+     · padding: 0       → 内边距交给 .spd-filter-bar 自己
+   筛选栏因此**直接坐在页面底色上**，与标准页「待审批目录」
+   （.approval-list-card 同样拍平）的结构完全一致。
+
+   ⚠️ 特异度说明：全局 .hospital-catalog-panel 的边框/底色/阴影都带
+   !important，本页这条覆盖同样带 !important，靠
+   「.shortage-task-page > .hospital-catalog-panel.shortage-filter-panel」
+   这一层的更高特指度稳压（(0,3,0) > 全局的 (0,1,0)）。
+
+   ⚠️ 只拍平**筛选区**这一层外壳；下方「业务单据」列表面板保持
+   卡片外观不变（它需要与上方筛选栏明确区分）。 */
+.shortage-task-page > .hospital-catalog-panel.shortage-filter-panel {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  gap: 0;
+}
+
+/* ---------- 列表面板：单边框（只保留 .md-table-card 那一圈） ----------
+   用户报「补货任务……不要双层边框」。
+   与筛选区同理，下方「业务单据」列表面板原本也是
+   「外壳 1px 边框 + .md-table-card 1px 边框 + .ulc-table-wrap 1px 边框」
+   三层描边；现在外壳与表格外壳一并拍平，
+   只留 .md-table-card 这一圈标准边框（与标准页「待审批目录」一致）。 */
+.shortage-task-page > .hospital-catalog-panel.shortage-list-panel {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  gap: 0;
+}
+
+.shortage-task-page > .hospital-catalog-panel.shortage-list-panel .ulc-table-wrap {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+
 .shortage-task-page .section-title h3 {
   color: var(--md-text-heading, var(--spd-text-heading));
   font-size: var(--spd-font-size-lg);
@@ -5757,29 +7704,17 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   color: var(--md-primary, var(--spd-primary));
 }
 
-/* ---------- 动作条（业务动作标题 + 动作按钮 同行左右分列） ----------
-   用户诉求：「智能补货分析这个按钮不要单独一行，和业务动作在一行，
-   使用 flex 布局的 space-between 分别在两边对齐就好」。
-   基础布局（.spd-action-bar / __main / __aside）由
-   styles/components/spd-filter-bar.css 统一提供，这里只做本页微调：
-   分区标题进入动作条后不再保留自己的下边框（分隔线由动作条统一承担）。 */
-.shortage-task-page .spd-action-bar {
-  margin-bottom: 12px;
-}
-
-.shortage-task-page .spd-action-bar .section-title {
-  margin-bottom: 0;
-  padding-bottom: 0;
-  border-bottom: 0;
-}
-
-.shortage-task-page .spd-action-bar__aside {
-  gap: 10px;
-}
-
-.shortage-task-page .spd-action-bar__aside .consumption-action-hint,
-.shortage-task-page .spd-action-bar__aside .delivery-action-hint {
+/* ---------- 动作条 ----------
+   【标准化 T1】原「业务动作」面板（.spd-action-bar）已整体删除：
+   它的按钮已移入各列表的 MdDataTableCard #toolbar，与「列设置」同一行。
+   这里只保留「拣配提示文案」的样式：它现在位于列表工具条内，
+   靠左排布并允许换行，避免把「列设置」挤出可视区。 */
+.delivery-acceptance-page .md-table-toolbar .delivery-action-hint {
   max-width: 640px;
+  margin-right: auto;
+  color: var(--md-text-secondary, var(--spd-text-secondary));
+  font-size: var(--spd-font-size-sm);
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---------- 表单区 ----------
@@ -5941,7 +7876,7 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   }
 
   .delivery-acceptance-page .delivery-workspace-card {
-    padding: 14px;
+    padding: 0;
   }
 
   .delivery-acceptance-page .delivery-action-row {

@@ -241,6 +241,90 @@
   max-height: min(92vh, 900px) !important;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--spd-p-border);
+  border-radius: 12px;
+  background: var(--spd-p-bg);
+  box-shadow: var(--spd-p-shadow-dialog);
+}
+
+/* 头部：与「待审批目录」「医院目录」标准弹窗一致 —— 浅色底 + 深色文字 */
+.department-warehouse-dialog .warehouse-location-header {
+  flex: none;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--spd-p-border-subtle);
+  background: var(--spd-p-bg);
+}
+
+.department-warehouse-dialog .warehouse-location-header > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.department-warehouse-dialog .warehouse-location-header p,
+.department-warehouse-dialog .warehouse-location-header span {
+  margin: 0;
+}
+
+.department-warehouse-dialog .warehouse-location-header h3 {
+  margin: 0;
+  font-size: var(--spd-font-size-2xl);
+  font-weight: 700;
+}
+
+.department-warehouse-dialog .warehouse-location-header h3::before {
+  content: none;
+}
+
+/* kicker：与标准弹窗一致 —— 主色浅底 + 主色文字的胶囊徽标 */
+.department-warehouse-dialog .supplier-dialog-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  width: fit-content;
+  margin: 0;
+  padding: 3px 10px;
+  border: 1px solid var(--spd-p-primary-border);
+  border-radius: 999px;
+  background: var(--spd-p-primary-bg);
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+/* 副标题：次级深灰（浅底上可读） */
+.department-warehouse-dialog .supplier-dialog-subtitle {
+  margin: 0;
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+  line-height: var(--spd-lh-base);
+}
+
+/* 关闭按钮：浅底上的中性样式，hover 才转危险色 */
+.department-warehouse-dialog .supplier-dialog-close {
+  flex: none;
+  width: 34px !important;
+  height: 34px !important;
+  padding: 0 !important;
+  border: 1px solid var(--spd-p-border) !important;
+  border-radius: 6px !important;
+  background: var(--spd-p-bg) !important;
+  color: var(--spd-p-text-secondary) !important;
+  box-shadow: none !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.department-warehouse-dialog .supplier-dialog-close:hover:not(:disabled) {
+  border-color: var(--spd-p-danger) !important;
+  background: var(--spd-p-danger-bg) !important;
+  color: var(--spd-p-danger) !important;
 }
 
 .department-warehouse-body {
@@ -266,22 +350,30 @@
   min-width: 0;
 }
 
+/* 【搜索框外壳】
+   「关联库房」弹窗的搜索框现在用统一的内容层类 .spd-search-field
+   （规格见 styles/components/spd-modal-template.css 第 5.1 节）：
+   外壳透明、不画描边，由内层 input 单独承担那一圈边框。
+   历史上这里还给外壳画了 border + 白底，内层 input 又被 spd-input.css
+   画上自己的边框 -> 两层描边（用户报的「双层边框」）。 */
 .department-warehouse-search {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
   width: min(280px, 36vw);
-  height: 36px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--spd-p-bg);
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--spd-p-text-secondary);
 }
 
 .department-warehouse-search:focus-within {
-  border-color: var(--primary);
-  box-shadow: var(--spd-p-shadow-1);
+  border-color: transparent;
+  box-shadow: none;
 }
 
 .department-warehouse-search input {

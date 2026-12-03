@@ -149,11 +149,11 @@ onBeforeUnmount(() => { ++sequence; request?.abort() })
         </label>
       </form>
       <div class="report-actions">
-        <SpdButton label="查询" tone="primary" :disabled="loading" @click="search">
-          <template #icon><Search :size="16" /></template>
-        </SpdButton>
         <SpdButton label="重置" tone="neutral" :disabled="loading" @click="reset">
           <template #icon><X :size="16" /></template>
+        </SpdButton>
+        <SpdButton label="查询" tone="primary" :disabled="loading" @click="search">
+          <template #icon><Search :size="16" /></template>
         </SpdButton>
         <SpdButton label="刷新" tone="neutral" :disabled="loading" @click="refresh">
           <template #icon><RefreshCw :size="16" /></template>
@@ -168,7 +168,7 @@ onBeforeUnmount(() => { ++sequence; request?.abort() })
         <!-- 查询 / 重置 / 刷新 保留在「查询条件」面板内，
              表格工具条只承载列设置，避免同一动作出现两处。 -->
         <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="inventoryDetailColSettingsAnchorRef"
+          <SpdButton label="列设置" tone="warning" variant="ghost" ref="inventoryDetailColSettingsAnchorRef"
            
            
             @click="inventoryDetailCols.settingsOpen.value = !inventoryDetailCols.settingsOpen.value">

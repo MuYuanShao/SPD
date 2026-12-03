@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { FileText, ShieldCheck, UserRound, X } from '@lucide/vue'
+import { FileText, UserRound } from '@lucide/vue'
 import { fetchFieldOptions, type FieldOption } from '../../api/fieldOptions'
+import BaseModal from '../common/BaseModal.vue'
+import SpdButton from '../common/SpdButton.vue'
 
 type SupplierForm = {
   supplierCode: string
@@ -74,31 +76,14 @@ function showCreditCodeValidationMessage(event: Event) {
 </script>
 
 <template>
-  <div v-if="open" class="attachment-preview-mask" @click.self="emit('close')" @keydown.esc="emit('close')">
-    <section
-      class="supplier-dialog"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="supplier-dialog-title"
-      aria-describedby="supplier-dialog-description"
-    >
-      <header class="supplier-dialog-header">
-        <div>
-          <p class="supplier-dialog-kicker">
-            <ShieldCheck :size="15" aria-hidden="true" />
-            供应商档案
-          </p>
-          <h3 id="supplier-dialog-title" class="supplier-dialog-title">
-            {{ mode === 'create' ? '新增供应商' : '修改供应商' }}
-          </h3>
-          <p id="supplier-dialog-description" class="supplier-dialog-subtitle">
-            带 <span class="required-mark">*</span> 的字段为必填项，保存后将用于采购、收货与结算业务。
-          </p>
-        </div>
-        <SpdButton :icon-only="true" class="supplier-dialog-close" aria-label="关闭供应商弹窗" @click="emit('close')">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-      </header>
+  <BaseModal
+    :open="open"
+    size="lg"
+    :title="mode === 'create' ? '新增供应商' : '修改供应商'"
+    subtitle="供应商档案"
+    @close="emit('close')"
+  >
+    <template #body>
       <form class="supplier-form-grid supplier-dialog-form" @submit.prevent="emit('save')">
         <section class="supplier-form-section" aria-labelledby="supplier-basic-heading">
           <div id="supplier-basic-heading" class="supplier-form-section-title">
@@ -159,30 +144,37 @@ function showCreditCodeValidationMessage(event: Event) {
           </label>
           <label>
             <span>供应商类型 <b class="required-mark" aria-hidden="true">*</b></span>
-            <select v-model="form.supplierType" name="supplierType" aria-required="true" required>
-              <option value="" disabled>请选择供应商类型</option>
-              <option
+            <el-select
+              v-model="form.supplierType"
+              popper-class="spd-select-popper"
+              placeholder="请选择供应商类型"
+              aria-label="供应商类型"
+            >
+              <el-option
                 v-for="item in activeOptions(supplierTypeOptions, form.supplierType)"
                 :key="item.optionId"
+                :label="`${item.optionLabel}${item.status === 1 ? '' : ' · 已停用'}`"
                 :value="item.optionValue"
                 :disabled="item.status !== 1"
-              >
-                {{ item.optionLabel }}{{ item.status === 1 ? '' : ' · 已停用' }}
-              </option>
-            </select>
+              />
+            </el-select>
           </label>
           <label>
             <span>供应商等级</span>
-            <select v-model="form.grade" name="grade">
-              <option
+            <el-select
+              v-model="form.grade"
+              popper-class="spd-select-popper"
+              placeholder="请选择供应商等级"
+              aria-label="供应商等级"
+            >
+              <el-option
                 v-for="item in activeOptions(supplierGradeOptions, form.grade)"
                 :key="item.optionId"
+                :label="`${item.optionLabel}${item.status === 1 ? '' : ' · 已停用'}`"
                 :value="item.optionValue"
                 :disabled="item.status !== 1"
-              >
-                {{ item.optionLabel }}{{ item.status === 1 ? '' : ' · 已停用' }}
-              </option>
-            </select>
+              />
+            </el-select>
           </label>
         </section>
 
@@ -216,14 +208,18 @@ function showCreditCodeValidationMessage(event: Event) {
             <input v-model.trim="form.address" name="address" autocomplete="street-address" />
           </label>
         </section>
-
-        <div class="supplier-dialog-actions">
-          <SpdButton label="取消" tone="neutral" @click="emit('close')"></SpdButton>
-          <SpdButton tone="primary" type="submit">
-          {{ mode === 'create' ? '创建供应商' : '保存修改' }}
-        </SpdButton>
-        </div>
       </form>
-    </section>
-  </div>
+    </template>
+
+    <template #foot-hint>
+      带 <span class="required-mark">*</span> 的字段为必填项，保存后将用于采购、收货与结算业务。
+    </template>
+
+    <template #footer>
+      <SpdButton label="取消" tone="neutral" @click="emit('close')"></SpdButton>
+      <SpdButton tone="primary" type="button" @click="emit('save')">
+        {{ mode === 'create' ? '创建供应商' : '保存修改' }}
+      </SpdButton>
+    </template>
+  </BaseModal>
 </template>

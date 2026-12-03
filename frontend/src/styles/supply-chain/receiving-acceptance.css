@@ -69,23 +69,16 @@
 }
 
 /* ---------- 动作条 ----------
-   用户诉求：「智能补货分析这个按钮不要单独一行，和业务动作在一行，
-   使用 flex 布局的 space-between 分别在两边对齐就好，
-   很多出现这种情况的页面都要这么调整，使得整体样式统一，
-   然后删掉这个边框背景」。
+   【标准化·修复】本页原来用全站的 .spd-action-bar
+   （flex + space-between + align-items:center）承载「新增收货 / 列设置」，
+   但 space-between 会把这两个按钮推到行的两端 —— 它们本该是**同一行、靠左**的一组
+   （与标准页「待审批目录 / 医院目录」的 .md-table-toolbar-main 一致）。
 
-   因此本页的动作区不再使用带边框 / 背景的 .hospital-action-row，
-   改用全站统一的 .spd-action-bar（flex + space-between + align-items:center）。
-   基础布局由 styles/components/spd-filter-bar.css 提供，这里只做本页微调。 */
-.receiving-page .spd-action-bar {
-  margin-bottom: 12px;
-}
-
-.receiving-page .spd-action-bar .section-title {
-  margin-bottom: 0;
-  padding-bottom: 0;
-  border-bottom: 0;
-}
+   现在这两个按钮放进 MdDataTableCard 的 #toolbar 插槽，
+   由 components/master-data/MdDataTableCard.vue 渲染成
+   .md-table-toolbar > .md-table-toolbar-main（flex + gap 8px + 靠左），
+   工具条样式统一由 styles/list/unified-list.css 提供。
+   因此这里原先针对 .spd-action-bar 的本页微调规则已全部移除。 */
 
 /* ---------- 查询区 ---------- */
 .receiving-query-grid {
@@ -253,9 +246,13 @@
    弹窗：新增 / 修改收货单
    ================================================================ */
 .receiving-modal-mask {
-  place-items: stretch;
-  overflow: hidden;
-  padding: 0;
+  /* 【G5】确认/编辑弹窗在视口居中。
+     原来是 place-items: stretch + padding: 0，弹窗顶到视口顶部、
+     高度按 100vh-16px 撑满，看起来像「一整页」而不是弹窗。
+     现在改为居中 + 四周留白，弹窗尺寸按内容与上限自适应。 */
+  place-items: center;
+  overflow: auto;
+  padding: 24px;
   background: color-mix(in srgb, var(--spd-p-text-strong) 32%, transparent);
 }
 
@@ -264,10 +261,10 @@
 .supplier-modal.purchase-modal.receiving-create-modal {
   display: flex;
   flex-direction: column;
-  width: min(1480px, calc(100vw - 16px));
-  height: min(100vh - 16px, 860px);
-  max-height: none;
-  margin: 8px auto;
+  width: min(1480px, calc(100vw - 48px));
+  height: auto;
+  max-height: calc(100vh - 48px);
+  margin: 0;
   overflow: hidden;
   padding: 0;
   border: 1px solid var(--md-border, var(--spd-p-border));
@@ -331,7 +328,11 @@
 
 .receiving-create-body {
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  /* 【标准化】两段式：表单区（自适应高度）在上、明细列表区（吃掉剩余高度）在下。
+     原来写成 4 行（auto auto 1fr auto）但实际只有 3 个子块，
+     多出来的一行会让明细表区高度算错、底部留白一大段。
+     现在改成 3 行，与实际内容一一对应。 */
+  grid-template-rows: auto auto minmax(0, 1fr);
   min-height: 0;
   /* 【修复】原来的 `flex: 0 1 auto` 让 body 只按内容高度收缩，
      于是「明细表」区（.receiving-detail-sheet）拿不到剩余高度，
@@ -346,31 +347,38 @@
 }
 
 /* ---------- 表单区 ---------- */
-.receiving-form-grid {
+/* 【标准化】表单区改用全局 .spd-modal-form-grid（三列栅格），
+   控件高度统一取 --spd-p-field-height（与全站筛选栏同高）。
+   这里保留 .receiving-form-grid 作为兼容别名。 */
+.receiving-form-grid,
+.receiving-form-grid.receiving-form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
-  gap: 8px 20px;
-  padding: 14px 16px 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 16px;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 
 .receiving-form-grid label {
-  display: grid;
-  grid-template-columns: 88px minmax(0, 1fr);
-  align-items: center;
-  gap: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
   min-width: 0;
 }
 
 .receiving-form-grid label > span {
   color: var(--md-text-secondary, var(--spd-p-text));
   font-size: var(--spd-font-size-sm);
-  font-weight: 600;
-  text-align: right;
+  font-weight: 500;
+  text-align: left;
 }
 
 .receiving-form-grid label.required > span::before {
   content: "*";
-  color: var(--md-danger, var(--spd-p-danger));
+  color: var(--spd-p-danger-strong) !important;
+  font-weight: 700;
   margin-right: 2px;
 }
 
@@ -379,16 +387,17 @@
 .barcode-field input {
   width: 100%;
   min-width: 0;
-  height: 30px;
-  min-height: 30px;
-  border: 1px solid var(--md-border, var(--spd-p-info-border));
-  border-radius: var(--md-radius, 6px);
-  background: var(--md-bg-card, var(--spd-p-bg));
-  color: var(--md-text, var(--spd-p-text));
-  padding: 0 9px;
+  box-sizing: border-box;
+  height: var(--spd-p-field-height);
+  min-height: var(--spd-p-field-height);
+  max-height: var(--spd-p-field-height);
+  border: var(--spd-p-field-border-width) solid var(--spd-p-field-border);
+  border-radius: var(--spd-p-field-radius);
+  background: var(--spd-p-field-bg);
+  color: var(--spd-p-field-text);
+  padding: 0 var(--spd-p-field-padding-x);
   font: inherit;
   font-size: var(--spd-font-size-base);
-  box-sizing: border-box;
 }
 
 .receiving-form-grid input:focus,
@@ -410,20 +419,74 @@
   border-color: color-mix(in srgb, var(--md-danger, var(--spd-p-danger)) 45%, var(--md-border, var(--spd-p-info-border)));
 }
 
-.receiving-form-grid .supplier-select-wrapper input {
-  height: 30px;
-  padding-right: 30px;
+/* ====================================================================
+ * 【G2 / G5】新增收货弹窗的控件统一到标准单边框规格
+ * --------------------------------------------------------------------
+ * 现状问题：
+ *   1) .receiving-form-grid input/select 给原生控件写了 30px 高 + 实体边框，
+ *      而 Element Plus 的 el-select 内层 .el-select__wrapper 是 34px，
+ *      两者并排时高度不一致；
+ *   2) .required 的描边规则只作用在原生控件上，el-select 的 wrapper
+ *      仍然是普通灰边，必填项看起来不像是必填；
+ *   3) 外层 .el-select 容器若再被别的规则加上边框，就变成「框中框」。
+ *
+ * 现在：
+ *   - 原生控件与 el-select 高度统一到 --spd-p-field-height（34px）；
+ *   - el-select 外层不画描边，只有 .el-select__wrapper 画那一圈 inset 阴影；
+ *   - 必填的 el-select 用 wrapper 的 focus/required 描边色表达。
+ * ==================================================================== */
+.receiving-form-grid .el-select {
+  width: 100%;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.receiving-form-grid .el-select__wrapper {
+  width: 100%;
+  height: var(--spd-p-field-height) !important;
+  min-height: var(--spd-p-field-height) !important;
+  max-height: var(--spd-p-field-height) !important;
+}
+
+.receiving-form-grid .el-select__input {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* 必填项的下拉：用 wrapper 的描边色表达必填（外层容器不画边框） */
+.receiving-form-grid label.required .el-select__wrapper {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width)
+    color-mix(in srgb, var(--md-danger, var(--spd-p-danger)) 45%, var(--md-border, var(--spd-p-info-border))) inset !important;
+}
+
+.receiving-form-grid label.required .el-select__wrapper:hover {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width)
+    color-mix(in srgb, var(--md-danger, var(--spd-p-danger)) 60%, var(--md-border, var(--spd-p-info-border))) inset !important;
+}
+
+/* 原生控件高度与 el-select 对齐 */
+.receiving-form-grid input:not([type='checkbox']):not([type='radio']),
+.barcode-field input {
+  height: var(--spd-p-field-height) !important;
+  min-height: var(--spd-p-field-height) !important;
+  max-height: var(--spd-p-field-height) !important;
 }
 
 /* ---------- 明细工具条 ---------- */
+/* 【标准化·去框套框】原来工具条带 border-top + 浅灰底，
+   与明细表的表头下边框叠成两条线。现在工具条不画边框、底色纯白，
+   分隔只靠与上方表单区的留白。 */
 .receiving-entry-toolbar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 10px 16px;
-  border-top: 1px solid var(--md-border-soft, var(--spd-p-info-bg));
-  background: var(--md-bg-muted, var(--spd-p-row-stripe));
+  padding: 10px 0;
+  border: 0;
+  background: transparent;
 }
 
 .teal-action {
@@ -501,12 +564,17 @@
 }
 
 /* ---------- 明细表格 ---------- */
+/* 【标准化·去框套框】
+   原来这里有 `border-top: 1px solid ...`，
+   与弹窗外壳的边框、表格自身的边框叠成「框中框」。
+   现在明细区**不画任何外框**：分隔只靠表格表头下边框，
+   列表行底纯白（无斑马纹），Hover 行高亮保留。 */
 .receiving-detail-sheet {
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  border-top: 1px solid var(--md-border-soft, var(--spd-p-border));
+  border: 0;
   background: var(--md-bg-card, var(--spd-p-bg));
 }
 
@@ -528,55 +596,58 @@
 .receiving-detail-sheet th,
 .receiving-detail-sheet td {
   height: 36px;
-  border-right: 1px solid var(--md-border-soft, var(--spd-p-bg-muted));
-  border-bottom: 1px solid var(--md-border-soft, var(--spd-p-bg-muted));
+  /* 【标准化·单层分隔线】
+     原来每个单元格都画了 border-right + border-bottom，
+     整张表是一层密密的网格线（视觉噪音）。
+     标准弹窗模板的表格只保留**行分隔线**（border-bottom），
+     列靠内容与留白区分 —— 这里去掉列竖线。 */
+  border-right: 0;
+  border-bottom: 1px solid var(--spd-p-border-subtle, var(--md-border-soft, var(--spd-p-bg-muted)));
   padding: 0 10px;
   color: var(--md-text, var(--spd-p-text));
   white-space: nowrap;
   vertical-align: middle;
 }
 
-.receiving-detail-sheet tbody tr:nth-child(even) td {
-  background: var(--spd-p-bg-muted);
+/* 行底：强制纯白，**取消斑马纹**（标准弹窗模板规格） */
+.receiving-detail-sheet tbody td {
+  background: var(--spd-p-bg);
 }
 
+.receiving-detail-sheet tbody tr:nth-child(even) td,
+.receiving-detail-sheet tbody tr:nth-child(odd) td {
+  background: var(--spd-p-bg);
+}
+
+/* Hover：鼠标悬浮哪一行，哪一行背景高亮 */
 .receiving-detail-sheet tbody tr:hover td {
-  background: var(--spd-p-info-bg);
+  background: var(--spd-p-primary-bg);
 }
 
+/* 表头：浅灰底 + 加粗深色字（标准弹窗模板规格）
+   【为什么从主色实底改成浅灰】
+     页面级列表的表头是「主色实底 + 白字」，那是**页面列表**的规格；
+     弹窗内的列表必须遵循**弹窗标准模板**：浅灰表头（#F5F7FA）+ 加粗深色字。
+     两条轨道并行，互不覆盖 —— 这里只改弹窗内的明细表。 */
 .receiving-detail-sheet thead th {
   position: sticky;
   top: 0;
   z-index: 2;
-  /* 【修复】原来的渐变是 `bg-muted → text-strong`，
-     终点是接近纯黑的 --spd-p-text-strong（#101820），
-     表头文字又是 text-secondary（深灰），对比度极低，
-     读起来「表头快看不清了」。
-     改为与全站统一列表（.ulc-table）完全一致的主色表头：
-     主色底 + 主色上的白字（--spd-c-text-on-primary）。 */
-  background: var(--ulc-primary, var(--spd-p-primary)) !important;
-  color: var(--spd-c-text-on-primary, var(--spd-p-text-on-primary)) !important;
+  background: var(--spd-p-table-head-bg, #f5f7fa) !important;
+  color: var(--spd-p-text-strong) !important;
   font-size: var(--spd-font-size-table-head);
   font-weight: 700;
   letter-spacing: 0.02em;
   text-align: left;
-  border-bottom: 2px solid var(--spd-p-info-border);
-  box-shadow: var(--spd-p-shadow-1);
+  border-bottom: 1px solid var(--spd-p-border);
+  box-shadow: none;
 }
 
 .receiving-detail-sheet thead th::after {
-  content: "";
-  display: block;
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  height: 3px;
-  background: transparent;
-  opacity: 0.85;
+  content: none;
 }
 
-/* 表格底部的阴影条在主色表头上会形成一道脏边，去掉。 */
+/* 表头保持 sticky，且不带阴影条（浅灰表头上阴影会形成一道脏边）。 */
 .receiving-detail-sheet thead th {
   position: -webkit-sticky;
   position: sticky;
@@ -665,54 +736,35 @@
 }
 
 /* ================================================================
-   弹窗：验收明细查看
+   弹窗：验收明细查看 / 审核入库（标准 el-dialog）
+   ================================================================
+   【标准化·修复】这两个弹窗已从「自绘 .modal-mask + .supplier-modal」
+   改为标准 <el-dialog>（见 ReceivingAcceptanceView.vue）：
+     - 居中（align-center，垂直 + 水平）；
+     - 浅色标准头（浅底 + 深色字 + 3px 主色竖条）+ 纯白主体
+       + 底部白底操作条（1px 上边框）；
+     - 明细表用标准 .ulc-table is-sticky（主色实底 + 加粗白字表头）。
+
+   因此下面这些针对旧自绘弹窗的规则（.receiving-detail-mask /
+   .supplier-modal.purchase-modal.receiving-detail-modal /
+   .receiving-detail-header / .receiving-detail-search /
+   .receiving-detail-table / .receiving-approve-modal /
+   .receiving-approve-footer）已全部移除，避免留下两份互相打架的规格。
+
+   ⚠️ 弹窗本体（宽度 / 高度 / 居中 / 内部表格宿主）的样式
+   必须放在**全局样式表**里，不能放在 ReceivingAcceptanceView.vue 的 scoped 块中。
+   原因：【根因】<el-dialog> 默认 append-to-body，弹窗根节点被 teleport 到 body，
+   Vue 的 scoped 作用域标记（data-v-xxx）**不会**加到子组件的根节点上，
+   所以形如 `.receiving-approve-dialog.el-dialog[data-v-xxx]` 的选择器
+   永远匹配不到弹窗本体（写进样式表也不生效）；
+   同理 `.receiving-standard-dialog .el-dialog__body[data-v-xxx]`
+   也匹配不到 Element Plus 内部的 .el-dialog__body。
+   下面这些规则统一使用**本页专有类名**（.receiving-standard-dialog /
+   .receiving-detail-dialog / .receiving-approve-dialog）作为作用域，
+   不会误伤其它页面的弹窗。
    ================================================================ */
-.receiving-detail-mask {
-  padding: 14px;
-}
 
-/* 同样需压过 modal.css 的 `.supplier-modal.purchase-modal` */
-.supplier-modal.purchase-modal.receiving-detail-modal {
-  display: grid;
-  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
-  width: min(1280px, calc(100vw - 28px));
-  height: min(86vh, 760px);
-  max-height: none;
-  overflow: hidden;
-  padding: 0;
-  border: 1px solid var(--md-border, var(--spd-p-border));
-  border-radius: var(--md-radius-md, 10px);
-  background: var(--md-bg-card, var(--spd-p-bg));
-}
-
-.receiving-detail-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--md-border, var(--spd-p-border));
-  background: var(--md-bg-muted, var(--spd-p-bg-page));
-}
-
-.receiving-detail-header p,
-.receiving-detail-header h3 {
-  margin: 0;
-}
-
-.receiving-detail-header p {
-  color: var(--md-text-muted, var(--spd-p-text-secondary));
-  font-size: var(--spd-font-size-sm);
-}
-
-.receiving-detail-header h3 {
-  margin-top: 2px;
-  color: var(--md-text-heading, var(--spd-p-info-strong));
-  font-family: var(--spd-font-family-mono);
-  font-size: var(--spd-font-size-xl);
-  font-weight: 600;
-}
-
+/* 单据摘要条：供应商 / 库房 / 状态 / 时间等只读摘要 */
 .receiving-detail-meta {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -742,6 +794,7 @@
   white-space: nowrap;
 }
 
+/* 弹窗内工具条：搜索框 + 「查询」按钮 + 计数，同一行 */
 .receiving-detail-toolbar {
   display: flex;
   align-items: center;
@@ -749,55 +802,6 @@
   padding: 10px 18px;
   border-bottom: 1px solid var(--md-border-soft, var(--spd-p-border));
   background: var(--md-bg-card, var(--spd-p-bg));
-}
-
-.receiving-detail-search {
-  display: inline-flex;
-  align-items: center;
-  flex: 1 1 520px;
-  max-width: 640px;
-  height: 30px;
-  gap: 8px;
-  padding: 0 10px;
-  border: 1px solid var(--md-border, var(--spd-p-border));
-  border-radius: var(--md-radius, 6px);
-  background: var(--md-bg-card, var(--spd-p-bg));
-  color: var(--md-text-muted, var(--spd-p-primary-strong));
-  box-sizing: border-box;
-}
-
-.receiving-detail-search svg {
-  width: 15px;
-  height: 15px;
-  flex-shrink: 0;
-}
-
-.receiving-detail-search input {
-  width: 100%;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--md-text, var(--spd-p-text));
-  font: inherit;
-  font-size: var(--spd-font-size-base);
-}
-
-.receiving-detail-search:focus-within {
-  border-color: var(--md-primary, var(--spd-p-primary));
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-.receiving-detail-search-button {
-  min-height: 30px;
-  padding: 0 14px;
-  font-size: var(--spd-font-size-sm);
-}
-
-.receiving-detail-search-button svg {
-  width: 15px;
-  height: 15px;
-  flex-shrink: 0;
 }
 
 .receiving-detail-count {
@@ -808,51 +812,10 @@
   white-space: nowrap;
 }
 
-.receiving-detail-table-wrap {
-  min-height: 0;
-  overflow: auto;
-  background: var(--md-bg-card, var(--spd-p-bg));
-}
-
-.receiving-detail-table {
-  width: 100%;
-  min-width: 1280px;
-  border-collapse: separate;
-  border-spacing: 0;
-  table-layout: fixed;
-}
-
-.receiving-detail-table th,
-.receiving-detail-table td {
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--md-border-soft, var(--spd-p-bg-muted));
-  color: var(--md-text, var(--spd-p-text));
-  text-align: left;
-  white-space: nowrap;
-}
-
-.receiving-detail-table th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: linear-gradient(180deg, var(--spd-p-bg-subtle) 0%, var(--spd-p-success-bg) 100%);
-  color: var(--md-text-heading, var(--spd-p-text));
-  font-size: var(--spd-font-size-table-head);
-  font-weight: 700;
-}
-
-.receiving-detail-table td {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: var(--spd-font-size-base);
-}
-
-.receiving-detail-table tbody tr:nth-child(even) td {
-  background: var(--md-bg-muted, var(--spd-p-row-stripe));
-}
-
-.receiving-detail-table tbody tr:hover td {
-  background: var(--md-primary-soft, var(--spd-p-primary-bg)) !important;
+/* 审核入库提示语 */
+.receiving-approve-hint {
+  color: var(--md-text-muted, var(--spd-p-text-secondary));
+  font-size: var(--spd-font-size-sm);
 }
 
 /* ---------- 响应式 ---------- */
@@ -1125,3 +1088,167 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ================================================================
+ * 标准弹窗外壳（全局）
+ * -----------------------------------------------------------------
+ * 【标准化·修复·根因】这些规则必须放在**全局样式表**，
+ * 不能放在 ReceivingAcceptanceView.vue 的 scoped <style> 里：
+ * <el-dialog> 默认 append-to-body，弹窗根节点被 teleport 到 <body>，
+ * Vue 的 scoped 标记（data-v-xxx）只会加到「本组件模板里书写的元素」上，
+ * 子组件（el-dialog）的根节点拿不到这个标记，
+ * 因此 scoped 里的 `.receiving-approve-dialog.el-dialog[data-v-xxx]`
+ * 与 `.el-dialog__body[data-v-xxx]` 都匹配不到实际节点（写进样式表也不生效）。
+ *
+ * 这里统一用**本页专有类名**限定作用域：
+ *   .receiving-standard-dialog  → 两个弹窗共用的外壳规格
+ *   .receiving-detail-dialog   → 「查看」详情弹窗
+ *   .receiving-approve-dialog  → 「审核入库」弹窗
+ * 均为本页独有，不会误伤其它页面的 el-dialog。
+ * ================================================================ */
+
+/* ---------- 弹窗外壳：标准头 / 纯白主体 / 标准底栏 ---------- */
+
+/* 弹窗本体：Element Plus 的 .el-dialog 规则来自 styles/components/modal.css，
+   其中有一条全局 !important：
+     .el-dialog { width: min(1280px, calc(100vw - 64px)) !important; }
+   它会盖过 el-dialog 的 width 属性，导致弹窗恒为 1280px，
+   「审核入库」就装不下完整验收明细，所以这里必须显式再写一次宽度。
+   本页类名 + .el-dialog 的组合选择器比全局 .el-dialog 更具体，可稳定覆盖。
+
+   ⚠️ 这里**不要**再覆盖 margin：
+   Element Plus 靠 `.el-dialog.is-align-center { margin: auto }` 做视口居中，
+   而 .el-overlay-dialog 是 display:flex 容器，auto 外边距才能同时居中水平与垂直。
+   之前写死 `margin: 0 auto` 会把 auto 解析成 0，
+   弹窗就贴到视口顶部（y = 0），不是「垂直居中」。 */
+.receiving-standard-dialog.el-dialog {
+  display: flex !important;
+  flex-direction: column !important;
+  padding: 0 !important;
+  background: var(--spd-p-bg, #fff) !important;
+  overflow: hidden !important;
+}
+
+/* 主体：改成纵向 flex 列，让「摘要 + 工具条 + 明细表 + 分页」按比例分配高度，
+   明细表吃满剩余空间（表体成为唯一滚动区），避免弹窗内部出现第二根滚动条。
+   ⚠️ 必须带 !important：styles/components/modal.css 与 styles/spd-override.css
+   都有全局 `.el-dialog__body { padding: 20px !important; overflow: auto !important; }`，
+   不带 !important 会被它们盖住（实测 padding 仍是 20px、body 仍在滚动）。 */
+.receiving-standard-dialog .el-dialog__body {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 !important;
+  overflow: hidden !important;
+  background: var(--spd-p-bg, #fff) !important;
+}
+
+/* 标准头部：浅色渐变底 + 深色字。
+   3px 主色竖条由下面 .receiving-standard-dialog .receiving-dialog-head::after 提供。
+   ⚠️ 这条必须放在**全局样式表**里（而不是 ReceivingAcceptanceView.vue 的 scoped 块）：
+   <el-dialog> 默认 append-to-body，弹窗根节点被 teleport 到 <body>，
+   Vue scoped 的 data-v-xxx 标记虽然会加到插槽内容上，但一旦后续有人把
+   头部容器换成子组件 / 换掉类名，scoped 规则就会静默失效；
+   而「收货验收」的头部容器是本页专有类名，用全局规则锁定最稳。 */
+.receiving-standard-dialog .el-dialog__header {
+  flex: 0 0 auto;
+  padding: 0 !important;
+  margin: 0;
+  background: var(--spd-p-bg, #fff) !important;
+}
+
+/* ---------- 弹窗头：3px 主色竖条（项目标准） ----------
+   规格与 global-standards.override.css 的 .el-dialog__header::after 完全一致：
+     content: "" / position: absolute / left: 0 / top: 10px / bottom: 10px
+     width: 3px / border-radius: 0 3px 3px 0
+     background: var(--spd-p-accent-bar-gradient)
+   参考页：标准页「待审批目录」新增弹窗的 .approval-create-head::after
+   （实测 left:0 / top:10px / bottom:10px / width:3px /
+    linear-gradient(rgb(31,111,109), rgb(23,90,88))）。
+
+   ⚠️ 为什么不能只靠 .el-dialog__header::after：
+   收货验收把头部内容放在 #header 插槽的自有容器 .receiving-dialog-head 里，
+   插槽外层 .el-dialog__header 的竖条画在**外层容器**上，
+   而外层容器 padding 被本页置 0 且内容左对齐，竖条会落在
+   .receiving-dialog-head 的内容之后（右侧）或被内容盖住，
+   所以自有容器必须自己再画一条。
+
+   ⚠️ left 用 -1px：.el-dialog 自带 1px 边框，自有容器起始于
+   弹窗内容盒左沿（= 弹窗外沿 + 1px）。竖条用 -1px 抵消这 1px 边框，
+   才能与标准页一样**贴着弹窗最外沿**竖直贯通。 */
+.receiving-standard-dialog .receiving-dialog-head {
+  position: relative;
+}
+
+.receiving-standard-dialog .receiving-dialog-head::after {
+  content: "" !important;
+  position: absolute;
+  left: -1px;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--spd-p-accent-bar-gradient) !important;
+  pointer-events: none;
+}
+
+/* 标准底栏：白底 + 1px 上边框 + 按钮右对齐 */
+.receiving-standard-dialog .el-dialog__footer {
+  flex: 0 0 auto;
+  padding: 12px 18px !important;
+  background: var(--spd-p-bg, #fff) !important;
+  border-top: 1px solid var(--spd-p-border, #d5e0e5) !important;
+}
+
+/* ---------- 「查看」详情弹窗尺寸 ---------- */
+.receiving-detail-dialog.el-dialog {
+  width: min(1280px, 94vw) !important;
+  max-width: calc(100vw - 64px) !important;
+  max-height: min(calc(100vh - 96px), 90vh) !important;
+}
+
+/* ---------- 「审核入库」弹窗尺寸 ----------
+   验收明细整表可见：宽 min(1600px, 96vw) / 高 min(88vh, 1000px)。
+   ⚠️ 高度必须显式给值：el-dialog 默认「内容自适应高度」，
+   明细少时弹窗只有 300px 高，整张验收表被压成一小条，
+   看起来像「弹窗里只放了几行」。给出接近视口的高度，
+   让明细表填满剩余空间（表体成为唯一滚动区）。 */
+.receiving-approve-dialog.el-dialog {
+  width: min(1600px, 96vw) !important;
+  max-width: calc(100vw - 64px) !important;
+  height: min(88vh, 1000px) !important;
+  max-height: min(calc(100vh - 96px), 1000px) !important;
+}
+
+/* ---------- 弹窗内的标准表格宿主 ---------- */
+/* 明细表宿主：吃满剩余高度，表体成为唯一滚动区，不在表格内部再套一层滚动条。 */
+.receiving-standard-dialog .ulc-table-wrap.receiving-dialog-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  border-top: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* ---------- 弹窗内的标准字段（单层边框，与其它输入框同高） ---------- */
+.receiving-standard-dialog .el-input__wrapper,
+.receiving-standard-dialog .el-select__wrapper {
+  height: var(--spd-p-field-height, 34px);
+  min-height: var(--spd-p-field-height, 34px);
+  max-height: var(--spd-p-field-height, 34px);
+  border-radius: var(--spd-p-field-radius, 6px);
+  box-shadow: 0 0 0 var(--spd-p-field-border-width, 1px) var(--spd-p-field-border, #d5e0e5) inset;
+}
+
+/* ---------- 底部操作条：审核意见在左、动作按钮在右 ---------- */
+.receiving-standard-dialog .receiving-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  width: 100%;
+}
+

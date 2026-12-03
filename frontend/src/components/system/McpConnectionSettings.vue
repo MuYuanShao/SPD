@@ -108,7 +108,7 @@ onMounted(load)
     <SectionTitle title="MCP-UI对接地址" />
     <p class="connection-description">设置MCP-UI服务器IP地址或域名及后端端口。保存后自动生成接口地址，无需输入接口路径。</p>
     <SpdFilterBar @submit="save">
-      <label><span>连接协议</span><select v-model="protocol" :disabled="loading || saving"><option value="http">HTTP</option><option value="https">HTTPS</option></select></label>
+      <label><span>连接协议</span><el-select v-model="protocol" popper-class="spd-select-popper" :disabled="loading || saving" aria-label="连接协议"><el-option label="HTTP" value="http" /><el-option label="HTTPS" value="https" /></el-select></label>
       <label><span>MCP-UI IP地址／域名</span><input v-model.trim="host" required maxlength="253" placeholder="例如 192.168.1.20" :disabled="loading || saving" /></label>
       <label><span>端口</span><input v-model.number="port" type="number" min="1" max="65535" step="1" required :disabled="loading || saving" /></label>
       <label class="phase2-toggle"><input v-model="phase2Enabled" type="checkbox" :disabled="loading || saving" /><span>启用第二期收货、入库和批次库存同步</span></label>

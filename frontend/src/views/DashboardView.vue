@@ -6,6 +6,8 @@ import AlertCard from '../components/business/AlertCard.vue'
 import NoticeList, { type NoticeItem } from '../components/business/NoticeList.vue'
 import TodoList, { type TodoItem } from '../components/business/TodoList.vue'
 import TrendChart from '../components/business/TrendChart.vue'
+import BaseModal from '../components/common/BaseModal.vue'
+import SpdButton from '../components/common/SpdButton.vue'
 import { useHomeWorkbench } from '../composables/useHomeWorkbench'
 import { useLayoutNavigation } from '../layout/useLayoutNavigation'
 import { flattenMenu } from '../config/menu'
@@ -71,10 +73,24 @@ function showTodo(item: TodoItem) { detail.value = { title: item.title, content:
         <aside class="fli-banner"><HeartPulse :size="38" :stroke-width="1.3" /><div><strong>精益管理 · 守护健康</strong><p>让每一份耗材，服务每一份安心</p></div></aside>
       </el-col>
     </el-row>
-    <el-dialog :model-value="Boolean(detail)" :title="detail?.title" width="min(520px, 92vw)" @close="detail = undefined"><p>{{ detail?.content }}</p><template #footer><SpdButton label="知道了" tone="primary" @click="detail = undefined"></SpdButton></template></el-dialog>
-    <el-dialog v-model="configuring" title="选择常用功能" width="min(640px, 92vw)">
-      <el-checkbox-group v-model="selectedCodes" class="fli-feature-options"><el-checkbox v-for="item in availablePages" :key="item.code" :value="item.code">{{ item.title }}</el-checkbox></el-checkbox-group>
-      <template #footer><SpdButton label="完成" @click="configuring = false"></SpdButton></template>
-    </el-dialog>
+    <BaseModal :open="Boolean(detail)" :title="detail?.title ?? ''" subtitle="系统公告" size="sm"
+      @close="detail = undefined">
+      <template #body>
+        <p>{{ detail?.content }}</p>
+      </template>
+      <template #footer>
+        <SpdButton label="知道了" tone="primary" @click="detail = undefined"></SpdButton>
+      </template>
+    </BaseModal>
+    <BaseModal :open="configuring" title="选择常用功能" subtitle="首页工作台" size="sm"
+      cancel-text="取消" confirm-text="完成" @close="configuring = false" @confirm="configuring = false">
+      <template #body>
+        <el-checkbox-group v-model="selectedCodes" class="fli-feature-options"><el-checkbox v-for="item in availablePages" :key="item.code" :value="item.code">{{ item.title }}</el-checkbox></el-checkbox-group>
+      </template>
+      <template #footer>
+        <SpdButton label="取消" tone="neutral" @click="configuring = false"></SpdButton>
+        <SpdButton label="完成" @click="configuring = false"></SpdButton>
+      </template>
+    </BaseModal>
   </section>
 </template>

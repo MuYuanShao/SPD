@@ -307,7 +307,7 @@ public class OperationalConsumptionModule {
                        qpl.package_quantity AS packageQuantity,
                        p.product_code AS productCode, p.product_name AS productName,
                        p.spec_model AS specModel, p.unit,
-                       w.warehouse_name AS warehouseName, w.dept_id AS deptId
+                       w.warehouse_name AS warehouseName, w.warehouse_id AS warehouseId, w.dept_id AS deptId
                   FROM quota_package_label qpl
                   LEFT JOIN udi_trace_code tc ON tc.trace_code_id = qpl.trace_code_id
                   JOIN product p ON p.product_id = qpl.product_id AND p.deleted = 0 AND p.status = 1
@@ -320,6 +320,7 @@ public class OperationalConsumptionModule {
             requireResolvedDepartment(row);
             row.put("sourceType", "package");
             row.put("sourceCode", code);
+            appendConsumptionQuantities(row);
             return row;
         }
 
@@ -341,10 +342,64 @@ public class OperationalConsumptionModule {
             requireResolvedDepartment(row);
             row.put("sourceType", "udi");
             row.put("sourceCode", code);
+            appendConsumptionQuantities(row);
             return row;
         }
 
         throw new IllegalArgumentException("未找到该定数包码/UDI/唯一码对应的商品");
+    }
+
+    /**
+     * 追加「已消耗数量」与「还可消耗数量」。
+     *
+     * 【口径】
+     *   已消耗数量 = 该商品在该库房**已确认、尚未反消耗**的消耗明细数量之和
+     *                （status = 'confirmed'；被反消耗的单 status = 'reversed'，
+     *                其数量已退回库存，因此不再计入已消耗）。
+     *   还可消耗数量 = 该商品在该库房的库存可用量（inventory_balance.available_qty 之和）。
+     *
+     * 【为什么放在 resolve 里】
+     *   登记消耗前，用户需要先看到「还剩多少可以消耗」，
+     *   否则只能登记失败后才知道数量不对。数量必须来自真实账本，
+     *   不能由前端根据已登记数据自行推算。
+     */
+    private void appendConsumptionQuantities(Map<String, Object> row) {
+        String productCode = row.get("productCode") == null ? null : String.valueOf(row.get("productCode"));
+        if (productCode == null || productCode.isBlank()) return;
+        Long warehouseId = row.get("warehouseId") instanceof Number id ? id.longValue() : null;
+        Long deptId = row.get("deptId") instanceof Number id ? id.longValue() : null;
+
+        StringBuilder where = new StringBuilder(" WHERE 1 = 1");
+        List<Object> args = new java.util.ArrayList<>();
+        where.append(" AND dci.product_id = (SELECT product_id FROM product WHERE product_code = ? AND deleted = 0 LIMIT 1)");
+        args.add(productCode);
+        if (warehouseId != null) {
+            where.append(" AND dc.warehouse_id = ?");
+            args.add(warehouseId);
+        } else if (deptId != null) {
+            where.append(" AND dc.dept_id = ?");
+            args.add(deptId);
+        }
+        BigDecimal consumed = jdbcTemplate.queryForObject("""
+                SELECT COALESCE(SUM(dci.quantity), 0)
+                  FROM department_consumption dc
+                  JOIN department_consumption_item dci ON dci.consumption_id = dc.consumption_id
+                """ + where + " AND dc.status = 'confirmed'", BigDecimal.class, args.toArray());
+
+        StringBuilder balanceWhere = new StringBuilder(" WHERE bal.product_id = (SELECT product_id FROM product WHERE product_code = ? AND deleted = 0 LIMIT 1)");
+        List<Object> balanceArgs = new java.util.ArrayList<>();
+        balanceArgs.add(productCode);
+        if (warehouseId != null) {
+            balanceWhere.append(" AND bal.warehouse_id = ?");
+            balanceArgs.add(warehouseId);
+        }
+        BigDecimal available = jdbcTemplate.queryForObject("""
+                SELECT COALESCE(SUM(bal.available_qty), 0)
+                  FROM inventory_balance bal
+                """ + balanceWhere, BigDecimal.class, balanceArgs.toArray());
+
+        row.put("consumedQty", consumed == null ? BigDecimal.ZERO : consumed);
+        row.put("availableQty", available == null ? BigDecimal.ZERO : available);
     }
 
     private void requireResolvedDepartment(Map<String, Object> row) {

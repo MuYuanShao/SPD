@@ -4,6 +4,18 @@ import { getSessionAdapter } from './session'
 
 declare module 'axios' {
   interface AxiosRequestConfig {
+    /**
+     * 写请求的字符串字段会**统一清洗掉空白**后再提交
+     * （见 http.ts 的 sanitizeWritePayload）。
+     *
+     * 【历史】这里曾是「白名单」：只有列在 freeTextFields 里的字段才被清洗，
+     * 其余字段一旦含空格就直接抛「不支持空格及换行符存在！」。
+     * 用户明确要求改成「所有字段一律清洗、绝不报错」，
+     * 因此该选项已不再参与判断，保留声明仅为兼容既有调用点，
+     * 待调用点清理干净后即可删除。
+     *
+     * @deprecated 清洗已对所有字段生效，此选项不再产生任何影响。
+     */
     freeTextFields?: readonly string[]
     /**
      * 上传类请求（multipart/form-data）专用：
@@ -37,26 +49,63 @@ export const http = axios.create({
 })
 
 const writeMethods = new Set(['post', 'put', 'patch', 'delete'])
-const fieldWhitespace = /[\s\u0085]/u
 
-function validateWriteFields(value: unknown): void {
-  if (typeof value === 'string') {
-    if (fieldWhitespace.test(value)) throw new Error('不支持空格及换行符存在！')
-  } else if (value instanceof File) {
-    // 文件名可能合法包含空格（如「营业执照 (1).pdf」），这里不拦截，
-    // 由后端 PendingProductAttachmentService 负责签名/扩展名一致性校验。
-  } else if (value instanceof FormData || value instanceof URLSearchParams) {
-    value.forEach(entry => validateWriteFields(entry))
-  } else if (Array.isArray(value)) {
-    value.forEach(validateWriteFields)
-  } else if (isPlainRecord(value)) {
-    Object.values(value).forEach(validateWriteFields)
-  }
+/**
+ * 凭据字段：**不参与空白清洗**。
+ *
+ * 密码里的空格是有意义的（用户可能设置「abcd 1234」），
+ * 静默改写会导致「设置的和实际生效的不一样」，属于安全问题。
+ */
+const credentialFields = new Set([
+  'password',
+  'newPassword',
+  'oldPassword',
+  'currentPassword',
+  'confirmPassword',
+  'newpassword',
+  'oldpassword',
+  'currentpassword',
+  'confirmpassword'
+])
+
+/**
+ * 去掉字符串里的全部空白（含换行、全角空格、BOM）。
+ *
+ * 【产品约束】用户明确要求：写请求里出现空格/换行时**不要报错**，
+ * 而是在发请求前把所有字段清洗一遍。因此这里是**默认行为**，
+ * 不再需要按字段逐个声明白名单。
+ */
+function stripWhitespace(value: string): string {
+  return value.replace(/[\s\u0085\uFEFF]/gu, '')
 }
 
-/** 去掉字符串里的全部空白（含换行），用于「先清洗再提交」的字段。 */
-function stripWhitespace(value: string): string {
-  return value.replace(/[\s\u0085]/gu, '')
+/**
+ * 就地把写请求载荷里的字符串字段清洗掉空白。
+ *
+ * 覆盖：普通对象、数组、嵌套对象、URLSearchParams。
+ * 不动：File / Blob / FormData（文件名允许含空格，由后端校验文件签名）。
+ * 例外：凭据字段（password 等）原样保留 —— 密码里的空格是有意义的。
+ */
+function sanitizeWritePayload(value: unknown, fieldName?: string): unknown {
+  if (fieldName && credentialFields.has(fieldName)) return value
+  if (typeof value === 'string') return stripWhitespace(value)
+  if (value instanceof File || value instanceof Blob) return value
+  if (value instanceof URLSearchParams) {
+    value.forEach((entry, key) => value.set(key, stripWhitespace(entry)))
+    return value
+  }
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index += 1) {
+      value[index] = sanitizeWritePayload(value[index], fieldName)
+    }
+    return value
+  }
+  if (isPlainRecord(value)) {
+    for (const [key, item] of Object.entries(value)) {
+      value[key] = sanitizeWritePayload(item, key)
+    }
+  }
+  return value
 }
 
 /**
@@ -92,23 +141,12 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 http.interceptors.request.use(
   (config) => {
     if (writeMethods.has(config.method ?? '')) {
-      const data = config.data
-      const freeText = config.freeTextFields
-      if (freeText?.length && isPlainRecord(data)) {
-        // freeTextFields：这些字段允许用户输入空格/换行。
-        // 后端 WriteFieldWhitespace 同样拒绝空白，因此这里不是「放行」，
-        // 而是「就地清洗」——去掉空白后再提交，保证后端能落库。
-        for (const [field, value] of Object.entries(data)) {
-          if (freeText.includes(field) && typeof value === 'string') {
-            data[field] = stripWhitespace(value)
-          } else {
-            validateWriteFields(value)
-          }
-        }
-      } else {
-        validateWriteFields(data)
-      }
-      validateWriteFields(config.params)
+      /* 【产品约束】写请求里出现空格/换行**不再报错**，
+         而是把所有字符串字段就地清洗掉空白后再提交。
+         这样用户输入「测试 院区」「第一行\n第二行」也能正常保存，
+         落库的是清洗后的值。 */
+      config.data = sanitizeWritePayload(config.data)
+      config.params = sanitizeWritePayload(config.params)
     }
     if (config.multipart) {
       // 上传大附件时 10s 默认超时容易中断，这里单独放宽。

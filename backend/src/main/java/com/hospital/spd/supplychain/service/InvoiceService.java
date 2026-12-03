@@ -88,6 +88,18 @@ public class InvoiceService {
         String remark = text(body.get("remark"));
         Long supplierCount = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM supplier WHERE supplier_id = ? AND deleted = 0 AND status = 1", Long.class, supplierId);
         if (supplierCount == null || supplierCount == 0) throw new IllegalArgumentException("supplier not found or disabled");
+        /* 【缺陷修复】同一供应商下的「发票代码 + 发票号码」组合唯一
+         * （表上的 uk_supplier_invoice_identity 唯一键）。
+         * 重复登记时若直接 INSERT，会抛出 DataIntegrityViolationException，
+         * 被全局异常处理兜成 500「数据库操作异常，请稍后重试」——
+         * 用户既看不懂，也无从判断该改哪里。
+         * 这里在写入前先查一次，命中重复则抛业务异常，给出可读的提示。 */
+        Long duplicated = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM supplier_invoice WHERE supplier_id = ? AND invoice_code = ? AND invoice_number = ?",
+                Long.class, supplierId, invoiceCode, invoiceNumber);
+        if (duplicated != null && duplicated > 0) {
+            throw new IllegalArgumentException("该供应商下的发票代码「" + invoiceCode + "」与发票号码「" + invoiceNumber + "」已登记，请勿重复提交");
+        }
         requireSettlementSupplier(settlementId, supplierId);
         String invoiceNo = documentNumberService.next(DocumentKind.SUPPLIER_INVOICE);
         jdbcTemplate.update("""

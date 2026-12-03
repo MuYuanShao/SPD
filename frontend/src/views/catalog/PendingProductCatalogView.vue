@@ -3,6 +3,7 @@ import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted,
 import { Teleport } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { AlertTriangle, ArrowRight, CheckCircle2, ChevronDown, ClipboardCheck, Clock3, Columns3, Download, FileDown, FileUp, Plus, Search, Send, Upload, UserRound, XCircle } from '@lucide/vue'
+import BaseModal from '../../components/common/BaseModal.vue'
 import { ElIcon } from 'element-plus'
 import {
   Check,
@@ -1303,45 +1304,40 @@ ref="approvalColSettingsPopRef"
          （主色竖条 + 单号副标题 + 主标题 + 同款关闭按钮），
          底部操作区同样是「分隔线 + 右对齐 + 34px 按钮」，
          避免三个弹窗各自一套语言造成的割裂感。 -->
-    <el-dialog
-      v-model="qualificationModalOpen"
-      width="min(1280px, 94vw)"
-      append-to-body
-      destroy-on-close
-      class="qualification-review-dialog"
-      :show-close="false"
+    <BaseModal
+      :open="qualificationModalOpen"
+      title="资质证照附件"
+      :subtitle="`审批单 ${qualificationApplicationNo}`"
+      size="xl"
+      body-max-height="78vh"
+      cancel-text="关闭"
+      @close="qualificationModalOpen = false"
     >
-      <template #header>
-        <header class="approval-create-head">
-          <div>
-            <p>资质证照附件</p>
-            <h3>审批单 {{ qualificationApplicationNo }}</h3>
-          </div>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" @click="qualificationModalOpen = false">
-            <template #icon><ElIcon><Close /></ElIcon></template>
-          </SpdButton>
-        </header>
-      </template>
+      <template #body>
       <!-- 只保留「图片预览」网格（两两一行），
            下方冗余的附件清单整段去掉，查看大图 / 下载由网格点击进入大图查看器承担。 -->
       <PendingProductQualificationAttachments v-if="qualificationModalOpen" :application-no="qualificationApplicationNo" two-column />
+      </template>
+
       <template #footer>
         <SpdButton label="关闭" tone="neutral" @click="qualificationModalOpen = false"></SpdButton>
       </template>
-    </el-dialog>
+    </BaseModal>
 
     <Teleport to="body">
-    <div v-if="showBatchApproveModal" class="attachment-preview-mask" @click.self="!batchApproveLoading && (showBatchApproveModal = false)">
-      <section class="supplier-dialog product-dialog large approval-batch-dialog" role="dialog" aria-modal="true">
-        <header class="approval-create-head">
-          <div>
-            <p>批量审批</p>
-            <h3>{{ { approve: '批量通过', return: '批量退回修改', reject: '批量驳回' }[batchApproveAction] }}</h3>
-          </div>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" :disabled="batchApproveLoading" @click="showBatchApproveModal = false">
-          <template #icon><ElIcon><Close /></ElIcon></template>
-        </SpdButton>
-        </header>
+      <BaseModal
+        :open="showBatchApproveModal"
+        title="批量审批"
+        :subtitle="{ approve: '批量通过', return: '批量退回修改', reject: '批量驳回' }[batchApproveAction]"
+        size="sm"
+        cancel-text="取消"
+        confirm-text="确认"
+        :loading="batchApproveLoading"
+        :close-on-overlay="!batchApproveLoading"
+        @close="showBatchApproveModal = false"
+        @confirm="confirmBatchApprove"
+      >
+        <template #body>
         <form class="approval-create-form" @submit.prevent="confirmBatchApprove">
           <div class="approval-create-scroll">
           <div class="approval-create-section">
@@ -1358,70 +1354,35 @@ ref="approvalColSettingsPopRef"
             </label>
           </div>
           </div>
-          <div class="dialog-actions approval-create-actions">
-            <SpdButton label="取消" tone="neutral" :disabled="batchApproveLoading" @click="showBatchApproveModal = false"></SpdButton>
-            <SpdButton tone="primary" type="submit" :disabled="batchApproveLoading">
+        </form>
+        </template>
+
+        <template #footer>
+          <SpdButton label="取消" tone="neutral" :disabled="batchApproveLoading" @click="showBatchApproveModal = false"></SpdButton>
+          <SpdButton tone="primary" :disabled="batchApproveLoading" :loading="batchApproveLoading" @click="confirmBatchApprove">
           <template #icon><ElIcon><Check /></ElIcon></template>
           {{ batchApproveLoading ? '提交中...' : '确认' }}
         </SpdButton>
-          </div>
-        </form>
-      </section>
-    </div>
+        </template>
+      </BaseModal>
     </Teleport>
 
     <Teleport to="body">
-    <div v-if="showCreateModal" class="attachment-preview-mask" @click.self="showCreateModal = false">
-      <section class="supplier-dialog product-dialog approval-create-dialog xl" role="dialog" aria-modal="true" aria-labelledby="approval-create-title">
-        <header class="approval-create-head">
-          <div>
-            <p>待审批目录</p>
-            <h3 id="approval-create-title">新增待审批目录</h3>
-          </div>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" @click="showCreateModal = false">
-          <template #icon><ElIcon><Close /></ElIcon></template>
-        </SpdButton>
-        </header>
+      <BaseModal
+        :open="showCreateModal"
+        title="新增待审批目录"
+        subtitle="待审批目录"
+        size="xl"
+        body-max-height="80vh"
+        cancel-text="取消"
+        confirm-text="提交审批"
+        @close="showCreateModal = false"
+        @confirm="handleCreateSubmit"
+      >
+        <template #body>
         <form class="approval-create-form" @submit.prevent="handleCreateSubmit">
           <div class="approval-create-scroll">
             <section class="approval-create-section">
-            <h4>申请信息</h4>
-            <div class="supplier-form-grid compact">
-              <label>
-                <span>申请类型</span>
-                <el-select v-model="createForm.applicationType" popper-class="spd-select-popper" @change="handleApplicationTypeChange">
-                  <el-option label="新品准入" value="新品准入" />
-                  <el-option label="信息变更" value="信息变更" />
-                  <el-option label="资质更新" value="资质更新" />
-                  <el-option label="价格调整" value="价格调整" />
-                  <el-option label="停用申请" value="停用申请" />
-                </el-select>
-              </label>
-              <label class="wide"><span>申请原因</span><textarea v-model="createForm.changeReason" /></label>
-            </div>
-            <div v-if="!isNewApplication" class="approval-source-picker">
-              <label class="wide">
-                <span>来源医院目录商品</span>
-                <div class="approval-source-search">
-                  <input v-model="sourceKeyword" placeholder="输入商品编码、名称或规格" @keyup.enter.prevent="searchSourceProducts" />
-                  <SpdButton tone="primary" :disabled="sourceLoading" @click="searchSourceProducts">
-          <template #icon><Search :size="15" /></template>
-          {{ sourceLoading ? '搜索中' : '搜索' }}
-        </SpdButton>
-                </div>
-              </label>
-              <div v-if="sourceRows.length" class="approval-source-results">
-                <button v-for="item in sourceRows" :key="item.productCode" type="button"
-                  :disabled="createForm.applicationType === '停用申请' && item.status !== 1" @click="selectSourceProduct(item)">
-                  <strong>{{ item.productCode }} · {{ item.productName }}</strong>
-                  <span>{{ item.specModel }} · {{ item.manufacturerName || '未维护厂家' }} · {{ item.status === 1 ? '启用' : '停用' }}</span>
-                </button>
-              </div>
-              <p v-if="sourceSelected" class="approval-source-selected">已载入服务器目录快照：{{ createForm.productCode }} · {{ createForm.productName }}</p>
-            </div>
-          </section>
-
-          <section class="approval-create-section">
             <h4>商品基础信息</h4>
             <div class="supplier-form-grid compact">
               <label><span>商品编码</span><input v-model="createForm.productCode" :readonly="!isNewApplication" placeholder="选填，留空取招采子编码" /></label>
@@ -1465,6 +1426,45 @@ ref="approvalColSettingsPopRef"
               </label>
               <label><span>单位 <i class="req-mark">*</i></span><input v-model="createForm.unit" :readonly="!canEditInformation" required /></label>
               <label><span>储存条件</span><input v-model="createForm.storageCondition" :readonly="!canEditInformation" /></label>
+            </div>
+            <!-- 来源医院目录商品（仅非「新品准入」时出现）：
+                 选中的存量商品就是本单据的商品基础，因此并入「商品基础信息」分区。 -->
+            <div v-if="!isNewApplication" class="approval-source-picker">
+              <label class="wide">
+                <span>来源医院目录商品</span>
+                <div class="approval-source-search">
+                  <input v-model="sourceKeyword" placeholder="输入商品编码、名称或规格" @keyup.enter.prevent="searchSourceProducts" />
+                  <SpdButton tone="primary" :disabled="sourceLoading" @click="searchSourceProducts">
+          <template #icon><Search :size="15" /></template>
+          {{ sourceLoading ? '搜索中' : '搜索' }}
+        </SpdButton>
+                </div>
+              </label>
+              <div v-if="sourceRows.length" class="approval-source-results">
+                <button v-for="item in sourceRows" :key="item.productCode" type="button"
+                  :disabled="createForm.applicationType === '停用申请' && item.status !== 1" @click="selectSourceProduct(item)">
+                  <strong>{{ item.productCode }} · {{ item.productName }}</strong>
+                  <span>{{ item.specModel }} · {{ item.manufacturerName || '未维护厂家' }} · {{ item.status === 1 ? '启用' : '停用' }}</span>
+                </button>
+              </div>
+              <p v-if="sourceSelected" class="approval-source-selected">已载入服务器目录快照：{{ createForm.productCode }} · {{ createForm.productName }}</p>
+            </div>
+            <!-- 业务属性（原独立分区）并入「商品基础信息」：
+                 这几个开关描述的就是商品本身的业务属性，
+                 单开一个顶级标题会把同一组信息拆成两块、割裂感强。
+                 这里用一条细分隔线 + 次级标题与上面的基础字段区分开。 -->
+            <div class="approval-create-subgroup">
+              <div class="approval-create-subgroup-title">业务属性</div>
+              <div class="dialog-toggle-row">
+                <label><input v-model="createForm.volumeBased" :disabled="!canEditInformation" type="checkbox" /> 是否带量</label>
+                <label><input v-model="createForm.centralizedProcurement" :disabled="!canEditInformation" type="checkbox" /> 是否集采</label>
+                <label><input v-model="createForm.domestic" :disabled="!canEditInformation" type="checkbox" /> 是否国产</label>
+                <label><input v-model="createForm.chargeable" type="checkbox" /> 是否收费</label>
+                <label><input v-model="createForm.highValue" type="checkbox" /> 高值耗材</label>
+                <label><input v-model="createForm.coldChain" type="checkbox" /> 冷链</label>
+                <label><input v-model="createForm.quotaManaged" type="checkbox" /> 定数管理</label>
+                <label><input v-model="createForm.keyMonitored" type="checkbox" /> 重点监控</label>
+              </div>
             </div>
           </section>
 
@@ -1560,30 +1560,29 @@ ref="approvalColSettingsPopRef"
             </div>
           </section>
 
+          <!-- 申请说明（申请原因）：放在整个表单的最底部。
+               原来它挂在最上面的「申请信息」分区里，但那个分区在
+               「申请类型」固定为「新品准入」之后就只剩这一项，
+               单独占一个顶级标题反而把表单切成两段；
+               移到末尾后，表单是「先填信息、最后补说明」的顺序，
+               标题也与其余分区保持同样的 .approval-create-section h4 样式。 -->
           <section class="approval-create-section">
-            <h4>业务属性</h4>
-            <div class="dialog-toggle-row">
-              <label><input v-model="createForm.volumeBased" :disabled="!canEditInformation" type="checkbox" /> 是否带量</label>
-              <label><input v-model="createForm.centralizedProcurement" :disabled="!canEditInformation" type="checkbox" /> 是否集采</label>
-              <label><input v-model="createForm.domestic" :disabled="!canEditInformation" type="checkbox" /> 是否国产</label>
-              <label><input v-model="createForm.chargeable" type="checkbox" /> 是否收费</label>
-              <label><input v-model="createForm.highValue" type="checkbox" /> 高值耗材</label>
-              <label><input v-model="createForm.coldChain" type="checkbox" /> 冷链</label>
-              <label><input v-model="createForm.quotaManaged" type="checkbox" /> 定数管理</label>
-              <label><input v-model="createForm.keyMonitored" type="checkbox" /> 重点监控</label>
+            <h4>申请说明</h4>
+            <div class="supplier-form-grid compact">
+              <label class="wide"><span>申请原因</span><textarea v-model="createForm.changeReason" placeholder="请填写申请原因" /></label>
             </div>
           </section>
           </div>
+        </form>
+        </template>
 
-          <div class="dialog-actions approval-create-actions">
-            <SpdButton label="取消" tone="neutral" @click="showCreateModal = false"></SpdButton>
-            <SpdButton label="提交审批" tone="primary" type="submit">
+        <template #footer>
+          <SpdButton label="取消" tone="neutral" @click="showCreateModal = false"></SpdButton>
+          <SpdButton label="提交审批" tone="primary" @click="handleCreateSubmit">
           <template #icon><ElIcon><SelectIcon /></ElIcon></template>
         </SpdButton>
-          </div>
-        </form>
-      </section>
-    </div>
+        </template>
+      </BaseModal>
     </Teleport>
   </section>
 </template>

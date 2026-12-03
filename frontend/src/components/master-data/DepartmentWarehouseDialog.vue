@@ -3,6 +3,9 @@ import { computed, ref, watch } from 'vue'
 import { RefreshCw, Save, Search, X } from '@lucide/vue'
 import { formatStatusText } from '../../utils/chineseDisplay'
 import type { DepartmentWarehouseRelation } from '../../api/masterData'
+import BaseModal from '../common/BaseModal.vue'
+import SpdButton from '../common/SpdButton.vue'
+import SpdStatusChip from '../common/SpdStatusChip.vue'
 
 const props = defineProps<{
   open: boolean
@@ -33,51 +36,57 @@ watch(() => props.open, (open) => {
 </script>
 
 <template>
-  <div v-if="open" class="attachment-preview-mask">
-    <section class="warehouse-location-dialog department-warehouse-dialog" role="dialog" aria-modal="true">
-      <header class="warehouse-location-header">
-        <div>
-          <p>科室管理</p>
-          <h3>关联库房</h3>
-          <span>{{ department?.name || '-' }} / {{ department?.code || '-' }}</span>
-        </div>
-        <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" @click="emit('close')">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-      </header>
-
-      <div class="department-warehouse-body">
-        <div class="warehouse-location-tools">
-          <div class="department-warehouse-filter">
-            <strong>可关联库房</strong>
-            <label class="department-warehouse-search">
-              <Search :size="16" aria-hidden="true" />
-              <input
-                v-model.trim="warehouseNameKeyword"
-                type="search"
-                placeholder="搜索库房名称"
-                aria-label="搜索库房名称"
-              />
+  <BaseModal
+    :open="open"
+    size="xl"
+    title="关联库房"
+    :subtitle="`科室管理 · ${department?.name || '-'} / ${department?.code || '-'}`"
+    body-flex
+    @close="emit('close')"
+  >
+    <template #body>
+      <div class="spd-modal-split">
+        <!-- 【筛选区在上】只有一个筛选项 —— 按需求「为了美观才允许一个一行」 -->
+        <div class="spd-modal-split__form">
+          <div class="spd-modal-filter-grid">
+            <label class="spd-modal-filter-grid__full">
+              <span>可关联库房</span>
+              <div class="spd-search-field">
+                <input
+                  v-model.trim="warehouseNameKeyword"
+                  type="search"
+                  placeholder="搜索库房名称"
+                  aria-label="搜索库房名称"
+                />
+                <!-- 【清除按钮】浏览器原生 input[type=search] 自带的清除（×）按钮
+                     已由全局样式隐藏（见 styles/components/spd-modal-template.css
+                     第 5.1 节），否则它会和放大镜叠在同一个位置。
+                     这里自绘一个，两者左右分开：清除在左、放大镜在右。 -->
+                <button
+                  v-if="warehouseNameKeyword"
+                  type="button"
+                  class="spd-search-clear"
+                  aria-label="清空搜索关键词"
+                  @click="warehouseNameKeyword = ''"
+                >
+                  <X :size="14" />
+                </button>
+                <!-- 放大镜图标放在输入框**内部右侧**（不再是 input 外面的独立元素） -->
+                <Search :size="16" aria-hidden="true" />
+              </div>
             </label>
           </div>
-          <div class="department-warehouse-actions">
-            <SpdButton label="刷新" tone="neutral" @click="emit('refresh')">
-          <template #icon><RefreshCw :size="16" /></template>
-        </SpdButton>
-            <SpdButton tone="primary" :disabled="saving" @click="emit('save')">
-          <template #icon><Save :size="16" /></template>
-          {{ saving ? '保存中' : '保存关联' }}
-        </SpdButton>
-          </div>
         </div>
 
-        <div class="warehouse-location-table-wrap">
-          <table class="master-table department-warehouse-table">
+        <div class="spd-modal-split__table">
+          <!-- 【列表精简到 6 列】原为 7 列（选择 / 库房编码 / 库房名称 / 库房类型 /
+               所属院区 / 当前关联科室 / 状态），
+               库房编码与名称并入「库房」格（上下两行）。 -->
+          <table class="spd-modal-table department-warehouse-table">
             <thead>
               <tr>
                 <th class="selection-cell">选择</th>
-                <th>库房编码</th>
-                <th>库房名称</th>
+                <th>库房</th>
                 <th>库房类型</th>
                 <th>所属院区</th>
                 <th>当前关联科室</th>
@@ -86,10 +95,10 @@ watch(() => props.open, (open) => {
             </thead>
             <tbody>
               <tr v-if="loading">
-                <td colspan="7" class="approval-empty">正在加载...</td>
+                <td colspan="6" class="approval-empty">正在加载...</td>
               </tr>
               <tr v-else-if="!filteredRows.length">
-                <td colspan="7" class="approval-empty">暂无可关联库房</td>
+                <td colspan="6" class="approval-empty">暂无可关联库房</td>
               </tr>
               <tr v-for="row in filteredRows" v-else :key="row.code">
                 <td class="selection-cell">
@@ -99,8 +108,12 @@ watch(() => props.open, (open) => {
                     @change="emit('toggle', row.code, ($event.target as HTMLInputElement).checked)"
                   />
                 </td>
-                <td>{{ row.code }}</td>
-                <td>{{ row.name }}</td>
+                <td>
+                  <div class="cell-stack">
+                    <span class="cell-stack__main">{{ row.name }}</span>
+                    <span class="cell-stack__sub">{{ row.code }}</span>
+                  </div>
+                </td>
                 <td>{{ row.type || '-' }}</td>
                 <td>{{ row.campus || '-' }}</td>
                 <td>{{ row.relatedDepartment || '-' }}</td>
@@ -115,6 +128,16 @@ watch(() => props.open, (open) => {
           </table>
         </div>
       </div>
-    </section>
-  </div>
+    </template>
+
+    <template #footer>
+      <SpdButton label="刷新" tone="neutral" @click="emit('refresh')">
+        <template #icon><RefreshCw :size="16" /></template>
+      </SpdButton>
+      <SpdButton tone="primary" :disabled="saving" @click="emit('save')">
+        <template #icon><Save :size="16" /></template>
+        {{ saving ? '保存中' : '保存关联' }}
+      </SpdButton>
+    </template>
+  </BaseModal>
 </template>

@@ -1,66 +1,152 @@
 <script setup lang="ts">
-/** 专项与合规下的系统操作记录，提供日志筛选、分页和变更详情。 */
+/**
+ * 系统操作记录（审计日志）—— 专项与合规模块组。
+ *
+ * 页面职责：按操作人 / 操作类型 / 业务类型 / 单据号 / 关键字 / 时间范围检索
+ * 审计记录，查看单条记录的变更前 / 变更后快照，并导出当前页数据。
+ *
+ * 视觉标准（与标准页「待审批目录」一致）：
+ *   - 筛选区：SpdFilterBar（唯一筛选栏实现，栅格自适应 + 右侧操作区）；
+ *     「更多」为**行内展开**次要筛选条件，采用 SpdFilterBar 自带的
+ *     `collapsible` 折叠能力（与「医院商品目录」标准页完全同款）；
+ *   - 动作条：MdDataTableCard 的 toolbar 插槽，业务动作靠左、「列设置」最右；
+ *   - 表格  ：ulc-table 统一表格 + SpdStatusChip 状态条 + useActionColumnFix；
+ *   - 弹窗  ：统一使用 BaseModal（主色竖条 + 主副标题 + 关闭按钮 + 右对齐底部按钮）。
+ */
 import { computed, onMounted, ref, watch } from 'vue'
-import { Teleport } from 'vue'
-import {
-  Activity,
-  AlertOctagon,
-  Calendar,
-  ClipboardList,
-  Clock,
-  Columns3,
-  ChevronDown,
-  Database,
-  Download,
-  Eye,
-  FileSearch,
-  Filter,
-  Globe,
-  Hash,
-  RefreshCw,
-  Save,
-  Search,
-  ServerCog,
-  Tag,
-  User,
-  X
-} from '@lucide/vue'
+import { Columns3, Download, Eye, RefreshCw, Search, X } from '@lucide/vue'
 import { useFillHeightTable } from '../../composables/useFillHeightTable'
-import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
-import MdPagination from '../../components/master-data/MdPagination.vue'
-import MdDataTableCard from '../../components/master-data/MdDataTableCard.vue'
-import MdEmptyState from '../../components/master-data/MdEmptyState.vue'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
 import { useActionColumnFix } from '../../composables/useActionColumnFix'
 import { useColSettingsPopover } from '../../composables/useColSettingsPopover'
-import { formatBusinessText } from '../../utils/chineseDisplay'
-import { notifyError, resolveErrorMessage } from '../../composables/useNotify'
+import { notifyError, notifySuccess, resolveErrorMessage } from '../../composables/useNotify'
+import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
+import MdPagination from '../../components/master-data/MdPagination.vue'
+import BaseModal from '../../components/common/BaseModal.vue'
+import MdDataTableCard from '../../components/master-data/MdDataTableCard.vue'
+import MdEmptyState from '../../components/master-data/MdEmptyState.vue'
+import SpdFilterBar from '../../components/common/SpdFilterBar.vue'
+import SpdStatusChip, { type SpdStatusChipTone } from '../../components/common/SpdStatusChip.vue'
+import SpdButton from '../../components/common/SpdButton.vue'
+import SpdColumnSettings from '../../components/common/SpdColumnSettings.vue'
 import {
   fetchAuditLogBizTypes,
   fetchAuditLogDetail,
   fetchAuditLogOperationTypes,
   fetchAuditLogs,
-  type AuditLogFacet,
   type AuditLogBizTypeFacet,
+  type AuditLogFacet,
   type AuditLogRow
 } from '../../api/auditLogs'
 
-/* ===== 统一列表：列宽拖拽 + 列设置 + localStorage 持久化 =====
-   ---------------------------------------------------------------------
-   与其它统一列表页共用同一套列宽机制（useListColumns）：
-     - fitMode 默认 'fixed'：每列宽度互相独立，拖拽某一列不影响其它列；
-     - 列宽与列显隐持久化到 localStorage；
-     - max-height 让表体成为独立滚动区，表头天然固定。
-   ===================================================================== */
+/* =============================================================================
+ * 操作类型 / 业务类型的中文名称
+ * -----------------------------------------------------------------------------
+ * 审计记录里的 operation_type / biz_type 是后端写入的英文枚举。
+ * 通用 formatBusinessText 会把未登记的英文枚举统一显示为「系统操作」，
+ * 导致筛选下拉里出现 20 多个同名选项（"系统操作 (610)" / "系统操作 (45)" …），
+ * 用户根本无法区分、也无法有效筛选。
+ *
+ * 因此本页在本地维护一份**面向审计域**的枚举中文表：
+ *   - 下拉选项、表格状态条、详情弹窗共用同一份名称；
+ *   - 查不到映射时回退到通用 formatBusinessText。
+ * ============================================================================= */
+const AUDIT_OPERATION_TEXT: Record<string, string> = {
+  view_report: '查看报表',
+  submit: '提交',
+  create: '新建',
+  update: '修改',
+  delete: '删除',
+  approve: '审批通过',
+  reject: '驳回',
+  return: '退回',
+  publish: '发布',
+  renew: '续期',
+  export_report: '导出报表',
+  analyze: '分析',
+  auto_generate: '系统自动生成',
+  manual_generate: '人工生成',
+  create_demand: '新建采购需求',
+  confirm_loose_picking: '确认散货拣配',
+  print_quota_label: '打印定数包标签',
+  reverse_consumption: '反消耗',
+  isolate_in_place: '就地隔离',
+  create_stocktaking_sheet: '新建盘点单',
+  create_quota_pack_task: '新建定数包打包任务',
+  confirm_quota_pack_task: '确认定数包打包',
+  recalculate_quota_pack_task: '重算定数包打包预留',
+  create_quota_template: '新建定数包模板',
+  billing_callback: '收费回调'
+}
+
+const AUDIT_BIZ_TEXT: Record<string, string> = {
+  supplier_delivery_ledger_report: '供应商供货明细台账',
+  spd_his_reconciliation_report: 'SPD消耗-HIS收费核对对账',
+  inventory_movement_summary_report: '全院物资进销存汇总',
+  centralized_procurement_progress_report: '集采执行进度',
+  pending_product_application: '待审批目录',
+  quota_package: '定数包',
+  delivery: '配送单',
+  department_requisition: '科室申领单',
+  department_requisition_analysis: '科室申领分析',
+  operational_closure: '运营闭环',
+  settlement_bill: '结算单',
+  license: '证照',
+  purchase_demand: '采购需求',
+  purchase_order: '采购订单',
+  receiving_order: '收货单',
+  recall: '召回隔离',
+  high_value_charge: '高值耗材收费',
+  inventory: '库存',
+  system_notice: '系统通知'
+}
+
+/** 操作类型中文名（查不到时回退到通用映射） */
+function operationText(value?: string | null): string {
+  const raw = String(value ?? '').trim()
+  if (!raw) return '-'
+  return AUDIT_OPERATION_TEXT[raw] ?? raw
+}
+
+/** 业务类型中文名 */
+function bizText(value?: string | null): string {
+  const raw = String(value ?? '').trim()
+  if (!raw) return '-'
+  return AUDIT_BIZ_TEXT[raw] ?? raw
+}
+
+/**
+ * 操作类型 → 状态条色调。
+ * 语义与 SpdStatusChip 的建议映射保持一致：
+ *   写操作（新建 / 修改 / 删除 / 提交）→ primary
+ *   审批结果（通过 / 驳回 / 退回）→ success / danger
+ *   查询与查看 → info
+ *   系统自动生成 → neutral
+ */
+function operationTone(value?: string | null): SpdStatusChipTone {
+  const raw = String(value ?? '').trim()
+  if (/^(approve|publish|confirm_)/.test(raw)) return 'success'
+  if (/^(reject|return|delete|revoke)/.test(raw)) return 'danger'
+  if (/^(view_report|export_report|analyze)/.test(raw)) return 'info'
+  if (/^(auto_generate|manual_generate)/.test(raw)) return 'neutral'
+  if (/^(create|update|submit|renew|reverse_consumption|isolate_in_place|create_|confirm_|recalculate_)/.test(raw)) {
+    return 'primary'
+  }
+  return 'neutral'
+}
+
+/* =============================================================================
+ * 统一列表：列宽拖拽 + 列设置 + localStorage 持久化
+ * ============================================================================= */
 const AUDIT_LOG_COL_DEFAULTS: ListColumnConfig[] = [
-  { key: 'operatorName', label: '操作人', width: 150, visible: true, weight: 4, minWidth: 110, maxWidth: 220 },
-  { key: 'operationType', label: '操作类型', width: 140, visible: true, weight: 4, minWidth: 110, maxWidth: 200 },
-  { key: 'bizType', label: '业务类型', width: 150, visible: true, weight: 4, minWidth: 110, maxWidth: 220 },
-  { key: 'bizNo', label: '业务单据', width: 190, visible: true, weight: 5, minWidth: 130, maxWidth: 280 },
-  { key: 'bizId', label: '业务 ID', width: 140, visible: true, weight: 3, minWidth: 100, maxWidth: 220 },
-  { key: 'ipAddress', label: 'IP', width: 140, visible: true, weight: 3, minWidth: 110, maxWidth: 200 },
+  { key: 'operatorName', label: '操作人', width: 140, visible: true, weight: 4, minWidth: 110, maxWidth: 220 },
+  { key: 'operationType', label: '操作类型', width: 150, visible: true, weight: 4, minWidth: 120, maxWidth: 220 },
+  { key: 'bizType', label: '业务类型', width: 180, visible: true, weight: 5, minWidth: 140, maxWidth: 260 },
+  { key: 'bizNo', label: '业务单据', width: 190, visible: true, weight: 5, minWidth: 140, maxWidth: 280 },
+  { key: 'bizId', label: '业务 ID', width: 130, visible: true, weight: 3, minWidth: 100, maxWidth: 200 },
+  { key: 'ipAddress', label: 'IP 地址', width: 150, visible: true, weight: 3, minWidth: 120, maxWidth: 200 },
   { key: 'operationTime', label: '操作时间', width: 170, visible: true, weight: 4, minWidth: 140, maxWidth: 220 },
-  { key: 'remark', label: '备注', width: 200, visible: true, flexible: true, idealWidth: 240, weight: 6, minWidth: 130, maxWidth: 340 },
+  { key: 'remark', label: '备注', width: 220, visible: true, flexible: true, idealWidth: 260, weight: 6, minWidth: 150, maxWidth: 360 },
   { key: 'actions', label: '操作', width: 110, visible: true, weight: 3, minWidth: 100, maxWidth: 180, fill: true }
 ]
 
@@ -86,7 +172,7 @@ const auditLogActionFix = useActionColumnFix()
 const auditLogActionFixed = computed(() => auditLogActionFix.actionFixedBinding.value)
 
 watch(
-  [auditLogTableRef],
+  auditLogTableRef,
   () => {
     auditLogActionFix.observe(auditLogTableRef.value)
   },
@@ -102,6 +188,9 @@ const auditLogColSettingsPop = useColSettingsPopover({
   popRef: auditLogColSettingsPopRef
 })
 
+/* =============================================================================
+ * 数据与筛选
+ * ============================================================================= */
 const rows = ref<AuditLogRow[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -111,6 +200,7 @@ const loading = ref(false)
 const operationTypeFacets = ref<AuditLogFacet[]>([])
 const bizTypeFacets = ref<AuditLogBizTypeFacet[]>([])
 
+/** 筛选条件：SpdFilterBar 的字段 */
 const query = ref({
   operatorName: '',
   operationType: '',
@@ -121,47 +211,28 @@ const query = ref({
   toDate: ''
 })
 
+/** 是否有任意筛选条件（用于「重置」按钮的可用态提示） */
+const hasFilter = computed(() =>
+  Object.values(query.value).some((value) => String(value ?? '').trim() !== '')
+)
 
-const detailOpen = ref(false)
-const detailLoading = ref(false)
-const detailRow = ref<AuditLogRow | null>(null)
-const detailError = ref('')
-const activeTab = ref<'overview' | 'before' | 'after'>('overview')
+/**
+ * 「更多」按钮的行内展开状态。
+ *
+ * 用户诉求：「更多」应该是**展开更多筛选条件（行内展开）**，而不是弹窗。
+ * 因此次要筛选条件（业务单据号 / 关键字 / 起止日期）直接放在筛选栏字段区，
+ * 点击「更多」在其下方展开，再次点击收起。
+ *
+ * 实现方式与「医院商品目录」标准页一致：使用 SpdFilterBar 自带的
+ * `collapsible` 折叠能力（`:expanded` + `@toggle`），
+ * 次要字段放在默认插槽的 <template v-if="moreFilterExpanded"> 里，
+ * 与主字段共用同一个 auto-fit 栅格。
+ */
+const moreFilterExpanded = ref(false)
 
-const showBeforeAfter = computed(() => detailRow.value && (detailRow.value.beforeData || detailRow.value.afterData))
-const beforeAfterEntries = computed(() => {
-  const row = detailRow.value
-  if (!row) return [] as Array<{ key: string; before: unknown; after: unknown; changed: boolean }>
-  const before = (row.beforeData ?? {}) as Record<string, unknown>
-  const after = (row.afterData ?? {}) as Record<string, unknown>
-  const keys = new Set([...Object.keys(before), ...Object.keys(after)])
-  return Array.from(keys)
-    .sort()
-    .map((key) => {
-      const bv = before[key]
-      const av = after[key]
-      return {
-        key,
-        before: bv === undefined ? null : bv,
-        after: av === undefined ? null : av,
-        changed: JSON.stringify(bv ?? null) !== JSON.stringify(av ?? null)
-      }
-    })
-})
-
-
-function operationChipType(op?: string): 'create' | 'update' | 'delete' | 'export' | 'import' | 'login' | 'logout' | 'query' | 'approve' | 'default' {
-  const o = (op ?? '').toUpperCase()
-  if (/CREATE|新增|添加|创建/.test(o)) return 'create'
-  if (/UPDATE|修改|编辑|更新/.test(o)) return 'update'
-  if (/DELETE|REMOVE|删除|移除/.test(o)) return 'delete'
-  if (/EXPORT|导出/.test(o)) return 'export'
-  if (/IMPORT|导入/.test(o)) return 'import'
-  if (/LOGIN|登录|登入/.test(o)) return 'login'
-  if (/LOGOUT|登出|注销/.test(o)) return 'logout'
-  if (/QUERY|查询|检索/.test(o)) return 'query'
-  if (/APPROVE|REVIEW|审批|审核/.test(o)) return 'approve'
-  return 'default'
+/** 切换「更多」筛选条件的行内展开 / 收起。 */
+function toggleMoreFilters() {
+  moreFilterExpanded.value = !moreFilterExpanded.value
 }
 
 async function loadList() {
@@ -174,8 +245,7 @@ async function loadList() {
     })
     rows.value = data.rows
     total.value = data.total
-
-  } catch (err: any) {
+  } catch (err) {
     notifyError(resolveErrorMessage(err, '系统操作记录加载失败'))
     rows.value = []
     total.value = 0
@@ -201,37 +271,89 @@ async function loadFacets() {
 
 function onSearch() {
   page.value = 1
-  loadList()
+  void loadList()
 }
 
 function onReset() {
   query.value = { operatorName: '', operationType: '', bizType: '', bizNo: '', keyword: '', fromDate: '', toDate: '' }
+  // 重置时收起「更多」次要筛选条件，保持筛选区回到初始高度
+  moreFilterExpanded.value = false
   page.value = 1
-  loadList()
+  void loadList()
 }
 
 function changePage(p: number) {
   page.value = p
-  loadList()
+  void loadList()
 }
 
 function changePageSize(s: number) {
   size.value = Math.min(200, Math.max(1, Math.floor(s)))
   page.value = 1
-  loadList()
+  void loadList()
 }
+
+/* ---------------------------------------------------------------------
+ * 日期区间约束：开始日期不能晚于结束日期
+ * --------------------------------------------------------------------- */
+function disableAfterEnd(date: Date) {
+  if (!query.value.toDate) return false
+  const end = new Date(`${query.value.toDate}T00:00:00`)
+  return date.getTime() > end.getTime()
+}
+
+function disableBeforeStart(date: Date) {
+  if (!query.value.fromDate) return false
+  const start = new Date(`${query.value.fromDate}T00:00:00`)
+  return date.getTime() < start.getTime()
+}
+
+/* =============================================================================
+ * 详情弹窗
+ * ============================================================================= */
+const detailOpen = ref(false)
+const detailLoading = ref(false)
+const detailRow = ref<AuditLogRow | null>(null)
+const detailError = ref('')
+const activeTab = ref<'diff' | 'before' | 'after'>('diff')
+
+/** 是否存在变更快照（存在时才显示「变更对比 / 变更前 / 变更后」页签） */
+const showBeforeAfter = computed(
+  () => Boolean(detailRow.value && (detailRow.value.beforeData || detailRow.value.afterData))
+)
+
+/** 变更对比表数据：字段 → 变更前 / 变更后 / 是否变化 */
+const beforeAfterEntries = computed(() => {
+  const row = detailRow.value
+  if (!row) return [] as Array<{ key: string; before: unknown; after: unknown; changed: boolean }>
+  const before = (row.beforeData ?? {}) as Record<string, unknown>
+  const after = (row.afterData ?? {}) as Record<string, unknown>
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)])
+  return Array.from(keys)
+    .sort()
+    .map((key) => {
+      const bv = before[key]
+      const av = after[key]
+      return {
+        key,
+        before: bv === undefined ? null : bv,
+        after: av === undefined ? null : av,
+        changed: JSON.stringify(bv ?? null) !== JSON.stringify(av ?? null)
+      }
+    })
+})
 
 async function openDetail(row: AuditLogRow) {
   detailOpen.value = true
   detailLoading.value = true
   detailRow.value = row
   detailError.value = ''
-  activeTab.value = 'overview'
+  activeTab.value = 'diff'
   try {
     const data = await fetchAuditLogDetail(row.auditId)
     if (data.audit) detailRow.value = data.audit
-  } catch (err: any) {
-    detailError.value = err?.message || '系统操作记录详情加载失败'
+  } catch (err) {
+    detailError.value = resolveErrorMessage(err, '系统操作记录详情加载失败')
   } finally {
     detailLoading.value = false
   }
@@ -243,13 +365,19 @@ function closeDetail() {
   detailError.value = ''
 }
 
+/* =============================================================================
+ * 导出当前页
+ * ============================================================================= */
 function exportJson() {
-  if (!rows.value.length) return
+  if (!rows.value.length) {
+    notifyError('当前页没有可导出的系统操作记录')
+    return
+  }
   const exportRows = rows.value.map((row) => ({
     auditId: row.auditId,
     operatorName: row.operatorName,
-    operationType: row.operationType,
-    bizType: row.bizType,
+    operationType: operationText(row.operationType),
+    bizType: bizText(row.bizType),
     bizId: row.bizId,
     bizNo: row.bizNo,
     ipAddress: row.ipAddress,
@@ -263,31 +391,35 @@ function exportJson() {
   link.download = `audit-log-${new Date().toISOString().slice(0, 10)}.json`
   link.click()
   URL.revokeObjectURL(url)
+  notifySuccess(`已导出当前页 ${exportRows.length} 条系统操作记录`)
 }
 
+/** 单元格文本：空值统一显示占位符 */
+function cellText(value?: string | number | null): string {
+  if (value === null || value === undefined) return '-'
+  const text = String(value).trim()
+  return text === '' ? '-' : text
+}
+
+/** 变更值预览：对象 / 数组转 JSON 字符串 */
 function valuePreview(v: unknown): string {
   if (v === null || v === undefined) return '—'
   if (typeof v === 'string') return v
-  try { return JSON.stringify(v) } catch { return String(v) }
+  try {
+    return JSON.stringify(v)
+  } catch {
+    return String(v)
+  }
 }
 
 onMounted(() => {
-  loadFacets()
-  loadList()
-})
-
-watch(() => query.value.bizType, (v) => {
-  // Auto-submit when business type changes via facet
-  if (v) {
-    page.value = 1
-    loadList()
-  }
+  void loadFacets()
+  void loadList()
 })
 </script>
 
 <template>
-  <div class="sys-page spd-unified-list">
-
+  <section class="audit-log-page spd-unified-list">
     <MdPageHeader
       crumb="专项与合规"
       title="系统操作记录"
@@ -296,60 +428,145 @@ watch(() => query.value.bizType, (v) => {
       @refresh="loadList"
     />
 
-    <!-- 查询条件卡片 -->
-    <div class="sys-form-section">
-      <div class="sys-form-section-header">
-        <i class="sys-form-section-icon is-green"><Filter :size="15" /></i>
-        <div>
-          <h4>查询条件</h4>
-          <p>按操作人 / 类型 / 时间范围检索审计记录</p>
-        </div>
-      </div>
-      <div class="sys-form-grid">
-        <label><span>操作人</span><input v-model.trim="query.operatorName" class="sys-input" placeholder="模糊查询操作人姓名" @keyup.enter="onSearch" /></label>
-        <label><span>操作类型</span>
-          <el-select v-model="query.operationType" popper-class="spd-select-popper" placeholder="全部">
-            <el-option label="全部" value="" />
-            <el-option v-for="f in operationTypeFacets" :key="f.operationType" :label="`${formatBusinessText(f.operationType)} (${f.total})`" :value="f.operationType" />
-          </el-select>
+    <!-- 筛选区：统一使用 SpdFilterBar
+         （字段栅格自适应 + 右侧独立操作区：更多 → 重置 → 查询）。
+         次要筛选条件（业务单据号 / 关键字 / 起止日期）由「更多」按钮
+         **行内展开**在其下方，采用 SpdFilterBar 自带的 `collapsible`
+         折叠能力，与「医院商品目录」标准页完全同款。 -->
+    <SpdFilterBar
+      :loading="loading"
+      :expanded="moreFilterExpanded"
+      collapsible
+      @submit="onSearch"
+      @reset="onReset"
+      @toggle="toggleMoreFilters"
+    >
+      <label>
+        <span>操作人</span>
+        <input
+          v-model.trim="query.operatorName"
+          class="md-input"
+          type="text"
+          placeholder="模糊查询操作人姓名"
+          aria-label="操作人"
+          autocomplete="off"
+          @keyup.enter="onSearch"
+        />
+      </label>
+      <label>
+        <span>操作类型</span>
+        <el-select
+          v-model="query.operationType"
+          placeholder="全部类型"
+          clearable
+          popper-class="spd-select-popper"
+          aria-label="操作类型"
+        >
+          <el-option
+            v-for="f in operationTypeFacets"
+            :key="f.operationType"
+            :label="`${operationText(f.operationType)} (${f.total})`"
+            :value="f.operationType"
+          />
+        </el-select>
+      </label>
+      <label>
+        <span>业务类型</span>
+        <el-select
+          v-model="query.bizType"
+          placeholder="全部类型"
+          clearable
+          popper-class="spd-select-popper"
+          aria-label="业务类型"
+        >
+          <el-option
+            v-for="f in bizTypeFacets"
+            :key="f.bizType"
+            :label="`${bizText(f.bizType)} (${f.total})`"
+            :value="f.bizType"
+          />
+        </el-select>
+      </label>
+      <!-- 次要筛选条件：「更多」按钮行内展开
+           （与「医院商品目录」标准页同款：字段直接放进筛选栏的默认插槽，
+             与主字段共用同一个 auto-fit 栅格，不再另起一套布局） -->
+      <template v-if="moreFilterExpanded">
+        <label>
+          <span>业务单据号</span>
+          <input
+            v-model.trim="query.bizNo"
+            class="md-input"
+            type="text"
+            placeholder="模糊查询业务单据号"
+            aria-label="业务单据号"
+            autocomplete="off"
+            @keyup.enter="onSearch"
+          />
         </label>
-        <label><span>业务类型</span>
-          <el-select v-model="query.bizType" popper-class="spd-select-popper" placeholder="全部">
-            <el-option label="全部" value="" />
-            <el-option v-for="f in bizTypeFacets" :key="f.bizType" :label="`${formatBusinessText(f.bizType)} (${f.total})`" :value="f.bizType" />
-          </el-select>
+        <label>
+          <span>关键字</span>
+          <input
+            v-model.trim="query.keyword"
+            class="md-input"
+            type="text"
+            placeholder="备注 / IP 地址"
+            aria-label="关键字"
+            autocomplete="off"
+            @keyup.enter="onSearch"
+          />
         </label>
-        <label><span>业务单据号</span><input v-model.trim="query.bizNo" class="sys-input" placeholder="模糊查询业务单据号" @keyup.enter="onSearch" /></label>
-        <label><span>关键字</span><input v-model.trim="query.keyword" class="sys-input" placeholder="备注 / IP" @keyup.enter="onSearch" /></label>
-        <label><span>开始日期</span><input v-model="query.fromDate" type="date" class="sys-input" /></label>
-        <label><span>结束日期</span><input v-model="query.toDate" type="date" class="sys-input" /></label>
-        <div class="sys-form-actions">
-          <SpdButton label="重置" tone="neutral" @click="onReset">
-          <template #icon><RefreshCw :size="15" /></template>
-        </SpdButton>
-          <SpdButton label="查询" tone="primary" @click="onSearch">
-          <template #icon><Search :size="15" /></template>
-        </SpdButton>
-          <SpdButton label="导出当前页" tone="neutral" :disabled="!rows.length" @click="exportJson">
-          <template #icon><Download :size="15" /></template>
-        </SpdButton>
-        </div>
-      </div>
-    </div>
+        <label>
+          <span>开始日期</span>
+          <el-date-picker
+            v-model="query.fromDate"
+            type="date"
+            format="YYYY-MM-DD"
+            value-format="YYYY-MM-DD"
+            placeholder="选择日期"
+            clearable
+            popper-class="spd-select-popper"
+            aria-label="开始日期"
+            :disabled-date="disableAfterEnd"
+          />
+        </label>
+        <label>
+          <span>结束日期</span>
+          <el-date-picker
+            v-model="query.toDate"
+            type="date"
+            format="YYYY-MM-DD"
+            value-format="YYYY-MM-DD"
+            placeholder="选择日期"
+            clearable
+            popper-class="spd-select-popper"
+            aria-label="结束日期"
+            :disabled-date="disableBeforeStart"
+          />
+        </label>
+      </template>
+    </SpdFilterBar>
 
-    <!-- 请求失败统一由通用消息接口（Element Plus 消息弹层）抛出，
-         不再在页面上方渲染内联错误条。 -->
-
-    <!-- 审计日志表 -->
-    <MdDataTableCard class="master-table-card" :loading="loading">
+    <!-- 动作条：业务动作（导出 / 刷新）与次要动作（列设置）同在
+         MdDataTableCard 的 toolbar 行内，按钮顺序「导出 → 刷新 → 列设置」，
+         「列设置」固定为最后一个。 -->
+    <MdDataTableCard>
       <template #toolbar>
-        <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="auditLogColSettingsAnchorRef"
-           
-           
-            @click="auditLogCols.settingsOpen.value = !auditLogCols.settingsOpen.value">
-          <template #icon><Columns3 :size="16" /></template>
+        <SpdButton label="导出" tone="info" :disabled="!rows.length" @click="exportJson">
+          <template #icon><Download :size="16" /></template>
         </SpdButton>
+        <SpdButton label="刷新" tone="neutral" :disabled="loading" @click="loadList">
+          <template #icon><RefreshCw :size="16" :class="{ 'md-spin': loading }" /></template>
+        </SpdButton>
+        <div class="ulc-col-settings">
+          <SpdButton
+            label="列设置"
+            tone="warning"
+            variant="ghost"
+            ref="auditLogColSettingsAnchorRef"
+            @click="auditLogCols.settingsOpen.value = !auditLogCols.settingsOpen.value"
+          >
+            <template #icon><Columns3 :size="16" /></template>
+          </SpdButton>
           <SpdColumnSettings
             v-if="auditLogCols.settingsOpen.value"
             ref="auditLogColSettingsPopRef"
@@ -368,21 +585,21 @@ watch(() => query.value.bizType, (v) => {
         </div>
       </template>
       <template #meta-extra>
-        <span class="md-chip primary">共 {{ total }} 条记录</span>
+        <span class="md-chip primary">共 {{ total.toLocaleString('zh-CN') }} 条</span>
       </template>
 
       <div class="ulc-table-wrap">
         <el-table
           ref="auditLogTableRef"
           v-loading="loading"
+          class="ulc-table is-sticky"
           :data="rows"
           row-key="auditId"
           border
           stripe
-          class="ulc-table is-sticky"
           :max-height="fillHeightAuditLog.maxHeight"
           style="width: 100%"
-          :empty-text="'暂无系统操作记录'"
+          empty-text="暂无系统操作记录"
           @header-dragend="(width: number, oldWidth: number, column: any) => auditLogCols.handleHeaderDragEnd(width, oldWidth, column)"
         >
           <el-table-column
@@ -395,8 +612,7 @@ watch(() => query.value.bizType, (v) => {
               <span class="ulc-th-text">操作人</span>
             </template>
             <template #default="{ row }">
-              <i class="sys-cell-icon"><User :size="13" /></i>
-              <span class="ulc-strong ulc-wrap-text">{{ row.operatorName || '系统' }}</span>
+              <span class="ulc-strong ulc-wrap-text">{{ cellText(row.operatorName) }}</span>
             </template>
           </el-table-column>
           <el-table-column
@@ -409,9 +625,11 @@ watch(() => query.value.bizType, (v) => {
               <span class="ulc-th-text">操作类型</span>
             </template>
             <template #default="{ row }">
-              <span :class="['sys-chip', `is-op-${operationChipType(row.operationType)}`]" :title="row.operationType">
-                {{ formatBusinessText(row.operationType) }}
-              </span>
+              <SpdStatusChip
+                :tone="operationTone(row.operationType)"
+                :label="operationText(row.operationType)"
+                :title="row.operationType"
+              />
             </template>
           </el-table-column>
           <el-table-column
@@ -424,7 +642,7 @@ watch(() => query.value.bizType, (v) => {
               <span class="ulc-th-text">业务类型</span>
             </template>
             <template #default="{ row }">
-              <span class="ulc-wrap-text" :title="row.bizType">{{ formatBusinessText(row.bizType) }}</span>
+              <span class="ulc-wrap-text" :title="row.bizType">{{ bizText(row.bizType) }}</span>
             </template>
           </el-table-column>
           <el-table-column
@@ -437,7 +655,7 @@ watch(() => query.value.bizType, (v) => {
               <span class="ulc-th-text">业务单据</span>
             </template>
             <template #default="{ row }">
-              <span class="ulc-strong ulc-wrap-text">{{ row.bizNo || '-' }}</span>
+              <span class="ulc-strong ulc-wrap-text">{{ cellText(row.bizNo) }}</span>
             </template>
           </el-table-column>
           <el-table-column
@@ -450,20 +668,20 @@ watch(() => query.value.bizType, (v) => {
               <span class="ulc-th-text">业务 ID</span>
             </template>
             <template #default="{ row }">
-              <span class="ulc-mono ulc-wrap-text">{{ row.bizId ?? '-' }}</span>
+              <span class="ulc-mono ulc-wrap-text">{{ cellText(row.bizId) }}</span>
             </template>
           </el-table-column>
           <el-table-column
             column-key="ipAddress"
             v-if="isAuditLogColVisible('ipAddress')"
-            label="IP"
+            label="IP 地址"
             v-bind="auditLogColBinding('ipAddress')"
           >
             <template #header>
-              <span class="ulc-th-text">IP</span>
+              <span class="ulc-th-text">IP 地址</span>
             </template>
             <template #default="{ row }">
-              <span class="ulc-mono ulc-wrap-text">{{ row.ipAddress || '-' }}</span>
+              <span class="ulc-mono ulc-wrap-text">{{ cellText(row.ipAddress) }}</span>
             </template>
           </el-table-column>
           <el-table-column
@@ -476,8 +694,7 @@ watch(() => query.value.bizType, (v) => {
               <span class="ulc-th-text">操作时间</span>
             </template>
             <template #default="{ row }">
-              <i class="sys-cell-icon is-muted"><Clock :size="13" /></i>
-              <span class="ulc-time">{{ row.operationTime || '-' }}</span>
+              <span class="ulc-time">{{ cellText(row.operationTime) }}</span>
             </template>
           </el-table-column>
           <el-table-column
@@ -490,18 +707,14 @@ watch(() => query.value.bizType, (v) => {
               <span class="ulc-th-text">备注</span>
             </template>
             <template #default="{ row }">
-              <span class="ulc-wrap-text" :title="row.remark || ''">{{ row.remark || '-' }}</span>
+              <span class="ulc-wrap-text" :title="row.remark || ''">{{ cellText(row.remark) }}</span>
             </template>
           </el-table-column>
           <el-table-column
             column-key="actions"
-
             v-if="isAuditLogColVisible('actions')"
-
             label="操作"
-
             v-bind="auditLogColBinding('actions')"
-            
             align="center"
             :fixed="auditLogActionFixed"
           >
@@ -510,17 +723,21 @@ watch(() => query.value.bizType, (v) => {
             </template>
             <template #default="{ row }">
               <div class="ulc-actions">
-                <button class="ulc-action is-outline" type="button" @click="openDetail(row)">
+                <button class="ulc-action is-info" type="button" @click="openDetail(row)">
                   <Eye :size="14" /> 详情
                 </button>
               </div>
             </template>
           </el-table-column>
           <template #empty>
-            <MdEmptyState text="暂无系统操作记录" hint="调整筛选条件或稍后重试" />
+            <MdEmptyState
+              text="暂无系统操作记录"
+              :hint="hasFilter ? '调整筛选条件后重新查询' : '系统产生业务操作后会在此记录'"
+            />
           </template>
         </el-table>
       </div>
+
       <template #pagination>
         <MdPagination
           :page="page"
@@ -534,759 +751,124 @@ watch(() => query.value.bizType, (v) => {
       </template>
     </MdDataTableCard>
 
-    <!-- 详情弹窗 -->
-    <Teleport to="body">
-    <div v-if="detailOpen" class="sys-dialog-mask" @click.self="closeDetail">
-      <div class="sys-dialog sys-dialog-xl" role="dialog" aria-modal="true">
-        <div class="sys-dialog-header">
-          <h3>系统操作记录详情 · #{{ detailRow?.auditId }}</h3>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" @click="closeDetail">
-          <template #icon><X :size="16" /></template>
-        </SpdButton>
-        </div>
-        <div class="sys-dialog-body">
-          <div v-if="detailLoading" class="text-center muted">正在加载详情...</div>
-          <div v-else-if="detailError" class="sys-error" role="alert">{{ detailError }}</div>
-          <template v-else-if="detailRow">
-            <div class="sys-detail-grid">
-              <article>
-                <i class="sys-detail-icon"><User :size="14" /></i>
-                <div><span>操作人</span><strong>{{ detailRow.operatorName || '系统' }}</strong></div>
-              </article>
-              <article>
-                <i class="sys-detail-icon"><Tag :size="14" /></i>
-                <div><span>操作类型</span>
-                  <span :class="['sys-chip', `is-op-${operationChipType(detailRow.operationType)}`]">
-                    {{ formatBusinessText(detailRow.operationType) }}
-                  </span>
-                </div>
-              </article>
-              <article>
-                <i class="sys-detail-icon"><Database :size="14" /></i>
-                <div><span>业务类型</span><strong>{{ formatBusinessText(detailRow.bizType) }}</strong></div>
-              </article>
-              <article>
-                <i class="sys-detail-icon"><Hash :size="14" /></i>
-                <div><span>业务单据号</span><strong>{{ detailRow.bizNo || '-' }}</strong></div>
-              </article>
-              <article>
-                <i class="sys-detail-icon"><Hash :size="14" /></i>
-                <div><span>业务 ID</span><strong>{{ detailRow.bizId ?? '-' }}</strong></div>
-              </article>
-              <article>
-                <i class="sys-detail-icon"><Globe :size="14" /></i>
-                <div><span>IP 地址</span><strong>{{ detailRow.ipAddress || '-' }}</strong></div>
-              </article>
-              <article>
-                <i class="sys-detail-icon"><Calendar :size="14" /></i>
-                <div><span>操作时间</span><strong>{{ detailRow.operationTime || '-' }}</strong></div>
-              </article>
-              <article class="wide">
-                <i class="sys-detail-icon"><FileSearch :size="14" /></i>
-                <div><span>备注</span><strong>{{ detailRow.remark || '-' }}</strong></div>
-              </article>
-            </div>
+    <!-- 详情弹窗：居中显示，标准弹窗头（主色竖条 + 主副标题 + 关闭按钮），
+         底部按钮右对齐。变更对比 / 变更前 / 变更后用页签切换，
+         不并排摆放多个列表。 -->
+    <BaseModal
+      :open="detailOpen"
+      :title="`记录详情 · #${detailRow?.auditId ?? ''}`"
+      subtitle="系统操作记录"
+      size="lg"
+      @close="closeDetail"
+    >
+      <template #body>
+          <div class="audit-detail-body">
+            <p v-if="detailLoading" class="audit-detail-message">正在加载详情...</p>
+            <p v-else-if="detailError" class="audit-detail-message is-error">{{ detailError }}</p>
+            <template v-else-if="detailRow">
+              <div class="audit-detail-grid">
+                <article>
+                  <span>操作人</span>
+                  <strong>{{ cellText(detailRow.operatorName) }}</strong>
+                </article>
+                <article>
+                  <span>操作类型</span>
+                  <strong>
+                    <SpdStatusChip
+                      :tone="operationTone(detailRow.operationType)"
+                      :label="operationText(detailRow.operationType)"
+                    />
+                  </strong>
+                </article>
+                <article>
+                  <span>业务类型</span>
+                  <strong>{{ bizText(detailRow.bizType) }}</strong>
+                </article>
+                <article>
+                  <span>业务单据号</span>
+                  <strong>{{ cellText(detailRow.bizNo) }}</strong>
+                </article>
+                <article>
+                  <span>业务 ID</span>
+                  <strong>{{ cellText(detailRow.bizId) }}</strong>
+                </article>
+                <article>
+                  <span>IP 地址</span>
+                  <strong>{{ cellText(detailRow.ipAddress) }}</strong>
+                </article>
+                <article>
+                  <span>操作时间</span>
+                  <strong>{{ cellText(detailRow.operationTime) }}</strong>
+                </article>
+                <article class="wide">
+                  <span>备注</span>
+                  <strong>{{ cellText(detailRow.remark) }}</strong>
+                </article>
+              </div>
 
-            <div v-if="showBeforeAfter" class="sys-tabs" style="margin:14px 0 0">
-              <button type="button" :class="['sys-tab', { active: activeTab === 'overview' }]" @click="activeTab = 'overview'">变更对比</button>
-              <button type="button" :class="['sys-tab', { active: activeTab === 'before' }]" @click="activeTab = 'before'">变更前</button>
-              <button type="button" :class="['sys-tab', { active: activeTab === 'after' }]" @click="activeTab = 'after'">变更后</button>
-            </div>
+              <div v-if="showBeforeAfter" class="audit-diff-tabs">
+                <button type="button" :class="{ 'is-active': activeTab === 'diff' }" @click="activeTab = 'diff'">
+                  变更对比
+                </button>
+                <button type="button" :class="{ 'is-active': activeTab === 'before' }" @click="activeTab = 'before'">
+                  变更前
+                </button>
+                <button type="button" :class="{ 'is-active': activeTab === 'after' }" @click="activeTab = 'after'">
+                  变更后
+                </button>
+              </div>
 
-            <div v-if="showBeforeAfter && activeTab === 'overview'" class="sys-diff-card">
-              <table class="sys-table">
-                <thead>
-                  <tr>
-                    <th style="width:160px">字段</th>
-                    <th>变更前</th>
-                    <th>变更后</th>
-                    <th style="width:90px">状态</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="entry in beforeAfterEntries" :key="entry.key" :class="{ 'is-changed': entry.changed }">
-                    <td><code>{{ entry.key }}</code></td>
-                    <td><code>{{ valuePreview(entry.before) }}</code></td>
-                    <td><code>{{ valuePreview(entry.after) }}</code></td>
-                    <td>
-                      <span :class="['sys-badge', entry.changed ? 'is-changed' : 'is-unchanged']">
-                        {{ entry.changed ? '变更' : '无变化' }}
-                      </span>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
+              <template v-if="showBeforeAfter && activeTab === 'diff'">
+                <table class="audit-diff-table">
+                  <thead>
+                    <tr>
+                      <th>字段</th>
+                      <th>变更前</th>
+                      <th>变更后</th>
+                      <th>状态</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="entry in beforeAfterEntries" :key="entry.key" :class="{ 'is-changed': entry.changed }">
+                      <td><code>{{ entry.key }}</code></td>
+                      <td><code>{{ valuePreview(entry.before) }}</code></td>
+                      <td><code>{{ valuePreview(entry.after) }}</code></td>
+                      <td>
+                        <SpdStatusChip
+                          :tone="entry.changed ? 'warning' : 'neutral'"
+                          :label="entry.changed ? '变更' : '无变化'"
+                        />
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </template>
 
-            <div v-else-if="activeTab === 'before'" class="sys-json">
-              <pre>{{ valuePreview(detailRow.beforeData) }}</pre>
-            </div>
-            <div v-else-if="activeTab === 'after'" class="sys-json">
-              <pre>{{ valuePreview(detailRow.afterData) }}</pre>
-            </div>
-          </template>
-        </div>
-        <div class="sys-dialog-footer">
-          <SpdButton label="关闭" tone="neutral" @click="closeDetail"></SpdButton>
-        </div>
-      </div>
-    </div>
-    </Teleport>
+              <div v-else-if="activeTab === 'before'" class="audit-json">
+                <pre>{{ valuePreview(detailRow.beforeData) }}</pre>
+              </div>
+              <div v-else-if="activeTab === 'after'" class="audit-json">
+                <pre>{{ valuePreview(detailRow.afterData) }}</pre>
+              </div>
+            </template>
+          </div>
+      </template>
 
-  </div>
+      <template #footer>
+        <SpdButton label="关闭" tone="neutral" @click="closeDetail"></SpdButton>
+      </template>
+    </BaseModal>
+  </section>
 </template>
 
 <style scoped>
-/* =====================================================================
-   系统管理 · 审计日志
-   ---------------------------------------------------------------------
-   设计目标：
-   1. 顶部 4 张主题色 KPI 卡。
-   2. 查询条件卡：绿底 Filter 图标 + section-title 风格。
-   3. 表格：浅绿渐变表头；操作类型彩色 chip（按语义分配颜色）。
-   4. 详情弹窗：字段小卡 + 绿色 tab 切分变更对比 / 前 / 后。
-   5. 变更对比：变更行用淡橙底 + "变更"badge，未变更"无变化"灰色 badge。
-   ===================================================================== */
-.sys-page {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  width: 100%;
-  min-width: 0;
-  padding: 16px 20px 24px;
-  box-sizing: border-box;
-}
-
-/* ---------- 顶部 4 项 KPI ---------- */
-.sys-kpi-card {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.sys-kpi-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 18px;
-  border: 1px solid;
-  border-radius: var(--spd-radius-md, 10px);
-  background: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-1);
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
-}
-
-.sys-kpi-item:hover {
-  transform: translateY(-1px);
-  box-shadow: var(--spd-p-shadow-2);
-}
-
-.sys-kpi-item.is-blue {
-  background: linear-gradient(180deg, var(--spd-p-border) 0%, var(--spd-p-info-border) 100%);
-  border-color: var(--spd-p-info-border);
-}
-.sys-kpi-item.is-green {
-  background: linear-gradient(180deg, var(--spd-p-success-bg) 0%, var(--spd-p-success-border) 100%);
-  border-color: var(--spd-p-success);
-}
-.sys-kpi-item.is-orange {
-  background: linear-gradient(180deg, var(--spd-p-warning-bg) 0%, var(--spd-p-warning-border) 100%);
-  border-color: var(--spd-p-warning-border);
-}
-.sys-kpi-item.is-purple {
-  background: linear-gradient(180deg, var(--spd-p-info-bg) 0%, var(--spd-p-info-bg) 100%);
-  border-color: var(--spd-p-info-border);
-}
-
-.sys-kpi-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--spd-p-bg) 65%, transparent);
-  flex-shrink: 0;
-  border: 1px solid color-mix(in srgb, var(--spd-p-bg) 90%, transparent);
-}
-
-.sys-kpi-item.is-blue   .sys-kpi-icon { color: var(--spd-p-info-strong); }
-.sys-kpi-item.is-green  .sys-kpi-icon { color: var(--spd-p-success-strong); }
-.sys-kpi-item.is-orange .sys-kpi-icon { color: var(--spd-p-warning-text); }
-.sys-kpi-item.is-purple .sys-kpi-icon { color: var(--spd-p-primary); }
-
-.sys-kpi-item > div {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  flex: 1;
-}
-
-.sys-kpi-label { font-size: var(--spd-font-size-sm); font-weight: 500; opacity: 0.85; }
-.sys-kpi-value {
-  font-size: var(--spd-font-size-2xl);
-  font-weight: 700;
-  line-height: var(--spd-lh-tight);
-  font-variant-numeric: tabular-nums;
-}
-.sys-kpi-hint { font-size: var(--spd-font-size-xs); font-weight: 400; line-height: var(--spd-lh-tight); opacity: 0.75; }
-
-.sys-kpi-item.is-blue   .sys-kpi-label,
-.sys-kpi-item.is-blue   .sys-kpi-value,
-.sys-kpi-item.is-blue   .sys-kpi-hint { color: var(--spd-p-info-strong); }
-.sys-kpi-item.is-green  .sys-kpi-label,
-.sys-kpi-item.is-green  .sys-kpi-value,
-.sys-kpi-item.is-green  .sys-kpi-hint { color: var(--spd-p-primary-strong); }
-.sys-kpi-item.is-orange .sys-kpi-label,
-.sys-kpi-item.is-orange .sys-kpi-value,
-.sys-kpi-item.is-orange .sys-kpi-hint { color: var(--spd-p-warning-strong); }
-.sys-kpi-item.is-purple .sys-kpi-label,
-.sys-kpi-item.is-purple .sys-kpi-value,
-.sys-kpi-item.is-purple .sys-kpi-hint { color: var(--spd-p-primary-strong); }
-
-/* ---------- 查询条件卡 ---------- */
-.sys-form-section {
-  background: var(--spd-p-bg);
-  border: 1px solid var(--spd-p-border);
-  border-radius: var(--spd-radius-md, 10px);
-  padding: 18px;
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-.sys-form-section-header {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin-bottom: 14px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--spd-p-border);
-}
-
-.sys-form-section-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  flex-shrink: 0;
-}
-
-.sys-form-section-icon.is-green {
-  background: var(--spd-p-success-bg);
-  color: var(--spd-p-success-strong);
-}
-
-.sys-form-section-header h4 {
-  margin: 0;
-  font-size: var(--spd-font-size-base);
-  font-weight: 700;
-  color: var(--spd-text-heading);
-}
-
-.sys-form-section-header p {
-  margin: 3px 0 0;
-  font-size: var(--spd-font-size-sm);
-  color: var(--spd-text-tertiary);
-}
-
-.sys-form-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px 16px;
-}
-
-.sys-form-grid label {
-  display: grid;
-  gap: 5px;
-  font-size: var(--spd-font-size-sm);
-  font-weight: 600;
-  color: var(--spd-p-text-secondary);
-}
-
-.sys-form-actions {
-  grid-column: 1 / -1;
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-  padding-top: 4px;
-}
-
-.sys-input,
-.sys-select {
-  width: 100%;
-  min-height: 34px;
-  height: 34px;
-  border: 1px solid var(--spd-p-border-strong);
-  border-radius: 6px;
-  background: var(--spd-p-bg);
-  color: var(--spd-p-text);
-  padding: 0 10px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 500;
-  transition: border-color 0.15s;
-}
-
-.sys-input:focus,
-.sys-select:focus { outline: none; border-color: var(--spd-p-border-strong); }
-
-/* ---------- 按钮 ---------- */
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-height: 32px;
-  height: 32px;
-  padding: 0 14px;
-  border: 1px solid var(--spd-p-border-strong);
-  border-radius: 6px;
-  background: var(--spd-p-bg);
-  color: var(--spd-p-text-secondary);
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-
-.btn:hover:not(:disabled) { background: var(--spd-p-bg-muted); border-color: var(--spd-p-text-muted); color: var(--spd-p-text-strong); }
-.btn:disabled { opacity: 0.55; cursor: not-allowed; }
-
-.btn-primary {
-  background: linear-gradient(180deg, var(--spd-p-success) 0%, var(--spd-p-success) 100%);
-  border-color: var(--spd-p-success-strong);
-  color: var(--spd-p-bg);
-}
-
-.btn-primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, var(--spd-p-success) 0%, var(--spd-p-success-strong) 100%);
-  border-color: var(--spd-p-primary-strong);
-  color: var(--spd-p-bg);
-}
-
-.btn-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--spd-p-text-secondary);
-  cursor: pointer;
-  transition: background 0.15s, color 0.15s;
-}
-
-.btn-icon:hover { background: var(--spd-p-bg-muted); color: var(--spd-p-text-strong); }
-
-.btn-text {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  border: none;
-  background: transparent;
-  color: var(--spd-p-success);
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-  cursor: pointer;
-  padding: 2px 6px;
-  border-radius: 4px;
-  transition: background 0.15s;
-}
-
-.btn-text:hover { background: var(--spd-p-success-bg); }
-
-/* ---------- 消息 / 错误 ---------- */
-.sys-error {
-  display: flex;
-  align-items: center;
-  padding: 8px 14px;
-  background: var(--spd-p-danger-bg);
-  border: 1px solid var(--spd-p-danger-border);
-  border-radius: 8px;
-  color: var(--spd-p-danger-strong);
-  font-size: var(--spd-font-size-sm);
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-/* ---------- Tab ---------- */
-.sys-tabs {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  overflow-x: auto;
-  padding: 0 4px;
-}
-
-.sys-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 14px;
-  border: none;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--spd-text-secondary);
-  font-size: var(--spd-font-size-base);
-  font-weight: 500;
-  cursor: pointer;
-  transition: color 0.15s, border-color 0.15s, background 0.15s;
-  border-radius: 6px 6px 0 0;
-  white-space: nowrap;
-}
-
-.sys-tab:hover { color: var(--spd-primary); background: var(--spd-p-primary-bg); }
-.sys-tab.active {
-  color: var(--spd-primary);
-  border-bottom-color: var(--spd-primary);
-  background: var(--spd-p-primary-bg);
-  font-weight: 600;
-}
-
-/* ---------- 表格 ---------- */
-.sys-table-card {
-  background: var(--spd-p-bg);
-  border: 1px solid var(--spd-p-border);
-  border-radius: var(--spd-radius-md, 10px);
-  overflow: hidden;
-  box-shadow: var(--spd-p-shadow-1);
-  display: flex;
-  flex-direction: column;
-}
-
-.sys-table-card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--spd-p-border);
-  background: var(--spd-p-bg);
-  gap: 12px;
-}
-
-.sys-table-card-header h4 {
-  margin: 0;
-  font-size: var(--spd-font-size-base);
-  font-weight: 700;
-  color: var(--spd-text-heading);
-}
-
-.sys-table-card-meta {
-  font-size: var(--spd-font-size-sm);
-  color: var(--spd-p-text-secondary);
-}
-
-.sys-table-card-meta strong { color: var(--spd-p-success-strong); font-weight: 700; }
-
-.sys-table-scroll { overflow-x: auto; }
-
-.sys-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--spd-font-size-base);
-}
-
-.sys-table thead tr {
-  background: linear-gradient(180deg, var(--spd-p-primary-bg) 0%, var(--spd-p-success-bg) 100%);
-  border-bottom: 1px solid var(--spd-p-success);
-}
-
-.sys-table th {
-  color: var(--spd-p-primary-strong);
-  font-weight: 700;
-  font-size: var(--spd-font-size-table-head);
-  text-align: left;
-  padding: 10px 12px;
-  white-space: nowrap;
-  letter-spacing: 0.3px;
-}
-
-.sys-table td {
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--spd-p-text-strong);
-  color: var(--spd-p-text-secondary);
-  vertical-align: middle;
-}
-
-.sys-table tbody tr:nth-child(even) td { background: var(--spd-p-bg); }
-.sys-table tbody tr:hover td { background: var(--spd-p-primary-bg) !important; }
-.sys-table tbody tr:last-child td { border-bottom: none; }
-
-/* 单元格前小图标 */
-.sys-cell-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 4px;
-  /* 浅底深字（此前误用近黑底配深灰字，图标几乎不可见） */
-  background: var(--spd-p-bg-muted);
-  color: var(--spd-p-text-secondary);
-  margin-right: 6px;
-  vertical-align: -3px;
-}
-
-.sys-cell-icon.is-muted { background: transparent; color: var(--spd-p-text-muted); }
-
-.text-center { text-align: center; }
-.muted { color: var(--spd-p-text-muted); padding: 32px 16px; font-size: var(--spd-font-size-base); }
-
-.audit-remark-cell {
-  max-width: 240px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--spd-p-text-secondary);
-}
-
-/* ---------- 通用 tag / chip / badge ---------- */
-.sys-tag.is-code {
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 6px;
-  padding: 1px 8px;
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-  white-space: nowrap;
-  color: var(--spd-p-text-secondary);
-  /* 浅底深字（此前误用近黑底配深灰字，几乎不可见） */
-  background: var(--spd-p-bg-muted);
-  font-family: var(--spd-font-family-mono);
-}
-
-/* 操作类型 chip（语义色） */
-.sys-chip {
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid;
-  border-radius: 6px;
-  padding: 2px 10px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.sys-chip.is-op-create  { color: var(--spd-p-primary-strong); background: var(--spd-p-success-bg); border-color: var(--spd-p-success); }
-.sys-chip.is-op-update  { color: var(--spd-p-info-strong); background: var(--spd-p-border); border-color: var(--spd-p-info-border); }
-.sys-chip.is-op-delete  { color: var(--spd-p-danger-strong); background: var(--spd-p-danger-bg); border-color: var(--spd-p-danger-border); }
-.sys-chip.is-op-export  { color: var(--spd-p-primary); background: var(--spd-p-info-bg); border-color: var(--spd-p-info-border); }
-.sys-chip.is-op-import  { color: var(--spd-p-warning-text); background: var(--spd-p-warning-bg); border-color: var(--spd-p-warning-border); }
-.sys-chip.is-op-login   { color: var(--spd-p-success-text); background: var(--spd-p-info-bg); border-color: var(--spd-p-success); }
-.sys-chip.is-op-logout  { color: var(--spd-p-text-secondary); background: var(--spd-p-bg-muted); border-color: var(--spd-p-border-strong); }
-.sys-chip.is-op-query   { color: var(--spd-p-primary); background: var(--spd-p-primary-bg); border-color: var(--spd-p-primary-hover); }
-.sys-chip.is-op-approve { color: var(--spd-p-danger-strong); background: var(--spd-p-danger-bg); border-color: var(--spd-p-danger-border); }
-.sys-chip.is-op-default { color: var(--spd-p-text-secondary); background: var(--spd-p-bg-muted); border-color: var(--spd-p-border-strong); }
-
-.sys-badge {
-  display: inline-flex;
-  align-items: center;
-  border-radius: 999px;
-  padding: 2px 10px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-}
-
-.sys-badge.is-changed {
-  color: var(--spd-p-danger-strong);
-  background: var(--spd-p-danger-bg);
-  border: 1px solid var(--spd-p-danger-border);
-}
-
-.sys-badge.is-unchanged {
-  /* 浅底深字（此前误用近黑底配深灰字，几乎不可见） */
-  color: var(--spd-p-text-secondary);
-  background: var(--spd-p-bg-muted);
-  border: 1px solid var(--spd-p-border);
-}
-
-/* ---------- 分页 ---------- */
-.sys-pagination {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 16px;
-  border-top: 1px solid var(--spd-p-border);
-  background: var(--spd-p-bg);
-  font-size: var(--spd-font-size-sm);
-  color: var(--spd-p-text-secondary);
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.sys-pagination strong { color: var(--spd-p-success-strong); font-weight: 700; }
-
-/* ---------- 详情弹窗 ---------- */
-.sys-dialog-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: color-mix(in srgb, var(--spd-p-text-strong) 50%, transparent);
-  backdrop-filter: blur(2px);
-}
-
-.sys-dialog {
-  background: var(--spd-p-bg);
-  border-radius: var(--spd-radius-lg, 14px);
-  box-shadow: var(--spd-p-shadow-dialog);
-  width: 100%;
-  max-width: 600px;
-  max-height: 88vh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  animation: dialog-in 0.2s ease;
-}
-
-.sys-dialog.sys-dialog-xl { max-width: 880px; }
-
-@keyframes dialog-in {
-  from { opacity: 0; transform: scale(0.95) translateY(-8px); }
-  to   { opacity: 1; transform: scale(1) translateY(0); }
-}
-
-.sys-dialog-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--spd-p-border);
-}
-
-.sys-dialog-header h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-lg);
-  font-weight: 700;
-  color: var(--spd-text-heading);
-}
-
-.sys-dialog-body {
-  padding: 18px 20px;
-  overflow-y: auto;
-  flex: 1;
-  min-height: 0;
-}
-
-.sys-dialog-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 14px 20px;
-  border-top: 1px solid var(--spd-p-border);
-  background: var(--spd-p-bg);
-}
-
-/* 详情信息网格 */
-.sys-detail-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.sys-detail-grid article {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 8px;
-  background: var(--spd-p-bg);
-  min-width: 0;
-}
-
-.sys-detail-grid article.wide { grid-column: 1 / -1; }
-
-.sys-detail-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  background: var(--spd-p-success-bg);
-  color: var(--spd-p-success-strong);
-  flex-shrink: 0;
-}
-
-.sys-detail-grid article > div {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  flex: 1;
-}
-
-.sys-detail-grid article > div span {
-  font-size: var(--spd-font-size-sm);
-  color: var(--spd-p-text-secondary);
-  font-weight: 600;
-}
-
-.sys-detail-grid article > div strong {
-  font-size: var(--spd-font-size-base);
-  color: var(--spd-p-text);
-  font-weight: 600;
-  word-break: break-all;
-}
-
-/* 变更对比 / JSON */
-.sys-diff-card {
-  margin-top: 10px;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 8px;
-  overflow: hidden;
-}
-
-.sys-diff-card .sys-table tbody tr.is-changed td { background: var(--spd-p-warning-bg); }
-.sys-diff-card .sys-table tbody tr.is-changed:hover td { background: var(--spd-p-warning-border) !important; }
-
-.sys-diff-card code {
-  font-family: var(--spd-font-family-mono);
-  font-size: var(--spd-font-size-base);
-  color: var(--spd-p-text-secondary);
-  word-break: break-all;
-  background: color-mix(in srgb, var(--spd-p-bg) 70%, transparent);
-  padding: 1px 5px;
-  border-radius: 3px;
-}
-
-.sys-json {
-  margin-top: 10px;
-  padding: 14px;
-  background: var(--spd-p-text-strong);
-  border-radius: 8px;
-  border: 1px solid var(--spd-p-bg-muted);
-  max-height: 360px;
-  overflow: auto;
-}
-
-.sys-json pre {
-  margin: 0;
-  font-family: var(--spd-font-family-mono);
-  font-size: var(--spd-font-size-base);
-  color: var(--spd-p-text-secondary);
-  white-space: pre-wrap;
-  word-break: break-all;
-  line-height: var(--spd-lh-base);
-}
-
-/* ---------- 响应式 ---------- */
-@media (max-width: 1200px) {
-  .sys-kpi-card { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .sys-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@media (max-width: 800px) {
-  .sys-detail-grid { grid-template-columns: 1fr; }
-  .sys-pagination { flex-direction: column; align-items: flex-start; }
-}
-@media (max-width: 640px) {
-  .sys-kpi-card { grid-template-columns: 1fr; }
-  .sys-form-grid { grid-template-columns: 1fr; }
-  .sys-page { padding: 12px; }
-}
+@import "../../styles/system/audit-log.css";
+
+/* 说明：
+   「更多条件」原为弹窗，现已改为 SpdFilterBar 的 `collapsible` 行内展开
+   （与「医院商品目录」标准页完全同款）：次要筛选条件直接放在筛选栏的
+   默认插槽里，与主字段共用同一个 auto-fit 栅格，
+   因此原先手写的 .audit-more-fields 栅格样式已整体移除；
+   弹窗外壳（BaseModal）与详情弹窗内容样式统一由
+   frontend/src/styles/system/audit-log.css 提供。 */
 </style>

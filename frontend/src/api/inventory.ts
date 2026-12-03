@@ -260,10 +260,11 @@ export async function previewStocktakingSheet(payload: {
 }
 
 /**
- * 盘点表明细（商品、库存数量、盘点数量；差异 = 库存 - 盘点）。
+ * 盘点表明细（商品、库存数量、盘点数量；差异 = 实盘 - 库存，正数盘盈、负数盘亏）。
+ * status 为单据状态（draft 才可复核）。
  */
 export async function fetchStocktakingItems(stocktakingNo: string) {
-  return getData<{ rows: StocktakingSheetItem[] }>(`/inventory/stocktaking/${stocktakingNo}/items`)
+  return getData<{ rows: StocktakingSheetItem[]; status: string }>(`/inventory/stocktaking/${stocktakingNo}/items`)
 }
 
 /**

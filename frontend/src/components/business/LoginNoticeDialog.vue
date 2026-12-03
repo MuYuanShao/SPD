@@ -2,6 +2,8 @@
 import { ref, watch } from 'vue'
 import { acknowledgeSystemNotice, claimSystemNotice, type SystemNotice } from '../../api/systemNotices'
 import { useAuthStore } from '../../stores/auth'
+import BaseModal from '../common/BaseModal.vue'
+import SpdButton from '../common/SpdButton.vue'
 import StatusMessage from '../common/StatusMessage.vue'
 
 const auth = useAuthStore()
@@ -76,8 +78,17 @@ async function confirmNotice() {
 </script>
 
 <template>
-  <el-dialog :model-value="Boolean(notice || loadError)" title="系统公告" width="min(560px, 92vw)"
-    :show-close="false" :close-on-click-modal="false" :close-on-press-escape="false">
+  <BaseModal
+    :open="Boolean(notice || loadError)"
+    title="系统公告"
+    subtitle="登录须知"
+    size="sm"
+    :close-on-overlay="false"
+    :show-close="false"
+    :loading="saving"
+    @cancel="loadError = ''"
+  >
+    <template #body>
     <template v-if="notice">
       <h3>{{ notice.title }}</h3>
       <time>{{ notice.date }}</time>
@@ -85,14 +96,18 @@ async function confirmNotice() {
       <StatusMessage :message="confirmError" tone="error" role="alert" />
     </template>
     <StatusMessage v-else :message="loadError" tone="error" role="alert" />
+    </template>
+
     <template #footer>
-      <SpdButton v-if="notice" label="我知道了" tone="primary" :loading="saving" @click="confirmNotice"></SpdButton>
+      <template v-if="notice">
+        <SpdButton label="我知道了" tone="primary" :loading="saving" @click="confirmNotice"></SpdButton>
+      </template>
       <template v-else>
         <SpdButton label="稍后查看" tone="neutral" :disabled="loading" @click="loadError = ''"></SpdButton>
         <SpdButton label="重试" tone="primary" :loading="loading" @click="loadNotice"></SpdButton>
       </template>
     </template>
-  </el-dialog>
+  </BaseModal>
 </template>
 
 <style scoped>

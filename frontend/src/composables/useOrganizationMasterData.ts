@@ -351,7 +351,9 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
         warehouseCodes: departmentWarehouseSelectedCodes.value
       })
       deps.actionMessage.value = `已关联 ${result.warehouseCount} 个库房`
-      await loadDepartmentWarehouses()
+      // 保存成功后关闭「关联库房」弹窗：
+      // 关联关系已落库，列表也会刷新，留在原地只会让人误以为还能继续编辑。
+      closeDepartmentWarehouseDialog()
       await deps.loadPage()
     } catch (err) {
       deps.actionError.value = err instanceof Error ? err.message : '关联库房保存失败'
@@ -422,14 +424,24 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
   }
 
   async function searchDepartmentWarehouseCatalogProducts(keyword = '') {
+    // 远程搜索时保留当前已选商品：
+    // el-select 的 remote 模式只渲染后端回传的选项，
+    // 若当前选中的商品不在搜索结果里，编辑弹窗里的选中值会「凭空消失」。
+    const isBatch = departmentWarehouseCatalogBatchDialogOpen.value
+    const selectedProductCode = isBatch ? '' : departmentWarehouseCatalogForm.value.productCode
+    const retainedProduct = selectedProductCode
+      ? departmentWarehouseCatalogOptions.value.products.find(
+        (product) => product.productCode === selectedProductCode
+      )
+      : undefined
     await loadCatalogProductsForWarehouse(
-      departmentWarehouseCatalogBatchDialogOpen.value
+      isBatch
         ? departmentWarehouseCatalogBatchForm.value.warehouseName
         : departmentWarehouseCatalogForm.value.warehouseName,
-      departmentWarehouseCatalogBatchDialogOpen.value
+      isBatch
         ? departmentWarehouseCatalogBatchWarehouses.value
         : departmentWarehouseCatalogWarehouses.value,
-      undefined,
+      retainedProduct,
       keyword
     )
   }
@@ -801,11 +813,6 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     }
   }
 
-  function startCreateWarehouseLocation() {
-    deps.clearActionState()
-    resetWarehouseLocationForm()
-  }
-
   function startEditWarehouseLocation(row: WarehouseLocation) {
     deps.clearActionState()
     warehouseLocationEditingId.value = Number(row.locationId)
@@ -967,7 +974,6 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     openWarehouseLocationDialog,
     closeWarehouseLocationDialog,
     loadWarehouseLocations,
-    startCreateWarehouseLocation,
     startEditWarehouseLocation,
     saveWarehouseLocation,
     removeWarehouseLocation

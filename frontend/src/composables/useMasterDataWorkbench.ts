@@ -205,7 +205,26 @@ export function useMasterDataWorkbench() {
       .filter((column) => column.visible)
       .sort((a, b) => a.order - b.order)
   )
-  const hospitalTotal = computed(() => Number(page.value?.total ?? 0))
+  /**
+   * 后端返回的 total（分页总条数）。
+   *
+   * ⚠️ 【不能直接用 page?.total —— 翻页会被强行拉回第 1 页】
+   * ------------------------------------------------------------------
+   * loadPage() 在发起请求前会先把 page.value 置为 null，
+   * 于是 page?.total 瞬间变成 0，总页数随之塌缩成 1。
+   *
+   * Element Plus 的 el-pagination 内部监听总页数：
+   *   watch(pageCountBridge, val => { if (currentPage > val) currentPage = val })
+   * 总页数在请求期间短暂塌成 1 时，它会把当前页从 2 改写成 1，
+   * 并 emit('current-change', 1)。页面于是又发一次 page=1 的请求，
+   * 表现为「怎么点下一页都停在第 1 页」。
+   *
+   * 这里把 total 独立保存成 ref：请求期间保留上一次已知的总条数，
+   * 总页数不会塌缩，翻页才不会被拉回。
+   */
+  const total = ref(0)
+
+  const hospitalTotal = computed(() => total.value)
   const hospitalPageTotal = computed(() =>
     Math.max(1, Math.ceil(hospitalTotal.value / Math.max(1, hospitalPageSize.value)))
   )
@@ -219,12 +238,12 @@ export function useMasterDataWorkbench() {
       disabledTotal: Number(summary.disabledTotal ?? 0)
     }
   })
-  const catalogTotal = computed(() => Number(page.value?.total ?? 0))
+  const catalogTotal = computed(() => total.value)
   const catalogPageTotal = computed(() =>
     Math.max(1, Math.ceil(catalogTotal.value / Math.max(1, catalogPageSize.value)))
   )
   const catalogPageSizeOptions = [15, 30, 50, 100, 200]
-  const partnerTotal = computed(() => Number(page.value?.total ?? 0))
+  const partnerTotal = computed(() => total.value)
   const partnerPageSizeOptions = [10, 20, 50, 100, 200]
 
   /**
@@ -292,12 +311,20 @@ export function useMasterDataWorkbench() {
     loading.value = true
     error.value = ''
     actionError.value = ''
-    page.value = null
+    // 注意：这里**不要**把 page.value 置空。
+    // 置空会让 page?.total 归零，总页数随之塌缩成 1；
+    // el-pagination 监听到总页数变小就会把当前页从 2 改写成 1，
+    // 导致「点下一页永远停在第 1 页」。
+    // 保留旧数据配合 v-loading 遮罩，等待期间用户看到的是上一屏内容。
+    // 请求失败时走下面的 catch，错误信息由 error 展示。
 
     try {
       const response = await fetchMasterDataPage(expectedCode, queryParams.value)
       if (request !== pageRequestVersion || !active.value || expectedCode !== code.value) return
       page.value = response
+      // 总条数单独保存：请求期间 total 保持上一次的值，
+      // 保证分页总页数不会在请求过程中塌缩。
+      total.value = Number(response.total ?? 0)
       needsReload = false
       if (isHospitalCatalog.value) loadedHospitalVersion = hospitalVersion
       selectedCodes.value = []
@@ -374,6 +401,25 @@ export function useMasterDataWorkbench() {
     loadPage()
   }
 
+  /**
+   * 【BUG 修复】提交筛选条件后必须回到第 1 页。
+   *
+   * 原来的实现是 `@submit="loadPage"`，页码不会重置：
+   * 用户在第 3 页筛选出 2 条结果时，后端按 page=3 返回空数组，
+   * 表格整片空白，看起来像「筛选坏了 / 数据没了」。
+   * 医院目录与科室库房目录早已是 `submitXxxQuery()`（含页码归 1），
+   * 供应商 / 厂家 / 院区 / 科室 / 库房 却漏了 —— 现在统一。
+   */
+  function submitPartnerQuery() {
+    partnerCurrentPage.value = 1
+    loadPage()
+  }
+
+  function submitListQuery() {
+    listCurrentPage.value = 1
+    loadPage()
+  }
+
   function loadHospitalPage(nextPage: number) {
     hospitalCurrentPage.value = clampHospitalPage(nextPage)
     hospitalPageJumpInput.value = String(hospitalCurrentPage.value)
@@ -408,13 +454,23 @@ export function useMasterDataWorkbench() {
     loadPage()
   }
 
+  /**
+   * 【BUG 修复】重置筛选条件后必须回到第 1 页。
+   *
+   * 原来 resetSupplierQuery / resetManufacturerQuery / resetWarehouseQuery
+   * 只清了筛选框，没有重置页码：用户在第 5 页点「重置」，
+   * 筛选条件被清空 → 后端按 page=5 返回空数组 → 表格空白。
+   * 院区 / 科室 / 医院目录 / 科室库房目录早已重置，这里补齐其余三处。
+   */
   function resetSupplierQuery() {
     resetQuery(supplierQuery.value)
+    partnerCurrentPage.value = 1
     loadPage()
   }
 
   function resetManufacturerQuery() {
     resetQuery(manufacturerQuery.value)
+    partnerCurrentPage.value = 1
     loadPage()
   }
 
@@ -461,6 +517,7 @@ export function useMasterDataWorkbench() {
 
   function resetWarehouseQuery() {
     resetQuery(warehouseQuery.value)
+    listCurrentPage.value = 1
     loadPage()
   }
 
@@ -521,6 +578,9 @@ export function useMasterDataWorkbench() {
     catalogCurrentPage.value = 1
     catalogPageJumpInput.value = '1'
     partnerCurrentPage.value = 1
+    // 切换列表类型时清空总条数，避免上一个列表的 total
+    // 让新列表短暂显示错误的总页数（进而被 clamp 夹到错误页码）。
+    total.value = 0
     loadPage()
   })
   watch(
@@ -545,8 +605,18 @@ export function useMasterDataWorkbench() {
     void router.replace({ query: { ...route.query, tab } })
   }
 
+  /**
+   * 【BUG 修复】翻页时夹紧到合法页码。
+   *
+   * 原来 changePartnerPage / changeListPage 只做 Math.max(1, ...)，
+   * 没有上限：数据被删空或筛选结果变少时，页码可以超过总页数，
+   * 后端返回空数组，表格空白且「上一页 / 下一页」怎么点都没反应。
+   * 医院目录与科室库房目录早已用 clampHospitalPage / clampCatalogPage，
+   * 这里补齐其余两处。
+   */
   function changePartnerPage(pageNumber: number) {
-    partnerCurrentPage.value = Math.max(1, Math.floor(Number(pageNumber) || 1))
+    const pageCount = Math.max(1, Math.ceil(partnerTotal.value / Math.max(1, partnerPageSize.value)))
+    partnerCurrentPage.value = Math.min(pageCount, Math.max(1, Math.floor(Number(pageNumber) || 1)))
     loadPage()
   }
 
@@ -556,13 +626,14 @@ export function useMasterDataWorkbench() {
     loadPage()
   }
 
-  const listTotal = computed(() => Number(page.value?.total ?? 0))
+  const listTotal = computed(() => total.value)
   const listTotalPages = computed(() =>
     Math.max(1, Math.ceil(listTotal.value / Math.max(1, listPageSize.value)))
   )
 
   function changeListPage(pageNumber: number) {
-    listCurrentPage.value = Math.max(1, Math.floor(Number(pageNumber) || 1))
+    const pageCount = Math.max(1, Math.ceil(listTotal.value / Math.max(1, listPageSize.value)))
+    listCurrentPage.value = Math.min(pageCount, Math.max(1, Math.floor(Number(pageNumber) || 1)))
     loadPage()
   }
 
@@ -657,6 +728,8 @@ export function useMasterDataWorkbench() {
     selectedWarehouse,
     sortedColumns,
     submitHospitalQuery,
+    submitPartnerQuery,
+    submitListQuery,
     loadHospitalPage,
     changeHospitalPageSize,
     submitHospitalPageJump,

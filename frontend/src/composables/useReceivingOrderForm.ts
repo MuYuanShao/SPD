@@ -1,5 +1,5 @@
 import { computed, reactive, ref, type Ref } from 'vue'
-import type { SupplierOption } from '../api/receivingOrders'
+import type { ReceivingOptionRow, SupplierOption } from '../api/receivingOrders'
 
 function createEmptyReceivingItem() {
   return {
@@ -17,6 +17,7 @@ function createEmptyReceivingItem() {
 
 export function useReceivingOrderForm(options: {
   suppliers: Ref<SupplierOption[]>
+  warehouses: Ref<ReceivingOptionRow[]>
   showCreateModal: Ref<boolean>
   editingReceivingNo: Ref<string>
 }) {
@@ -54,12 +55,37 @@ export function useReceivingOrderForm(options: {
 
   const currentCreateTime = computed(() => new Date().toLocaleString('zh-CN', { hour12: false }))
 
+  /**
+   * 选择配送商（Element 标准 el-select 的 change 回调）。
+   *
+   * 【为什么要改】
+   *   原来这里是一套**自绘**下拉（原生 input + 绝对定位 ul/li），
+   *   与弹窗内其它 el-select 的高度、边框、清空按钮全部对不上，
+   *   正是用户说的「排版混乱 / 控件不一致」。
+   *   现在统一改成 <el-select filterable allow-create>，
+   *   交互与视觉都走 Element 标准控件。
+   */
   function selectSupplier(name: string) {
     const supplier = options.suppliers.value.find((item) => item.supplierName === name)
     form.supplierId = supplier?.supplierId
     form.supplierName = name
     supplierSearchQuery.value = name
     showSupplierDropdown.value = false
+  }
+
+  /**
+   * 选择收货库房后回填库房名称。
+   *
+   * 收货单体的 payload 同时带 warehouseCode 与 warehouseName：
+   * 后端 ReceivingOrderService.findWarehouseId 先按编码精确匹配，
+   * 编码为空时才退回按名称匹配（名称重名会直接报错）。
+   * 因此这里必须把名称一起回填 —— 只回填编码会让提交载荷里的
+   * warehouseName 一直是空串，一旦将来改库房编码就会失去兜底。
+   */
+  function selectWarehouse(code: string) {
+    const warehouse = options.warehouses.value.find((item) => item.warehouseCode === code)
+    form.warehouseCode = code
+    form.warehouseName = warehouse?.warehouseName ?? ''
   }
 
   function clearSupplier() {
@@ -134,6 +160,7 @@ export function useReceivingOrderForm(options: {
     createTotals,
     currentCreateTime,
     selectSupplier,
+    selectWarehouse,
     clearSupplier,
     resetForm,
     openCreateModal,

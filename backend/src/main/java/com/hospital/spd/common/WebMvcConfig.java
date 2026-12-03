@@ -28,9 +28,9 @@ public class WebMvcConfig implements WebMvcConfigurer {
             public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
                 String path = request.getRequestURI().substring(request.getContextPath().length());
                 if (WriteFieldWhitespace.applies(request.getMethod(), path)) {
-                    for (String[] values : request.getParameterMap().values()) {
-                        for (String value : values) WriteFieldWhitespace.requireValid(value);
-                    }
+                    /* 【产品约束】查询参数里的空格 / 换行**不再报错**，
+                       而是由各服务在读取时清洗。
+                       （请求体里的字符串值由 WriteFieldRequestAdvice 就地清洗后交给业务层。） */
                     if (request instanceof MultipartHttpServletRequest multipart) {
                         multipart.getMultiFileMap().values().forEach(files -> files.forEach(
                                 file -> requireValidUploadFileName(file.getOriginalFilename())));

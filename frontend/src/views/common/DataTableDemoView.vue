@@ -195,8 +195,8 @@ onMounted(() => {
           @keyup.enter="onSearch"
         />
       </div>
-      <SpdButton label="查询" tone="primary" @click="onSearch"></SpdButton>
       <SpdButton label="重置" tone="neutral" @click="onResetSearch"></SpdButton>
+      <SpdButton label="查询" tone="primary" @click="onSearch"></SpdButton>
     </div>
 
     <DataTable

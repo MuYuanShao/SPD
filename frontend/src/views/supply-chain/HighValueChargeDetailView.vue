@@ -9,10 +9,9 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
-  CircleX,
+  Columns3,
   Download,
   FileSpreadsheet,
-  Filter,
   Hash,
   Info,
   Layers,
@@ -38,11 +37,7 @@ import { useActionColumnFix } from '../../composables/useActionColumnFix'
 import { useColSettingsPopover } from '../../composables/useColSettingsPopover'
 import MdDataTableCard from '../../components/master-data/MdDataTableCard.vue'
 import MdEmptyState from '../../components/master-data/MdEmptyState.vue'
-
-import {
-  Columns3,
-  ChevronDown
-} from '@lucide/vue'
+import SpdStatusChip, { type SpdStatusChipTone } from '../../components/common/SpdStatusChip.vue'
 import type { HighValueChargeDetail } from '../../api/highValueCharges'
 import { useFillHeightTable } from '../../composables/useFillHeightTable'
 
@@ -59,8 +54,23 @@ function switchTab(tab: ChargeTab) {
   router.replace({ path: route.path, query: tab === 'operations' ? { tab: 'operations' } : {} })
 }
 
-/** 默认只展示常用条件，UDI/供应商/厂家/注册证折叠 */
-const showAllFilters = ref(false)
+/**
+ * 「更多」筛选项的行内展开状态（对齐「医院商品目录」标准页）。
+ * ---------------------------------------------------------------------
+ * 医院目录（MasterDataListView.vue）的做法是使用 SpdFilterBar 自带的
+ * `collapsible` 折叠能力：`:expanded` + `@toggle`，次要字段用
+ * `<template v-if="showMore">` 放在**默认插槽**里，与主字段共用同一个
+ * auto-fit 栅格（不另起一套布局、不换弹窗）。
+ *
+ * 本页原先把「更多」做成 BaseModal 弹窗，与标准页不一致，
+ * 现改为与医院目录同款的行内展开。
+ */
+const showMoreFilters = ref(false)
+
+/** 切换「更多」筛选项的展开 / 收起 */
+function toggleMoreFilters() {
+  showMoreFilters.value = !showMoreFilters.value
+}
 const errorMessage = ref('')
 
 const { filters, rows, loading, currentPage, pageSize, totalItems,
@@ -107,6 +117,28 @@ function submitChargeSearch() {
     return
   }
   void search()
+}
+
+/**
+ * 「更多」区字段变化后触发查询。
+ * 「更多」区已行内展开（不再有弹窗），因此这里直接复用主筛选区的
+ * 提交逻辑（含日期区间校验）。
+ */
+function applyMoreFilters() {
+  if (filters.dateFrom && filters.dateTo && filters.dateFrom > filters.dateTo) {
+    notifyError('开始日期不能晚于结束日期')
+    return
+  }
+  void search()
+}
+
+/**
+ * 重置：清空全部筛选条件并收起「更多」次要筛选项，
+ * 保持筛选区回到初始高度（与医院目录一致）。
+ */
+async function resetChargeSearch() {
+  showMoreFilters.value = false
+  await reset()
 }
 
 /** 统一列表的表格容器（用于横向滚动按钮定位到 el-table 内部滚动区） */
@@ -158,27 +190,14 @@ function money(value: number | null, digits = 2) {
   return value == null ? '-' : value.toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits })
 }
 
-const summary = computed(() => {
-  const list = rows.value
-  const total = totalItems.value
-  const totalAmount = list.reduce((sum, row) => sum + (row.chargeAmount || 0), 0)
-  const totalQty = list.reduce((sum, row) => sum + (row.chargeQuantity || 0), 0)
-  const udiCount = list.filter((row) => !!row.udiCode).length
-  const patientSet = new Set<string>()
-  for (const row of list) {
-    if (row.patientNo) patientSet.add(row.patientNo)
-  }
-  const avgPrice = totalQty > 0 ? totalAmount / totalQty : 0
-  return [
-    { label: '当前明细', value: total, tone: 'blue', icon: Layers },
-    { label: '收费总金额', value: '¥' + money(totalAmount), tone: 'green', icon: Wallet, raw: totalAmount },
-    { label: '收费总数量', value: String(totalQty), tone: 'amber', icon: Pill, raw: totalQty },
-    { label: '已绑 UDI', value: `${udiCount} 条`, tone: 'cyan', icon: ShieldCheck, raw: udiCount },
-    { label: '患者数', value: `${patientSet.size} 人`, tone: 'purple', icon: User, raw: patientSet.size },
-    { label: '平均单价', value: '¥' + money(avgPrice, 4), tone: 'red', icon: BarChart3, raw: avgPrice }
-  ]
-})
-
+/**
+ * 汇总指标。
+ * ---------------------------------------------------------------------
+ * 【T2 / 2026-12】按用户要求整体下线：
+ * 「当前明细 / 收费总金额 / 收费总数量 / 已绑 UDI / 患者数 / 平均单价」
+ * 这一排统计标签不再展示在动作条右侧。
+ * 列表条数改由列表卡片的 meta-extra（「共 N 条」）承载。
+ */
 function exportRows() {
   if (!rows.value.length) {
     return
@@ -225,17 +244,27 @@ function printTable() {
   window.print()
 }
 
-function timeTone(value?: string | null) {
-  if (!value) return 'gray'
+/**
+ * 计费时间的状态条语义色调。
+ * ---------------------------------------------------------------------
+ * 用户诉求：「『30天内』的到期提示不得使用亮橙色，必须用标准预警色 / 标签样式」。
+ * 因此这里统一映射到全站状态条的语义色调（浅底 + 深字），
+ * 不再由本页自绘一套彩色胶囊。
+ *   今日 / 7 天内 → info（信息性）
+ *   30 天内        → warning（预警：浅黄底 + 深棕字，非亮橙）
+ *   更早 / 无值    → neutral（中性）
+ */
+function timeTone(value?: string | null): SpdStatusChipTone {
+  if (!value) return 'neutral'
   const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return 'gray'
+  if (Number.isNaN(date.getTime())) return 'neutral'
   const now = new Date()
   const diff = now.getTime() - date.getTime()
   const oneDay = 24 * 60 * 60 * 1000
-  if (diff <= oneDay) return 'green'
-  if (diff <= 7 * oneDay) return 'blue'
-  if (diff <= 30 * oneDay) return 'amber'
-  return 'gray'
+  if (diff <= oneDay) return 'info'
+  if (diff <= 7 * oneDay) return 'info'
+  if (diff <= 30 * oneDay) return 'warning'
+  return 'neutral'
 }
 
 function timeText(value?: string | null) {
@@ -355,179 +384,165 @@ const hvChargeDetailColSettingsPop = useColSettingsPopover({
     <HighValueOperationsPanel v-if="activeTab === 'operations'" />
 
     <template v-else>
-      <!-- ============ 工作台：常用条件 + 更多条件 + 操作 ============ -->
-      <form class="charge-panel charge-filters" :class="{ 'is-expanded': showAllFilters }" @submit.prevent="submitChargeSearch">
-        <div class="charge-filter-head">
-          <span class="charge-filter-icon"><Filter :size="16" /></span>
-          <div>
-            <strong>查询条件</strong>
-            <small>支持按患者号、姓名、商品、日期、唯一码、UDI、供应商、厂家、注册证等组合筛选</small>
+      <!-- ============ 筛选区 ============
+           白色底 + 单层边框（外层不再套「卡套卡」的卡片外壳），
+           字段等宽等距（由 SpdFilterBar 的 auto-fit 栅格标准规则接管），
+           「查询 / 重置」与字段同行（操作区独立靠右）。
+           「更多」采用 SpdFilterBar 自带的 `collapsible` 折叠能力，
+           与「医院商品目录」标准页完全同款：次要字段放在默认插槽的
+           <template v-if="showMoreFilters"> 里，与主字段共用同一个栅格，
+           「更多 / 收起」按钮由组件按标准顺序（最左 → 重置 → 查询）渲染。 -->
+      <SpdFilterBar
+        class="charge-query-grid"
+        :expanded="showMoreFilters"
+        :loading="loading"
+        collapsible
+        @submit="submitChargeSearch"
+        @reset="resetChargeSearch"
+        @toggle="showMoreFilters = !showMoreFilters"
+      >
+        <label>
+          <span><User :size="12" /> 患者号 / 住院号</span>
+          <input v-model.trim="filters.patientNo" placeholder="患者号、住院号" />
+        </label>
+        <label>
+          <span><Stethoscope :size="12" /> 患者姓名</span>
+          <input v-model.trim="filters.patientName" placeholder="支持脱敏姓名" />
+        </label>
+        <label>
+          <span><Hash :size="12" /> 商品编码</span>
+          <input v-model.trim="filters.productCode" placeholder="医院目录编码" />
+        </label>
+        <label>
+          <span><Pill :size="12" /> 商品名称</span>
+          <input v-model.trim="filters.productName" placeholder="耗材名称" />
+        </label>
+        <label>
+          <span><Calendar :size="12" /> 开始日期</span>
+          <el-date-picker
+            v-model="filters.dateFrom"
+            type="date"
+            format="YYYY-MM-DD"
+            value-format="YYYY-MM-DD"
+            placeholder="开始日期"
+            clearable
+            class="charge-date-picker"
+            :disabled-date="chargeDisableAfterEnd"
+          />
+        </label>
+        <label>
+          <span><Calendar :size="12" /> 结束日期</span>
+          <el-date-picker
+            v-model="filters.dateTo"
+            type="date"
+            format="YYYY-MM-DD"
+            value-format="YYYY-MM-DD"
+            placeholder="结束日期"
+            clearable
+            class="charge-date-picker"
+            :disabled-date="chargeDisableBeforeStart"
+          />
+        </label>
+        <label>
+          <span><Tag :size="12" /> 唯一码</span>
+          <input v-model.trim="filters.uid" placeholder="唯一码" />
+        </label>
+        <!-- 次要筛选项：「更多」按钮行内展开（与医院商品目录同款） -->
+        <template v-if="showMoreFilters">
+          <label>
+            <span><ShieldCheck :size="12" /> UDI / DI</span>
+            <input
+              v-model.trim="filters.udi"
+              placeholder="UDI-DI / UDI"
+              aria-label="UDI / DI"
+              @keyup.enter="applyMoreFilters"
+            />
+          </label>
+          <label>
+            <span><Truck :size="12" /> 供应商</span>
+            <input
+              v-model.trim="filters.supplierName"
+              placeholder="供应商名称"
+              aria-label="供应商"
+              @keyup.enter="applyMoreFilters"
+            />
+          </label>
+          <label>
+            <span><Building2 :size="12" /> 厂家</span>
+            <input
+              v-model.trim="filters.manufacturerName"
+              placeholder="生产厂家"
+              aria-label="厂家"
+              @keyup.enter="applyMoreFilters"
+            />
+          </label>
+          <label>
+            <span><FileSpreadsheet :size="12" /> 注册证号</span>
+            <input
+              v-model.trim="filters.registrationNo"
+              placeholder="注册证号"
+              aria-label="注册证号"
+              @keyup.enter="applyMoreFilters"
+            />
+          </label>
+        </template>
+      </SpdFilterBar>
+
+      <!-- ============ 操作栏（唯一一条） ============
+           所有按钮（导出 / 刷新 / 打印 / 列设置）统一排在**左侧同一行**，
+           与标准页的动作条一致；右侧不再放汇总指标
+           （用户诉求：「这些字段不需要」「刷新也和按钮放在一起」）。
+           统计口径由列表卡片的 meta-extra（「共 N 条」）承载。 -->
+      <div class="spd-action-bar charge-action-bar">
+        <div class="spd-action-bar__main">
+          <SpdButton label="导出 CSV" tone="info" :disabled="!rows.length" @click="exportRows">
+            <template #icon><Download :size="16" /></template>
+          </SpdButton>
+          <SpdButton label="刷新" tone="neutral" :disabled="loading" @click="loadData">
+            <template #icon><RefreshCw :size="16" /></template>
+          </SpdButton>
+          <SpdButton label="打印" tone="neutral" :disabled="!rows.length" @click="printTable">
+            <template #icon><Printer :size="16" /></template>
+          </SpdButton>
+          <div class="ulc-col-settings">
+            <SpdButton label="列设置" tone="warning" variant="ghost" ref="hvChargeDetailColSettingsAnchorRef"
+              @click="hvChargeDetailCols.settingsOpen.value = !hvChargeDetailCols.settingsOpen.value">
+              <template #icon><Columns3 :size="16" /></template>
+            </SpdButton>
+            <SpdColumnSettings
+              v-if="hvChargeDetailCols.settingsOpen.value"
+              ref="hvChargeDetailColSettingsPopRef"
+              :class="{ 'is-align-right': hvChargeDetailColSettingsPop.align.value === 'right', 'is-align-up': hvChargeDetailColSettingsPop.vertical.value === 'up' }"
+              :style="hvChargeDetailColSettingsPop.popStyle.value"
+              :columns="hvChargeDetailCols.columns.value"
+              :visible-column-count="hvChargeDetailCols.visibleColumnCount.value"
+              @toggle="hvChargeDetailCols.setColumnVisible"
+              @move="hvChargeDetailCols.moveColumn"
+              @reset="hvChargeDetailCols.resetColumns()"
+              @confirm="hvChargeDetailCols.settingsOpen.value = false"
+            />
           </div>
         </div>
-        <SpdFilterBar
-          class="charge-query-grid"
-          :submit-label="'查询'"
-          @submit="submitChargeSearch"
-          @reset="reset"
-        >
-          <label class="charge-filter-primary">
-            <span><User :size="12" /> 患者号 / 住院号</span>
-            <input v-model.trim="filters.patientNo" placeholder="患者号、住院号" />
-          </label>
-          <label class="charge-filter-primary">
-            <span><Stethoscope :size="12" /> 患者姓名</span>
-            <input v-model.trim="filters.patientName" placeholder="支持脱敏姓名" />
-          </label>
-          <label class="charge-filter-primary">
-            <span><Hash :size="12" /> 商品编码</span>
-            <input v-model.trim="filters.productCode" placeholder="医院目录编码" />
-          </label>
-          <label class="charge-filter-primary">
-            <span><Pill :size="12" /> 商品名称</span>
-            <input v-model.trim="filters.productName" placeholder="耗材名称" />
-          </label>
-          <label class="charge-filter-primary">
-            <span><Calendar :size="12" /> 开始日期</span>
-            <el-date-picker
-              v-model="filters.dateFrom"
-              type="date"
-              format="YYYY-MM-DD"
-              value-format="YYYY-MM-DD"
-              placeholder="开始日期"
-              clearable
-              class="charge-date-picker"
-              :disabled-date="chargeDisableAfterEnd"
-            />
-          </label>
-          <label class="charge-filter-primary">
-            <span><Calendar :size="12" /> 结束日期</span>
-            <el-date-picker
-              v-model="filters.dateTo"
-              type="date"
-              format="YYYY-MM-DD"
-              value-format="YYYY-MM-DD"
-              placeholder="结束日期"
-              clearable
-              class="charge-date-picker"
-              :disabled-date="chargeDisableBeforeStart"
-            />
-          </label>
-          <label class="charge-filter-primary">
-            <span><Tag :size="12" /> 唯一码</span>
-            <input v-model.trim="filters.uid" placeholder="唯一码" />
-          </label>
-          <label class="charge-filter-extra">
-            <span><ShieldCheck :size="12" /> UDI / DI</span>
-            <input v-model.trim="filters.udi" placeholder="UDI-DI / UDI" />
-          </label>
-          <label class="charge-filter-extra">
-            <span><Truck :size="12" /> 供应商</span>
-            <input v-model.trim="filters.supplierName" placeholder="供应商名称" />
-          </label>
-          <label class="charge-filter-extra">
-            <span><Building2 :size="12" /> 生产厂家</span>
-            <input v-model.trim="filters.manufacturerName" placeholder="生产厂家" />
-          </label>
-          <label class="charge-filter-extra">
-            <span><FileSpreadsheet :size="12" /> 注册证号</span>
-            <input v-model.trim="filters.registrationNo" placeholder="注册证号" />
-          </label>
-          <template #actions>
-            <SpdButton label="重置" tone="neutral" class="charge-action-reset" @click="reset">
-              <template #icon><CircleX :size="15" /></template>
-            </SpdButton>
-            <SpdButton label="查询" tone="primary" class="charge-action-search">
-              <template #icon><Search :size="15" /></template>
-            </SpdButton>
-            <SpdButton tone="neutral" class="charge-action-toggle" :aria-expanded="showAllFilters" @click="showAllFilters = !showAllFilters">
-              <template #icon><Filter :size="14" /></template>
-              {{ showAllFilters ? '收起条件' : '更多条件' }}
-            </SpdButton>
-          </template>
-        </SpdFilterBar>
-      </form>
-
-      <!-- ============ 汇总条 ============ -->
-      <section class="charge-summary" aria-label="查询结果汇总">
-        <div
-          v-for="item in summary"
-          :key="item.label"
-          class="charge-summary-item"
-          :class="`tone-${item.tone}`"
-        >
-          <span class="charge-summary-icon"><component :is="item.icon" :size="14" /></span>
-          <span class="charge-summary-label">{{ item.label }}</span>
-          <strong class="charge-summary-value">{{ item.value }}</strong>
-        </div>
-      </section>
+      </div>
 
       <!-- ============ 收费明细表 ============ -->
-      <section class="charge-panel charge-table-panel" :aria-busy="loading">
-        <div class="charge-section-title">
-          <div class="charge-section-title-left">
-            <span class="charge-section-icon"><ClipboardCheck :size="16" /></span>
-            <div>
-              <h3>收费明细</h3>
-              <p>共 {{ totalItems }} 条 · 当前第 {{ currentPage }} / {{ Math.max(1, Math.ceil(totalItems / pageSize)) }} 页</p>
-            </div>
-          </div>
-          <div class="charge-section-title-right">
-            <SpdButton label="刷新" tone="neutral" :disabled="loading" @click="loadData">
-              <template #icon><RefreshCw :size="14" /></template>
-            </SpdButton>
-            <SpdButton label="导出 CSV" tone="primary" :disabled="!rows.length" @click="exportRows">
-              <template #icon><Download :size="14" /></template>
-            </SpdButton>
-            <SpdButton label="打印" tone="neutral" :disabled="!rows.length" @click="printTable">
-              <template #icon><Printer :size="14" /></template>
-            </SpdButton>
-            <div class="charge-scroll-actions" aria-label="收费明细横向滚动控制">
-              <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="向左滚动" :disabled="tableScrollState.max <= 0" @click="scrollChargeTable('left')">
-                <template #icon><ChevronLeft :size="16" /></template>
-              </SpdButton>
-              <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="向右滚动" :disabled="tableScrollState.max <= 0" @click="scrollChargeTable('right')">
-                <template #icon><ChevronRight :size="16" /></template>
-              </SpdButton>
-            </div>
-          </div>
-        </div>
-
-                <MdDataTableCard>
-          <template #toolbar>
-          <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="neutral" ref="hvChargeDetailColSettingsAnchorRef"
-             
-             
-              @click="hvChargeDetailCols.settingsOpen.value = !hvChargeDetailCols.settingsOpen.value">
-          <template #icon><Columns3 :size="16" /></template>
-        </SpdButton>
-            <SpdColumnSettings
-v-if="hvChargeDetailCols.settingsOpen.value"
-ref="hvChargeDetailColSettingsPopRef"
-:class="{ 'is-align-right': hvChargeDetailColSettingsPop.align.value === 'right', 'is-align-up': hvChargeDetailColSettingsPop.vertical.value === 'up' }"
-:style="hvChargeDetailColSettingsPop.popStyle.value"
-:columns="hvChargeDetailCols.columns.value"
-:visible-column-count="hvChargeDetailCols.visibleColumnCount.value"
-@toggle="hvChargeDetailCols.setColumnVisible"
-@move="hvChargeDetailCols.moveColumn"
-@reset="hvChargeDetailCols.resetColumns()"
-@confirm="hvChargeDetailCols.settingsOpen.value = false"
-          />
-          </div>
-          </template>
-          <div ref="tableScrollRef" class="ulc-table-wrap">
-            <el-table
-              ref="hvChargeDetailTableRef"
-              :data="rows"
-              row-key="bizNo"
-              border
-              stripe
-              class="ulc-table is-sticky"
-              :max-height="fillHeightHvChargeDetail.maxHeight"
-              style="width: 100%"
-              :empty-text="'暂无计费明细'"
-              @header-dragend="(width: number, oldWidth: number, column: any) => hvChargeDetailCols.handleHeaderDragEnd(width, oldWidth, column)"
-            >
+      <MdDataTableCard class="charge-table-card">
+        <template #meta-extra>
+          <span class="md-chip primary">共 {{ totalItems.toLocaleString('zh-CN') }} 条</span>
+        </template>
+        <div ref="tableScrollRef" class="ulc-table-wrap">
+          <el-table
+            ref="hvChargeDetailTableRef"
+            :data="rows"
+            row-key="bizNo"
+            border
+            stripe
+            class="ulc-table is-sticky"
+            :max-height="fillHeightHvChargeDetail.maxHeight"
+            style="width: 100%"
+            :empty-text="'暂无计费明细'"
+            @header-dragend="(width: number, oldWidth: number, column: any) => hvChargeDetailCols.handleHeaderDragEnd(width, oldWidth, column)"
+          >
               <el-table-column
                 column-key="chargeNo"
                 v-if="isHvChargeDetailColVisible('chargeNo')"
@@ -554,15 +569,16 @@ ref="hvChargeDetailColSettingsPopRef"
                   <span class="ulc-th-text">患者信息</span>
                 </template>
                 <template #default="{ row }">
-                  <div class="ulc-cell-stack">
+                  <!-- 患者信息：主标题（姓名）+ 次级说明（患者号）+ 标签（科室），
+                       三层各自成行、视觉分层，不再挤成一段连续文本。 -->
+                  <div class="ulc-cell-stack charge-cell-stack">
                     <span class="ulc-strong ulc-wrap-text">{{ row.patientName || '-' }}</span>
-                    <span class="ulc-sub ulc-wrap-text is-sub">
+                    <span class="ulc-sub ulc-wrap-text is-sub charge-cell-sub">
                       <User :size="11" />
                       {{ row.patientNo || '-' }}
                     </span>
-                    <span class="ulc-sub ulc-wrap-text is-sub">
-                      <Building2 :size="11" />
-                      {{ row.deptName || '-' }}
+                    <span class="ulc-inline-tags charge-cell-tags">
+                      <SpdStatusChip tone="info" size="sm" :label="row.deptName || '未分配科室'" />
                     </span>
                   </div>
                 </template>
@@ -577,14 +593,15 @@ ref="hvChargeDetailColSettingsPopRef"
                   <span class="ulc-th-text">商品信息</span>
                 </template>
                 <template #default="{ row }">
-                  <div class="ulc-cell-stack">
+                  <!-- 商品信息：主标题（商品名）+ 次级说明（规格 · 单位）+ 编码（等宽） -->
+                  <div class="ulc-cell-stack charge-cell-stack">
                     <span class="ulc-strong ulc-wrap-text">{{ row.productName || '-' }}</span>
-                    <span class="ulc-mono ulc-wrap-text">
+                    <span class="ulc-sub ulc-wrap-text is-sub charge-cell-sub">
+                      {{ row.specModel || '-' }} · {{ row.unit || '-' }}
+                    </span>
+                    <span class="ulc-mono ulc-wrap-text charge-cell-code">
                       <Hash :size="11" />
                       {{ row.productCode || '-' }}
-                    </span>
-                    <span class="ulc-sub ulc-wrap-text is-sub">
-                      {{ row.specModel || '-' }} · {{ row.unit || '-' }}
                     </span>
                   </div>
                 </template>
@@ -634,14 +651,16 @@ ref="hvChargeDetailColSettingsPopRef"
                   <span class="ulc-th-text">UDI / 唯一码</span>
                 </template>
                 <template #default="{ row }">
-                  <div class="ulc-cell-stack">
-                    <span class="ulc-mono ulc-wrap-text" data-testid="charge-unique-code">
+                  <!-- UDI / 唯一码：唯一码为主（等宽字体 + 标签），
+                       UDI 编码为次级说明，两者分层显示。 -->
+                  <div class="ulc-cell-stack charge-cell-stack">
+                    <span class="ulc-mono ulc-wrap-text charge-cell-code" data-testid="charge-unique-code">
                       <Tag :size="11" />
                       {{ row.uniqueCode || '-' }}
                     </span>
-                    <span class="ulc-mono ulc-wrap-text">
+                    <span class="ulc-sub ulc-wrap-text is-sub charge-cell-sub">
                       <ShieldCheck :size="11" />
-                      {{ row.udiCode || '-' }}
+                      {{ row.udiCode || '未绑定 UDI' }}
                     </span>
                   </div>
                 </template>
@@ -724,7 +743,6 @@ ref="hvChargeDetailColSettingsPopRef"
             />
           </template>
         </MdDataTableCard>
-      </section>
     </template>
   </section>
 </template>
@@ -733,7 +751,8 @@ ref="hvChargeDetailColSettingsPopRef"
 /* =====================================================================
    收费耗材明细查询（重制版）
    - 三段式工作台：查询条件卡 / 汇总条 / 明细表
-   - 条件折叠：常用 7 项 + 更多 4 项
+   - 条件折叠：常用 7 项 + 「更多」行内展开 4 项
+     （SpdFilterBar 的 collapsible，与「医院商品目录」标准页同款）
    - 表格行可点击展开单条详情
    - 金额/数量/UDI 字段带语义色调
    - 保留横向滚动条
@@ -852,6 +871,22 @@ ref="hvChargeDetailColSettingsPopRef"
   color: var(--spd-text-secondary);
   font-size: var(--spd-font-size-sm);
 }
+
+/* =====================================================================
+   「更多条件」弹窗（次要筛选条件承载）
+   ---------------------------------------------------------------------
+   弹窗外壳与「UDI/唯一码追溯」页保持一致：
+     - 覆盖层 grid + place-items:center → 真正的屏幕居中；
+     - 头部：主色竖条 + 主副标题 + 关闭按钮；
+     - 底部：分隔线 + 右对齐按钮。
+   ⚠️ 共享样式 styles/components/modal.css 有一条全站规则
+   `.el-dialog { width: min(1280px, ...) !important }`，
+   会把本页按元素指定的小宽度（560px）顶成 1280px，
+   因此这里用 `body .el-dialog.charge-dialog` 提高特指度改回本页设定值。
+   ===================================================================== */
+/* 弹窗外壳（遮罩 / 头部 / 内容区 / 底部操作条）已统一由
+   frontend/src/components/common/BaseModal.vue 提供，
+   本页只描述弹窗**内容**的排版规则。 */
 
 /* 本页筛选区已迁移为统一筛选栏组件 <SpdFilterBar>：
    栅格列数 / 换行规则 / 控件高度 / 标签排版 / 操作区位置

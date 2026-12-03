@@ -1,15 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { ElDrawer } from 'element-plus/es/components/drawer/index.mjs'
-import 'element-plus/theme-chalk/el-drawer.css'
 import { useRouter } from 'vue-router'
-import { ChevronDown, Columns3, Eye, Search, SlidersHorizontal } from '@lucide/vue'
+import { Columns3, Eye } from '@lucide/vue'
 import MdPageHeader from '../master-data/MdPageHeader.vue'
 import MdDataTableCard from '../master-data/MdDataTableCard.vue'
 import MdPagination from '../master-data/MdPagination.vue'
+import SpdFilterBar from '../common/SpdFilterBar.vue'
 import SectionTitle from '../common/SectionTitle.vue'
 import StatusMessage from '../common/StatusMessage.vue'
-import EmptyState from '../common/EmptyState.vue'
+import InventoryEventDetailDialog from './InventoryEventDetailDialog.vue'
 import {
   fetchInventoryEventDetail,
   fetchInventoryEvents,
@@ -100,6 +99,11 @@ const summary = ref<InventoryEventSummary>()
 const detailOpen = ref(false)
 const detailLoading = ref(false)
 const detail = ref<InventoryEventDetail>()
+/**
+ * 备注展示文案：
+ * 定数包「解包回散货」的内部提示语对业务人员无意义，
+ * 统一置空，由弹窗显示「无」。
+ */
 const detailRemark = computed(() => {
   const remark = detail.value?.remark
   if (detail.value?.eventType === 'quota_unpack_in' && (
@@ -116,6 +120,11 @@ const query = reactive({
 
 const hasAdvancedFilter = computed(() => Boolean(query.deptName || query.productCode || query.batchNo ||
   query.productionBatchNo || query.manufacturerName || query.supplierName || query.sourceBizNo))
+
+/** 「更多」按钮是否需要保持展开态（高级条件有值时不自动收起，避免用户看不到已生效的筛选） */
+watch(hasAdvancedFilter, (active) => {
+  if (active) advancedOpen.value = true
+})
 
 /* ---------------------------------------------------------------------
  * 日期区间约束：开始日期不能晚于结束日期
@@ -199,6 +208,12 @@ async function openDetail(row: InventoryEventRow) {
   }
 }
 
+/** 关闭详情弹窗：清空已加载的明细，避免下次打开时闪现旧数据 */
+function closeDetail() {
+  detailOpen.value = false
+  detail.value = undefined
+}
+
 function changePage(next: number) {
   page.value = next
   void load()
@@ -239,6 +254,15 @@ function openSource(event: InventoryEventDetail) {
   if (target && canOpenSource(event)) void router.push({ path: target.path, query: { sourceNo: event.sourceBizNo } })
 }
 
+/** 当前明细的来源单据是否可跳转（权限 + 单号齐备） */
+const detailSourceLinkable = computed(() => Boolean(detail.value && canOpenSource(detail.value)))
+
+/** 点击来源单据时跳转（弹窗内部已确认可跳转） */
+function openDetailSource() {
+  if (!detail.value) return
+  openSource(detail.value)
+}
+
 /**
  * 行级样式类名：调价事件（valuation）整行用橙色系底色标记，
  * 与主色区分 —— 迁移到 el-table 后通过 row-class-name 实现。
@@ -265,15 +289,32 @@ onMounted(async () => {
     <StatusMessage v-if="error" :message="error" tone="error" />
 
     <section class="hospital-catalog-panel ledger-panel">
-      <form class="ledger-filter" role="search" @submit.prevent="search">
+      <!-- 【G3】筛选栏统一改用 SpdFilterBar：
+           - 底色为标准白（var(--spd-p-bg)，不再用 var(--md-bg-muted) 灰底）；
+           - 「查询」「重置」与字段同行（由 SpdFilterBar 的操作区负责）；
+           - 「高级筛选」改为标准的「更多 / 收起」折叠，按钮顺序为
+             「更多 / 收起」→「重置」→「查询」；
+           - 折叠字段放在同一栅格内（v-if 控制），不再另起一块灰底区域。 -->
+      <SpdFilterBar
+        class="ledger-filter"
+        role="search"
+        aria-label="库存交易流水筛选"
+        collapsible
+        :expanded="advancedOpen"
+        :loading="loading"
+        @submit="search"
+        @reset="reset"
+        @toggle="advancedOpen = !advancedOpen"
+      >
         <label><span>开始日期</span>
           <el-date-picker
             v-model="query.startTime"
             type="date"
             format="YYYY-MM-DD"
             value-format="YYYY-MM-DD"
-            placeholder="开始日期"
+            placeholder="选择日期"
             clearable
+            popper-class="spd-select-popper"
             class="ledger-date-picker"
             :disabled-date="disableAfterEnd"
           />
@@ -284,25 +325,17 @@ onMounted(async () => {
             type="date"
             format="YYYY-MM-DD"
             value-format="YYYY-MM-DD"
-            placeholder="结束日期"
+            placeholder="选择日期"
             clearable
+            popper-class="spd-select-popper"
             class="ledger-date-picker"
             :disabled-date="disableBeforeStart"
           />
         </label>
-        <label><span>交易类型</span><select v-model="query.transactionTypeCode" class="md-select"><option value="">全部类型</option><option v-for="type in types" :key="type.code" :value="type.code">{{ type.label }}</option></select></label>
+        <label><span>交易类型</span><el-select v-model="query.transactionTypeCode" popper-class="spd-select-popper" placeholder="全部类型" aria-label="交易类型"><el-option label="全部类型" value="" /><el-option v-for="type in types" :key="type.code" :label="type.label" :value="type.code" /></el-select></label>
         <label><span>库房</span><input v-model.trim="query.warehouseName" class="md-input" placeholder="库房名称" /></label>
         <label><span>商品</span><input v-model.trim="query.productName" class="md-input" placeholder="商品名称" /></label>
-        <div class="ledger-filter-actions">
-          <SpdButton label="查询" tone="primary" type="submit" :disabled="loading">
-          <template #icon><Search :size="15" /></template>
-        </SpdButton>
-          <SpdButton label="重置" tone="neutral" @click="reset"></SpdButton>
-          <SpdButton label="高级筛选" class="advanced-toggle" :class="{ active: advancedOpen || hasAdvancedFilter }" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
-          <template #icon><SlidersHorizontal :size="15" /></template>
-        </SpdButton>
-        </div>
-        <div v-if="advancedOpen" class="advanced-filters">
+        <template v-if="advancedOpen">
           <label><span>科室</span><input v-model.trim="query.deptName" class="md-input" placeholder="科室名称" /></label>
           <label><span>商品编码</span><input v-model.trim="query.productCode" class="md-input" placeholder="商品编码" /></label>
           <label><span>系统批次</span><input v-model.trim="query.batchNo" class="md-input" placeholder="系统批次号" /></label>
@@ -310,8 +343,8 @@ onMounted(async () => {
           <label><span>厂家</span><input v-model.trim="query.manufacturerName" class="md-input" placeholder="生产厂家" /></label>
           <label><span>供应商</span><input v-model.trim="query.supplierName" class="md-input" placeholder="供应商" /></label>
           <label><span>来源单据</span><input v-model.trim="query.sourceBizNo" class="md-input" placeholder="来源单号" /></label>
-        </div>
-      </form>
+        </template>
+      </SpdFilterBar>
 
       <div v-if="summary" class="ledger-summary" aria-label="当前筛选汇总">
         <span>入库 <strong>{{ number(summary.inboundQty, 4) }}</strong></span>
@@ -321,13 +354,17 @@ onMounted(async () => {
         <span>调价价值变化 <strong>¥ {{ signed(summary.valuationChange) }}</strong></span>
       </div>
 
-      <SectionTitle title="流水明细" :level="3"><span class="muted-hint">共 {{ total }} 条事件</span></SectionTitle>
+      <!-- 【标准化 · 流水明细标题不再带事件计数】
+           原先这里渲染 <span class="muted-hint">共 {{ total }} 条事件</span>，
+           标题右侧挂着一串与业务无关的条数（用户报「共 95 条事件」不要）。
+           现在标题只保留语义，条数由下方分页器统一显示。 -->
+      <SectionTitle title="流水明细" :level="3" />
       <StatusMessage v-if="loading" message="正在加载库存交易流水..." tone="info" />
 
       <MdDataTableCard class="ledger-table-card">
         <template #toolbar>
           <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="neutral" ref="ledgerColSettingsAnchorRef"
+            <SpdButton label="列设置" tone="warning" variant="ghost" ref="ledgerColSettingsAnchorRef"
              
              
               @click="ledgerCols.settingsOpen.value = !ledgerCols.settingsOpen.value">
@@ -347,9 +384,12 @@ ref="ledgerColSettingsPopRef"
           />
           </div>
         </template>
-        <template #meta-extra>
-          <span class="md-chip primary">共 {{ total }} 条</span>
-        </template>
+        <!-- 【标准化 · 去掉事件计数】
+             原先这里有一个 #meta-extra 计数条「共 N 条」（即用户报的
+             「共 95 条事件」），它与下方 MdPagination 自带的「共 N 条」
+             重复表达了同一件事：用户在同一屏里会看到两次条数。
+             现在删除该计数条，只保留分页器自己的总条数显示。
+             ⚠️ 分页器的总数显示**不能删** —— 那是唯一的总条数出口。 -->
 
         <div class="ulc-table-wrap">
           <el-table
@@ -528,25 +568,21 @@ ref="ledgerColSettingsPopRef"
       </MdDataTableCard>
     </section>
 
-    <el-drawer v-model="detailOpen" title="库存流水详情" size="min(720px, 92vw)" destroy-on-close>
-      <StatusMessage v-if="detailLoading" message="正在加载流水详情..." tone="info" />
-      <div v-else-if="detail" class="ledger-detail">
-        <div class="detail-grid">
-          <div><span>事件号</span><strong>{{ detail.eventNo }}</strong></div><div><span>交易类型</span><strong>{{ detail.transactionTypeName }}</strong></div>
-          <div><span>科室</span><strong>{{ detail.deptName || '无科室归属' }}</strong></div><div><span>库房</span><strong>{{ detail.warehouseName }}</strong></div>
-          <div><span>商品</span><strong>{{ detail.productName }}（{{ detail.productCode }}）</strong></div><div><span>规格 / 单位</span><strong>{{ detail.specModel || '-' }} / {{ detail.unit || '-' }}</strong></div>
-          <div><span>系统批次 / 生产批号</span><strong>{{ detail.batchNo || '-' }} / {{ detail.productionBatchNo || '-' }}</strong></div><div><span>注册证号</span><strong>{{ detail.registrationNo || '-' }}</strong></div>
-          <div><span>厂家</span><strong>{{ detail.manufacturerName || '-' }}</strong></div><div><span>供应商</span><strong>{{ detail.supplierName || '-' }}</strong></div>
-          <div><span>事件价格 / 金额</span><strong>¥ {{ number(detail.unitPrice) }} / ¥ {{ number(detail.amount) }}</strong></div><div><span>发生时间</span><strong>{{ detail.eventTime }}</strong></div>
-          <div v-if="detail.eventCategory === 'valuation'"><span>调价前 / 调价后</span><strong>¥ {{ number(detail.oldUnitPrice) }} → ¥ {{ number(detail.newUnitPrice) }}</strong></div><div v-if="detail.eventCategory === 'valuation'"><span>影响数量 / 价值变化</span><strong>{{ number(detail.affectedQty, 4) }} / ¥ {{ signed(detail.valueChange) }}</strong></div>
-          <div><span>来源单据</span><strong><button v-if="detail.sourceBizNo && canOpenSource(detail)" class="source-link" type="button" @click="openSource(detail)">{{ detail.sourceBizNo }}</button><template v-else>{{ detail.sourceBizNo || '-' }}</template></strong></div><div><span>快照来源</span><strong>{{ detail.snapshotOrigin === 'captured' ? '事件发生时固化' : '历史迁移补录' }}</strong></div>
-        </div>
-        <SectionTitle title="追溯对象" :level="3" />
-        <div v-if="detail.traceCodes?.length" class="trace-list"><div v-for="trace in detail.traceCodes" :key="trace.traceCodeId"><strong>{{ trace.packageLabelNo || trace.udiCode || trace.uniqueCode || trace.traceCodeId }}</strong><span>{{ trace.traceType }} · 数量 {{ trace.linkedQuantity }}</span></div></div>
-        <EmptyState v-else message="该事件未关联唯一码或定数包标签" align="left" />
-        <SectionTitle title="备注" :level="3" /><p class="detail-remark">{{ detailRemark || '无' }}</p>
-      </div>
-    </el-drawer>
+    <!-- 【标准化 · 详情由右侧抽屉改为居中弹窗】
+         样式基准为全站标准弹窗（医院目录「详情」HospitalProductDetailDialog.vue）：
+           - 浅色遮罩（var(--spd-p-overlay)），不再是黑色蒙层；
+           - 头部浅渐变 + 深色粗体标题 + 标题前 3px 主色竖条；
+           - 正文纯白、可滚动，分区之间只留白（不套第二层描边）；
+           - 底部纯白操作条 + 1px 上边框 + 右对齐按钮。 -->
+    <InventoryEventDetailDialog
+      :open="detailOpen"
+      :detail="detail"
+      :loading="detailLoading"
+      :remark="detailRemark"
+      :can-open-source="detailSourceLinkable"
+      :on-open-source="openDetailSource"
+      @close="closeDetail"
+    />
   </section>
 </template>
 
@@ -596,37 +632,31 @@ ref="ledgerColSettingsPopRef"
   min-width: 0;
 }
 
-/* ---------- 查询区 ---------- */
-.ledger-filter {
+/* ---------- 查询区 ----------
+   【G3】筛选栏已统一改用 SpdFilterBar：
+     - 外观（白底 / 1px 描边 / 圆角 / 字段栅格 / 高度 / 操作区）
+       全部由 styles/components/spd-filter-bar.css 负责，这里不再重复定义，
+       只保留本页特有的语义：
+         1) 标签颜色对齐全站标准（--spd-p-field-label，字重 600）；
+         2) 日期选择器撑满字段宽度；
+         3) 汇总条与表格卡片之间的间距。
+   ⚠️ 不要再给 .ledger-filter 画第二层边框或另设灰底 ——
+      那正是之前「筛选区不是标准白 + 双层边框」的来源。 */
+.ledger-filter label {
   display: grid;
-  grid-template-columns: repeat(5, minmax(150px, 1fr));
-  gap: 10px 14px;
-  align-items: end;
-  padding: 12px;
-  background: var(--md-bg-muted, var(--spd-bg-page));
-  border: 1px solid var(--md-border-soft, var(--spd-border-subtle));
-  border-radius: var(--md-radius, 6px);
-}
-
-.ledger-filter label,
-.advanced-filters label {
-  display: grid;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
 }
 
-.ledger-filter label > span,
-.advanced-filters label > span {
-  color: var(--md-text-secondary, var(--spd-text-secondary));
+.ledger-filter label > span {
+  color: var(--spd-p-field-label);
   font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-  line-height: var(--spd-lh-tight);
+  font-weight: 600;
+  line-height: var(--spd-lh-base);
 }
 
 .ledger-filter .md-input,
-.ledger-filter .md-select,
-.advanced-filters .md-input {
-  min-height: 30px;
+.ledger-filter .md-select {
   font-size: var(--spd-font-size-base);
 }
 
@@ -634,9 +664,8 @@ ref="ledgerColSettingsPopRef"
    el-date-picker 的外壳是 .el-input__wrapper，共享样式表
    styles/components/spd-input.css 已经把它的高度 / 圆角 / 边框 / 字号
    统一到字段令牌（34px / --spd-p-field-radius / 1px 内阴影环 / 基础字号），
-   这里只做两件事：
-     1) 让选择器撑满栅格列宽（否则它是 inline-block，宽度不跟着 label 走）；
-     2) 去掉 EP 默认的「内层 input 再画一层框」的可能，宽度 100% 由外层 wrapper 承担。
+   这里只做一件事：让选择器撑满栅格列宽
+   （否则它是 inline-block，宽度不跟着 label 走）。
    三套配色方案（标准白 / 静墨宣纸 / 暗夜黑）都走同一批令牌，无需额外适配。 */
 .ledger-filter .ledger-date-picker {
   width: 100%;
@@ -644,54 +673,6 @@ ref="ledgerColSettingsPopRef"
 
 .ledger-filter .ledger-date-picker .el-input__wrapper {
   width: 100%;
-}
-
-.ledger-filter-actions {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-
-.ledger-filter-actions .md-btn {
-  min-height: 30px;
-  padding: 0 12px;
-  font-size: var(--spd-font-size-base);
-}
-
-.ledger-filter-actions .md-btn svg {
-  width: 15px;
-  height: 15px;
-  flex-shrink: 0;
-}
-
-.advanced-toggle {
-  position: relative;
-}
-
-/* 高级筛选启用态：用主色令牌，不再使用硬编码蓝 */
-.advanced-toggle.active {
-  border-color: var(--md-primary, var(--spd-primary));
-  color: var(--md-primary, var(--spd-primary));
-  background: var(--md-primary-soft, var(--spd-primary-bg));
-}
-
-.filter-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--md-primary, var(--spd-primary));
-}
-
-.advanced-filters {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(150px, 1fr));
-  gap: 10px 14px;
-  padding: 12px;
-  background: var(--md-bg-card, var(--spd-p-bg));
-  border: 1px solid var(--md-border-soft, var(--spd-border-subtle));
-  border-radius: var(--md-radius, 6px);
 }
 
 /* ---------- 汇总条 ---------- */
@@ -815,111 +796,13 @@ ref="ledgerColSettingsPopRef"
   flex-shrink: 0;
 }
 
-/* ---------- 详情抽屉 ---------- */
-.ledger-detail {
-  display: grid;
-  gap: 18px;
-}
-
-.detail-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  border-top: 1px solid var(--md-border-soft, var(--spd-p-text));
-  border-left: 1px solid var(--md-border-soft, var(--spd-p-text));
-  border-radius: var(--md-radius, 6px);
-  overflow: hidden;
-}
-
-.detail-grid > div {
-  display: grid;
-  gap: 5px;
-  padding: 11px;
-  border-right: 1px solid var(--md-border-soft, var(--spd-p-text));
-  border-bottom: 1px solid var(--md-border-soft, var(--spd-p-text));
-}
-
-.detail-grid span,
-.trace-list span {
-  color: var(--md-text-muted, var(--spd-text-tertiary));
-  font-size: var(--spd-font-size-sm);
-}
-
-.detail-grid strong {
-  color: var(--md-text-heading, var(--spd-text-heading));
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-  word-break: break-all;
-}
-
-.source-link {
-  border: 0;
-  padding: 0;
-  background: none;
-  color: var(--md-primary, var(--spd-primary));
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.source-link:hover {
-  text-decoration: underline;
-}
-
-.trace-list {
-  display: grid;
-  gap: 8px;
-}
-
-.trace-list > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 10px 12px;
-  border: 1px solid var(--md-border-soft, var(--spd-p-text));
-  border-radius: var(--md-radius, 6px);
-}
-
-.trace-list strong {
-  font-family: var(--spd-font-family-mono);
-  font-size: var(--spd-font-size-sm);
-  color: var(--md-text-heading, var(--spd-text-heading));
-}
-
-.detail-remark {
-  margin: 0;
-  padding: 10px 12px;
-  background: var(--md-bg-muted, var(--spd-bg-page));
-  border-radius: var(--md-radius, 6px);
-  color: var(--md-text, var(--spd-text-primary));
-  font-size: var(--spd-font-size-base);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-/* ---------- 响应式 ---------- */
-@media (max-width: 1280px) {
-  .ledger-filter {
-    grid-template-columns: repeat(3, minmax(150px, 1fr));
-  }
-
-  .advanced-filters {
-    grid-template-columns: repeat(3, minmax(150px, 1fr));
-  }
-}
-
+/* ---------- 响应式 ----------
+   ⚠️ 筛选栏的栅格换行由 styles/components/spd-filter-bar.css 统一负责
+      （auto-fit + minmax(160px, 1fr)，窄屏强制单列），
+      这里**不再**重复声明列数，避免两套规则互相覆盖。 */
 @media (max-width: 760px) {
   .inventory-ledger-page {
     padding: 12px 12px 20px;
-  }
-
-  .ledger-filter,
-  .advanced-filters,
-  .detail-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .ledger-filter-actions {
-    grid-column: 1;
   }
 
   .ledger-summary {

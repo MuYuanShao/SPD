@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
+import BaseModal from '../common/BaseModal.vue'
 import { ElIcon } from 'element-plus'
 import { Teleport } from 'vue'
 import {
@@ -257,22 +258,18 @@ onUnmounted(() => { listRequest++; releaseInlinePreviews() })
 
     <!-- ============ 大图查看器（覆盖层，可左右翻看） ============ -->
     <Teleport to="body">
-      <div v-if="viewerOpen && viewerAttachment" class="qual-viewer-mask" @click.self="closeViewer">
-        <div class="qual-viewer" role="dialog" aria-modal="true" aria-label="附件大图查看">
-          <header class="qual-viewer-head">
-            <div>
-              <strong :title="viewerAttachment.fileName">{{ viewerAttachment.fileName }}</strong>
-              <span>
-                {{ sourceLabel(viewerAttachment) }}
-                · {{ formatSize(viewerAttachment.fileSize) }}
-              </span>
-            </div>
-            <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭大图" @click="closeViewer">
-              <template #icon><ElIcon><Close /></ElIcon></template>
-            </SpdButton>
-          </header>
+      <BaseModal
+        :open="viewerOpen && Boolean(viewerAttachment)"
+        :title="viewerAttachment?.fileName || '附件大图查看'"
+        :subtitle="viewerAttachment ? `${sourceLabel(viewerAttachment)} · ${formatSize(viewerAttachment.fileSize)}` : ''"
+        size="xl"
+        body-max-height="80vh"
+        cancel-text="关闭"
+        @close="closeViewer"
+      >
+        <template #body>
 
-          <div class="qual-viewer-body">
+          <div v-if="viewerAttachment" class="qual-viewer-body">
             <img
               v-if="viewerUrl && isImageFile(viewerAttachment)"
               class="qual-viewer-image"
@@ -307,17 +304,21 @@ onUnmounted(() => { listRequest++; releaseInlinePreviews() })
             </template>
           </div>
 
-          <footer class="qual-viewer-foot">
-            <span>
+          </template>
+
+          <template #foot-hint>
+            <span class="qual-viewer-foot">
               {{ inlineFiles.findIndex((item) => item.attachmentId === viewerAttachmentId) + 1 }}
               / {{ inlineFiles.length }}
             </span>
-            <SpdButton label="下载" @click="download(viewerAttachment)">
+          </template>
+
+          <template #footer>
+            <SpdButton label="下载" @click="viewerAttachment && download(viewerAttachment)">
               <template #icon><ElIcon><Download /></ElIcon></template>
             </SpdButton>
-          </footer>
-        </div>
-      </div>
+          </template>
+      </BaseModal>
     </Teleport>
   </section>
 </template>

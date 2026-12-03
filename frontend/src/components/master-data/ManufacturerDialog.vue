@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { Factory, FileCheck2, UserRound, X } from '@lucide/vue'
+import { FileCheck2, UserRound } from '@lucide/vue'
+import BaseModal from '../common/BaseModal.vue'
+import SpdButton from '../common/SpdButton.vue'
 
 type ManufacturerForm = {
   manufacturerCode: string
@@ -24,31 +26,14 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div v-if="open" class="attachment-preview-mask" @click.self="emit('close')" @keydown.esc="emit('close')">
-    <section
-      class="supplier-dialog manufacturer-dialog"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="manufacturer-dialog-title"
-      aria-describedby="manufacturer-dialog-description"
-    >
-      <header class="manufacturer-dialog-header">
-        <div>
-          <p class="manufacturer-dialog-kicker">
-            <Factory :size="15" aria-hidden="true" />
-            生产厂家档案
-          </p>
-          <h3 id="manufacturer-dialog-title" class="manufacturer-dialog-title">
-            {{ mode === 'create' ? '新增厂家' : '修改厂家' }}
-          </h3>
-          <p id="manufacturer-dialog-description" class="manufacturer-dialog-subtitle">
-            带 <span class="required-mark">*</span> 的字段为必填项，许可证与联系资料可按实际档案补充。
-          </p>
-        </div>
-        <SpdButton :icon-only="true" class="manufacturer-dialog-close" aria-label="关闭厂家弹窗" @click="emit('close')">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-      </header>
+  <BaseModal
+    :open="open"
+    size="lg"
+    :title="mode === 'create' ? '新增厂家' : '修改厂家'"
+    subtitle="生产厂家档案"
+    @close="emit('close')"
+  >
+    <template #body>
       <form class="supplier-form-grid manufacturer-dialog-form" @submit.prevent="emit('save')">
         <section class="manufacturer-form-section" aria-labelledby="manufacturer-basic-heading">
           <div id="manufacturer-basic-heading" class="manufacturer-form-section-title">
@@ -127,14 +112,18 @@ const emit = defineEmits<{
             <input v-model.trim="form.address" name="address" autocomplete="street-address" />
           </label>
         </section>
-
-        <div class="manufacturer-dialog-actions">
-          <SpdButton label="取消" tone="neutral" @click="emit('close')"></SpdButton>
-          <SpdButton tone="primary" type="submit">
-          {{ mode === 'create' ? '创建厂家' : '保存修改' }}
-        </SpdButton>
-        </div>
       </form>
-    </section>
-  </div>
+    </template>
+
+    <template #foot-hint>
+      带 <span class="required-mark">*</span> 的字段为必填项，许可证与联系资料可按实际档案补充。
+    </template>
+
+    <template #footer>
+      <SpdButton label="取消" tone="neutral" @click="emit('close')"></SpdButton>
+      <SpdButton tone="primary" type="button" @click="emit('save')">
+        {{ mode === 'create' ? '创建厂家' : '保存修改' }}
+      </SpdButton>
+    </template>
+  </BaseModal>
 </template>

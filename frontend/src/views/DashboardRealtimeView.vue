@@ -12,6 +12,8 @@ import { publishSystemNotice } from '../api/systemNotices'
 import { useAuthStore } from '../stores/auth'
 import { formatBusinessText, formatStatusText } from '../utils/chineseDisplay'
 import NoticeList, { type NoticeItem } from '../components/business/NoticeList.vue'
+import BaseModal from '../components/common/BaseModal.vue'
+import SpdButton from '../components/common/SpdButton.vue'
 import StatusMessage from '../components/common/StatusMessage.vue'
 import TodoList, { type TodoItem } from '../components/business/TodoList.vue'
 import TrendChart from '../components/business/TrendChart.vue'
@@ -487,40 +489,50 @@ onMounted(loadDashboard)
     </section>
 
     <!-- 弹窗：公告 / 待办详情 -->
-    <el-dialog :model-value="Boolean(detail)" :title="detail?.title" class="tight" width="min(560px, 92vw)" @close="detail = undefined">
-      <p style="white-space: pre-wrap; overflow-wrap: anywhere">{{ detail?.content }}</p>
+    <BaseModal :open="Boolean(detail)" :title="detail?.title ?? ''" subtitle="实时工作台" size="sm"
+      @close="detail = undefined">
+      <template #body>
+        <p style="white-space: pre-wrap; overflow-wrap: anywhere">{{ detail?.content }}</p>
+      </template>
       <template #footer><SpdButton label="知道了" tone="primary" @click="detail = undefined"></SpdButton></template>
-    </el-dialog>
+    </BaseModal>
 
-    <el-dialog v-model="noticeEditorOpen" title="新增系统公告" width="min(560px, 92vw)"
-      :show-close="!noticeSaving" :close-on-press-escape="!noticeSaving" :close-on-click-modal="!noticeSaving">
-      <form @submit.prevent="submitNotice">
-        <label for="system-notice-title">公告标题</label>
-        <el-input id="system-notice-title" v-model="noticeTitle" maxlength="120" show-word-limit :disabled="noticeSaving" />
-        <label for="system-notice-content">公告正文</label>
-        <el-input id="system-notice-content" v-model="noticeContent" type="textarea" :rows="6"
-          maxlength="5000" show-word-limit :disabled="noticeSaving" />
-        <StatusMessage :message="noticeError" tone="error" role="alert" />
-      </form>
+    <BaseModal :open="noticeEditorOpen" title="新增系统公告" subtitle="实时工作台" size="sm"
+      :loading="noticeSaving" :close-on-overlay="!noticeSaving"
+      cancel-text="取消" confirm-text="发布公告"
+      @close="noticeEditorOpen = false" @confirm="submitNotice">
+      <template #body>
+        <form @submit.prevent="submitNotice">
+          <label for="system-notice-title">公告标题</label>
+          <el-input id="system-notice-title" v-model="noticeTitle" maxlength="120" show-word-limit :disabled="noticeSaving" />
+          <label for="system-notice-content">公告正文</label>
+          <el-input id="system-notice-content" v-model="noticeContent" type="textarea" :rows="6"
+            maxlength="5000" show-word-limit :disabled="noticeSaving" />
+          <StatusMessage :message="noticeError" tone="error" role="alert" />
+        </form>
+      </template>
       <template #footer>
         <SpdButton label="取消" tone="neutral" :disabled="noticeSaving" @click="noticeEditorOpen = false"></SpdButton>
         <SpdButton label="发布公告" tone="primary" :loading="noticeSaving" @click="submitNotice"></SpdButton>
       </template>
-    </el-dialog>
+    </BaseModal>
 
     <!-- 弹窗：常用功能设置 -->
-    <el-dialog v-model="configuring" title="选择常用功能" class="large" width="min(1280px, 96vw)">
-      <div class="wb-shortcut-options">
-        <label v-for="item in availablePages" :key="item.code" class="wb-shortcut-option">
-          <input type="checkbox" :value="item.code" v-model="selectedCodes" />
-          <span>{{ item.title }}</span>
-        </label>
-      </div>
+    <BaseModal :open="configuring" title="选择常用功能" subtitle="实时工作台" size="lg"
+      cancel-text="取消" confirm-text="完成" @close="configuring = false" @confirm="configuring = false">
+      <template #body>
+        <div class="wb-shortcut-options">
+          <label v-for="item in availablePages" :key="item.code" class="wb-shortcut-option">
+            <input type="checkbox" :value="item.code" v-model="selectedCodes" />
+            <span>{{ item.title }}</span>
+          </label>
+        </div>
+      </template>
       <template #footer>
         <SpdButton label="取消" tone="neutral" @click="configuring = false"></SpdButton>
         <SpdButton label="完成" @click="configuring = false"></SpdButton>
       </template>
-    </el-dialog>
+    </BaseModal>
   </div>
 </template>
 

@@ -1,0 +1,197 @@
+/* ================================================================
+ * 全局弹窗标准化 · 遗留弹窗收口（唯一出处）
+ * =====================================================================
+ * 产品诉求（用户原文）：
+ *   「抽离封装成一个全局公共组件，全系统所有的弹窗必须统一引用该公共组件，
+ *     不得再手写弹窗样式」「遮罩层统一为标准半透明灰色（绝不出现纯黑背景）；
+ *     标题栏、内容区边距、底部按钮位置完全对齐该标准模板。」
+ *
+ * 新弹窗请直接使用 frontend/src/components/common/BaseModal.vue。
+ * 本文件只负责**收口尚未迁移的遗留自绘弹窗**（.supplier-modal /
+ * .modal-mask / .product-dialog / .purchase-modal 等）与 Element Plus
+ * el-dialog，使它们在迁移完成前也保持同一套视觉规格，避免出现
+ * 「黑底弹窗」「双层边框」「框套框」等不一致。
+ *
+ * 规格来源：医院目录「详情」弹窗（HospitalProductDetailDialog）
+ *   1. 遮罩：--spd-p-overlay（标准半透明灰，绝不纯黑）
+ *   2. 外壳：纯白底 --spd-p-bg、1px 边框、12px 圆角、柔和阴影
+ *   3. 标题栏：浅色渐变 + 深色加粗标题 + 3px 主色竖条
+ *   4. 内容区：统一 18px/20px 内边距，可滚动
+ *   5. 底部：纯白底 + 1px 上边框、按钮右对齐
+ *
+ * 导入位置：styles/main.css（必须排在 components/modal.css 之后，
+ * 才能压过其中的 !important 覆盖层）。
+ * ================================================================ */
+
+/* ------------------------------------------------------------
+ * 1) 遮罩层：统一半透明灰，禁止纯黑
+ * ------------------------------------------------------------ */
+.modal-mask,
+.attachment-preview-mask,
+.dialog-mask,
+.ai-chat-mask,
+.stocktaking-mask,
+.purchase-modal-mask,
+.receiving-modal-mask,
+.purchase-entry-mask,
+.replenishment-analysis-mask,
+.stocktaking-sheet-mask,
+.el-overlay-dialog {
+  background: var(--spd-p-overlay) !important;
+  backdrop-filter: blur(3px) !important;
+  -webkit-backdrop-filter: blur(3px) !important;
+}
+
+/* ------------------------------------------------------------
+ * 2) 自绘弹窗外壳：纯白底、细边框、圆角、柔和阴影
+ * ------------------------------------------------------------ */
+.supplier-modal,
+.product-dialog,
+.approval-create-dialog,
+.warehouse-modal,
+.license-modal,
+.foundation-modal,
+.manufacturer-modal,
+.campus-modal,
+.purchase-modal,
+.dept-wh-modal,
+.attachment-preview-dialog,
+.stocktaking-sheet-dialog,
+.stocktaking-detail-dialog,
+.replenishment-analysis-dialog,
+.ai-chat-dialog,
+.supplier-dialog,
+.md-dialog {
+  background: var(--spd-p-bg) !important;
+  border: 1px solid var(--spd-p-border-subtle) !important;
+  border-radius: 12px !important;
+  box-shadow: var(--spd-p-shadow-3) !important;
+}
+
+/* ------------------------------------------------------------
+ * 3) 标题栏：浅色渐变 + 深色加粗标题 + 3px 主色竖条
+ * ------------------------------------------------------------ */
+.modal-heading,
+.approval-create-head,
+.license-modal-head,
+.foundation-modal-head,
+.warehouse-modal-head,
+.product-dialog-head,
+.manufacturer-modal-head,
+.supplier-modal-head,
+.campus-modal-head,
+.md-dialog-header,
+.el-dialog__header {
+  background: linear-gradient(120deg,
+    color-mix(in srgb, var(--spd-p-primary) 12%, var(--spd-p-bg)) 0%,
+    var(--spd-p-bg) 100%) !important;
+  border-bottom: 1px solid var(--spd-p-border-subtle) !important;
+}
+
+.modal-heading h3,
+.approval-create-head h3,
+.license-modal-head h3,
+.foundation-modal-head h3,
+.warehouse-modal-head h3,
+.product-dialog-head h3,
+.manufacturer-modal-head h3,
+.supplier-modal-head h3,
+.campus-modal-head h3,
+.md-dialog-header h3,
+.el-dialog__title {
+  color: var(--spd-p-text-strong) !important;
+  font-weight: 700 !important;
+}
+
+/* 3px 主色渐变竖条（替代旧的 4px 实色块） */
+.modal-heading h3::before,
+.approval-create-head h3::before,
+.license-modal-head h3::before,
+.foundation-modal-head h3::before,
+.warehouse-modal-head h3::before,
+.product-dialog-head h3::before,
+.manufacturer-modal-head h3::before,
+.supplier-modal-head h3::before,
+.campus-modal-head h3::before,
+.md-dialog-header h3::before,
+.el-dialog__title::before {
+  width: 3px !important;
+  height: 18px !important;
+  background: var(--spd-p-accent-bar-gradient) !important;
+  border-radius: 2px !important;
+}
+
+/* ------------------------------------------------------------
+ * 4) 内容区：统一内边距、纯白底、禁止框套框双层边框
+ * ------------------------------------------------------------ */
+.modal-body,
+.approval-create-scroll,
+.license-modal-body,
+.foundation-modal-body,
+.warehouse-modal-body,
+.product-dialog-body,
+.manufacturer-modal-body,
+.supplier-modal-body,
+.campus-modal-body,
+.md-dialog-body,
+.el-dialog__body {
+  background: var(--spd-p-bg) !important;
+  color: var(--spd-p-text-strong) !important;
+  padding: 18px 20px 20px !important;
+}
+
+/* ------------------------------------------------------------
+ * 5) 底部操作条：纯白 + 1px 上边框 + 按钮右对齐
+ * ------------------------------------------------------------ */
+.modal-footer,
+.approval-create-foot,
+.license-modal-foot,
+.foundation-modal-foot,
+.warehouse-modal-foot,
+.product-dialog-foot,
+.manufacturer-modal-foot,
+.supplier-modal-foot,
+.campus-modal-foot,
+.md-dialog-footer,
+.el-dialog__footer {
+  background: var(--spd-p-bg) !important;
+  border-top: 1px solid var(--spd-p-border) !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  gap: 10px !important;
+}
+
+/* ------------------------------------------------------------
+ * 6) 消除「框套框」：弹窗内禁止嵌套带边框的卡片容器
+ *    （商品检索区 / 明细区等常见的双层边框来源）
+ * ------------------------------------------------------------ */
+.modal-body .el-card,
+.approval-create-scroll .el-card,
+.product-dialog-body .el-card,
+.supplier-modal-body .el-card,
+.md-dialog-body .el-card,
+.el-dialog__body .el-card,
+.el-dialog__body .el-card__body {
+  border: 1px solid var(--spd-p-border-subtle) !important;
+  border-radius: 8px !important;
+  box-shadow: none !important;
+}
+
+/* 弹窗内的表单容器不再叠加边框 */
+.el-dialog__body .el-form,
+.modal-body .el-form,
+.product-dialog-body .el-form {
+  border: 0 !important;
+  background: transparent !important;
+}
+
+/* ------------------------------------------------------------
+ * 7) Element Plus 弹窗外壳：纯白底、圆角、柔和阴影
+ * ------------------------------------------------------------ */
+.el-dialog {
+  background: var(--spd-p-bg) !important;
+  border: 1px solid var(--spd-p-border-subtle) !important;
+  border-radius: 12px !important;
+  box-shadow: var(--spd-p-shadow-3) !important;
+}

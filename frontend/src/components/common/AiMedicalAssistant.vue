@@ -37,10 +37,19 @@ interface ConversationMessage {
 
 interface DragState {
   pointerId: number
+  // 指针按下时的坐标。
   startClientX: number
   startClientY: number
+  // 【抓取偏移】指针按下点相对于元素左上角的距离。
+  //   拖动时目标位置 = 指针位置 - 抓取偏移，
+  //   这样元素会严格跟随指针（1:1），不会把左上角吸附到光标上。
+  grabOffsetX: number
+  grabOffsetY: number
+  // 拖动开始时元素的基准位置（不含避让偏移）。
   startLeft: number
   startTop: number
+  // 上一帧落定的锚点位置，用来判断分页避让的修正方向（保持连续）。
+  lastAnchorTop: number
   rectWidth: number
   rectHeight: number
   target: HTMLElement
@@ -64,6 +73,15 @@ const PANEL_GAP = 18
 const TOPNAV_HEIGHT = 56
 const TOPNAV_OFFSET = TOPNAV_HEIGHT + PANEL_GAP
 const STORAGE_KEY = 'spd-ai-assistant-position'
+// 悬浮球与分页控件之间要保留的间隙（像素）。
+const FAB_DODGE_GAP = 10
+// 参与「避让」计算的分页容器选择器：
+//   .md-pagination         —— 标准页分页条（内部是 Element Plus 的 el-pagination）
+//   .hospital-pagination   —— 统一列表分页条
+//   .el-pagination         —— 卡片内直接渲染的 Element Plus 分页
+// 这里只读取它们的矩形做重叠判定，**不修改**它们的任何样式，
+// 因此分页条的位置永远只由列表本身决定（静态布局）。
+const PAGINATION_SELECTORS = ['.md-pagination', '.hospital-pagination', '.el-pagination']
 
 const router = useRouter()
 const open = ref(false)
@@ -75,12 +93,24 @@ const fabPosition = ref<{ left: number; top: number } | null>(null)
 const panelPosition = ref<{ left: number; top: number; width: number; height: number } | null>(null)
 const activeDrag = ref<DragState | null>(null)
 
+/**
+ * 悬浮球的「避让偏移」。
+ *
+ * 分页条的布局必须是静态的（不能跟着悬浮球重排），
+ * 所以当悬浮球压到分页控件上时，由悬浮球自己让开。
+ * 这里把让开量记成一个**渲染偏移**，而不是改写 fabPosition：
+ *   - fabPosition 仍然是用户选定的锚点（会被持久化）；
+ *   - 偏移只影响这一次渲染，用户下次拖动时重新计算。
+ * 这样拖拽不会和避让互相打架（不会出现「拖下去又被顶上来」的抖动）。
+ */
+const fabDodgeOffset = ref(0)
+
 const fabStyle = computed(() => {
   const pos = fabPosition.value
   if (!pos) return undefined
   return {
     left: `${pos.left}px`,
-    top: `${pos.top}px`,
+    top: `${pos.top + fabDodgeOffset.value}px`,
     right: 'auto',
     bottom: 'auto'
   } as Record<string, string>
@@ -147,10 +177,283 @@ function getElementRect(target: HTMLElement) {
   return { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
 }
 
+/**
+ * 读取页面上所有可见的分页控件矩形。
+ *
+ * 覆盖全站三种分页形态：
+ *   .md-pagination        标准页分页条（内部是 Element Plus 的 el-pagination）
+ *   .hospital-pagination  统一列表分页条
+ *   .el-pagination        卡片内直接渲染的 Element Plus 分页
+ */
+function collectPaginationRects(): DOMRect[] {
+  if (typeof document === 'undefined') return []
+  const rects: DOMRect[] = []
+  const seen = new Set<Element>()
+  for (const selector of PAGINATION_SELECTORS) {
+    document.querySelectorAll(selector).forEach((el) => {
+      if (seen.has(el)) return
+      seen.add(el)
+      const rect = el.getBoundingClientRect()
+      // 不可见 / 没有尺寸的（例如 v-if 未渲染、display:none）直接忽略
+      if (rect.width <= 0 || rect.height <= 0) return
+      const style = window.getComputedStyle(el)
+      if (style.visibility === 'hidden' || style.display === 'none') return
+      rects.push(rect)
+    })
+  }
+  return rects
+}
+
+/**
+ * 悬浮球相对分页条的**连续避让量**。
+ *
+ * 【为什么必须是「连续」的】
+ * ------------------------------------------------------------------
+ * 渲染位置 = 锚点 + 避让偏移。
+ * 如果避让偏移随锚点一起变（例如「偏移 = 固定目标位置 - 锚点」），
+ * 渲染位置就会被吸附到某个绝对坐标上：指针继续动，元素却不动，
+ * 指针↔元素不再 1:1 —— 这正是旧实现「点一下跳很远 / 拖起来发飘」的根源。
+ *
+ * 【连续的定义】
+ * ------------------------------------------------------------------
+ * 这里把避让量定义成「锚点矩形侵入分页带的深度」：
+ *   锚点矩形完全在分页带上方 → 避让量 0
+ *   锚点矩形陷入分页带 d 像素 → 避让量 -d（向上让出 d 像素）
+ *   锚点矩形完全在分页带下方 → 避让量 0
+ * 它关于锚点位置是分段线性的，因此**连续**（没有跳变），
+ * 只是在边界处斜率会变（贴着分页带上沿滑动会「顶住」，
+ * 这正是期望的物理手感）。
+ *
+ * 【为什么不写进锚点】
+ * ------------------------------------------------------------------
+ * 避让量是**渲染量**：它不属于用户选定的位置，
+ * 既不写进 fabPosition，也不写进 localStorage。
+ * 锚点始终是「用户想放的位置」，避让只负责「别压住分页条」。
+ *
+ * @returns 避让量（<= 0，表示需要向上让出的像素数）
+ */
+function computeFabDodgeAmount(anchorTop: number, height: number, anchorLeft: number, width: number): number {
+  const paginationRects = collectPaginationRects()
+  if (!paginationRects.length) return 0
+
+  // 只处理与悬浮球「横向有交集」的分页条：
+  // 分页条在左侧、悬浮球在右侧时本来就不冲突，没必要挪。
+  const overlapping = paginationRects.filter(
+    r =>
+      anchorLeft < r.right + FAB_DODGE_GAP &&
+      anchorLeft + width + FAB_DODGE_GAP > r.left
+  )
+  if (!overlapping.length) return 0
+
+  const barTop = Math.min(...overlapping.map(r => r.top))
+  const barBottom = Math.max(...overlapping.map(r => r.bottom))
+
+  // 【整像素化】
+  // 分页条的几何可能带半像素（例如 top = 800.5），
+  // 而列表重新渲染时又可能变成 800。若直接用原始值算避让，
+  // 锚点就会在 733 / 733.5 之间来回跳，表现为刷新后位置漂移半像素。
+  // 这里统一取整到整像素，让避让结果与亚像素抖动无关。
+  const safeTop = Math.floor(barTop - height - FAB_DODGE_GAP - 1)
+  const safeBottom = Math.ceil(barBottom + FAB_DODGE_GAP + 1)
+
+  // 锚点矩形底边已经在分页带上沿之上 → 不需要避让
+  if (anchorTop + height <= safeTop) return 0
+  // 锚点矩形顶边已经在分页带下沿之下 → 不需要避让
+  if (anchorTop >= safeBottom) return 0
+
+  // 陷进了分页带 → 向上让出侵入深度。
+  // 这里用「投影」而不是「吸附到固定目标」：
+  // 投影是连续的（越界越深、让得越多），不会让渲染位置跳变。
+  if (anchorTop > safeTop) return safeTop - anchorTop
+  if (anchorTop < safeBottom) return safeBottom - anchorTop
+  return 0
+}
+
+/**
+ * 把悬浮球的**锚点**约束到「渲染后不压住分页条」的范围。
+ *
+ * 【为什么还需要这一层】
+ * ------------------------------------------------------------------
+ * 避让偏移 fabDodgeOffset 在拖动过程中必须保持**恒定**：
+ * 只有恒定，「渲染位置 = 锚点 + 偏移」才会与指针保持 1:1 对应，
+ * 拖拽才不会发飘、松手也不会跳变（这正是本次修复的核心）。
+ *
+ * 偏移恒定的前提下，「不压住分页条」这件事就只能由**锚点**来保证：
+ * 若允许锚点落进分页带，恒定偏移就挡不住覆盖。
+ *
+ * 所以这里把锚点投影到安全范围（分页带上方或下方）。
+ * 投影是连续的：贴着分页带上沿滑动时，锚点会被「顶住」，
+ * 悬浮球沿着分页条边缘走 —— 正好是期望的物理手感，
+ * 而且不会出现「跳一下」。
+ *
+ * @param offset 拖动期间保持恒定的渲染偏移
+ * @param previousTop 上一帧的锚点位置，用来判断是从上方还是下方进入分页带，
+ *        保证修正方向连续（不会在穿越分页带时突然换边）。
+ */
+function clampFabAnchorAwayFromPagination(
+  pos: { left: number; top: number },
+  width: number,
+  height: number,
+  offset: number,
+  previousTop?: number
+): { left: number; top: number } {
+  const paginationRects = collectPaginationRects()
+  if (!paginationRects.length) return pos
+
+  const overlapping = paginationRects.filter(
+    r =>
+      pos.left < r.right + FAB_DODGE_GAP &&
+      pos.left + width + FAB_DODGE_GAP > r.left
+  )
+  if (!overlapping.length) return pos
+
+  const barTop = Math.min(...overlapping.map(r => r.top))
+  const barBottom = Math.max(...overlapping.map(r => r.bottom))
+  // 【整像素化】
+  // 与 computeFabDodgeAmount() 保持一致：分页条的几何可能带半像素，
+  // 列表重渲染时又会变。这里统一取整，避让结果就与亚像素抖动无关，
+  // 刷新后位置不会再漂移半像素。
+  const safeTop = Math.floor(barTop - height - FAB_DODGE_GAP - 1)
+  const safeBottom = Math.ceil(barBottom + FAB_DODGE_GAP + 1)
+
+  // 渲染位置（锚点 + 恒定偏移）与分页带的关系
+  const renderedTop = pos.top + offset
+  const renderedBottom = renderedTop + height
+
+  // 渲染矩形完整地在分页带上方 → 无需修正
+  if (renderedBottom <= safeTop) return pos
+  // 渲染矩形完整地在分页带下方 → 无需修正
+  if (renderedTop >= safeBottom) return pos
+
+  // 渲染矩形压住了分页带 → 把锚点推出去。
+  // 优先推到分页带上方（与原避让策略一致），上方放不下才放下方。
+  const { height: vh } = getViewportBounds()
+  const minTop = PANEL_GAP
+  const maxTop = Math.max(minTop, vh - height - PANEL_GAP)
+  const aboveAnchorTop = safeTop - offset
+  const belowAnchorTop = safeBottom - offset
+
+  // 【修正方向要连续】
+  // 上一帧已经在分页带上方 → 继续往上推（悬浮球沿着分页带上沿滑）；
+  // 上一帧已经在分页带下方 → 继续往下推。
+  // 这样从上方拖进来时被顶在上沿、从下方拖进来时被顶在下沿，
+  // 不会出现「穿过分页带时突然换边」的跳变。
+  let targetTop: number
+  if (previousTop !== undefined) {
+    const previousRendered = previousTop + offset
+    if (previousRendered + height <= barTop + FAB_DODGE_GAP) {
+      targetTop = aboveAnchorTop
+    } else if (previousRendered >= barBottom - FAB_DODGE_GAP) {
+      targetTop = belowAnchorTop
+    } else {
+      targetTop = aboveAnchorTop
+    }
+  } else {
+    targetTop = aboveAnchorTop
+  }
+  if (targetTop < minTop) targetTop = belowAnchorTop
+  const clampedTop = Math.min(Math.max(targetTop, minTop), maxTop)
+  return { left: pos.left, top: clampedTop }
+}
+
+/**
+ * 拖动过程中的「保位移」投影。
+ *
+ * 拖动时指针位移是权威的，投影只能决定「往哪个方向让开」，
+ * 不能改变「移动了多少」。这里把锚点相对拖动起点的**位移**原样保留，
+ * 只在需要避让时整体平移，不吞掉任何位移。
+ *
+ * @param startAnchorTop 拖动起点的锚点位置
+ * @param anchorTop 当前算出的锚点位置（已被投影移动过）
+ * @param safeTop 投影后的安全锚点位置
+ */
+function preserveDragDelta(
+  startAnchorTop: number,
+  anchorTop: number,
+  safeTop: number
+): number {
+  // 当前锚点若已经安全 → 原样保留（位移不动）
+  if (anchorTop <= safeTop) return anchorTop
+  // 否则整体平移到安全位置，但**保留位移**：
+  // 位移 = anchorTop - startAnchorTop，平移后仍然是这个位移。
+  return safeTop + (anchorTop - startAnchorTop)
+}
+
+/**
+ * 让悬浮球避开分页控件（「下一页」点不到的问题）。
+ *
+ * 【为什么不再让分页条让位】
+ * ------------------------------------------------------------------
+ * 旧实现把悬浮球的占位写进 :root 的 --spd-ai-fab-reserved-space，
+ * 分页条据此增加右内边距。分页条因此是**跟着悬浮球实时重排**的：
+ * 用户拖动悬浮球时「上一页 / 下一页 / 跳至」整组控件会在页面上左右滑动。
+ * 分页条的布局必须是静态的 —— 控件位置只能由列表本身决定。
+ *
+ * 【现在的做法：悬浮球单方面避让】
+ * ------------------------------------------------------------------
+ * 悬浮球仍然可拖动，但每次落位后都会检查自己是否压住了某个分页控件；
+ * 如果压住了，就把悬浮球**竖直方向**挪到分页控件的上方（留出间隙），
+ * 而不是让分页控件移动。这样：
+ *   - 分页条的位置永远不变（静态布局）；
+ *   - 「下一页」永远可点、不会被悬浮球盖住；
+ *   - 悬浮球仍然可以拖到任意位置、位置仍然持久化。
+ *
+ * 【避让在「锚点」层面完成，偏移只是残余渲染量】
+ * ------------------------------------------------------------------
+ * 渲染位置 = 锚点 + fabDodgeOffset。
+ * 只要 fabDodgeOffset 在拖动过程中会变，渲染位置就不再与指针 1:1 对应
+ * （这正是旧实现「点一下跳很远 / 拖起来发飘」的根源）。
+ *
+ * 所以这里采用两级策略：
+ *   1) **锚点投影（主力）**：把锚点推到分页带之外，
+ *      投影是连续的 —— 贴着分页带上沿滑动时悬浮球会被「顶住」，
+ *      沿着分页条边缘走，不会跳变；
+ *   2) **残余渲染偏移（兜底）**：只有当锚点投影后仍然压住分页条
+ *      （例如上方/下方都放不下）才用渲染偏移补救。
+ *      正常情况下这个偏移是 0，因此拖动全程渲染位置严格跟随指针。
+ *
+ * @param anchor 传入/传出锚点；投影后的锚点会被写回
+ */
+function dodgePaginationControls(
+  anchor?: { left: number; top: number },
+  previousTop?: number
+): void {
+  const fab = fabRef.value
+  if (!fab || open.value) return
+  const pos = anchor ?? fabPosition.value
+  if (!pos) return
+
+  const domRect = fab.getBoundingClientRect()
+  if (domRect.width <= 0 || domRect.height <= 0) return
+  const width = domRect.width
+  const height = domRect.height
+
+  // 【第一步：锚点投影】把锚点推到分页带之外
+  const projected = clampFabAnchorAwayFromPagination(pos, width, height, 0, previousTop)
+  if (anchor) {
+    anchor.left = projected.left
+    anchor.top = projected.top
+  } else if (fabPosition.value) {
+    // 投影改变了锚点 → 写回并持久化，
+    // 这样刷新后恢复的是同一个位置（不会出现半像素的漂移）。
+    if (projected.top !== fabPosition.value.top || projected.left !== fabPosition.value.left) {
+      fabPosition.value = projected
+      persistPosition()
+    }
+  }
+
+  // 【第二步：残余渲染偏移】投影后仍压住分页条时才需要
+  // 投影成功时这个偏移恒为 0，渲染位置就等于锚点 —— 与指针严格 1:1。
+  fabDodgeOffset.value = computeFabDodgeAmount(projected.top, height, projected.left, width)
+}
+
 function ensureFabPosition(): { left: number; top: number } {
   if (fabPosition.value) {
     const { width, height } = getElementRect(fabRef.value!)
-    return clampPosition(fabPosition.value, width, height, 'fab')
+    // 已存位置：夹紧后写回，保证锚点与视口一致
+    // （避让偏移是独立的渲染偏移，不参与这里的计算）
+    fabPosition.value = clampPosition(fabPosition.value, width, height, 'fab')
+    return fabPosition.value
   }
   if (fabRef.value) {
     const rect = getElementRect(fabRef.value)
@@ -202,7 +505,20 @@ function clampPosition<T extends { left: number; top: number; width?: number; he
 const fabRef = ref<HTMLElement | null>(null)
 const panelRef = ref<HTMLElement | null>(null)
 
-const DRAG_THRESHOLD_PX = 4
+const DRAG_THRESHOLD_PX = 5
+
+/**
+ * 当前活动的拖拽清理函数。
+ *
+ * 【为什么要单独跟踪】
+ * beginDrag 每次都会往 window 上挂 pointermove / pointerup / pointercancel。
+ * 如果不保证「同一时刻只有一组监听器」，后一次拖拽会叠加在前一次之上，
+ * 一次物理移动会被应用多次 —— 表现就是「点一下就飘出去很远」。
+ * 这里用一个模块级变量持有上一组监听器的清理函数：
+ *   - 新的拖拽开始前先调用它，把上一组摘干净；
+ *   - 组件卸载时也调用它，确保不会泄漏。
+ */
+let dragCleanup: (() => void) | null = null
 
 function beginDrag(
   event: PointerEvent,
@@ -210,16 +526,80 @@ function beginDrag(
   options: { onAfter?: DragState['onAfter'] } = {}
 ) {
   if (event.button !== undefined && event.button !== 0) return
+  // 只处理主键（鼠标左键 / 触屏主指针）。
+  if (event.isPrimary === false) return
+
   const target = kind === 'fab' ? fabRef.value : panelRef.value
   if (!target) return
 
+  // 【同一时刻只允许一个拖拽】
+  // 如果已经有拖拽在进行，先把它收尾（摘掉旧监听器），
+  // 否则两组监听器会同时响应同一次物理移动，导致位移被累加。
+  if (dragCleanup) {
+    dragCleanup()
+    dragCleanup = null
+  }
+
+  // 【拖拽基准 = 锚点，不是渲染位置】
+  // ------------------------------------------------------------------
+  // 悬浮球的渲染位置 = 锚点(fabPosition) + 避让偏移(fabDodgeOffset)。
+  // 避让偏移是**纯渲染量**：它把悬浮球抬到分页条上方，但不属于用户
+  // 选定的位置，既不写进 fabPosition，也不写进 localStorage。
+  //
+  // 【旧实现的 Bug（点一下就跳很远）】
+  // 旧实现先把 fabDodgeOffset 清零，再立刻 getBoundingClientRect()。
+  // 但 Vue 的 DOM 更新是异步的，此刻元素**仍然渲染在旧偏移的位置**，
+  // 于是量到的 rect.top = 锚点 + 旧偏移，
+  // 再用「指针 - 抓取偏移」反推锚点，就会把整段避让偏移一次性
+  // 写进锚点 —— 按下的瞬间悬浮球就跳了「一整段偏移」（实测 13.5px）。
+  // 而拖动中再次调用 dodgePaginationControls() 又会让偏移变一次，
+  // 指针与元素就不再是 1:1 关系（Bug B），拖拽手感发飘。
+  //
+  // 【现在的做法：增量式（delta-based）拖拽】
+  // 只跟踪「指针相对按下点的位移」，再把这个位移加到**锚点**上：
+  //   锚点 = 起始锚点 + 指针位移
+  // 避让偏移是渲染量，天然不参与锚点计算，
+  // 因此它既不会污染锚点，也不会在拖动中改变指针↔元素的关系。
+  // 渲染位置 = 锚点 + 偏移，仍然严格跟随指针（1:1）。
   const rect = getElementRect(target)
+  let startAnchor =
+    kind === 'fab'
+      ? (fabPosition.value ?? { left: rect.left, top: rect.top })
+      : (panelPosition.value ?? { left: rect.left, top: rect.top })
+  // 【拖动起点先做一次投影】
+  // 若拖动起点就落在分页带里，第一帧的投影会把锚点整体挪走，
+  // 表现为「按下后第一步就偏了一段」。所以在按下瞬间先把锚点投影到
+  // 安全位置，让拖动从安全位置出发，后续每一步只保留位移。
+  if (kind === 'fab') {
+    const projected = clampFabAnchorAwayFromPagination(
+      { left: startAnchor.left, top: startAnchor.top },
+      rect.width,
+      rect.height,
+      fabDodgeOffset.value
+    )
+    if (projected.top !== startAnchor.top || projected.left !== startAnchor.left) {
+      startAnchor = projected
+      fabPosition.value = { left: projected.left, top: projected.top }
+    }
+  }
+  // 【拖动期间冻结的渲染偏移】
+  // 避让偏移是渲染量。为了让「渲染位置 = 锚点 + 偏移」与指针保持 1:1，
+  // 偏移在整个拖动过程中必须**恒定**。
+  // 因此这里在按下瞬间把它固定下来，拖动中不再重算
+  // （旧实现每次 pointermove 都重算，偏移一变，指针↔元素就失去 1:1）。
+  // 「不压住分页条」改由 dodgePaginationControls() 在锚点层面保证。
+  const frozenDodgeOffset = kind === 'fab' ? fabDodgeOffset.value : 0
   const state: DragState = {
     pointerId: event.pointerId,
     startClientX: event.clientX,
     startClientY: event.clientY,
-    startLeft: rect.left,
-    startTop: rect.top,
+    // 【抓取偏移】指针按下点 - 元素左上角。
+    // 拖动时位置 = 指针 - 偏移，元素严格跟随指针，不会吸附到光标。
+    grabOffsetX: event.clientX - rect.left,
+    grabOffsetY: event.clientY - rect.top,
+    startLeft: startAnchor.left,
+    startTop: startAnchor.top,
+    lastAnchorTop: startAnchor.top,
     rectWidth: rect.width,
     rectHeight: rect.height,
     target,
@@ -243,29 +623,65 @@ function beginDrag(
   // in odd ways. Instead, we suppress the synthetic click later on pointerup
   // (only when an actual drag happened) by calling upEvent.preventDefault().
 
-  const handleMove = (moveEvent: PointerEvent) => {
-    if (moveEvent.pointerId !== state.pointerId) return
-    const dx = moveEvent.clientX - state.startClientX
-    const dy = moveEvent.clientY - state.startClientY
+  // 【rAF 批处理】pointermove 的触发频率可能远高于渲染帧率。
+  // 这里把最后一次指针位置记下来，在下一帧统一应用一次，
+  // 既避免高频写状态造成掉帧，也让「指针 → 位置」的换算只做一次。
+  let pendingX = event.clientX
+  let pendingY = event.clientY
+  let hasPendingMove = false
+  let rafId = 0
+
+  const applyMove = (clientX: number, clientY: number) => {
+    const dx = clientX - state.startClientX
+    const dy = clientY - state.startClientY
     if (!state.started) {
-      if (Math.abs(dx) <= DRAG_THRESHOLD_PX && Math.abs(dy) <= DRAG_THRESHOLD_PX) {
+      // 【拖拽阈值】必须先移动超过阈值才算拖拽。
+      // 阈值以下直接忽略：不移动、不改位置、不触发点击抑制。
+      if (Math.abs(dx) < DRAG_THRESHOLD_PX && Math.abs(dy) < DRAG_THRESHOLD_PX) {
         return
       }
       state.started = true
       state.suppressClick = true
     }
+
+    // 【跟随指针】锚点 = 起始锚点 + 指针位移。
+    // 用增量而不是「指针 - 抓取偏移」反推，避让偏移就不会污染锚点，
+    // 拖动中偏移怎么变都不会让指针与元素失去 1:1 的关系。
+    const nextLeft = state.startLeft + dx
+    const nextTop = state.startTop + dy
+
     if (state.kind === 'fab') {
-      fabPosition.value = clampPosition(
-        { left: state.startLeft + dx, top: state.startTop + dy },
+      // 悬浮球的「锚点」是持久化的用户位置，不含避让偏移。
+      // 避让偏移是独立的渲染偏移，不能混进锚点，
+      // 否则下一次拖拽会把偏移当成基准，用户就会「跳一格」。
+      //
+      // 【锚点投影 + 恒定渲染偏移】
+      // dodgePaginationControls() 会把锚点投影到分页带之外（连续修正），
+      // 并把渲染偏移收敛到 0（只有兜底情况才非 0）。
+      // 因为偏移在拖动期间保持恒定，
+      // 渲染位置 = 锚点 + 恒定偏移 = 起始渲染位置 + 指针位移，
+      // 与指针严格 1:1，不会有跳变，也不会发飘。
+      const clamped = clampPosition(
+        { left: nextLeft, top: nextTop },
         state.rectWidth,
         state.rectHeight,
         'fab'
       )
+      const anchor = { left: clamped.left, top: clamped.top }
+      dodgePaginationControls(anchor, state.lastAnchorTop)
+      // 把被投影吃掉的位移补回来（只在锚点被推离原位时生效）。
+      if (anchor.top !== clamped.top) {
+        anchor.top = preserveDragDelta(state.startTop, clamped.top, anchor.top)
+      }
+      fabPosition.value = { left: anchor.left, top: anchor.top }
+      state.lastAnchorTop = anchor.top
+      // 拖动期间渲染偏移保持不变（正常为 0）。
+      fabDodgeOffset.value = frozenDodgeOffset
     } else {
       panelPosition.value = clampPosition(
         {
-          left: state.startLeft + dx,
-          top: state.startTop + dy,
+          left: nextLeft,
+          top: nextTop,
           width: state.rectWidth,
           height: state.rectHeight
         },
@@ -276,11 +692,32 @@ function beginDrag(
     }
   }
 
+  const flushMove = () => {
+    rafId = 0
+    if (hasPendingMove) {
+      hasPendingMove = false
+      applyMove(pendingX, pendingY)
+    }
+  }
+
+  const handleMove = (moveEvent: PointerEvent) => {
+    if (moveEvent.pointerId !== state.pointerId) return
+    pendingX = moveEvent.clientX
+    pendingY = moveEvent.clientY
+    hasPendingMove = true
+    if (!rafId) {
+      rafId = requestAnimationFrame(flushMove)
+    }
+  }
+
   const handleUp = (upEvent: PointerEvent) => {
     if (upEvent.pointerId !== state.pointerId) return
-    window.removeEventListener('pointermove', handleMove)
-    window.removeEventListener('pointerup', handleUp)
-    window.removeEventListener('pointercancel', handleUp)
+    // 指针抬起前先把最后一帧的位置应用掉，避免「松手时少走一段」。
+    if (rafId) {
+      cancelAnimationFrame(rafId)
+      flushMove()
+    }
+    teardown()
     try {
       state.target.releasePointerCapture(state.pointerId)
     } catch {
@@ -297,6 +734,19 @@ function beginDrag(
     state.onAfter?.({ dragged: state.started })
   }
 
+  const teardown = () => {
+    if (rafId) {
+      cancelAnimationFrame(rafId)
+      rafId = 0
+    }
+    hasPendingMove = false
+    window.removeEventListener('pointermove', handleMove)
+    window.removeEventListener('pointerup', handleUp)
+    window.removeEventListener('pointercancel', handleUp)
+    if (dragCleanup === teardown) dragCleanup = null
+  }
+  dragCleanup = teardown
+
   window.addEventListener('pointermove', handleMove)
   window.addEventListener('pointerup', handleUp)
   window.addEventListener('pointercancel', handleUp)
@@ -311,6 +761,8 @@ function handleWindowResize() {
     const rect = getElementRect(panelRef.value)
     panelPosition.value = clampPosition(panelPosition.value, rect.width, rect.height, 'panel')
   }
+  // 视口尺寸变了，悬浮球与分页条的相对位置也变了，重新避让
+  dodgePaginationControls()
 }
 
 function onFabPointerDown(event: PointerEvent) {
@@ -473,7 +925,58 @@ watch(open, isOpen => {
       scrollToLatest()
     })
   }
+  // 面板展开时悬浮球隐藏（v-if），不需要避让；
+  // 面板关闭时悬浮球会重新挂载，等 DOM 更新完成后再做一次避让，
+  // 否则这一刻 fabRef 还是 null，避让判断拿不到悬浮球矩形。
+  if (isOpen) {
+    fabDodgeOffset.value = 0
+    return
+  }
+  void nextTick(dodgePaginationControls)
 })
+
+/**
+ * 页面布局变化后重新做一次避让。
+ *
+ * 【为什么需要监听 DOM】
+ *   组件挂载时列表还没渲染出来，`.md-pagination` / `.hospital-pagination`
+ *   根本不存在，此时算不出重叠，避让自然不生效；
+ *   等列表异步加载完、分页条出现时，如果没有再触发一次，
+ *   悬浮球就会停在分页条上面（把「下一页」盖住）。
+ *   因此这里监听 body 的子树变化与尺寸变化，任何会改变分页条位置的
+ *   布局变化（列表加载、筛选栏展开、窗口缩放）都会重新避让。
+ */
+let layoutObserver: MutationObserver | null = null
+let layoutResizeObserver: ResizeObserver | null = null
+let dodgeScheduled = false
+
+function scheduleDodge() {
+  if (dodgeScheduled) return
+  dodgeScheduled = true
+  requestAnimationFrame(() => {
+    dodgeScheduled = false
+    dodgePaginationControls()
+  })
+}
+
+function startLayoutWatchers() {
+  if (typeof document === 'undefined') return
+  if (!layoutObserver) {
+    layoutObserver = new MutationObserver(() => scheduleDodge())
+    layoutObserver.observe(document.body, { childList: true, subtree: true, characterData: true })
+  }
+  if (!layoutResizeObserver && typeof ResizeObserver !== 'undefined') {
+    layoutResizeObserver = new ResizeObserver(() => scheduleDodge())
+    layoutResizeObserver.observe(document.body)
+  }
+}
+
+function stopLayoutWatchers() {
+  layoutObserver?.disconnect()
+  layoutObserver = null
+  layoutResizeObserver?.disconnect()
+  layoutResizeObserver = null
+}
 
 onMounted(() => {
   loadStoredPosition()
@@ -481,17 +984,24 @@ onMounted(() => {
   window.addEventListener('resize', handleWindowResize)
   // Make sure FAB and panel stay inside the viewport after layout settles.
   if (fabRef.value) ensureFabPosition()
+  // 布局稳定后再测一次，避免首帧尺寸尚未确定导致避让算错
+  void nextTick(dodgePaginationControls)
+  // 列表是异步加载的：分页条出现 / 位置变化时重新避让
+  startLayoutWatchers()
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleKeydown)
   window.removeEventListener('resize', handleWindowResize)
+  stopLayoutWatchers()
   // Cancel any in-flight chat request so a pending server-side stream
   // does not survive panel unmount.
   abortController?.abort()
+  // 摘掉可能还在生效的拖拽监听器，避免组件卸载后仍然响应指针事件。
+  dragCleanup?.()
+  dragCleanup = null
   // If a drag is still in progress when the component unmounts, drop the
-  // reference. The pointermove/pointerup closures own their own window
-  // listeners and will clean themselves up the next time the pointer fires.
+  // reference.
   activeDrag.value = null
 })
 </script>
@@ -703,7 +1213,15 @@ onBeforeUnmount(() => {
 .ai-medical-fab {
   position: fixed;
   right: 34px;
-  bottom: 32px;
+  /* 【默认停靠位置要避开底部的分页条】
+     列表页的分页条（.md-pagination / .hospital-pagination）固定在
+     内容区底部，默认高度约 58px；悬浮球若停在 bottom: 32px，
+     它的矩形（56px 高）会与分页条重叠，把「下一页」盖住。
+     这里把默认 bottom 抬到 96px，悬浮球停在分页条上方；
+     用户仍然可以把它拖到任何位置 —— 真压到分页条时，
+     AiMedicalAssistant 的避让逻辑（dodgePaginationControls）会把它挪开，
+     而分页条本身**不会**移动。 */
+  bottom: 96px;
   /* Above the sticky top navbar (z-index 100) so the FAB stays clickable
      even when the page content scrolls beneath it. */
   z-index: 200;

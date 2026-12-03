@@ -3,6 +3,7 @@ import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted,
 import { Teleport } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
+import BaseModal from '../../components/common/BaseModal.vue'
 import { ElIcon } from 'element-plus'
 import {
   ArrowLeft as EpArrowLeft,
@@ -877,17 +878,19 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
 
       <!-- ═══ Resubmit Modal ═══ -->
       <Teleport to="body">
-      <div v-if="resubmitModalOpen" class="attachment-preview-mask">
-        <section class="supplier-dialog product-dialog approval-create-dialog" role="dialog" aria-modal="true">
-          <header class="approval-create-head">
-            <div>
-              <p>{{ detail?.applicationNo }}</p>
-              <h3>{{ detail?.enableOnly ? '重新提交启用申请' : '修改后重新提交' }}</h3>
-            </div>
-            <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" :disabled="submitting || saving" @click="closeResubmitModal">
-          <template #icon><ElIcon><Close /></ElIcon></template>
-        </SpdButton>
-          </header>
+        <BaseModal
+          :open="resubmitModalOpen"
+          :title="detail?.enableOnly ? '重新提交启用申请' : '修改后重新提交'"
+          :subtitle="detail?.applicationNo"
+          size="lg"
+          body-max-height="78vh"
+          cancel-text="取消"
+          confirm-text="重新提交"
+          :loading="submitting || saving"
+          @close="closeResubmitModal"
+          @confirm="submitResubmitForm"
+        >
+          <template #body>
           <form class="approval-create-form" @submit.prevent="submitResubmitForm">
             <div class="approval-create-scroll">
             <section class="approval-create-section">
@@ -974,15 +977,16 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
             </div>
             </section>
             </div>
-            <div class="dialog-actions approval-create-actions">
-              <SpdButton label="取消" tone="neutral" :disabled="submitting || saving" @click="closeResubmitModal"></SpdButton>
-              <SpdButton label="重新提交" tone="primary" type="submit" :disabled="submitting || saving">
-                <template #icon><ElIcon><SelectIcon /></ElIcon></template>
-              </SpdButton>
-            </div>
           </form>
-        </section>
-      </div>
+          </template>
+
+          <template #footer>
+            <SpdButton label="取消" tone="neutral" :disabled="submitting || saving" @click="closeResubmitModal"></SpdButton>
+            <SpdButton label="重新提交" tone="primary" :disabled="submitting || saving" :loading="submitting || saving" @click="submitResubmitForm">
+              <template #icon><ElIcon><SelectIcon /></ElIcon></template>
+            </SpdButton>
+          </template>
+        </BaseModal>
       </Teleport>
 
       <!-- ═══ Attachment Preview Modal ═══ -->
@@ -992,15 +996,26 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
 </template>
 
 <style scoped>
+/* 详情页（查看 / 审批）内联编辑输入
+   ---------------------------------------------------------------------
+   审批模式下值是 .edit-input，查看模式下值是 .fvalue / .qvalue。
+   两者必须看起来一致，否则「查看」和「审批」两个页面切换时字号、字重会跳变。
+
+   【字重统一为不加粗】
+   用户要求：商品基础信息 / 价格与采购 / 资质证照信息 / 业务属性
+   这几块里的**值**一律不要加粗，保持加粗一致。
+   标签（.flabel / .qlabel）保持 600 加粗以区分层级，
+   值（.fvalue / .qvalue / .edit-input）统一 400 常规字重。 */
 .edit-input {
   width: 100%;
   padding: 4px 8px;
   border: 1px solid var(--spd-p-border-strong);
   border-radius: 6px;
   font-size: var(--spd-font-size-base);
+  font-weight: 400;
   line-height: 1.5;
   /* 输入文字：深色（此前误用浅色作文字，几乎不可见） */
-  color: var(--spd-p-text);
+  color: var(--spd-p-text-strong);
   background: var(--spd-p-bg);
   transition: border-color .2s;
   box-sizing: border-box;
@@ -1010,8 +1025,10 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
   border-color: var(--spd-p-info);
   box-shadow: var(--spd-p-shadow-1);
 }
+/* 数字输入（采购价 / 零售价 / 采购量等）一律左对齐，
+   与同区块其它字段（商品编码、采购单位等）的文字起始位置保持一致。 */
 .edit-input[type="number"] {
-  text-align: right;
+  text-align: left;
 }
 
 .edit-checkbox-label {
@@ -1020,6 +1037,7 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
   gap: 4px;
   padding: 2px 8px;
   font-size: var(--spd-font-size-base);
+  font-weight: 400;
   border-radius: 4px;
   border: 1px solid var(--spd-p-border);
   background: var(--spd-p-bg-muted);

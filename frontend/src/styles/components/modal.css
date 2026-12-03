@@ -932,9 +932,7 @@
  *       .el-dialog { position: relative; margin: 15vh auto 50px; ... }
  *     弹窗靠 margin-top: 15vh 实现视觉下移 + auto 水平居中。
  *     这里只控制宽 / 高度上限 / 视觉装饰。 */
-.el-dialog,
-.el-message-box,
-.el-message-box--center {
+.el-dialog {
   width: min(1280px, calc(100vw - 64px)) !important;
   max-width: calc(100vw - 64px) !important;
   max-height: min(calc(100vh - 15vh - 50px - 48px), 75vh) !important;
@@ -1088,6 +1086,46 @@
   border-radius: 12px !important;
   box-shadow: var(--spd-p-shadow-3) !important;
   padding: 4px 0 !important;
+}
+
+/* ================================================================
+ * 【缺陷修复】el-message-box 定位失效 + 宽度失控
+ * ----------------------------------------------------------------
+ * 现象（浏览器实测）：
+ *   .el-message-box 的 position 被解析为 `static`，
+ *   .el-overlay-message-box 的 display 是 `block`、align-items 是 `normal`，
+ *   于是确认框落在视口**左上角**而不是居中 ——
+ *   实测 dCenterX = 0、dCenterY = **-371**（比中心高 371px）。
+ *   同时宽度是 min(1280px, 100vw-64px)，一个「确定 / 取消」
+ *   的确认框被撑到 1280px 宽。
+ *
+ * 根因：
+ *   1) 上面那条 `.el-dialog, .el-message-box, .el-message-box--center { ... }`
+ *      合并选择器把 el-dialog 的 1280px 宽度规则也套到了 el-message-box 上；
+ *   2) Element Plus 靠 `.el-overlay-message-box { display:flex; align-items:center;
+ *      justify-content:center }` 做居中，但本项目多处样式把 .el-overlay
+ *      统一设成 `position: fixed`（只覆盖了 position，没覆盖 display），
+ *      导致 Element 的 flex 居中规则被 `display:block` 顶掉。
+ *
+ * 修法（**只针对 message box，不污染其它浮层**）：
+ *   ⚠️ 绝对不要给 .el-overlay 写 display:flex —— 它同时被
+ *      el-select / el-dropdown / el-tooltip / el-date-picker 复用，
+ *      改了会污染所有下拉浮层。
+ *      这里用 .el-overlay-message-box 精确限定，只影响确认框。
+ * ===================================================================== */
+.el-overlay-message-box {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+.el-overlay-message-box .el-message-box,
+.el-overlay-message-box .el-message-box--center {
+  /* 确认框是窄弹层，宽度不该跟 el-dialog 一样撑到 1280px */
+  width: min(460px, calc(100vw - 64px)) !important;
+  max-width: calc(100vw - 64px) !important;
+  max-height: calc(100vh - 96px) !important;
+  position: relative !important;
+  margin: 0 !important;
 }
 .el-message-box__header {
   padding: 20px 24px 8px !important;

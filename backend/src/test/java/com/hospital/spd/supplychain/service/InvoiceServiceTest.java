@@ -47,6 +47,8 @@ class InvoiceServiceTest {
     void createsInvoiceWithSharedDocumentNumberAndAudit() {
         when(documentNumberService.next(DocumentKind.SUPPLIER_INVOICE)).thenReturn("FP2026072200001");
         when(jdbcTemplate.queryForObject(contains("FROM supplier"), eq(Long.class), eq(1L))).thenReturn(1L);
+        when(jdbcTemplate.queryForObject(contains("invoice_code = ? AND invoice_number = ?"),
+                eq(Long.class), eq(1L), eq("3100"), eq("000001"))).thenReturn(0L);
         when(jdbcTemplate.queryForObject(contains("FROM supplier_invoice"), eq(Long.class), eq("FP2026072200001"))).thenReturn(9L);
         Map<String, Object> result = service.create(Map.of(
                 "supplierId", 1, "invoiceCode", "3100", "invoiceNumber", "000001",
@@ -60,11 +62,25 @@ class InvoiceServiceTest {
     @Test
     void refusesAnotherSuppliersSettlementBeforeCreatingInvoice() {
         when(jdbcTemplate.queryForObject(contains("FROM supplier"), eq(Long.class), eq(1L))).thenReturn(1L);
+        when(jdbcTemplate.queryForObject(contains("invoice_code = ? AND invoice_number = ?"),
+                eq(Long.class), eq(1L), eq("C1"), eq("N1"))).thenReturn(0L);
         when(jdbcTemplate.queryForList(contains("FROM settlement_bill"), eq(Long.class), eq(99L))).thenReturn(List.of(2L));
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.create(Map.of(
                 "supplierId", 1, "invoiceCode", "C1", "invoiceNumber", "N1", "invoiceDate", "2026-10-28",
                 "amount", BigDecimal.TEN, "settlementId", 99)))
                 .hasMessageContaining("同一供应商");
+        org.mockito.Mockito.verifyNoInteractions(documentNumberService, auditLogService);
+    }
+
+    @Test
+    void refusesDuplicateInvoiceCodeAndNumberForSameSupplier() {
+        when(jdbcTemplate.queryForObject(contains("FROM supplier"), eq(Long.class), eq(1L))).thenReturn(1L);
+        when(jdbcTemplate.queryForObject(contains("invoice_code = ? AND invoice_number = ?"),
+                eq(Long.class), eq(1L), eq("3100"), eq("000001"))).thenReturn(1L);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.create(Map.of(
+                "supplierId", 1, "invoiceCode", "3100", "invoiceNumber", "000001", "invoiceDate", "2026-07-22",
+                "amount", new BigDecimal("100.00"))))
+                .hasMessageContaining("已登记");
         org.mockito.Mockito.verifyNoInteractions(documentNumberService, auditLogService);
     }
 }

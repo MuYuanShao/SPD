@@ -66,7 +66,16 @@ public class ProductService {
 
     /** 分页查询医院商品目录 */
     public MasterDataPage hospitalProducts(Map<String, String> params) {
-        PageRequest pageReq = PageRequest.from(params);
+        return hospitalProducts(params, PageRequest.from(params));
+    }
+
+    /**
+     * 按指定分页参数查询医院商品目录。
+     *
+     * <p>导出场景传入 {@link PageRequest#forExport()}（不分页），
+     * 保证导出的是「当前筛选条件下的全部数据」而不是当前页。
+     */
+    private MasterDataPage hospitalProducts(Map<String, String> params, PageRequest pageReq) {
         List<Object> args = new ArrayList<>();
         StringBuilder where = new StringBuilder("""
                 WHERE p.deleted = 0
@@ -284,9 +293,14 @@ public class ProductService {
         throw new IllegalArgumentException("该接口已弃用，请使用修改、批量修改或启停操作");
     }
 
-    /** 导出医院商品 */
+    /**
+     * 导出医院商品
+     *
+     * <p>【BUG 修复】原实现复用分页查询，导出的只是**当前页**的数据。
+     * 现在改用不分页查询，导出「当前筛选条件下的全部数据」。
+     */
     public List<Map<String, Object>> exportHospitalProducts(Map<String, String> params) {
-        return hospitalProducts(params).rows();
+        return hospitalProducts(params, PageRequest.forExport()).rows();
     }
 
     /** 查询商品详情 */

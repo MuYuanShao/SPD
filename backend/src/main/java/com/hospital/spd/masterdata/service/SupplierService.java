@@ -34,7 +34,16 @@ public class SupplierService {
 
     /** 分页查询供应商列表 */
     public MasterDataPage suppliers(Map<String, String> params) {
-        PageRequest pageReq = PageRequest.from(params);
+        return suppliers(params, PageRequest.from(params));
+    }
+
+    /**
+     * 按指定分页参数查询供应商列表。
+     *
+     * <p>导出场景传入 {@link PageRequest#forExport()}（不分页），
+     * 保证导出的是「当前筛选条件下的全部数据」而不是当前页。
+     */
+    private MasterDataPage suppliers(Map<String, String> params, PageRequest pageReq) {
         List<Object> args = new ArrayList<>();
         StringBuilder where = new StringBuilder("""
                 WHERE deleted = 0
@@ -142,9 +151,16 @@ public class SupplierService {
         return Map.of("updatedRows", updatedRows);
     }
 
-    /** 导出供应商 */
+    /**
+     * 导出供应商
+     *
+     * <p>【BUG 修复】原实现直接复用分页查询
+     * {@code suppliers(params).rows()}，导出的其实只是**当前页**的数据：
+     * 用户在第 3 页点「导出」，文件里只有第 3 页那 20 条。
+     * 现在改用不分页查询，导出「当前筛选条件下的全部数据」。
+     */
     public List<Map<String, Object>> exportSuppliers(Map<String, String> params) {
-        return suppliers(params).rows();
+        return suppliers(params, PageRequest.forExport()).rows();
     }
 
     /** 导入供应商 */

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Check, Search, X } from '@lucide/vue'
+import { Check, Search } from '@lucide/vue'
+import BaseModal from '../common/BaseModal.vue'
 import PaginationControls from '../common/PaginationControls.vue'
 
 const props = defineProps<{
@@ -17,7 +18,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (event: 'update:open', value: boolean): void
+    (event: 'update:open', value: boolean): void
   (event: 'search'): void
   (event: 'change-page', page: number): void
   (event: 'change-size', size: number): void
@@ -39,36 +40,50 @@ function priceText(value: unknown) {
 </script>
 
 <template>
-  <div v-if="isOpen" class="attachment-preview-mask" @click.self="closeDialog">
-    <section class="qps-dialog" role="dialog" aria-modal="true">
-      <header class="qps-dialog-header">
-        <div class="qps-dialog-title">
-          <p>定数包模板维护</p>
-          <h3>选择商品</h3>
-        </div>
-        <SpdButton label="" tone="primary" aria-label="关闭" @click="closeDialog">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-      </header>
-
-      <div class="qps-dialog-body">
-        <div class="qps-toolbar">
-          <div class="qps-search-group">
-            <input v-model="productQuery.productCode" placeholder="商品编码" @keyup.enter="emit('search')" />
-            <input v-model="productQuery.productName" placeholder="商品名称" @keyup.enter="emit('search')" />
+  <!--
+    【标准化】弹窗外壳统一由 common/BaseModal.vue 提供
+    （浅色遮罩 + 浅色渐变头部 + 深色标题 + 3px 主色竖条 +
+      纯白可滚动内容区 + 纯白底部操作条）。
+    本组件只描述**内容**：关键字搜索 + 商品表格 + 分页。
+  -->
+  <BaseModal
+    :open="isOpen"
+    title="选择商品"
+    subtitle="定数包模板维护"
+    size="lg"
+    body-flex
+    cancel-text="关闭"
+    @close="closeDialog"
+  >
+    <template #body>
+      <div class="spd-modal-split">
+        <!-- 【筛选区在上】两个筛选项 + 「查询」按钮在同一行 -->
+        <div class="spd-modal-split__form">
+          <div class="spd-modal-filter-grid qps-filter-row">
+            <label>
+              <span>商品编码</span>
+              <input v-model="productQuery.productCode" placeholder="商品编码" @keyup.enter="emit('search')" />
+            </label>
+            <label>
+              <span>商品名称</span>
+              <input v-model="productQuery.productName" placeholder="商品名称" @keyup.enter="emit('search')" />
+            </label>
+            <div class="qps-filter-actions">
+              <SpdButton label="查询" tone="primary" @click="emit('search')">
+                <template #icon><Search :size="15" /></template>
+              </SpdButton>
+            </div>
           </div>
-          <SpdButton label="查询" tone="primary" @click="emit('search')">
-          <template #icon><Search :size="15" /></template>
-        </SpdButton>
         </div>
 
-        <div class="qps-table-wrap">
-          <table class="qps-table">
+        <div class="spd-modal-split__table">
+          <!-- 【列表精简到 6 列】原为 7 列（编码 / 名称 / 规格 / 厂家 / 单价 / 单位 / 操作），
+               规格型号合并进「商品」单元格的上行/下行展示。 -->
+          <table class="spd-modal-table qps-table">
             <thead>
               <tr>
                 <th>商品编码</th>
-                <th>商品名称</th>
-                <th>规格型号</th>
+                <th>商品</th>
                 <th>厂家</th>
                 <th>单价</th>
                 <th>单位</th>
@@ -77,7 +92,7 @@ function priceText(value: unknown) {
             </thead>
             <tbody>
               <tr v-if="loading">
-                <td colspan="7" class="qps-empty">正在加载商品列表...</td>
+                <td colspan="6" class="qps-empty">正在加载商品列表...</td>
               </tr>
               <tr
                 v-for="row in products"
@@ -87,85 +102,53 @@ function priceText(value: unknown) {
                 @dblclick="emit('select', row)"
               >
                 <td><span class="cell-code">{{ row.code }}</span></td>
-                <td><strong>{{ row.name }}</strong></td>
-                <td>{{ row.spec || '-' }}</td>
+                <td>
+                  <div class="cell-stack">
+                    <span class="cell-stack__main">{{ row.name }}</span>
+                    <span class="cell-stack__sub">{{ row.spec || '-' }}</span>
+                  </div>
+                </td>
                 <td>{{ row.manufacturer || '-' }}</td>
                 <td>{{ priceText(row.price) }}</td>
                 <td>{{ row.unit || '-' }}</td>
                 <td class="col-action">
                   <SpdButton label="选择" @click="emit('select', row)">
-          <template #icon><Check :size="13" /></template>
-        </SpdButton>
+                    <template #icon><Check :size="13" /></template>
+                  </SpdButton>
                 </td>
               </tr>
               <tr v-if="!loading && !products.length">
-                <td colspan="7" class="qps-empty">没有找到已启用定数管理的商品</td>
+                <td colspan="6" class="qps-empty">没有找到已启用定数管理的商品</td>
               </tr>
             </tbody>
           </table>
         </div>
-
-        <div class="qps-pagination">
-          <PaginationControls
-            :page="page"
-            :size="size"
-            :total="total"
-            :loading="loading"
-            @change-page="emit('change-page', $event)"
-            @change-size="emit('change-size', $event)"
-          />
-        </div>
       </div>
-    </section>
-  </div>
+    </template>
+
+    <template #footer>
+      <div class="qps-pagination">
+        <PaginationControls
+          :page="page"
+          :size="size"
+          :total="total"
+          :loading="loading"
+          @change-page="emit('change-page', $event)"
+          @change-size="emit('change-size', $event)"
+        />
+      </div>
+    </template>
+  </BaseModal>
 </template>
 
 <style scoped>
-.qps-dialog {
-  width: min(1280px, calc(100vw - 32px)) !important;
-  max-height: 92vh !important;
-  display: flex !important;
-  flex-direction: column;
-  background: var(--spd-p-bg);
-  border: 0 !important;
-  border-radius: 16px !important;
-  box-shadow: var(--spd-p-shadow-dialog);
-  overflow: hidden;
-}
-
-.qps-dialog-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 18px 24px;
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-strong));
-  color: var(--spd-p-bg);
-}
-
-.qps-dialog-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.qps-dialog-title p {
-  width: 100%;
-  margin: 0 0 4px;
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-  letter-spacing: 0.5px;
-  opacity: 0.85;
-}
-
-.qps-dialog-title h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-xl);
-  font-weight: 600;
-  color: var(--spd-p-bg);
-}
-
+/* ============================================================
+   商品选择弹窗 · 内容层
+   ------------------------------------------------------------
+   弹窗外壳（遮罩 / 头部 / 底部操作条 / 滚动区）已统一由
+   frontend/src/components/common/BaseModal.vue 提供，
+   本文件只描述弹窗**内容**的排版。
+   ============================================================ */
 .qps-dialog-body {
   display: flex;
   flex-direction: column;
@@ -174,11 +157,36 @@ function priceText(value: unknown) {
   overflow: hidden;
 }
 
+/* ============================================================
+   筛选区
+   ------------------------------------------------------------
+   「查询」按钮与筛选框**同一行**（用户明确要求）。
+   ============================================================ */
+.qps-filter-row {
+  /* 三列：商品编码 | 商品名称 | 操作区 */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+}
+
+.qps-filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 1px;
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .qps-filter-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .qps-toolbar {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 14px 18px;
+  padding: 12px 14px;
   background: var(--spd-p-bg-subtle);
   border-bottom: 1px solid var(--spd-p-border);
   flex-wrap: wrap;
@@ -215,25 +223,21 @@ function priceText(value: unknown) {
   overflow: auto;
 }
 
+/* ============================================================
+   商品选择弹窗 · 列表排版
+   ------------------------------------------------------------
+   【重要】表格的**配色与斑马纹规则由全局 .spd-modal-table 统一提供**：
+     浅灰表头 #F5F7FA + 700 加粗 + 深色字、行底纯白、无斑马纹、保留 Hover。
+   本文件早期版本用 scoped 选择器重写了 thead 背景（深色渐变 + 白字），
+   但变量 --spd-p-text-secondary 在部分配色下解析不到，
+   导致表头变成「透明底 + 白字」——整行表头直接看不见。
+   现在不再覆盖配色，只保留本弹窗特有的**列宽与交互**。
+   ============================================================ */
 .qps-table {
-  width: 100%;
-  border-collapse: collapse;
   table-layout: auto;
-  font-size: var(--spd-font-size-base);
-  color: var(--spd-p-text);
 }
 
 .qps-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  padding: 10px 14px;
-  text-align: left;
-  font-size: var(--spd-font-size-table-head);
-  font-weight: 700;
-  letter-spacing: 0.3px;
-  color: var(--spd-p-bg);
-  background: linear-gradient(135deg, var(--spd-p-text-secondary), var(--spd-p-text-secondary));
   white-space: nowrap;
 }
 
@@ -242,23 +246,8 @@ function priceText(value: unknown) {
   width: 90px;
 }
 
-.qps-table tbody td {
-  padding: 9px 14px;
-  border-bottom: 1px solid var(--spd-p-bg-muted);
-  vertical-align: middle;
-}
-
-.qps-table tbody tr:nth-child(even) td {
-  background: var(--spd-p-bg-muted);
-}
-
 .qps-table tbody tr {
   cursor: pointer;
-  transition: background 0.15s;
-}
-
-.qps-table tbody tr:hover td {
-  background: var(--spd-p-primary-bg);
 }
 
 .qps-table tbody td.col-action {
@@ -278,59 +267,9 @@ function priceText(value: unknown) {
 }
 
 .qps-pagination {
-  padding: 12px 18px;
-  background: var(--spd-p-bg-subtle);
-  border-top: 1px solid var(--spd-p-border);
-}
-
-/* Buttons */
-.qps-btn {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  padding: 5px 14px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.18s, transform 0.18s, box-shadow 0.18s, color 0.18s;
-  font-family: inherit;
-}
-
-.qps-btn:hover { transform: translateY(-1px); }
-.qps-btn:active { transform: translateY(0); }
-.qps-btn:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
-
-.qps-btn-sm {
-  min-height: 28px;
-  padding: 3px 12px;
-  font-size: var(--spd-font-size-sm);
-}
-
-.qps-btn-primary {
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-strong));
-  color: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-2);
-}
-
-.qps-btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-strong));
-  box-shadow: var(--spd-p-shadow-2);
-}
-
-.qps-btn-ghost {
-  width: 32px;
-  min-height: 32px;
-  padding: 0;
-  justify-content: center;
-  background: color-mix(in srgb, var(--spd-p-bg) 18%, transparent);
-  color: var(--spd-p-bg);
-  border-color: color-mix(in srgb, var(--spd-p-bg) 30%, transparent);
-}
-
-.qps-btn-ghost:hover {
-  background: color-mix(in srgb, var(--spd-p-bg) 30%, transparent);
+  justify-content: flex-end;
+  width: 100%;
 }
 </style>

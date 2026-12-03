@@ -3,6 +3,7 @@ package com.hospital.spd.printing;
 import com.hospital.spd.common.ApiResponse;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -32,6 +33,12 @@ public class PrintTemplateController {
     @GetMapping("/{templateType}")
     public ApiResponse<Map<String, Object>> get(@PathVariable String templateType) {
         return ApiResponse.ok(printTemplateService.get(templateType));
+    }
+
+    /** 新建一条打印模板：按 (模板类型, 模板编码) 唯一，不覆盖同类型的既有模板。 */
+    @PostMapping
+    public ApiResponse<Map<String, Object>> create(@RequestBody PrintTemplateCreateRequest request) {
+        return ApiResponse.ok(printTemplateService.create(request));
     }
 
     @PutMapping("/{templateType}")

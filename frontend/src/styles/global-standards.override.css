@@ -1,0 +1,857 @@
+/* =============================================================================
+ * 全站界面标准化 · 非基础数据模块（唯一出处）
+ * =============================================================================
+ * 标准页（唯一基准）：
+ *   - 「待审批目录」frontend/src/views/catalog/PendingProductCatalogView.vue
+ *   - 「医院目录」frontend/src/views/master-data/MasterDataListView.vue
+ *     的 isHospitalCatalog 分支（由基础数据模块的 worker 维护，本文件不覆盖）
+ *
+ * 本文件只负责**基础数据管理模块以外**的页面，把它们对齐到标准页：
+ *   1. 高度链：列表确定地占满剩余高度（修复「有时未占满、刷新后又正常」）
+ *   2. 表格：表头主色实底 + 加粗白字；所有列可换行不溢出；操作列固定右侧
+ *   3. 弹窗：浅色渐变头 + 深色字 + 3px 主色竖条；底部操作条白底 + 1px 上边框
+ *   4. 分组标题：18px / 700 / 主色 3px 竖条
+ *   5. 表单控件：34px 字段令牌；选择框无「框中框」；弹窗内可滚动不裁下拉
+ *   6. 列设置按钮：warning + ghost（琥珀色）
+ *
+ * ⚠️ 加载顺序：本文件在 main.css 中**最后**引入，
+ *    以便压过各业务页 scoped 样式与组件内 import 的样式。
+ * ⚠️ 作用域：本文件不涉及 master-data 模块的类名，
+ *    基础数据模块页面由 styles/master-data/*.css 自行负责（互不干扰）。
+ * ============================================================================= */
+
+/* =============================================================================
+ * 1. 高度链：列表确定地占满剩余高度
+ * -----------------------------------------------------------------------------
+ * 【根因 —— 为什么「医院目录页列表有时未占满高度、刷新后又正常」】
+ *
+ *   高度链必须满足三个条件，任何一个缺失都会导致「表格高度 = 内容高度」：
+ *
+ *   (1) 起点容器必须有**确定高度**（不是只有 min-height）。
+ *       .spd-content-inner 之前只有 `min-height: 100%`，
+ *       在 flex 布局里它的高度是「内容高度与 100% 的较大者」，
+ *       属于**不确定高度**，浏览器无法把剩余空间分配给子项。
+ *       → 基础数据模块的 master-data-standard.override.css 补了
+ *         `height: 100% !important`，标准页因此正常；
+ *         其余页面没有这条，高度链从第一环就断了。
+ *
+ *   (2) 页面壳必须用 `flex: 1 1 0%`（弹性基准尺寸 = 0）。
+ *       写成 `flex: 0 1 auto`（默认）时，弹性基准尺寸 = 内容高度，
+ *       容器又是不确定高度 → 可用自由空间为 0 → flex-grow 分不到空间。
+ *       → 基础数据模块的 .master-page / .approval-page 已是 flex:1 1 0%；
+ *         其余页面壳（.dept-req-page / .md-page / .sys-page / .purchase-page …）
+ *         仍是 flex: 0 1 auto。
+ *
+ *   (3) 表格宿主（.ulc-table-wrap）必须在**两级父级**里都是 flex: 1 1 auto。
+ *       真实 DOM 是：
+ *         .md-table-card → .md-table-wrap → .ulc-table-wrap → el-table
+ *       .md-table-wrap 与 .ulc-table-wrap 都是孙级关系，
+ *       只设一级会让 .ulc-table-wrap 停在内容高度，
+ *       useFillHeightTable 读到的宿主高度也就是内容高度（表格永远差一截）。
+ *
+ *   「刷新后又正常」是上述 (1)(2)(3) 的时序表现：
+ *   刷新后字体/数据先就绪，元素高度恰好等于可用高度，看起来像占满了；
+ *   但只要筛选栏展开、字号切换、侧栏收起，就会再次露出「没占满」。
+ *
+ *   → 本节把三个条件一次性补齐到全站列表页，
+ *     高度由 CSS 负责，useFillHeightTable 只做「把这个高度告诉表格」的兜底。
+ * ============================================================================= */
+
+/* (1) 起点容器：确定高度（与基础数据模块保持一致）
+   ---------------------------------------------------------------------
+   ⚠️ `height: 100%` 必须配合 `overflow: hidden`：
+   有了确定高度后，内部的页面壳一旦比容器高（内容多的页面，
+   如「配置命中说明」有 KPI 卡片 + 明细卡片 + 列表），
+   超出部分会「溢出但滚不动」——因为 .spd-content 的滚动条量的是
+   .spd-content-inner 的高度，而 inner 被 height:100% 钉死在视口高度上。
+
+   → inner 自己滚动（overflow: auto），页面壳超出时 inner 出现滚动条；
+     页面内容不多时 inner 恰好一屏，不出现滚动条。
+   这与「列表占满剩余高度」不冲突：列表卡片的 flex:1 1 0% 基准
+   仍然是相对 inner 的**内容盒**高度（overflow 不改变内容盒高度）。 */
+.spd-content-inner {
+  height: 100% !important;
+  min-height: 100% !important;
+  overflow: auto !important;
+  overflow-x: hidden !important;
+}
+
+/* (2) 页面壳：弹性基准尺寸归零，吃掉全部剩余高度 */
+.spd-content-inner > .spd-unified-list,
+.spd-content-inner > .dept-req-page,
+.spd-content-inner > .md-page,
+.spd-content-inner > .sys-page,
+.spd-content-inner > .purchase-page,
+.spd-content-inner > .receiving-page,
+.spd-content-inner > .quota-page,
+.spd-content-inner > .udi-page,
+.spd-content-inner > .cold-chain-page,
+.spd-content-inner > .closure-page,
+.spd-content-inner > .stock-return-page,
+.spd-content-inner > .picking-page,
+.spd-content-inner > .invoice-page,
+.spd-content-inner > .workbench-page,
+.spd-content-inner > .inventory-page,
+.spd-content-inner > .high-value-page,
+.spd-content-inner > .regulatory-page,
+.spd-content-inner > .reconciliation-page,
+.spd-content-inner > .cockpit-page,
+.spd-content-inner > .config-page,
+.spd-content-inner > .role-page,
+.spd-content-inner > .field-option-page,
+.spd-content-inner > .print-template-page,
+.spd-content-inner > .approval-flow-page,
+.spd-content-inner > .audit-page,
+.spd-content-inner > .config-hit-page,
+.spd-content-inner > .product-detail-page,
+.spd-content-inner > .approval-detail-page,
+.spd-content-inner > .dashboard-page,
+.spd-content-inner > .standard-page,
+.spd-content-inner > .report-page,
+.spd-content-inner > .workflow-page {
+  flex: 1 1 0% !important;
+  /* 不设 min-height: min-content。
+     min-content 对「纵向 flex 列」= 所有子项 min-content 高度之和，
+     会把页面壳撑到远超容器（内容多的页面实测 1643px），
+     结果「列表占满剩余高度」失效、页面壳还溢出容器。
+     容器（.spd-content-inner）已带 overflow:auto，
+     内容真的更高时由容器滚动，页面壳保持在容器高度内。 */
+  min-height: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+/* (2b) 页面壳与列表卡片之间的**中间包装层**（各业务页自绘）
+   ---------------------------------------------------------------------
+   真实 DOM 形态很多，列表卡片通常不直接挂在页面壳下：
+     .dept-req-page   > .dept-req-table-wrap        > .md-table-card
+     .purchase-page  > .purchase-workspace          > .md-table-card
+     .receiving-page > .receiving-workspace        > .md-table-card
+     .udi-page       > .trace-layout                > .udi-panel（内含表格）
+     .invoice-page   > .invoice-list-panel          > .md-table-card
+   这些中间层历史上写的是 `flex: 0 0 auto` / `display: block`，
+   于是列表卡片拿不到「剩余高度」，表格停在内容高度（~260px）。
+
+   【统一策略：不再枚举页面类名】
+   只要一个元素是「页面壳的直接子级」且**内部含有列表卡片**，
+   它就应该参与剩余空间分配（成为纵向 flex 列）。
+   用 `:has(> .md-table-card)` 精确定位「直接子级里含列表卡片」的中间层，
+   再用一条**后代**规则把「列表卡片本身」拉成 flex:1，
+   覆盖「列表卡片藏在更深一层」的情况（如 .udi-page > .trace-layout > .udi-panel）。
+
+   ⚠️ 为什么不用更激进的 `:has()` 全后代选择器：
+     有些页面壳下面同时有「列表卡片」和「详情面板」，
+     若把所有含表格的祖先都设为 flex 列，页面布局会被打乱。
+     这里只处理「页面壳的直接子级」这一层，足够覆盖当前的 DOM 形态。 */
+.spd-content-inner > :is(
+    .spd-unified-list,
+    .dept-req-page,
+    .md-page,
+    .sys-page,
+    .purchase-page,
+    .receiving-page,
+    .quota-page,
+    .udi-page,
+    .cold-chain-page,
+    .closure-page,
+    .stock-return-page,
+    .picking-page,
+    .invoice-page,
+    .workbench-page,
+    .inventory-page,
+    .high-value-page,
+    .regulatory-page,
+    .reconciliation-page,
+    .cockpit-page,
+    .config-page,
+    .role-page,
+    .field-option-page,
+    .print-template-page,
+    .approval-flow-page,
+    .audit-page,
+    .config-hit-page,
+    .product-detail-page,
+    .approval-detail-page,
+    .dashboard-page,
+    .standard-page,
+    .report-page,
+    .workflow-page
+  ) > :has(> .md-table-card) {
+  flex: 1 1 auto !important;
+  /* min-height:auto（而不是 0）= flex 项的 automatic minimum size：
+     面板既不会被压扁到内容高度以下，也不会把里面的卡片挤出面板。 */
+  min-height: auto !important;
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+/* (3) 表格宿主：两级父级都撑满
+   说明：.md-table-wrap 与 .ulc-table-wrap 是**孙级**关系，
+   真实 DOM：.md-table-card → .md-table-wrap → .ulc-table-wrap → el-table。
+   两级都必须 flex: 1 1 auto，否则 .ulc-table-wrap 停在内容高度，
+   useFillHeightTable 读到的就是内容高度，表格永远差一截。 */
+.spd-unified-list .md-table-card,
+.spd-unified-list .master-table-card,
+.spd-unified-list > .md-table-card,
+.spd-unified-list > .master-table-card,
+.spd-unified-list .md-table-card > .md-table-wrap,
+.spd-unified-list .md-table-card > .ulc-table-wrap,
+.spd-unified-list .md-table-wrap > .ulc-table-wrap,
+.spd-unified-list .ulc-table-wrap {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 列表卡片藏在更深一层时（如 .udi-page > .trace-layout > .record-panel > 表格），
+   其**祖先链**上从页面壳往下的每一层都要参与剩余空间分配。
+   这里用「页面壳内的直接子级」定位中间层（见 2b），
+   再补一条：页面壳内的「面板容器」（.udi-panel / .invoice-list-panel 等）
+   若内部有表格，也要变成纵向 flex 列并吃掉剩余空间。 */
+.spd-content-inner > :is(
+    .spd-unified-list,
+    .dept-req-page,
+    .md-page,
+    .sys-page,
+    .purchase-page,
+    .receiving-page,
+    .quota-page,
+    .udi-page,
+    .cold-chain-page,
+    .closure-page,
+    .stock-return-page,
+    .picking-page,
+    .invoice-page,
+    .workbench-page,
+    .inventory-page,
+    .high-value-page,
+    .regulatory-page,
+    .reconciliation-page,
+    .cockpit-page,
+    .config-page,
+    .role-page,
+    .field-option-page,
+    .print-template-page,
+    .approval-flow-page,
+    .audit-page,
+    .config-hit-page
+  ) .md-table-card {
+  flex: 1 1 auto !important;
+  min-height: 320px !important;
+}
+
+/* (2c) 「面板容器」：页面壳内部、包着列表卡片的中间面板
+   ---------------------------------------------------------------------
+   典型形态：
+     .udi-page        > .record-panel                  > .md-table-card
+     .invoice-page    > .invoice-list-panel            > .md-table-card
+     .stock-return    > .hospital-catalog-panel        > .md-table-card
+   这些面板历史上没有 flex 参与剩余空间分配，于是：
+     - 被挤成内容高度（.record-panel 实测只有 32px，表格溢出面板）；
+     - 或者只分到一部分（.invoice-list-panel 511px 里卡片只拿到 376px）。
+
+   这里统一让「页面壳内、包着列表卡片的中间面板」变成纵向 flex 列 + 吃剩余空间。
+
+   ⚠️ 【关键修正】min-height 不能写成 0，也不能写死 320px
+   ---------------------------------------------------------------------
+   flex 项的 automatic minimum size（min-height:auto）会保护它不被压到内容高度以下；
+   一旦显式写 `min-height: 0`，这个保护就消失了：
+     flex-shrink 会把面板一路压扁（实测 .record-panel 被压到 32px），
+     里面的列表卡片（min-height:320px）于是**溢出**面板，
+     造成「表格压住下方内容 / 面板高度对不上」的错位。
+   而写死 320px 会在面板有 padding 时又短一截（卡片比面板还高 32px）。
+   正确做法：`min-height: auto` —— 面板的下限由**内容**决定
+   （卡片下限 320px + 面板自身 padding），既不会被压扁，也不会溢出；
+   页面内容确实放不下时，由 .spd-content-inner 的滚动条承担滚动。
+   ---------------------------------------------------------------------
+   定位方式：用 :has(> .md-table-card) 精确命中「卡片的直接父级」，
+   不再枚举面板类名（各页面面板命名不统一，枚举必然漏）。
+   另保留一条兜底：页面壳内**含表格的面板**同样转成 flex 列。 */
+.spd-content-inner > :is(
+    .spd-unified-list,
+    .dept-req-page,
+    .md-page,
+    .sys-page,
+    .purchase-page,
+    .receiving-page,
+    .quota-page,
+    .udi-page,
+    .cold-chain-page,
+    .closure-page,
+    .stock-return-page,
+    .picking-page,
+    .invoice-page,
+    .workbench-page,
+    .inventory-page,
+    .high-value-page,
+    .regulatory-page,
+    .reconciliation-page,
+    .cockpit-page,
+    .config-page,
+    .role-page,
+    .field-option-page,
+    .print-template-page,
+    .approval-flow-page,
+    .audit-page,
+    .config-hit-page
+  ) :has(> .md-table-card) {
+  flex: 1 1 auto !important;
+  min-height: auto !important;
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+/* 兜底：页面壳内的面板容器（内含原生 el-table 而非 md-table-card 的情况）
+   同样转成纵向 flex 列并吃掉剩余空间。 */
+.spd-content-inner > :is(
+    .spd-unified-list,
+    .dept-req-page,
+    .md-page,
+    .sys-page,
+    .purchase-page,
+    .receiving-page,
+    .quota-page,
+    .udi-page,
+    .cold-chain-page,
+    .closure-page,
+    .stock-return-page,
+    .picking-page,
+    .invoice-page,
+    .workbench-page,
+    .inventory-page,
+    .high-value-page,
+    .regulatory-page,
+    .reconciliation-page,
+    .cockpit-page,
+    .config-page,
+    .role-page,
+    .field-option-page,
+    .print-template-page,
+    .approval-flow-page,
+    .audit-page,
+    .config-hit-page
+  ) :is(
+    .record-panel,
+    .invoice-list-panel,
+    .hospital-catalog-panel,
+    .udi-panel,
+    .inventory-list-panel,
+    .stock-list-panel,
+    .purchase-list-panel,
+    .receiving-list-panel,
+    .cold-list-panel,
+    .udi-trace-panel,
+    .trace-panel
+  ) {
+  flex: 1 1 auto !important;
+  min-height: auto !important;
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+/* 上方固定内容很多的页面（如「配置命中说明」有 KPI 卡 + 两张明细卡 + 列表）：
+   若列表卡片可以一路压到 0，表格会被挤成一条缝、根本没法用。
+   这里给列表卡片一个「最小可用高度」下限（≈6 行），
+   页面内容超出时由 .spd-content-inner 的滚动条承担滚动。 */
+.spd-unified-list .md-table-card,
+.spd-unified-list .master-table-card {
+  min-height: 320px !important;
+}
+
+/* 表格本体在宿主内纵向撑满 */
+.spd-unified-list .ulc-table-wrap > .el-table {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* =============================================================================
+ * 2. 表格：表头主色实底 + 加粗白字
+ * -----------------------------------------------------------------------------
+ * 标准页（待审批目录 / 医院目录）表头 = 主色实底 + 白色加粗字。
+ * 其余页面的原生 el-table（未被 .ulc-table 包裹）走的是
+ * styles/components/table-overrides.css 的「浅灰底 + 深灰字」。
+ * 这里把**所有**列表页的表头统一到标准页规格。
+ * ============================================================================= */
+.spd-unified-list .el-table__header th.el-table__cell,
+.spd-unified-list table thead th,
+.spd-unified-list .master-table thead th {
+  background: var(--spd-c-primary, var(--spd-p-primary)) !important;
+  border-color: color-mix(in srgb, var(--spd-p-bg) 32%, var(--spd-c-primary, var(--spd-p-primary))) !important;
+  color: var(--spd-c-text-on-primary, var(--spd-p-text-on-primary)) !important;
+  font-weight: 700;
+}
+
+.spd-unified-list .el-table__header th.el-table__cell .cell,
+.spd-unified-list table thead th .cell,
+.spd-unified-list table thead th {
+  color: var(--spd-c-text-on-primary, var(--spd-p-text-on-primary)) !important;
+  font-weight: 700;
+}
+
+/* 原生表格（非 el-table）表头同样去掉 nowrap / 省略号，允许换行 */
+.spd-unified-list table thead th {
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+/* =============================================================================
+ * 3. 表格单元格：全部列允许换行，不允许超出列宽
+ * -----------------------------------------------------------------------------
+ * 【重点项】标准页要求「所有列允许文字换行，不允许超出列宽」。
+ *
+ * 原生表格（.master-table / .settlement-detail-table / .hospital-product-table 等）
+ * 历史上写的是 `white-space: nowrap; overflow: hidden; text-overflow: ellipsis`，
+ * 长字段被截断成「…」，用户看不到完整信息。
+ * 这里统一改成「换行 + overflow-wrap: anywhere」。
+ *
+ * ⚠️ 只作用于**数据单元格**与**表头**；
+ *    操作列按钮由第 5 节单独处理（按钮不折行、列固定右侧）。
+ * ============================================================================= */
+.spd-unified-list table td,
+.spd-unified-list table th,
+.spd-unified-list .master-table td,
+.spd-unified-list .master-table th,
+.spd-unified-list .hospital-product-table td,
+.spd-unified-list .hospital-product-table th,
+.spd-unified-list .settlement-detail-table td,
+.spd-unified-list .settlement-detail-table th,
+.spd-unified-list .compact-table td,
+.spd-unified-list .compact-table th,
+.spd-unified-list .purchase-table td,
+.spd-unified-list .purchase-table th,
+.spd-unified-list .receiving-table td,
+.spd-unified-list .receiving-table th,
+.spd-unified-list .stocktaking-detail-table td,
+.spd-unified-list .stocktaking-detail-table th {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  overflow-wrap: anywhere !important;
+  word-break: break-word !important;
+  vertical-align: top;
+}
+
+/* 数值单元格保留等宽数字 + 居中，但同样允许换行 */
+.spd-unified-list .numeric-cell {
+  white-space: normal !important;
+  text-overflow: clip !important;
+  overflow-wrap: anywhere !important;
+}
+
+/* 结算明细里刻意省略的元信息（policy / code 列表）恢复换行 */
+.spd-unified-list .settlement-cell-stack > strong,
+.spd-unified-list .settlement-cell-stack > span,
+.spd-unified-list .settlement-policy-list small,
+.spd-unified-list .settlement-code-list,
+.spd-unified-list .settlement-code-list > span {
+  overflow: visible !important;
+  white-space: normal !important;
+  text-overflow: clip !important;
+  overflow-wrap: anywhere !important;
+  word-break: break-word !important;
+}
+
+/* =============================================================================
+ * 4. 列设置按钮：warning + ghost（琥珀色）+ Columns3 图标
+ * -----------------------------------------------------------------------------
+ * 标准页：「列设置」= tone="warning" variant="ghost"，
+ * 呈琥珀色（rgb(154,97,20)），语义是「工具类 / 可调」，不与主操作混淆。
+ * 其余页面此前统一写成 tone="neutral"（灰色），与标准页不一致。
+ *
+ * 这里用 CSS 兜底（不改动各页面 .vue 的写法），把
+ * `.ulc-col-settings` 里的 SpdButton 强制拉回 warning ghost 规格；
+ * 组件里 SpdButton 的 tone 类名是稳定的
+ * （spd-btn--tone-warning / spd-btn--variant-ghost），因此用
+ * `:where()` 保持低特异度 + 后置顺序即可稳定覆盖 neutral。
+ * ============================================================================= */
+.spd-unified-list .ulc-col-settings .spd-btn--tone-neutral.spd-btn--variant-ghost {
+  border-color: var(--spd-p-btn-warning-border, var(--spd-c-warning-border)) !important;
+  background: transparent !important;
+  color: var(--spd-p-btn-warning-text, var(--spd-c-warning)) !important;
+}
+
+.spd-unified-list .ulc-col-settings .spd-btn--tone-neutral.spd-btn--variant-ghost:hover:not(:disabled):not(.is-loading) {
+  background: var(--spd-p-warning-bg, var(--spd-c-warning-bg)) !important;
+  border-color: var(--spd-p-btn-warning-border, var(--spd-c-warning-border)) !important;
+  color: var(--spd-p-btn-warning-text, var(--spd-c-warning)) !important;
+}
+
+/* =============================================================================
+ * 5. 操作列：预留宽度 + 横向滚动时固定右侧
+ * -----------------------------------------------------------------------------
+ * 标准页的操作列策略：
+ *   - 宽度下限按内容（min-width: max-content），按钮不被压扁
+ *   - 出现横向滚动条时才 fixed="right"（由 composables/useActionColumnFix 控制）
+ *   - 按钮整体不折行（避免行高跳动）
+ *
+ * 这里补齐 CSS 侧的宽度下限与不折行，
+ * 让没有接 useActionColumnFix 的页面也能有同样的观感。
+ * ============================================================================= */
+.spd-unified-list .ulc-table td.el-table__cell .cell > .ulc-actions,
+.spd-unified-list .ulc-table td.el-table__cell .cell > .row-actions,
+.spd-unified-list .ulc-table td.el-table__cell .cell > .action-buttons {
+  max-width: none;
+  min-width: max-content;
+  width: max-content;
+  flex-wrap: nowrap;
+}
+
+.spd-unified-list .ulc-table td.el-table__cell:has(.ulc-actions) .cell,
+.spd-unified-list .ulc-table td.el-table__cell:has(.row-actions) .cell {
+  white-space: nowrap !important;
+  overflow: visible;
+  text-overflow: clip;
+  flex-wrap: nowrap;
+}
+
+/* 原生表格的操作列：固定右侧 + 预留宽度 */
+.spd-unified-list table td:last-child,
+.spd-unified-list table th:last-child {
+  white-space: nowrap;
+}
+
+/* =============================================================================
+ * 6. 弹窗：浅色渐变头 + 深色字 + 3px 主色竖条
+ * -----------------------------------------------------------------------------
+ * 标准弹窗头（实测值）：
+ *   background-image: linear-gradient(rgb(247,250,251) 0%, rgb(255,255,255) 100%)
+ *   color: rgb(16,24,32)
+ *   border-bottom: 1px solid rgb(213,224,229)
+ *   ::after 左侧竖条: width 3px, linear-gradient(rgb(31,111,109), rgb(23,90,88))
+ *   h3: 22px / 700 / rgb(16,24,32)
+ *   p:  13px / 600 / rgb(74,90,102)
+ *
+ * 旧页面残留：深色底白字 / 彩色渐变头。这里统一改成标准浅色头。
+ * 涉及的弹窗头类名（各业务模块自绘）：
+ *   .modal-heading / .approval-create-head / .license-modal-head /
+ *   .foundation-modal-head / .warehouse-modal-head / .product-dialog-head /
+ *   .manufacturer-modal-head / .supplier-modal-head / .campus-modal-head
+ *   + 各业务模块自绘头（见下方追加段落）
+ * ============================================================================= */
+.modal-heading,
+.approval-create-head,
+.foundation-modal-head,
+.warehouse-modal-head,
+.manufacturer-modal-head,
+.supplier-modal-head,
+.campus-modal-head,
+.el-dialog__header {
+  position: relative;
+  background-image: linear-gradient(var(--spd-p-bg-page, #f7fafb) 0%, var(--spd-p-bg, #fff) 100%) !important;
+  background-color: var(--spd-p-bg, #fff) !important;
+  color: var(--spd-p-text-strong, #101820) !important;
+  border-bottom: 1px solid var(--spd-p-border, #d5e0e5) !important;
+  box-shadow: none !important;
+}
+
+/* 左侧 3px 主色竖条 */
+.modal-heading::after,
+.approval-create-head::after,
+.foundation-modal-head::after,
+.warehouse-modal-head::after,
+.manufacturer-modal-head::after,
+.supplier-modal-head::after,
+.campus-modal-head::after,
+.el-dialog__header::after {
+  content: "" !important;
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--spd-p-accent-bar-gradient) !important;
+  pointer-events: none;
+}
+
+/* 弹窗标题：22px / 700 / 深色
+   ⚠️ 需要覆盖到「.el-dialog__header 里的裸 h3 / .el-dialog__title」两种写法，
+   也要压过各业务页 `:deep(.el-dialog__title)` 的局部字号覆盖
+   （例如 .dept-req-smart-dialog 把它改成了 --spd-font-size-xl / 600）。
+   统一用 `body .el-dialog__header` 提高特异性，确保全站一致。 */
+body .el-dialog__header h3,
+body .el-dialog__header .el-dialog__title,
+body .el-dialog__header .modal-heading,
+.modal-heading h3,
+.approval-create-head h3,
+.foundation-modal-head h3,
+.warehouse-modal-head h3,
+.manufacturer-modal-head h3,
+.supplier-modal-head h3,
+.campus-modal-head h3,
+.el-dialog__title {
+  color: var(--spd-p-text-strong, #101820) !important;
+  font-size: var(--spd-font-size-2xl, 22px) !important;
+  font-weight: 700 !important;
+}
+
+/* 弹窗副标题：13px / 600 / 次级深灰 */
+body .el-dialog__header p,
+.modal-heading p,
+.approval-create-head p,
+.foundation-modal-head p,
+.warehouse-modal-head p,
+.manufacturer-modal-head p,
+.supplier-modal-head p,
+.campus-modal-head p {
+  color: var(--spd-p-text-secondary, #4a5a66) !important;
+  font-size: var(--spd-font-size-xs, 13px) !important;
+  font-weight: 600 !important;
+}
+
+/* 弹窗底部操作条：1px 上边框 + 纯白底 */
+.modal-footer,
+.approval-create-foot,
+.foundation-modal-foot,
+.warehouse-modal-foot,
+.manufacturer-modal-foot,
+.supplier-modal-foot,
+.campus-modal-foot,
+.el-dialog__footer {
+  border-top: 1px solid var(--spd-p-border, #d5e0e5) !important;
+  background: var(--spd-p-bg, #fff) !important;
+}
+
+/* 弹窗主体：纯白底（不再叠灰底 / 彩色渐变） */
+.modal-body,
+.approval-create-scroll,
+.foundation-modal-body,
+.warehouse-modal-body,
+.manufacturer-modal-body,
+.supplier-modal-body,
+.campus-modal-body,
+.el-dialog__body {
+  background: var(--spd-p-bg, #fff) !important;
+  color: var(--spd-p-text-strong, #101820) !important;
+}
+
+/* =============================================================================
+ * 6b. 各业务模块自绘弹窗头：统一浅色头 + 深色字 + 3px 主色竖条
+ * -----------------------------------------------------------------------------
+ * 【为什么要单独处理】
+ *   components/modal.css 里的 .modal-heading / .el-dialog__header 已经标准化，
+ *   但各业务模块还有一批**自绘弹窗头**（类名各不相同），
+ *   它们的头部历史上是「主色深渐变 + 白字」：
+ *     .qtd-dialog-header  定数包模板维护（QuotaPackageView）
+ *     .qs-dialog-header   配额包安全库存（QuotaSafetyDialog）
+ *     .qts-dialog-header  定数包模板选择（QuotaTemplateSelectorDialog）
+ *     .qps-dialog-header  配额包商品选择（QuotaProductSelectorDialog）
+ *     .sys-dialog-header  系统模块 5 个页面（用户角色 / 审计日志 /
+ *                        字段选项 / 系统配置 / 审批流设置）
+ *     .purchase-entry-header 采购管理自绘弹窗头（新增采购 / 订单明细 / 附件）
+ *     .receiving-create-titlebar / .item-dialog-titlebar
+ *                        收货验收自绘弹窗头（新增收货单 / 编辑收货明细）
+ *     .receiving-detail-header 收货验收单详情弹窗头
+ *
+ *   这些头是深底白字，与标准页的「浅底深字 + 主色竖条」观感不一致，
+ *   也违反「浅色背景 + 深色字体」原则。
+ *   这里统一改成标准规格（用 body 前缀 + !important 压过组件内 scoped 样式）。
+ *
+ * 【统一规格】（与标准页实测值一致）
+ *   背景：linear-gradient(rgb(247,250,251) 0%, rgb(255,255,255) 100%)
+ *   文字：rgb(16,24,32)
+ *   下边框：1px solid rgb(213,224,229)
+ *   ::after：左侧 3px 主色竖条
+ *   h3：22px / 700；副标题 p：13px / 600 / rgb(74,90,102)
+ * ============================================================================= */
+body .qtd-dialog-header,
+body .qs-dialog-header,
+body .qts-dialog-header,
+body .qps-dialog-header,
+body .sys-dialog-header,
+body .purchase-entry-header,
+body .receiving-create-titlebar,
+body .item-dialog-titlebar,
+body .receiving-detail-header {
+  position: relative;
+  background-image: linear-gradient(var(--spd-p-bg-page, #f7fafb) 0%, var(--spd-p-bg, #fff) 100%) !important;
+  background-color: var(--spd-p-bg, #fff) !important;
+  color: var(--spd-p-text-strong, #101820) !important;
+  border-bottom: 1px solid var(--spd-p-border, #d5e0e5) !important;
+  box-shadow: none !important;
+}
+
+/* 左侧 3px 主色竖条 */
+body .qtd-dialog-header::after,
+body .qs-dialog-header::after,
+body .qts-dialog-header::after,
+body .qps-dialog-header::after,
+body .sys-dialog-header::after,
+body .purchase-entry-header::after,
+body .receiving-create-titlebar::after,
+body .item-dialog-titlebar::after,
+body .receiving-detail-header::after {
+  content: "" !important;
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--spd-p-accent-bar-gradient) !important;
+  pointer-events: none;
+}
+
+/* 标题：22px / 700 / 深色 */
+body .qtd-dialog-header h3,
+body .qs-dialog-header h3,
+body .qts-dialog-header h3,
+body .qps-dialog-header h3,
+body .sys-dialog-header h3,
+body .purchase-entry-header h3,
+body .receiving-create-titlebar strong,
+body .item-dialog-titlebar strong,
+body .receiving-detail-header h3 {
+  color: var(--spd-p-text-strong, #101820) !important;
+  font-size: var(--spd-font-size-2xl, 22px) !important;
+  font-weight: 700 !important;
+}
+
+/* 副标题：13px / 600 / 次级深灰 */
+body .qtd-dialog-header p,
+body .qs-dialog-header p,
+body .qts-dialog-header p,
+body .qps-dialog-header p,
+body .sys-dialog-header p,
+body .purchase-entry-header p,
+body .receiving-detail-header p {
+  color: var(--spd-p-text-secondary, #4a5a66) !important;
+  font-size: var(--spd-font-size-xs, 13px) !important;
+  font-weight: 600 !important;
+}
+
+/* 头部关闭按钮：浅底上的中性样式，hover 才转危险色 */
+body .qtd-dialog-header .spd-btn,
+body .qs-dialog-header .spd-btn,
+body .qts-dialog-header .spd-btn,
+body .qps-dialog-header .spd-btn,
+body .sys-dialog-header .spd-btn,
+body .purchase-entry-header .spd-btn,
+body .receiving-create-titlebar .spd-btn,
+body .item-dialog-titlebar .spd-btn,
+body .receiving-detail-header .spd-btn {
+  background: var(--spd-p-bg, #fff) !important;
+  border: 1px solid var(--spd-p-border, #d5e0e5) !important;
+  color: var(--spd-p-text-secondary, #4a5a66) !important;
+  box-shadow: none !important;
+}
+
+body .qtd-dialog-header .spd-btn:hover:not(:disabled),
+body .qs-dialog-header .spd-btn:hover:not(:disabled),
+body .qts-dialog-header .spd-btn:hover:not(:disabled),
+body .qps-dialog-header .spd-btn:hover:not(:disabled),
+body .sys-dialog-header .spd-btn:hover:not(:disabled),
+body .purchase-entry-header .spd-btn:hover:not(:disabled),
+body .receiving-create-titlebar .spd-btn:hover:not(:disabled),
+body .item-dialog-titlebar .spd-btn:hover:not(:disabled),
+body .receiving-detail-header .spd-btn:hover:not(:disabled) {
+  border-color: var(--spd-p-danger, var(--spd-c-danger)) !important;
+  background: var(--spd-p-danger-bg, var(--spd-c-chip-bg-danger)) !important;
+  color: var(--spd-p-danger, var(--spd-c-danger)) !important;
+}
+
+/* 弹窗主体：纯白底 */
+body .qtd-dialog-body,
+body .qs-dialog-body,
+body .qts-dialog-body,
+body .qps-dialog-body,
+body .sys-dialog-body {
+  background: var(--spd-p-bg, #fff) !important;
+  color: var(--spd-p-text-strong, #101820) !important;
+}
+
+/* 弹窗底部操作条：1px 上边框 + 纯白底 */
+body .qtd-dialog-actions,
+body .qs-dialog-actions,
+body .qts-dialog-actions,
+body .qps-dialog-actions,
+body .sys-dialog-actions,
+body .sys-dialog-footer {
+  border-top: 1px solid var(--spd-p-border, #d5e0e5) !important;
+  background: var(--spd-p-bg, #fff) !important;
+}
+
+/* =============================================================================
+ * 7. 弹窗分组标题：18px / 700 + 主色 3px 竖条
+ * -----------------------------------------------------------------------------
+ * 标准页分组标题：18px / 700 / --spd-p-text-strong，左侧 3px×14px 主色竖条。
+ * ============================================================================= */
+.spd-unified-list .modal-form .form-section-title,
+.spd-unified-list .modal-form h4,
+.spd-unified-list .approval-create-section h4,
+.spd-unified-list .section-title.compact h3 {
+  color: var(--spd-p-text-strong) !important;
+  font-size: var(--spd-font-size-lg, 18px) !important;
+  font-weight: 700 !important;
+}
+
+/* =============================================================================
+ * 8. 表单控件：34px 字段令牌 + 去掉「框中框」
+ * -----------------------------------------------------------------------------
+ * 标准页表单控件：34px 高（--spd-p-field-height）、1px 描边
+ * （--spd-p-field-border）、无内外双层边框、focus 环一致。
+ *
+ * 「框中框」的来源：外层包裹容器（label / div）画了一圈实体边框，
+ * 内层 input 又被全局 input 规则画了一圈 → 两圈。
+ * 这里把外层容器的边框去掉，只保留内层控件那一圈。
+ *
+ * ⚠️ 只针对「包裹原生 input 的容器」；Element Plus 的 .el-input__wrapper /
+ *    .el-select__wrapper 本身就是唯一一层，不要动。
+ * ============================================================================= */
+.spd-unified-list .md-input,
+.spd-unified-list .md-select {
+  height: var(--spd-p-field-height) !important;
+  min-height: var(--spd-p-field-height) !important;
+  max-height: var(--spd-p-field-height) !important;
+  border-radius: var(--spd-p-field-radius) !important;
+  font-size: var(--spd-font-size-base) !important;
+}
+
+/* =============================================================================
+ * 9. 弹窗高度与滚动：确保 el-select 下拉不被裁切
+ * -----------------------------------------------------------------------------
+ * 【问题】el-select 的下拉面板被 teleport 到 body，而弹窗 body 常带
+ *   `overflow: auto` + `max-height`，浮层本身在 body 上不受弹窗约束，
+ *   但**弹窗容器的 overflow 会裁掉「从弹窗边缘溢出」的部分**，
+ *   在弹窗靠近视口底部时出现「下拉只剩一半 / 选项看不见」。
+ *
+ * 【修法】
+ *   1) 弹窗容器本身不裁切内容（去掉对 body 的 max-height 二次限制），
+ *      让内容区自己滚动（.el-dialog__body 已经是 overflow:auto）。
+ *   2) 弹窗最大高度留出足够空间：min(calc(100vh - 120px), 82vh)，
+ *      比原来的 60vh / 75vh 更宽松，下拉展开时仍有空间。
+ *   3) 浮层 z-index 抬到弹窗遮罩之上（components/popper-layer.css 已做），
+ *      这里补一条「弹窗内 el-select 的下拉宽度跟随触发器」，
+ *      避免 teleport 后宽度不匹配。
+ * ============================================================================= */
+.el-dialog,
+.el-message-box {
+  max-height: min(calc(100vh - 120px), 82vh) !important;
+}
+
+.el-dialog .el-select__wrapper,
+.el-dialog .el-input__wrapper {
+  /* 保持 Element Plus 原生 flex 布局（display:block 会让箭头跑位） */
+  display: flex;
+  width: 100%;
+}
+
+/* =============================================================================
+ * 10. 「移除 / 删除」类危险按钮：浅底 + 深色字，hover 才转危险红
+ * -----------------------------------------------------------------------------
+ * 绝不使用纯黑 / 黑底黑字（浅色弹窗底上完全看不清）。
+ * ============================================================================= */
+.spd-unified-list .spd-btn--tone-danger.spd-btn--variant-ghost,
+.spd-unified-list .spd-btn--tone-danger.spd-btn--variant-soft {
+  border-color: var(--spd-p-danger-border, var(--spd-c-danger-border)) !important;
+  background: var(--spd-p-danger-bg, var(--spd-c-danger-bg)) !important;
+  color: var(--spd-p-danger, var(--spd-c-danger)) !important;
+}
+
+.spd-unified-list .spd-btn--tone-danger.spd-btn--variant-ghost:hover:not(:disabled):not(.is-loading) {
+  background: var(--spd-p-danger-bg, var(--spd-c-danger-bg)) !important;
+  border-color: var(--spd-p-danger, var(--spd-c-danger)) !important;
+  color: var(--spd-p-danger, var(--spd-c-danger)) !important;
+}

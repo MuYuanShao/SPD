@@ -38,7 +38,16 @@ public class DepartmentService {
 
     /** 分页查询科室列表 */
     public MasterDataPage departments(Map<String, String> params) {
-        PageRequest pageReq = PageRequest.from(params);
+        return departments(params, PageRequest.from(params));
+    }
+
+    /**
+     * 按指定分页参数查询科室列表。
+     *
+     * <p>导出场景传入 {@link PageRequest#forExport()}（不分页），
+     * 保证导出的是「当前筛选条件下的全部数据」而不是当前页。
+     */
+    private MasterDataPage departments(Map<String, String> params, PageRequest pageReq) {
         List<Object> args = new ArrayList<>();
         String fromClause = """
                 FROM sys_dept d
@@ -166,9 +175,14 @@ public class DepartmentService {
         return Map.of("deletedRows", deletedRows);
     }
 
-    /** 导出科室 */
+    /**
+     * 导出科室
+     *
+     * <p>【BUG 修复】原实现复用分页查询，导出的只是**当前页**的数据。
+     * 现在改用不分页查询，导出「当前筛选条件下的全部数据」。
+     */
     public List<Map<String, Object>> exportDepartments(Map<String, String> params) {
-        return departments(params).rows();
+        return departments(params, PageRequest.forExport()).rows();
     }
 
     public List<Map<String, Object>> departmentWarehouses(String deptCode) {

@@ -155,6 +155,37 @@ For high-value consumable traceability, SPD records usage and deducts inventory 
 
 Department requisition entry should first show historical department requisition order summaries. Creating a new requisition should show the current department catalog only, not the full hospital catalog.
 
+## Dialog And Table Standardization
+
+Dialogs and lists are standardized on two separate tracks. Confusing them is a recurring mistake — read this section before touching either.
+
+### Dialogs (all dialogs, site-wide)
+
+`frontend/src/components/common/BaseModal.vue` is the **only** dialog shell in the system. Content-layer classes live in `frontend/src/styles/components/spd-modal-template.css`.
+
+Rules:
+
+- Every dialog must use `BaseModal`. Do not hand-roll a `modal-mask` section and do not use `el-dialog`.
+- The benchmark is 库房/货位管理 → 新增货位 (`frontend/src/components/master-data/WarehouseLocationDialog.vue`), with 新增库房 (`WarehouseDialog.vue`) as the second reference.
+- Shell guarantees (do not re-implement): absolutely centered, light gradient header with dark bold title and a 3px primary accent bar, borderless close button, pure white body, pure white footer with a 1px top border.
+- Content layer: `.spd-modal-split` puts filters/forms on top and lists below. Form controls must be `el-input` / `el-select` / `el-date-picker` — a single border ring only, never a bordered wrapper around a bordered control. Required markers are red.
+- A dialog that contains a list must use the full two-section split. A dialog with only a form uses `.spd-modal-split__form` alone (do not leave an empty list section). A text-only confirmation uses `BaseConfirmModal` and needs no split at all.
+- **Lists inside dialogs are capped at 6 columns.** Pick the columns the user actually decides on (primary identifier, key state, key quantity/amount, one actions column). Push anything else into a detail area instead of widening the table. This cap applies to read-only list columns only — form inputs are form fields and are not capped.
+- **Filter and form fields in a dialog lay out 2 or more per row.** A single field may take a full row only when it needs the width (date range, long text) or when it is the only field. Grid: `.spd-modal-filter-grid`, with `.spd-modal-filter-grid__full` for a full-width item.
+- Lists inside dialogs use `.spd-modal-table`: `#F5F7FA` header, 700 weight, dark text, pure white rows, **no zebra striping**, hover highlight retained.
+- Substantive list actions (确认 / 核销 / 终止 / 删除) must go through a confirmation dialog. Reuse `frontend/src/components/common/BaseConfirmModal.vue`.
+- `ElMessageBox` is **not** a substitute for `BaseModal` or `BaseConfirmModal`. It was long broken in this project (`.el-overlay-message-box` centering was suppressed, so confirm boxes rendered in the top-left corner) and was fixed in `frontend/src/styles/components/modal.css`; prefer the shared components so the standard is not bypassed again.
+
+### Page-level lists (not dialogs)
+
+Page-level tables are a **separate** track from dialog tables. Do not apply dialog table styling to them.
+
+- Header color stays as-is: primary solid fill (`rgb(31, 111, 109)`) with white text, from `.spd-unified-list .ulc-table .el-table__header th.el-table__cell`.
+- Rows are pure white with **no zebra striping**.
+- Hover highlight is retained: the row under the cursor is highlighted.
+
+The only difference from dialog tables is the header color. Everything else matches.
+
 ## Verification
 
 After backend changes, run focused tests when possible:

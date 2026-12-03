@@ -7,6 +7,7 @@ import com.hospital.spd.supplychain.PurchaseOrderActionRequest;
 import com.hospital.spd.system.service.ApprovalFlowGuard;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.dao.DuplicateKeyException;
 import java.math.BigDecimal;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
@@ -33,7 +34,14 @@ final class MixedPurchasePlanService {
         if(!(request.get("demandNos") instanceof List<?> raw))throw new IllegalArgumentException("请选择已审核需求");
         var nos=raw.stream().map(String::valueOf).map(String::trim).filter(s->!s.isBlank()).distinct().toList();
         if(nos.isEmpty())throw new IllegalArgumentException("请选择已审核需求");
-        var args=new ArrayList<Object>(nos);var where=new StringBuilder(" WHERE pd.demand_no IN ("+String.join(",",Collections.nCopies(nos.size(),"?"))+") AND pd.demand_status='approved'");
+        var args=new ArrayList<Object>(nos);
+        // 已审核、且尚未被任何采购计划占用的需求才可转计划。
+        // purchase_plan_demand.demand_id 与 purchase_plan_item.demand_id 上都有唯一键，
+        // 若把「已生成过计划但状态仍是 approved」的历史数据再放进来，
+        // 插入 purchase_plan_item 会撞 uk_plan_item_demand 并抛成 500 数据库异常。
+        var where=new StringBuilder(" WHERE pd.demand_no IN ("+String.join(",",Collections.nCopies(nos.size(),"?"))+") AND pd.demand_status='approved'"
+                +" AND NOT EXISTS(SELECT 1 FROM purchase_plan_demand pdq WHERE pdq.demand_id=pd.demand_id)"
+                +" AND NOT EXISTS(SELECT 1 FROM purchase_plan_item pqi WHERE pqi.demand_id=pd.demand_id)");
         scope.appendScope(where,args,"pd.dept_id","pd.create_by");
         var lines=db.queryForList("""
                 SELECT pd.demand_id,pd.demand_no,pd.product_id,pd.approved_quantity,pd.dept_id,
@@ -50,9 +58,15 @@ final class MixedPurchasePlanService {
             ps.setString(1,no);ps.setString(2,Objects.toString(request.get("remark"),"由已审核采购需求生成"));ps.setObject(3,operators.current().userId());ps.setObject(4,operators.current().deptId());return ps;},key);
         long id=Objects.requireNonNull(key.getKey()).longValue();
         for(var l:lines){
-            db.update("INSERT INTO purchase_plan_item(plan_id,demand_id,product_id,supplier_id,quantity,unit,estimated_unit_price) VALUES(?,?,?,?,?,?,?)",
-                    id,l.get("demand_id"),l.get("product_id"),l.get("supplier_id"),l.get("approved_quantity"),l.get("unit"),l.get("purchase_price"));
-            db.update("INSERT INTO purchase_plan_demand(plan_id,demand_id,allocated_quantity) VALUES(?,?,?)",id,l.get("demand_id"),l.get("approved_quantity"));
+            try{
+                db.update("INSERT INTO purchase_plan_item(plan_id,demand_id,product_id,supplier_id,quantity,unit,estimated_unit_price) VALUES(?,?,?,?,?,?,?)",
+                        id,l.get("demand_id"),l.get("product_id"),l.get("supplier_id"),l.get("approved_quantity"),l.get("unit"),l.get("purchase_price"));
+                db.update("INSERT INTO purchase_plan_demand(plan_id,demand_id,allocated_quantity) VALUES(?,?,?)",id,l.get("demand_id"),l.get("approved_quantity"));
+            }catch(DuplicateKeyException e){
+                // 唯一键兜底：并发下同一需求被两个请求同时转计划时，
+                // 不要把数据库异常抛给前端，让它以可读的业务提示回滚。
+                throw new IllegalArgumentException("需求已被其他操作转计划，请刷新后重试");
+            }
             if(db.update("UPDATE purchase_demand SET demand_status='planned' WHERE demand_id=? AND demand_status='approved'",l.get("demand_id"))!=1)
                 throw new IllegalArgumentException("需求状态已变化，请刷新");
         }

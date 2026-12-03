@@ -1,6 +1,5 @@
-<script setup lang="ts">
+SKIP (not found): /* ---------- 弹窗 ---------- */ <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { Teleport } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Database,
@@ -20,8 +19,9 @@ import {
   Users,
   X
 } from '@lucide/vue'
-import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
+import BaseModal from '../../components/common/BaseModal.vue'
+import SpdFilterBar from '../../components/common/SpdFilterBar.vue'
 import {
   assignRolePermissions,
   assignUserRoles,
@@ -98,7 +98,15 @@ const permissionForm = reactive({
 
 const selectedUser = computed(() => users.value.find(item => item.userId === selectedUserIds.value[0]))
 const selectedRole = computed(() => roles.value.find(item => item.roleId === selectedRoleIds.value[0]))
-const title = computed(() => pageMode.value === 'role' ? '角色权限' : '用户管理')
+
+/** 标准弹窗标题：新增 / 编辑 / 分配 类弹窗统一用 BaseModal 承载 */
+const modalTitle = computed(() => {
+  if (modal.value === 'user') return editingUserId.value ? '编辑用户' : '新增用户'
+  if (modal.value === 'role') return editingRoleId.value ? '编辑角色' : '新增角色'
+  if (modal.value === 'user-role') return `为 ${selectedUser.value?.realName ?? ''} 分配角色`
+  if (modal.value === 'role-permission') return `为 ${selectedRole.value?.roleName ?? ''} 分配菜单与按钮权限`
+  return '数据权限'
+})
 
 function roleIdsFrom(row?: UserRow) {
   return row?.roleIds ? row.roleIds.split(',').map(Number).filter(Boolean) : []
@@ -131,6 +139,18 @@ function changeUserPage(p: number, s?: number) { if (s !== undefined) userPagina
 function changeRolePage(p: number, s?: number) { if (s !== undefined) rolePagination.size = s; rolePagination.page = p; loadAll() }
 function changeUserPageSize(s: number) { changeUserPage(1, s) }
 function changeRolePageSize(s: number) { changeRolePage(1, s) }
+
+/** 「重置」：清空当前模式下的筛选条件并回到第一页后重新查询 */
+function resetQuery() {
+  if (pageMode.value === 'user') {
+    userQuery.username = ''
+    userPagination.page = 1
+  } else {
+    roleQuery.roleName = ''
+    rolePagination.page = 1
+  }
+  loadAll()
+}
 
 function openUserCreate() {
   userFormError.value = ''
@@ -401,14 +421,7 @@ const roleListColSettingsPop = useColSettingsPopover({
 <template>
   <div class="sys-page spd-unified-list">
 
-    <MdPageHeader
-      :title="title"
-      :loading="loading"
-      :show-refresh="false"
-      @refresh="loadAll"
-    />
-
-    <!-- Tab -->
+    <!-- Tab：用户管理 / 角色权限 是页内模式切换，保留 -->
     <div class="sys-tabs">
       <button type="button" :class="['sys-tab', { active: pageMode === 'user' }]" @click="switchToUser">
         <LayoutList :size="14" /> 用户管理
@@ -418,67 +431,29 @@ const roleListColSettingsPop = useColSettingsPopover({
       </button>
     </div>
 
-    <!-- 工具栏 -->
-    <div class="sys-toolbar-panel">
-      <div class="sys-toolbar-search">
-        <i class="sys-toolbar-search-icon"><Search :size="15" /></i>
+    <!-- 筛选区：统一使用 SpdFilterBar（按钮顺序「重置 → 查询」） -->
+    <SpdFilterBar :loading="loading" @submit="loadAll" @reset="resetQuery">
+      <label v-if="pageMode === 'user'">
+        <span>用户名 / 姓名 / 科室</span>
         <input
-          v-if="pageMode === 'user'"
           v-model="userQuery.username"
-          placeholder="用户名 / 姓名 / 科室"
+          class="md-input"
+          placeholder="搜索用户名 / 姓名 / 科室"
+          aria-label="用户名、姓名或科室"
           @keyup.enter="loadAll"
         />
+      </label>
+      <label v-else>
+        <span>角色名称 / 编码</span>
         <input
-          v-else
           v-model="roleQuery.roleName"
-          placeholder="角色名称 / 编码"
+          class="md-input"
+          placeholder="搜索角色名称 / 编码"
+          aria-label="角色名称或编码"
           @keyup.enter="loadAll"
         />
-      </div>
-      <div class="sys-toolbar-actions">
-        <SpdButton label="查询" tone="primary" @click="loadAll">
-          <template #icon><Search :size="15" /></template>
-        </SpdButton>
-        <SpdButton label="重置" tone="neutral" @click="loadAll">
-          <template #icon><RefreshCw :size="15" /></template>
-        </SpdButton>
-        <i class="sys-toolbar-sep"></i>
-        <template v-if="pageMode === 'user'">
-          <SpdButton label="新增用户" tone="primary" v-if="authStore.hasPermission('user:create')" @click="openUserCreate">
-          <template #icon><Plus :size="15" /></template>
-        </SpdButton>
-          <SpdButton label="编辑" tone="primary" v-if="authStore.hasPermission('user:update')" @click="openUserEdit()">
-          <template #icon><Pencil :size="15" /></template>
-        </SpdButton>
-          <SpdButton label="删除" tone="danger" v-if="authStore.hasPermission('user:delete')" @click="removeUsers">
-          <template #icon><Trash2 :size="15" /></template>
-        </SpdButton>
-          <SpdButton label="重置密码" tone="warning" v-if="authStore.hasPermission('user:reset-password')" @click="resetPasswords">
-          <template #icon><KeyRound :size="15" /></template>
-        </SpdButton>
-          <SpdButton label="分配角色" tone="primary" v-if="authStore.hasPermission('user:assign-role')" @click="openUserRoleAssign">
-          <template #icon><UserCheck :size="15" /></template>
-        </SpdButton>
-        </template>
-        <template v-else>
-          <SpdButton label="新增角色" tone="primary" v-if="authStore.hasPermission('role:create')" @click="openRoleCreate">
-          <template #icon><Plus :size="15" /></template>
-        </SpdButton>
-          <SpdButton label="编辑" tone="primary" v-if="authStore.hasPermission('role:update')" @click="openRoleEdit()">
-          <template #icon><Pencil :size="15" /></template>
-        </SpdButton>
-          <SpdButton label="删除" tone="danger" v-if="authStore.hasPermission('role:delete')" @click="removeRoles">
-          <template #icon><Trash2 :size="15" /></template>
-        </SpdButton>
-          <SpdButton label="分配权限" tone="primary" v-if="authStore.hasPermission('role:assign-permission')" @click="openPermissionAssign">
-          <template #icon><ShieldCheck :size="15" /></template>
-        </SpdButton>
-          <SpdButton label="数据权限" tone="primary" v-if="authStore.hasPermission('role:data-permission')" @click="openDataPermission">
-          <template #icon><Database :size="15" /></template>
-        </SpdButton>
-        </template>
-      </div>
-    </div>
+      </label>
+    </SpdFilterBar>
 
     <!-- 消息：保存 / 操作反馈统一走顶部 ElMessage 弹层，不再占用页面空间 -->
 
@@ -488,6 +463,22 @@ const roleListColSettingsPop = useColSettingsPopover({
       <!-- 用户列表 -->
       <MdDataTableCard v-if="pageMode === 'user'" class="master-table-card">
           <template #toolbar>
+            <!-- 动作按钮统一排在「列设置」之前；「列设置」固定为最后一个元素。 -->
+            <SpdButton label="新增用户" tone="primary" v-if="authStore.hasPermission('user:create')" @click="openUserCreate">
+              <template #icon><Plus :size="15" /></template>
+            </SpdButton>
+            <SpdButton label="编辑" tone="primary" v-if="authStore.hasPermission('user:update')" @click="openUserEdit()">
+              <template #icon><Pencil :size="15" /></template>
+            </SpdButton>
+            <SpdButton label="删除" tone="danger" v-if="authStore.hasPermission('user:delete')" @click="removeUsers">
+              <template #icon><Trash2 :size="15" /></template>
+            </SpdButton>
+            <SpdButton label="重置密码" tone="warning" v-if="authStore.hasPermission('user:reset-password')" @click="resetPasswords">
+              <template #icon><KeyRound :size="15" /></template>
+            </SpdButton>
+            <SpdButton label="分配角色" tone="primary" v-if="authStore.hasPermission('user:assign-role')" @click="openUserRoleAssign">
+              <template #icon><UserCheck :size="15" /></template>
+            </SpdButton>
             <div class="ulc-col-settings">
               <SpdButton
                 ref="userListColSettingsAnchorRef"
@@ -697,6 +688,22 @@ ref="userListColSettingsPopRef"
       <!-- 角色列表 -->
       <MdDataTableCard v-else class="master-table-card">
           <template #toolbar>
+            <!-- 动作按钮统一排在「列设置」之前；「列设置」固定为最后一个元素。 -->
+            <SpdButton label="新增角色" tone="primary" v-if="authStore.hasPermission('role:create')" @click="openRoleCreate">
+              <template #icon><Plus :size="15" /></template>
+            </SpdButton>
+            <SpdButton label="编辑" tone="primary" v-if="authStore.hasPermission('role:update')" @click="openRoleEdit()">
+              <template #icon><Pencil :size="15" /></template>
+            </SpdButton>
+            <SpdButton label="删除" tone="danger" v-if="authStore.hasPermission('role:delete')" @click="removeRoles">
+              <template #icon><Trash2 :size="15" /></template>
+            </SpdButton>
+            <SpdButton label="分配权限" tone="primary" v-if="authStore.hasPermission('role:assign-permission')" @click="openPermissionAssign">
+              <template #icon><ShieldCheck :size="15" /></template>
+            </SpdButton>
+            <SpdButton label="数据权限" tone="primary" v-if="authStore.hasPermission('role:data-permission')" @click="openDataPermission">
+              <template #icon><Database :size="15" /></template>
+            </SpdButton>
             <div class="ulc-col-settings">
               <SpdButton
                 ref="roleListColSettingsAnchorRef"
@@ -885,25 +892,15 @@ ref="roleListColSettingsPopRef"
       </MdDataTableCard>
     </div>
 
-    <!-- 弹窗 -->
-    <Teleport to="body">
-    <div v-if="modal" class="sys-dialog-mask" @click.self="modal = null">
-      <div class="sys-dialog">
-        <div class="sys-dialog-header">
-          <h3>
-            {{
-              modal === 'user' ? (editingUserId ? '编辑用户' : '新增用户')
-              : modal === 'role' ? (editingRoleId ? '编辑角色' : '新增角色')
-              : modal === 'user-role' ? `为 ${selectedUser?.realName} 分配角色`
-              : modal === 'role-permission' ? `为 ${selectedRole?.roleName} 分配菜单与按钮权限`
-              : '数据权限'
-            }}
-          </h3>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" @click="modal = null">
-          <template #icon><X :size="16" /></template>
-        </SpdButton>
-        </div>
-        <div class="sys-dialog-body">
+    <!-- 弹窗：统一使用全站标准弹窗组件 BaseModal -->
+    <BaseModal
+      :open="modal !== null"
+      :title="modalTitle"
+      subtitle="系统管理"
+      size="lg"
+      @close="modal = null"
+    >
+      <template #body>
 
           <!-- 用户表单 -->
           <div v-if="modal === 'user'" class="sys-form-grid">
@@ -912,9 +909,25 @@ ref="roleListColSettingsPopRef"
             <label><span>真实姓名</span><input v-model="userForm.realName" class="sys-input" /></label>
             <label><span>手机号</span><input v-model="userForm.phone" class="sys-input" /></label>
             <label><span>邮箱</span><input v-model="userForm.email" class="sys-input" /></label>
-            <label><span>性别</span><select v-model.number="userForm.gender" class="sys-select"><option :value="0">未知</option><option :value="1">男</option><option :value="2">女</option></select></label>
-            <label><span>所属科室</span><select v-model="userForm.deptId" class="sys-select"><option :value="0">未选择</option><option v-for="d in departments" :key="d.deptId" :value="d.deptId">{{ d.deptName }}</option></select></label>
-            <label><span>状态</span><select v-model.number="userForm.status" class="sys-select"><option :value="1">启用</option><option :value="0">停用</option></select></label>
+            <label><span>性别</span>
+              <el-select v-model.number="userForm.gender" popper-class="spd-select-popper" placeholder="请选择性别">
+                <el-option label="未知" :value="0" />
+                <el-option label="男" :value="1" />
+                <el-option label="女" :value="2" />
+              </el-select>
+            </label>
+            <label><span>所属科室</span>
+              <el-select v-model.number="userForm.deptId" popper-class="spd-select-popper" placeholder="请选择所属科室">
+                <el-option label="未选择" :value="0" />
+                <el-option v-for="d in departments" :key="d.deptId" :label="d.deptName" :value="d.deptId" />
+              </el-select>
+            </label>
+            <label><span>状态</span>
+              <el-select v-model.number="userForm.status" popper-class="spd-select-popper" placeholder="请选择状态">
+                <el-option label="启用" :value="1" />
+                <el-option label="停用" :value="0" />
+              </el-select>
+            </label>
             <label class="wide"><span>角色分配</span></label>
             <div class="sys-perm-checkboxes">
               <label v-for="r in roles" :key="r.roleId"><input v-model="userForm.roleIds" type="checkbox" :value="r.roleId" /> {{ r.roleName }}</label>
@@ -926,8 +939,21 @@ ref="roleListColSettingsPopRef"
           <div v-else-if="modal === 'role'" class="sys-form-grid">
             <label><span>角色名称</span><input v-model="roleForm.roleName" class="sys-input" /></label>
             <label><span>角色编码</span><input v-model="roleForm.roleCode" class="sys-input" :disabled="Boolean(editingRoleId)" /></label>
-            <label><span>数据权限</span><select v-model.number="roleForm.dataScope" class="sys-select"><option :value="1">全部数据</option><option :value="2">本部门数据</option><option :value="3">本部门及子部门</option><option :value="4">仅本人数据</option><option :value="5">自定义部门</option></select></label>
-            <label><span>状态</span><select v-model.number="roleForm.status" class="sys-select"><option :value="1">启用</option><option :value="0">停用</option></select></label>
+            <label><span>数据权限</span>
+              <el-select v-model.number="roleForm.dataScope" popper-class="spd-select-popper" placeholder="请选择数据权限">
+                <el-option label="全部数据" :value="1" />
+                <el-option label="本部门数据" :value="2" />
+                <el-option label="本部门及子部门" :value="3" />
+                <el-option label="仅本人数据" :value="4" />
+                <el-option label="自定义部门" :value="5" />
+              </el-select>
+            </label>
+            <label><span>状态</span>
+              <el-select v-model.number="roleForm.status" popper-class="spd-select-popper" placeholder="请选择状态">
+                <el-option label="启用" :value="1" />
+                <el-option label="停用" :value="0" />
+              </el-select>
+            </label>
             <label><span>排序</span><input v-model.number="roleForm.sortOrder" type="number" class="sys-input" /></label>
             <label class="wide"><span>角色说明</span><textarea v-model="roleForm.description" class="sys-textarea" rows="2" /></label>
           </div>
@@ -944,34 +970,40 @@ ref="roleListColSettingsPopRef"
 
           <!-- 数据权限 -->
           <div v-else class="sys-form-grid">
-            <label><span>数据权限范围</span><select v-model.number="permissionForm.dataScope" class="sys-select"><option :value="1">全部数据</option><option :value="2">本部门数据</option><option :value="3">本部门及子部门</option><option :value="4">仅本人数据</option><option :value="5">自定义部门</option></select></label>
+            <label><span>数据权限范围</span>
+              <el-select v-model.number="permissionForm.dataScope" popper-class="spd-select-popper" placeholder="请选择数据权限范围">
+                <el-option label="全部数据" :value="1" />
+                <el-option label="本部门数据" :value="2" />
+                <el-option label="本部门及子部门" :value="3" />
+                <el-option label="仅本人数据" :value="4" />
+                <el-option label="自定义部门" :value="5" />
+              </el-select>
+            </label>
             <div v-if="permissionForm.dataScope === 5" class="sys-perm-checkboxes wide">
               <label v-for="d in departments" :key="d.deptId"><input v-model="permissionForm.deptIds" type="checkbox" :value="d.deptId" /> {{ d.deptName }}</label>
             </div>
           </div>
 
-        </div>
-        <div class="sys-dialog-footer">
-          <SpdButton label="取消" tone="neutral" @click="modal = null"></SpdButton>
-          <SpdButton label="保存" tone="success" v-if="modal === 'user'" @click="saveUser">
+      </template>
+      <template #footer>
+        <SpdButton label="取消" tone="neutral" @click="modal = null"></SpdButton>
+        <SpdButton label="保存" tone="success" v-if="modal === 'user'" @click="saveUser">
           <template #icon><Save :size="15" /></template>
         </SpdButton>
-          <SpdButton label="保存" tone="success" v-else-if="modal === 'role'" @click="saveRole">
+        <SpdButton label="保存" tone="success" v-else-if="modal === 'role'" @click="saveRole">
           <template #icon><Save :size="15" /></template>
         </SpdButton>
-          <SpdButton label="保存" tone="success" v-else-if="modal === 'user-role'" @click="saveUserRoles">
+        <SpdButton label="保存" tone="success" v-else-if="modal === 'user-role'" @click="saveUserRoles">
           <template #icon><Save :size="15" /></template>
         </SpdButton>
-          <SpdButton label="保存" tone="success" v-else-if="modal === 'role-permission'" @click="saveRolePermissions">
+        <SpdButton label="保存" tone="success" v-else-if="modal === 'role-permission'" @click="saveRolePermissions">
           <template #icon><Save :size="15" /></template>
         </SpdButton>
-          <SpdButton label="保存" tone="success" v-else @click="saveDataPermission">
+        <SpdButton label="保存" tone="success" v-else @click="saveDataPermission">
           <template #icon><Save :size="15" /></template>
         </SpdButton>
-        </div>
-      </div>
-    </div>
-    </Teleport>
+      </template>
+    </BaseModal>
 
   </div>
 </template>
@@ -980,12 +1012,12 @@ ref="roleListColSettingsPopRef"
 /* =====================================================================
    系统管理 · 用户管理 / 角色权限
    ---------------------------------------------------------------------
-   设计目标：
-   1. 顶部 4 张主题色 KPI 卡（用户/角色分主题色系）。
-   2. Tab：文字 underline 激活态。
-   3. 工具栏：搜索框 + 动作按钮组，同色系按钮。
+   设计目标（统一列表页标准）：
+   1. 无页面标题、无 KPI 概览卡片：筛选区（SpdFilterBar）→ 列表（MdDataTableCard）。
+   2. Tab：文字 underline 激活态（页内模式切换，保留）。
+   3. 动作按钮统一放在 MdDataTableCard #toolbar，「列设置」固定最后一位。
    4. 表格：蓝绿主题色表头，交替行，hover。
-   5. 弹窗：居中浅色卡片 + 统一表单控件。
+   5. 弹窗：统一使用全站标准组件 BaseModal。
    6. 内容区 padding：16px 20px 24px。
    ===================================================================== */
 .sys-page {
@@ -996,125 +1028,16 @@ ref="roleListColSettingsPopRef"
   min-width: 0;
   padding: 16px 20px 24px;
   box-sizing: border-box;
+  flex: 1 1 0%;
+  min-height: 0;
 }
 
-/* ---------- 顶部 4 项 KPI 摘要（不同主题色卡） ---------- */
-.sys-kpi-card {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+/* 筛选区与列表之间留出略大的纵向间距；列表占满剩余高度 */
+.sys-page > .spd-filter-bar {
+  margin-bottom: 6px;
 }
 
-.sys-kpi-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 18px;
-  border: 1px solid;
-  border-radius: var(--spd-radius-md, 10px);
-  background: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-1);
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
-}
 
-.sys-kpi-item:hover {
-  transform: translateY(-1px);
-  box-shadow: var(--spd-p-shadow-2);
-}
-
-/* ① 蓝色：总用户数 / 总角色数 */
-.sys-kpi-item.is-blue {
-  background: linear-gradient(180deg, var(--spd-p-border) 0%, var(--spd-p-info-border) 100%);
-  border-color: var(--spd-p-info-border);
-}
-
-/* ② 绿色：启用用户 / 启用角色 */
-.sys-kpi-item.is-green {
-  background: linear-gradient(180deg, var(--spd-p-success-bg) 0%, var(--spd-p-success-border) 100%);
-  border-color: var(--spd-p-success);
-}
-
-/* ③ 红色：停用用户 */
-.sys-kpi-item.is-red {
-  background: linear-gradient(180deg, var(--spd-p-danger-bg) 0%, var(--spd-p-danger-border) 100%);
-  border-color: var(--spd-p-danger-border);
-}
-
-/* ④ 紫色：已分配角色 / 关联用户 */
-.sys-kpi-item.is-purple {
-  background: linear-gradient(180deg, var(--spd-p-info-bg) 0%, var(--spd-p-info-bg) 100%);
-  border-color: var(--spd-p-info-border);
-}
-
-/* 橙色：权限点 */
-.sys-kpi-item.is-orange {
-  background: linear-gradient(180deg, var(--spd-p-warning-bg) 0%, var(--spd-p-warning-border) 100%);
-  border-color: var(--spd-p-warning-border);
-}
-
-.sys-kpi-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--spd-p-bg) 65%, transparent);
-  flex-shrink: 0;
-  border: 1px solid color-mix(in srgb, var(--spd-p-bg) 90%, transparent);
-}
-
-.sys-kpi-item.is-blue   .sys-kpi-icon { color: var(--spd-p-info-strong); }
-.sys-kpi-item.is-green  .sys-kpi-icon { color: var(--spd-p-success-strong); }
-.sys-kpi-item.is-red    .sys-kpi-icon { color: var(--spd-p-danger-strong); }
-.sys-kpi-item.is-purple .sys-kpi-icon { color: var(--spd-p-primary); }
-.sys-kpi-item.is-orange .sys-kpi-icon { color: var(--spd-p-warning-text); }
-
-.sys-kpi-item > div {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  flex: 1;
-}
-
-.sys-kpi-label {
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-  opacity: 0.85;
-}
-
-.sys-kpi-value {
-  font-size: var(--spd-font-size-2xl);
-  font-weight: 700;
-  line-height: var(--spd-lh-tight);
-  font-variant-numeric: tabular-nums;
-}
-
-.sys-kpi-hint {
-  font-size: var(--spd-font-size-xs);
-  font-weight: 400;
-  line-height: var(--spd-lh-tight);
-  opacity: 0.75;
-}
-
-/* 文字颜色 */
-.sys-kpi-item.is-blue   .sys-kpi-label,
-.sys-kpi-item.is-blue   .sys-kpi-value,
-.sys-kpi-item.is-blue   .sys-kpi-hint { color: var(--spd-p-info-strong); }
-.sys-kpi-item.is-green  .sys-kpi-label,
-.sys-kpi-item.is-green  .sys-kpi-value,
-.sys-kpi-item.is-green  .sys-kpi-hint { color: var(--spd-p-primary-strong); }
-.sys-kpi-item.is-red    .sys-kpi-label,
-.sys-kpi-item.is-red    .sys-kpi-value,
-.sys-kpi-item.is-red    .sys-kpi-hint { color: var(--spd-p-danger-strong); }
-.sys-kpi-item.is-purple .sys-kpi-label,
-.sys-kpi-item.is-purple .sys-kpi-value,
-.sys-kpi-item.is-purple .sys-kpi-hint { color: var(--spd-p-primary-strong); }
-.sys-kpi-item.is-orange .sys-kpi-label,
-.sys-kpi-item.is-orange .sys-kpi-value,
-.sys-kpi-item.is-orange .sys-kpi-hint { color: var(--spd-p-warning-strong); }
-
-/* ---------- Tab ---------- */
 .sys-tabs {
   display: flex;
   align-items: center;
@@ -1150,365 +1073,7 @@ ref="roleListColSettingsPopRef"
   font-weight: 600;
 }
 
-/* ---------- 工具栏 ---------- */
-.sys-toolbar-panel {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
-  background: var(--spd-p-bg);
-  border: 1px solid var(--spd-p-border);
-  border-radius: var(--spd-radius-md, 10px);
-  box-shadow: var(--spd-p-shadow-1);
-  flex-wrap: wrap;
-}
 
-.sys-toolbar-search {
-  display: flex;
-  align-items: center;
-  gap: 0;
-  border: 1px solid var(--spd-p-border-strong);
-  border-radius: 7px;
-  background: var(--spd-p-bg);
-  overflow: hidden;
-  flex: 0 0 280px;
-  min-width: 0;
-}
-
-.sys-toolbar-search-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  color: var(--spd-p-text-secondary);
-  background: var(--spd-p-bg-muted);
-  border-right: 1px solid var(--spd-p-border);
-  flex-shrink: 0;
-}
-
-.sys-toolbar-search input {
-  flex: 1;
-  min-width: 0;
-  height: 34px;
-  border: none;
-  background: transparent;
-  color: var(--spd-p-text);
-  padding: 0 10px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 500;
-}
-
-.sys-toolbar-search input::placeholder { color: var(--spd-p-text-muted); }
-.sys-toolbar-search input:focus { outline: none; }
-
-.sys-toolbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.sys-toolbar-sep {
-  width: 1px;
-  height: 22px;
-  background: var(--spd-p-border);
-  margin: 0 4px;
-}
-
-/* ---------- 按钮 ---------- */
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-height: 32px;
-  height: 32px;
-  padding: 0 14px;
-  border: 1px solid var(--spd-p-border-strong);
-  border-radius: 6px;
-  background: var(--spd-p-bg);
-  color: var(--spd-p-text-secondary);
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-
-.btn:hover:not(:disabled) {
-  background: var(--spd-p-bg-muted);
-  border-color: var(--spd-p-text-muted);
-  /* 悬停文字：深色（此前误用与背景同色，悬停时文字完全不可见） */
-  color: var(--spd-p-text-strong);
-}
-
-.btn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.btn-primary {
-  background: linear-gradient(180deg, var(--spd-p-success) 0%, var(--spd-p-success) 100%);
-  border-color: var(--spd-p-success-strong);
-  color: var(--spd-p-bg);
-}
-
-.btn-primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, var(--spd-p-success) 0%, var(--spd-p-success-strong) 100%);
-  border-color: var(--spd-p-primary-strong);
-  color: var(--spd-p-bg);
-}
-
-.btn-danger {
-  color: var(--spd-p-danger-strong);
-  border-color: var(--spd-p-danger-border);
-  background: var(--spd-p-bg);
-}
-
-.btn-danger:hover:not(:disabled) {
-  background: var(--spd-p-danger-bg);
-  border-color: var(--spd-p-danger);
-  color: var(--spd-p-danger-strong);
-}
-
-.btn-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--spd-p-text-secondary);
-  cursor: pointer;
-  transition: background 0.15s, color 0.15s;
-}
-
-.btn-icon:hover {
-  /* 浅底深字（此前误用近黑底配深灰字，几乎不可见） */
-  background: var(--spd-p-bg-muted);
-  color: var(--spd-p-text-strong);
-}
-
-.btn-text {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  border: none;
-  background: transparent;
-  color: var(--spd-p-success);
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-  cursor: pointer;
-  padding: 2px 6px;
-  border-radius: 4px;
-  transition: background 0.15s;
-}
-
-.btn-text:hover { background: var(--spd-p-success-bg); }
-
-/* ---------- 消息条 ---------- */
-.sys-msg {
-  display: flex;
-  align-items: center;
-  padding: 8px 14px;
-  background: var(--spd-p-bg);
-  border: 1px solid var(--spd-p-border);
-  border-radius: 8px;
-  color: var(--spd-p-text-secondary);
-  font-size: var(--spd-font-size-sm);
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-/* ---------- 内容区 ---------- */
-.sys-content {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-/* ---------- 表格卡片 ---------- */
-.sys-table-card {
-  display: flex;
-  flex-direction: column;
-  background: var(--spd-p-bg);
-  border: 1px solid var(--spd-p-border);
-  border-radius: var(--spd-radius-md, 10px);
-  overflow: hidden;
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-.sys-table-scroll { overflow-x: auto; }
-
-.sys-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--spd-font-size-base);
-}
-
-.sys-table thead tr {
-  background: linear-gradient(180deg, var(--spd-p-primary-bg) 0%, var(--spd-p-success-bg) 100%);
-  border-bottom: 1px solid var(--spd-p-success);
-}
-
-.sys-table th {
-  color: var(--spd-p-primary-strong);
-  font-weight: 700;
-  font-size: var(--spd-font-size-table-head);
-  text-align: left;
-  padding: 10px 12px;
-  white-space: nowrap;
-  letter-spacing: 0.3px;
-}
-
-.sys-table td {
-  padding: 9px 12px;
-  border-bottom: 1px solid var(--spd-p-text-strong);
-  color: var(--spd-p-text-secondary);
-  vertical-align: middle;
-}
-
-.sys-table tbody tr:nth-child(even) td { background: var(--spd-p-bg); }
-.sys-table tbody tr:hover td { background: var(--spd-p-primary-bg) !important; }
-.sys-table tbody tr:last-child td { border-bottom: none; }
-
-.text-center { text-align: center; }
-.muted { color: var(--spd-p-text-muted); padding: 32px; font-size: var(--spd-font-size-base); }
-
-/* 角色 / 编码 tag */
-.sys-tag {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid;
-  border-radius: 999px;
-  padding: 2px 8px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-  /* 文字居中于色块内；宽度不足时换行而不是横向溢出侵占相邻列 */
-  text-align: center;
-  max-width: 100%;
-  min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.sys-tag.is-role {
-  color: var(--spd-p-primary);
-  background: var(--spd-p-info-bg);
-  border-color: var(--spd-p-info-border);
-}
-
-.sys-tag.is-code {
-  color: var(--spd-p-text-secondary);
-  /* 浅底深字（此前误用近黑底配深灰字，几乎不可见） */
-  background: var(--spd-p-bg-muted);
-  border-color: var(--spd-p-border);
-  font-family: var(--spd-font-family-mono);
-  font-size: var(--spd-font-size-sm);
-  /* 角色编码是长英文标识，需要在断点处折行 */
-  word-break: break-word;
-}
-
-/* 状态 badge */
-.sys-badge {
-  display: inline-flex;
-  align-items: center;
-  border-radius: 999px;
-  padding: 2px 10px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-}
-
-.sys-badge.is-active {
-  color: var(--spd-p-primary-strong);
-  background: var(--spd-p-success-bg);
-  border: 1px solid var(--spd-p-success);
-}
-
-.sys-badge.is-stopped {
-  color: var(--spd-p-danger-strong);
-  background: var(--spd-p-danger-bg);
-  border: 1px solid var(--spd-p-danger-border);
-}
-
-/* 分页 */
-.sys-pagination {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 14px;
-  border-top: 1px solid var(--spd-p-text-strong);
-  font-size: var(--spd-font-size-sm);
-  color: var(--spd-p-text-secondary);
-}
-
-.sys-pagination strong { color: var(--spd-p-text); font-weight: 700; }
-
-/* ---------- 弹窗 ---------- */
-.sys-dialog-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: color-mix(in srgb, var(--spd-p-text-strong) 50%, transparent);
-  backdrop-filter: blur(2px);
-}
-
-.sys-dialog {
-  background: var(--spd-p-bg);
-  border-radius: var(--spd-radius-lg, 14px);
-  box-shadow: var(--spd-p-shadow-dialog);
-  width: 100%;
-  max-width: 520px;
-  max-height: 88vh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  animation: dialog-in 0.2s ease;
-}
-
-@keyframes dialog-in {
-  from { opacity: 0; transform: scale(0.95) translateY(-8px); }
-  to   { opacity: 1; transform: scale(1) translateY(0); }
-}
-
-.sys-dialog-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--spd-p-border);
-}
-
-.sys-dialog-header h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-lg);
-  font-weight: 700;
-  color: var(--spd-text-heading);
-}
-
-.sys-dialog-body {
-  padding: 18px 20px;
-  overflow-y: auto;
-  flex: 1;
-  min-height: 0;
-}
-
-.sys-dialog-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 14px 20px;
-  border-top: 1px solid var(--spd-p-border);
-  background: var(--spd-p-bg);
-}
-
-/* ---------- 表单 ---------- */
 .sys-form-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1607,17 +1172,10 @@ ref="roleListColSettingsPopRef"
 .sys-perm-checkboxes label input[type="checkbox"] { accent-color: var(--spd-p-success); width: 15px; height: 15px; }
 
 /* ---------- 响应式 ---------- */
-@media (max-width: 1200px) {
-  .sys-kpi-card { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .sys-toolbar-panel { gap: 10px; }
-}
 @media (max-width: 900px) {
-  .sys-toolbar-search { flex: 1; min-width: 0; }
   .sys-form-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
-  .sys-kpi-card { grid-template-columns: 1fr; }
-  .sys-toolbar-actions { gap: 6px; }
   .sys-page { padding: 12px; }
 }
 </style>

@@ -1,22 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { Teleport } from 'vue'
 import McpConnectionSettings from '../../components/system/McpConnectionSettings.vue'
+import BaseModal from '../../components/common/BaseModal.vue'
+import SpdButton from '../../components/common/SpdButton.vue'
 import {
   CheckCircle2,
-  ChevronDown,
   ClipboardList,
   Cog,
   Columns3,
   Database,
   Plus,
-  RefreshCw,
-  Search,
   Settings,
   Shield,
   SlidersHorizontal,
-  Workflow,
-  X
+  Workflow
 } from '@lucide/vue'
 import { formatStatusText } from '../../utils/chineseDisplay'
 import {
@@ -27,9 +24,9 @@ import {
   type SystemConfigPayload,
   type SystemConfigRow
 } from '../../api/systemConfig'
-import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import MdDataTableCard from '../../components/master-data/MdDataTableCard.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
+import SpdFilterBar from '../../components/common/SpdFilterBar.vue'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
 import { useActionColumnFix } from '../../composables/useActionColumnFix'
 import { useColSettingsPopover } from '../../composables/useColSettingsPopover'
@@ -303,13 +300,6 @@ onMounted(loadConfigs)
 <template>
   <div class="sys-page spd-unified-list">
 
-    <MdPageHeader
-      title="系统配置"
-      :loading="loading"
-      :show-refresh="false"
-      @refresh="loadConfigs"
-    />
-
     <!-- 类型导航 Tab -->
     <div class="sys-tabs">
       <button
@@ -334,27 +324,21 @@ onMounted(loadConfigs)
 
     <McpConnectionSettings v-if="activeType === 'integration'" @saved="loadConfigs" />
 
-    <!-- 工具栏：使用 md-table-toolbar 以继承标准列表按钮的主题配色 -->
-    <div class="sys-toolbar-panel md-table-toolbar">
-      <div class="sys-toolbar-search">
-        <i class="sys-toolbar-search-icon"><Search :size="15" /></i>
-        <input v-model.trim="keyword" placeholder="配置键 / 配置名" @keyup.enter="onSearch" />
-        <select v-model="status" class="sys-toolbar-select" @change="onSearch">
-          <option value="">全部</option>
-          <option value="启用">启用</option>
-          <option value="停用">停用</option>
-        </select>
-      </div>
-      <div class="sys-toolbar-actions">
-        <SpdButton label="重置" tone="neutral" @click="resetQuery">
-          <template #icon><RefreshCw :size="15" /></template>
-        </SpdButton>
-        <i class="sys-toolbar-sep"></i>
-        <SpdButton label="新增配置" tone="primary" @click="openCreate">
-          <template #icon><Plus :size="15" /></template>
-        </SpdButton>
-      </div>
-    </div>
+    <!-- 筛选区：统一使用 SpdFilterBar（按钮顺序「重置 → 查询」） -->
+    <SpdFilterBar :loading="loading" @submit="onSearch" @reset="resetQuery">
+      <label>
+        <span>配置键 / 配置名</span>
+        <input v-model.trim="keyword" class="md-input" placeholder="配置键 / 配置名" aria-label="配置键或配置名" @keyup.enter="onSearch" />
+      </label>
+      <label>
+        <span>状态</span>
+        <el-select v-model="status" popper-class="spd-select-popper" placeholder="全部状态" clearable aria-label="状态">
+          <el-option label="全部状态" value="" />
+          <el-option label="启用" value="启用" />
+          <el-option label="停用" value="停用" />
+        </el-select>
+      </label>
+    </SpdFilterBar>
 
     <!-- 消息 -->
     <div v-if="actionMessage" class="sys-msg" role="alert">{{ actionMessage }}</div>
@@ -363,8 +347,12 @@ onMounted(loadConfigs)
     <!-- 配置表 -->
     <MdDataTableCard :loading="loading">
       <template #toolbar>
+        <!-- 「新增配置」排在「列设置」之前；「列设置」固定为工具条最后一个元素。 -->
+        <SpdButton label="新增配置" tone="primary" @click="openCreate">
+          <template #icon><Plus :size="15" /></template>
+        </SpdButton>
         <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="systemConfigColSettingsAnchorRef"
+          <SpdButton label="列设置" tone="warning" variant="ghost" ref="systemConfigColSettingsAnchorRef"
            
            
             @click="systemConfigCols.settingsOpen.value = !systemConfigCols.settingsOpen.value">
@@ -581,66 +569,66 @@ ref="systemConfigColSettingsPopRef"
       </template>
     </MdDataTableCard>
 
-    <!-- 弹窗 -->
-    <Teleport to="body">
-    <div v-if="dialogOpen" class="sys-dialog-mask" @click.self="dialogOpen = false">
-      <div class="sys-dialog">
-        <div class="sys-dialog-header">
-          <h3>{{ dialogMode === 'create' ? '新增配置' : '编辑配置' }}</h3>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" @click="dialogOpen = false">
-            <template #icon><X :size="16" /></template>
-          </SpdButton>
-        </div>
-        <div class="sys-dialog-body">
-          <div class="sys-form-grid">
+    <!-- 弹窗：统一使用全站标准弹窗组件 BaseModal -->
+    <BaseModal
+      :open="dialogOpen"
+      :title="dialogMode === 'create' ? '新增配置' : '编辑配置'"
+      subtitle="系统配置"
+      size="sm"
+      cancel-text="取消"
+      confirm-text="保存"
+      @close="dialogOpen = false"
+      @confirm="saveConfig"
+    >
+      <template #body>
+        <div class="sys-form-grid">
             <label><span>配置类型</span>
-              <select v-model="form.configType" class="sys-select">
-                <option v-for="t in configTypes.filter(t => t.code)" :key="t.code" :value="t.code">{{ t.label }}</option>
-              </select>
+              <el-select v-model="form.configType" popper-class="spd-select-popper" placeholder="请选择配置类型">
+                <el-option v-for="t in configTypes.filter(t => t.code)" :key="t.code" :label="t.label" :value="t.code" />
+              </el-select>
             </label>
             <label><span>适用范围</span>
-              <select v-model="form.scopeType" class="sys-select">
-                <option value="global">全局</option>
-                <option value="department">科室</option>
-                <option value="warehouse">库房</option>
-                <option value="role">角色</option>
-              </select>
+              <el-select v-model="form.scopeType" popper-class="spd-select-popper" placeholder="请选择适用范围">
+                <el-option label="全局" value="global" />
+                <el-option label="科室" value="department" />
+                <el-option label="库房" value="warehouse" />
+                <el-option label="角色" value="role" />
+              </el-select>
             </label>
             <label><span>适用对象</span><input v-model.trim="form.scopeId" class="sys-input" /></label>
             <label><span>配置键</span><input v-model.trim="form.configKey" class="sys-input" /></label>
             <label><span>生效方式</span>
-              <select v-model="form.effectiveMode" class="sys-select">
-                <option value="realtime">实时生效</option>
-                <option value="scheduled">定时生效</option>
-                <option value="manual">手动发布</option>
-              </select>
+              <el-select v-model="form.effectiveMode" popper-class="spd-select-popper" placeholder="请选择生效方式">
+                <el-option label="实时生效" value="realtime" />
+                <el-option label="定时生效" value="scheduled" />
+                <el-option label="手动发布" value="manual" />
+              </el-select>
             </label>
             <label><span>风险等级</span>
-              <select v-model="form.riskLevel" class="sys-select">
-                <option value="low">低</option>
-                <option value="medium">中</option>
-                <option value="high">高</option>
-              </select>
+              <el-select v-model="form.riskLevel" popper-class="spd-select-popper" placeholder="请选择风险等级">
+                <el-option label="低" value="low" />
+                <el-option label="中" value="medium" />
+                <el-option label="高" value="high" />
+              </el-select>
             </label>
             <label><span>失效日期</span><input v-model="form.expireTime" type="date" class="sys-input" /></label>
             <label><span>状态</span>
-              <select v-model.number="form.status" class="sys-select">
-                <option :value="1">启用</option>
-                <option :value="0">停用</option>
-              </select>
+              <el-select v-model.number="form.status" popper-class="spd-select-popper" placeholder="请选择状态">
+                <el-option :value="1" label="启用" />
+                <el-option :value="0" label="停用" />
+              </el-select>
             </label>
             <label class="wide"><span>配置值 JSON</span><textarea v-model.trim="form.configValue" class="sys-textarea" rows="3" /></label>
           </div>
-        </div>
-        <div class="sys-dialog-footer">
-          <SpdButton label="取消" tone="neutral" @click="dialogOpen = false"></SpdButton>
-          <SpdButton label="保存" tone="success" @click="saveConfig">
+      </template>
+
+      <template #footer>
+        <SpdButton label="取消" tone="neutral" @click="dialogOpen = false"></SpdButton>
+        <SpdButton label="保存" tone="success" @click="saveConfig">
           <template #icon><CheckCircle2 :size="15" /></template>
         </SpdButton>
-        </div>
-      </div>
-    </div>
-    </Teleport>
+      </template>
+    </BaseModal>
 
   </div>
 </template>
@@ -704,83 +692,15 @@ ref="systemConfigColSettingsPopRef"
   font-weight: 600;
 }
 
-/* ---------- 工具栏 ---------- */
-.sys-toolbar-panel {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
-  background: var(--spd-p-bg);
-  border: 1px solid var(--spd-p-border);
-  border-radius: var(--spd-radius-md, 10px);
-  box-shadow: var(--spd-p-shadow-1);
-  flex-wrap: wrap;
+/* ---------- 筛选区与列表之间的间距（按标准页：略大） ---------- */
+.sys-page > .spd-filter-bar {
+  margin-bottom: 6px;
 }
 
-.sys-toolbar-search {
-  display: flex;
-  align-items: center;
-  gap: 0;
-  border: 1px solid var(--spd-p-border-strong);
-  border-radius: 7px;
-  background: var(--spd-p-bg);
-  overflow: hidden;
-  flex: 0 0 300px;
-  min-width: 0;
-}
-
-.sys-toolbar-search-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  color: var(--spd-p-text-secondary);
-  background: var(--spd-p-bg-muted);
-  border-right: 1px solid var(--spd-p-border);
-  flex-shrink: 0;
-}
-
-.sys-toolbar-search input {
-  flex: 1;
-  min-width: 0;
-  height: 34px;
-  border: none;
-  background: transparent;
-  color: var(--spd-p-text);
-  padding: 0 10px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 500;
-}
-
-.sys-toolbar-search input::placeholder { color: var(--spd-p-text-muted); }
-.sys-toolbar-search input:focus { outline: none; }
-
-.sys-toolbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.sys-toolbar-sep {
-  width: 1px;
-  height: 22px;
-  background: var(--spd-p-border);
-  margin: 0 4px;
-}
-
-.sys-toolbar-select {
-  min-height: 34px;
-  border: none;
-  border-left: 1px solid var(--spd-p-border);
-  background: var(--spd-p-bg-muted);
-  padding: 0 8px;
-  flex-shrink: 0;
-  color: var(--spd-p-text-secondary);
-  font: inherit;
-  font-size: var(--spd-font-size-base);
-  font-weight: 500;
+/* ---------- 列表卡片占满剩余高度 ---------- */
+.sys-page > .md-table-card {
+  flex: 1 1 auto;
+  min-height: 320px;
 }
 
 /* 操作列统一使用 .ulc-actions / .ulc-action（见 unified-list.css），
@@ -909,66 +829,9 @@ ref="systemConfigColSettingsPopRef"
 }
 
 /* ---------- 弹窗 ---------- */
-.sys-dialog-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: color-mix(in srgb, var(--spd-p-text-strong) 50%, transparent);
-  backdrop-filter: blur(2px);
-}
-
-.sys-dialog {
-  background: var(--spd-p-bg);
-  border-radius: var(--spd-radius-lg, 14px);
-  box-shadow: var(--spd-p-shadow-dialog);
-  width: 100%;
-  max-width: 560px;
-  max-height: 88vh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  animation: dialog-in 0.2s ease;
-}
-
-@keyframes dialog-in {
-  from { opacity: 0; transform: scale(0.95) translateY(-8px); }
-  to   { opacity: 1; transform: scale(1) translateY(0); }
-}
-
-.sys-dialog-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--spd-p-border);
-}
-
-.sys-dialog-header h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-lg);
-  font-weight: 700;
-  color: var(--spd-text-heading);
-}
-
-.sys-dialog-body {
-  padding: 18px 20px;
-  overflow-y: auto;
-  flex: 1;
-  min-height: 0;
-}
-
-.sys-dialog-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 14px 20px;
-  border-top: 1px solid var(--spd-p-border);
-  background: var(--spd-p-bg);
-}
+/* 弹窗外壳（遮罩 / 头部 / 内容区 / 底部操作条）已统一由
+   frontend/src/components/common/BaseModal.vue 提供，
+   本页不再手写遮罩与外壳样式，避免出现近黑遮罩与双层边框。 */
 
 /* ---------- 表单 ---------- */
 .sys-form-grid {
@@ -1026,8 +889,6 @@ ref="systemConfigColSettingsPopRef"
 
 /* ---------- 响应式 ---------- */
 @media (max-width: 900px) {
-  .sys-toolbar-panel { gap: 10px; }
-  .sys-toolbar-search { flex: 1; min-width: 0; }
   .sys-form-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {

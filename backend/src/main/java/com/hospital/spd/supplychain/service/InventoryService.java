@@ -506,7 +506,12 @@ public class InventoryService {
                 """, Long.class, request.warehouseName().trim());
     }
 
-    /** 盘点表明细：商品、库存数量、盘点数量；差异数量由库存数量减盘点数量计算得出。 */
+    /**
+     * 盘点表明细：商品、库存数量、盘点数量；差异数量 = 实盘 - 库存（正数盘盈、负数盘亏）。
+     *
+     * 同时返回单据状态（status）：前端明细弹窗据此决定是否展示「复核通过」，
+     * 避免弹窗里出现「已复核的单据还能点复核」的入口。
+     */
     public Map<String, Object> stocktakingItems(String stocktakingNo) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
                 SELECT si.item_id AS itemId, p.product_code AS productCode, p.product_name AS productName,
@@ -523,7 +528,10 @@ public class InventoryService {
         if (rows.isEmpty()) {
             throw new IllegalArgumentException("盘点表不存在或没有明细");
         }
-        return Map.of("rows", rows);
+        String status = jdbcTemplate.queryForObject(
+                "SELECT status FROM inventory_stocktaking WHERE stocktaking_no = ?",
+                String.class, stocktakingNo.trim());
+        return Map.of("rows", rows, "status", status == null ? "" : status);
     }
 
     /** 保存盘点数量：写入实盘数量并计算差异（差异 = 实盘 - 库存，正数盘盈负数盘亏）。 */

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { X } from '@lucide/vue'
 import type { PartnerOption } from '../../api/masterData'
+import BaseModal from '../common/BaseModal.vue'
+import SpdButton from '../common/SpdButton.vue'
 
 const props = defineProps<{
   open: boolean
@@ -40,17 +41,15 @@ function handleSupplierChange() {
 </script>
 
 <template>
-  <div v-if="open" class="attachment-preview-mask" @click.self="!saving && $emit('close')">
-    <section class="supplier-dialog product-dialog" role="dialog" aria-modal="true">
-      <header>
-        <div>
-          <p>医院目录</p>
-          <h3>{{ mode === 'create' ? '新增商品' : '修改商品' }}</h3>
-        </div>
-        <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" :disabled="saving" @click="$emit('close')">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-      </header>
+  <BaseModal
+    :open="open"
+    size="lg"
+    :title="mode === 'create' ? '新增商品' : '修改商品'"
+    subtitle="医院目录 · 商品维护"
+    :loading="saving"
+    @close="!saving && $emit('close')"
+  >
+    <template #body>
       <form class="product-dialog-form" @submit.prevent="$emit('save')">
         <div class="product-dialog-scroll">
           <section class="product-dialog-section">
@@ -61,11 +60,11 @@ function handleSupplierChange() {
                 <input :disabled="saving" v-model.trim="form.productCode" :readonly="mode === 'edit'" placeholder="留空时使用招采子编码或系统自动编码" />
               </label>
               <label>
-                <span>商品名称</span>
+                <span>商品名称 <b class="required-mark" aria-hidden="true">*</b></span>
                 <input :disabled="saving" v-model.trim="form.productName" required />
               </label>
               <label>
-                <span>规格型号</span>
+                <span>规格型号 <b class="required-mark" aria-hidden="true">*</b></span>
                 <input :disabled="saving" v-model.trim="form.specModel" required />
               </label>
               <label><span>品牌</span><input :disabled="saving" v-model.trim="form.brand" /></label>
@@ -96,7 +95,7 @@ function handleSupplierChange() {
                 </el-select>
               </label>
               <label>
-                <span>单位</span>
+                <span>单位 <b class="required-mark" aria-hidden="true">*</b></span>
                 <input :disabled="saving" v-model.trim="form.unit" required />
               </label>
               <label><span>储存条件</span><input :disabled="saving" v-model.trim="form.storageCondition" /></label>
@@ -145,24 +144,26 @@ function handleSupplierChange() {
             </div>
           </section>
         </div>
-
-        <div class="product-dialog-actions">
-          <SpdButton label="取消" tone="neutral" :disabled="saving" @click="$emit('close')"></SpdButton>
-          <SpdButton tone="success" type="submit" :disabled="saving">
-          {{ saving ? '提交中...' : '保存' }}
-        </SpdButton>
-        </div>
       </form>
-    </section>
-  </div>
+    </template>
+
+    <template #footer>
+      <SpdButton label="取消" tone="neutral" :disabled="saving" @click="$emit('close')"></SpdButton>
+      <SpdButton label="保存" tone="success" type="button" :disabled="saving" :loading="saving" @click="$emit('save')"></SpdButton>
+    </template>
+  </BaseModal>
 </template>
 
 <style scoped>
-.product-dialog {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
+/* ================================================================
+   ProductDialog · 内容区样式
+   ------------------------------------------------------------
+   弹窗外壳（遮罩 / 头部 / 底部操作条）已迁移到
+   frontend/src/components/common/BaseModal.vue，
+   与「详情」弹窗（HospitalProductDetailDialog）**完全同一套外壳**，
+   保证「详情」与「修改」内外样式毫无差别。
+   本文件只保留**表单内容**的样式。
+   ================================================================ */
 
 .product-dialog-form {
   display: flex;
@@ -171,28 +172,51 @@ function handleSupplierChange() {
   min-height: 0;
 }
 
+/* 表单内容：白色底，分组之间只用一条细分隔线（不套卡片） */
 .product-dialog-scroll {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  padding: 2px 18px 10px;
-  scrollbar-gutter: stable;
-  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  background: var(--spd-p-bg);
 }
 
+/* 分组标题：左侧 3px 主色竖条 + 标题下方细分隔线（与标准弹窗同款） */
 .product-dialog-section h4 {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin: 0;
-  padding: 10px 0 8px;
-  border-bottom: 1px solid var(--line);
-  color: var(--spd-p-text);
+  padding: 12px 0 10px 10px;
+  border-bottom: 1px solid var(--spd-p-border-subtle);
+  color: var(--spd-p-text-strong);
   font-size: var(--spd-font-size-base);
   font-weight: 700;
+}
+
+.product-dialog-section h4::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 14px;
+  bottom: 12px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--spd-p-accent-bar-gradient);
+}
+
+/* 分组之间：一条细分隔线，而不是各自的边框框 */
+.product-dialog-section + .product-dialog-section {
+  border-top: 1px solid var(--spd-p-border-subtle);
 }
 
 .product-dialog-section .supplier-form-grid {
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 10px 12px;
-  padding: 10px 0 4px;
+  padding: 12px 0 14px;
 }
 
 .product-dialog-section .dialog-toggle-row {
@@ -233,57 +257,8 @@ function handleSupplierChange() {
   accent-color: var(--primary, var(--spd-p-info));
 }
 
-.product-dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 10px;
-  flex: none;
-  border-top: 1px solid var(--line);
-  background: var(--spd-p-bg);
-  padding: 10px 18px;
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-.product-dialog-actions .btn {
-  min-height: 32px !important;
-  height: 32px !important;
-  padding: 0 16px !important;
-  font-size: var(--spd-font-size-base) !important;
-  border-radius: var(--spd-radius, 6px) !important;
-  border: 1px solid var(--spd-border-default, var(--spd-p-border)) !important;
-  background: var(--spd-bg-container, var(--spd-p-bg)) !important;
-  color: var(--spd-text-primary, var(--spd-p-text-secondary)) !important;
-  font-weight: 500 !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  gap: 6px;
-  cursor: pointer;
-  box-shadow: none !important;
-  box-sizing: border-box;
-}
-
-.product-dialog-actions .btn:hover {
-  border-color: var(--primary, var(--spd-p-info)) !important;
-  color: var(--primary, var(--spd-p-info)) !important;
-  background: var(--spd-primary-bg, var(--spd-p-info-bg)) !important;
-}
-
-.product-dialog-actions .btn.btn-primary {
-  background: var(--primary, var(--spd-p-info)) !important;
-  border-color: var(--primary, var(--spd-p-info)) !important;
-  color: var(--spd-p-bg) !important;
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-.product-dialog-actions .btn.btn-primary:hover {
-  background: var(--primary-strong, var(--spd-p-info-text)) !important;
-  border-color: var(--primary-strong, var(--spd-p-info-text)) !important;
-  color: var(--spd-p-bg) !important;
-}
+/* 底部操作条由 BaseModal 提供（纯白底 + 1px 上边框 + 按钮右对齐），
+   这里不再重复定义，避免与公共组件产生两套样式。 */
 
 /* 表单输入 32px 统一 */
 .product-dialog-section .supplier-form-grid label {

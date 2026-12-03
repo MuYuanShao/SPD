@@ -32,6 +32,13 @@ import type { SpdStatusChipTone } from '../components/common/SpdStatusChip.vue'
 
 export type PurchaseTab = 'smart' | 'demands' | 'plans' | 'orders' | 'tracking'
 
+/**
+ * 「跟踪订单」下拉的候选拉取页大小。
+ * 订单跟踪页不展示订单列表，只用它给下拉提供候选，
+ * 因此一次性取较大页，避免用户在下拉里找不到实际存在的订单。
+ */
+const TRACKING_CANDIDATE_PAGE_SIZE = '200'
+
 interface DemandGroup {
   demandNo: string
   demandSource: string
@@ -82,6 +89,20 @@ export function usePurchaseManagement() {
   const closeReason = ref('')
   const detail = ref<PurchaseOrderDetail | null>(null)
   const selectedOrder = ref<PurchaseOrderRow | null>(null)
+  /**
+   * 【采购订单多选】用户诉求：「采购管理中的采购订单，全选功能加上」。
+   *
+   * 之前只有 `selectedOrder`（单选当前操作对象），
+   * 表格里的勾选框是互斥的，无法「全选 + 批量发送」。
+   * 现在改成多选集合：
+   *   - `selectedOrder` 仍然保留：它是「当前操作对象」，
+   *     被「发送 / 更多」等工具条按钮使用，也用于打开订单跟踪；
+   *   - `selectedOrderNos` 是**多选集合**，表头复选框据此判断全选 / 半选。
+   *
+   * 勾选任意一行时同步把 `selectedOrder` 指向该行，
+   * 保证工具条按钮始终有明确的操作对象。
+   */
+  const selectedOrderNos = ref<string[]>([])
   const showOrderDetailDialog = ref(false)
   const orderOperationMode = ref<'void' | 'remark' | null>(null)
   const orderOperationText = ref('')
@@ -91,6 +112,13 @@ export function usePurchaseManagement() {
   const orderAttachmentPreviewUrl = ref('')
   const orderAttachmentPreviewType = ref('')
   const orderAttachmentPreviewName = ref('')
+  /** 「新增采购」弹窗内的业务场景选择：医院目录 / 科室目录 / 自由录入。 */
+  const demandEntryMode = ref<'hospital' | 'department' | 'manual'>('hospital')
+  /** 采购计划行操作（审核 / 驳回 / 转订单）的确认弹窗。 */
+  const planActionTarget = ref<PurchasePlanRow | null>(null)
+  const planActionName = ref<'approve' | 'reject' | 'execute'>('approve')
+  const planActionText = ref('')
+  const planActionPending = ref(false)
 
   const query = reactive({
     orderNo: '',
@@ -224,7 +252,6 @@ export function usePurchaseManagement() {
     if (activeTab.value === 'smart') return '智能分析'
     if (activeTab.value === 'plans') return '计划查询'
     if (activeTab.value === 'orders') return '订单查询'
-    if (activeTab.value === 'tracking') return '刷新跟踪'
     return '查询'
   })
 
@@ -303,6 +330,7 @@ export function usePurchaseManagement() {
     demandForm.remark = ''
     demandForm.items = [{ productCode: '', quantity: 1 }]
     demandProductSearchQuery.value = ''
+    demandEntryMode.value = 'hospital'
   }
 
   async function loadData() {
@@ -334,6 +362,12 @@ export function usePurchaseManagement() {
         if (selectedOrder.value) {
           selectedOrder.value = rows.value.find((row) => row.orderNo === selectedOrder.value?.orderNo) ?? null
         }
+        // 列表刷新后，已勾选但已不在结果里的订单要剔除，
+        // 否则「发送」会对查不到的订单发请求。
+        if (selectedOrderNos.value.length) {
+          const visible = new Set(rows.value.map((row) => row.orderNo))
+          selectedOrderNos.value = selectedOrderNos.value.filter((no) => visible.has(no))
+        }
         purchasePagination.orders.total = result.total
         summary.value = result.summary ?? {}
       } else if (activeTab.value === 'demands') {
@@ -361,6 +395,14 @@ export function usePurchaseManagement() {
         })
         plans.value = result.rows
         purchasePagination.plans.total = result.total
+      } else if (activeTab.value === 'tracking') {
+        /* 【订单跟踪页签】候选订单列表
+         * -------------------------------------------------------------------
+         * 「跟踪订单」下拉的候选项来自 rows（见 trackingOrderOptions），
+         * 而 rows 此前只在「采购订单」页签加载 —— 直接切到「订单跟踪」页签时
+         * rows 为空，下拉会一个选项都没有，页面等于不可用。
+         * 这里按当前状态筛选拉一次订单，作为下拉候选。 */
+        await loadTrackingCandidates()
       }
     } catch (error) {
       notify.error(errorMessage(error))
@@ -540,10 +582,16 @@ export function usePurchaseManagement() {
     }
   }
 
-  function updateSmartRecommendedQty(row: PurchaseSmartReplenishmentRow, event: Event) {
-    const input = event.target as HTMLInputElement
-    const value = Number(input.value)
-    row.recommendedQty = Number.isFinite(value) && value >= 0 ? value : 0
+  /**
+   * 更新某行的「建议采购」数量。
+   *
+   * 控件已标准化为 Element Plus 的 el-input-number，
+   * 因此这里接收的是组件的数值载荷（number | undefined），
+   * 不再解析原生 input 的 Event。
+   */
+  function updateSmartRecommendedQty(row: PurchaseSmartReplenishmentRow, value: number | undefined) {
+    const qty = Number(value)
+    row.recommendedQty = Number.isFinite(qty) && qty > 0 ? Math.floor(qty) : 0
     smartTotalRecommendedQty.value = smartRows.value
       .map((item) => Number(item.recommendedQty || 0))
       .reduce((total, qty) => total + qty, 0)
@@ -663,18 +711,140 @@ export function usePurchaseManagement() {
     }
   }
 
+  /** 打开「计划审核 / 驳回 / 转订单」确认弹窗（计划行操作统一走标准弹窗）。 */
+  function openPlanAction(row: PurchasePlanRow, action: 'approve' | 'reject' | 'execute') {
+    planActionTarget.value = row
+    planActionName.value = action
+    planActionText.value = action === 'execute' ? '确认按明细配送商生成采购订单' : ''
+  }
+
+  function closePlanAction() {
+    planActionTarget.value = null
+    planActionText.value = ''
+  }
+
+  async function submitPlanAction() {
+    const row = planActionTarget.value
+    if (!row || planActionPending.value) return
+    planActionPending.value = true
+    try {
+      const result = await updatePurchasePlanAction(row.planNo, planActionName.value, planActionText.value.trim())
+      notify.success(
+        result.orderNos?.length
+          ? `${row.planNo} 已生成 ${result.orderNos.length} 张采购订单：${result.orderNos.join('、')}`
+          : `${row.planNo} 已更新为 ${statusLabel(result.status)}`
+      )
+      closePlanAction()
+      await loadData()
+    } catch (error) {
+      notify.error(errorMessage(error))
+    } finally {
+      planActionPending.value = false
+    }
+  }
+
   function selectOrder(row: PurchaseOrderRow) {
     selectedOrder.value = row
   }
 
-  async function openDetail(row: PurchaseOrderRow) {
+  /* ============================================================
+   * 采购订单多选
+   * ------------------------------------------------------------
+   * 用户诉求：「采购管理中的采购订单，全选功能加上」。
+   * 行内复选框可独立勾选，表头复选框一键全选 / 取消全选。
+   * ============================================================ */
+
+  /** 勾选 / 取消勾选某一行；勾上时同时把它设为「当前操作对象」。 */
+  function toggleOrderSelection(row: PurchaseOrderRow, checked: boolean) {
+    const index = selectedOrderNos.value.indexOf(row.orderNo)
+    if (checked && index === -1) selectedOrderNos.value = [...selectedOrderNos.value, row.orderNo]
+    if (!checked && index !== -1) {
+      selectedOrderNos.value = selectedOrderNos.value.filter((no) => no !== row.orderNo)
+      // 取消的正好是当前操作对象 → 把当前对象让给仍被勾选的其它订单
+      if (selectedOrder.value?.orderNo === row.orderNo) {
+        const remain = rows.value.find((item) => selectedOrderNos.value.includes(item.orderNo))
+        selectedOrder.value = remain ?? null
+      }
+    }
+    if (checked) selectedOrder.value = row
+  }
+
+  /** 表头复选框：全选 / 取消全选当前页的全部订单。 */
+  function toggleSelectAllOrders(checked: boolean) {
+    if (checked) {
+      const all = rows.value.map((row) => row.orderNo).filter(Boolean)
+      selectedOrderNos.value = Array.from(new Set([...selectedOrderNos.value, ...all]))
+      // 当前操作对象：优先取本勾选的订单
+      const first = rows.value.find((row) => selectedOrderNos.value.includes(row.orderNo))
+      if (first) selectedOrder.value = first
+    } else {
+      // 只清掉当前页的勾选，保留跨页选中的其它订单
+      const pageNos = new Set(rows.value.map((row) => row.orderNo))
+      selectedOrderNos.value = selectedOrderNos.value.filter((no) => !pageNos.has(no))
+      if (selectedOrder.value && pageNos.has(selectedOrder.value.orderNo)) {
+        selectedOrder.value =
+          rows.value.find((item) => selectedOrderNos.value.includes(item.orderNo)) ?? null
+      }
+    }
+  }
+
+  /** 表头复选框状态：当前页是否全选 / 半选。 */
+  const orderPageSelectableNos = computed(() => rows.value.map((row) => row.orderNo).filter(Boolean))
+  const allOrdersSelected = computed(
+    () =>
+      orderPageSelectableNos.value.length > 0 &&
+      orderPageSelectableNos.value.every((no) => selectedOrderNos.value.includes(no))
+  )
+  const someOrdersSelected = computed(
+    () =>
+      !allOrdersSelected.value &&
+      orderPageSelectableNos.value.some((no) => selectedOrderNos.value.includes(no))
+  )
+  /** 已勾选但不在当前页的订单（跨页多选，发送时一并处理）。 */
+  const selectedOrderCount = computed(() => selectedOrderNos.value.length)
+
+  /**
+   * 「发送」= 批量发送所有勾选的订单。
+   * 只对「已审批」订单有意义；不可发送的订单会被跳过并提示。
+   */
+  async function sendSelectedOrders() {
+    const targets = rows.value.filter((row) => selectedOrderNos.value.includes(row.orderNo))
+    if (!targets.length) {
+      notify.warning('请先勾选要发送的采购订单')
+      return
+    }
+    const sendable = targets.filter((row) => row.orderStatus === 'approved')
+    if (!sendable.length) {
+      notify.warning('勾选的订单中没有「已审批」状态的订单，无法发送')
+      return
+    }
+    orderActionPending.value = true
     try {
-      selectOrder(row)
-      detail.value = await fetchPurchaseOrderDetail(row.orderNo)
-      showOrderDetailDialog.value = true
+      let done = 0
+      for (const row of sendable) {
+        await updatePurchaseOrderAction(row.orderNo, 'send', `${statusLabel(row.orderStatus)}→send`)
+        done += 1
+      }
+      const skipped = targets.length - sendable.length
+      notify.success(
+        skipped
+          ? `已发送 ${done} 张订单，${skipped} 张因状态不可发送已跳过`
+          : `已发送 ${done} 张订单`
+      )
+      await loadData()
     } catch (error) {
       notify.error(errorMessage(error))
+    } finally {
+      orderActionPending.value = false
     }
+  }
+
+  /**
+   * 「查看」= 直接进入订单跟踪页（不再弹旧明细弹窗）。
+   * 订单跟踪是采购订单的唯一详情入口，弹窗与跟踪页内容重复。
+   */
+  async function openDetail(row: PurchaseOrderRow) {
+    await openTracking(row)
   }
 
   async function openTracking(row: PurchaseOrderRow) {
@@ -687,7 +857,127 @@ export function usePurchaseManagement() {
     }
   }
 
-  async function runSelectedOrderAction(action: 'submit' | 'approve') {
+  /** 订单跟踪页顶部下拉：切换到另一张订单的跟踪视图。 */
+  async function switchTrackingOrder(orderNo: string) {
+    const row = rows.value.find((item) => item.orderNo === orderNo)
+    if (!row) {
+      notify.warning('未找到该订单，请刷新后重试')
+      return
+    }
+    await openTracking(row)
+  }
+
+  /**
+   * 「刷新跟踪」= 重新拉取当前跟踪订单的明细与履约轨迹。
+   * 之前跟踪页没有这个按钮，只能靠切页签重进，运维看不到最新履约进度。
+   */
+  const trackingLoading = ref(false)
+
+  async function reloadTracking() {
+    const orderNo = selectedOrder.value?.orderNo
+    if (!orderNo) {
+      notify.warning('请先选择要跟踪的采购订单')
+      return
+    }
+    trackingLoading.value = true
+    try {
+      detail.value = await fetchPurchaseOrderDetail(orderNo)
+      notify.success('订单跟踪已刷新')
+    } catch (error) {
+      notify.error(errorMessage(error))
+    } finally {
+      trackingLoading.value = false
+    }
+  }
+
+  /**
+   * 拉取「跟踪订单」下拉的候选订单。
+   *
+   * 【与「采购订单」列表的差别】
+   *   订单跟踪页的候选来自**全部**订单（受状态筛选约束），
+   *   不是当前页的 20 条，因此这里固定取较大的页大小并翻页拉全量，
+   *   避免用户在下拉里翻不到实际存在的订单。
+   */
+  async function loadTrackingCandidates() {
+    const result = await fetchPurchaseOrders({
+      status: query.status,
+      page: '1',
+      size: TRACKING_CANDIDATE_PAGE_SIZE
+    })
+    rows.value = result.rows
+  }
+
+  /**
+   * 订单跟踪页的「查询」= 按当前状态筛选重新拉候选订单，并刷新已选订单的明细。
+   *
+   * 【与「刷新跟踪」的区别】
+   *   刷新跟踪：只重新拉当前订单的明细与轨迹（订单没变）；
+   *   查询：状态筛选变了 → 候选订单集合变了 → 必须重拉候选，
+   *         并且当前跟踪的订单可能已不在候选里，这时要清掉明细，
+   *         否则筛选栏与下方列表显示的是两套内容。
+   */
+  async function submitTrackingQuery() {
+    const currentOrderNo = selectedOrder.value?.orderNo
+    try {
+      await loadTrackingCandidates()
+    } catch (error) {
+      notify.error(errorMessage(error))
+      return
+    }
+    if (!currentOrderNo) return
+    const stillVisible = rows.value.some((row) => row.orderNo === currentOrderNo)
+    if (!stillVisible) {
+      detail.value = null
+      selectedOrder.value = null
+      notify.warning('当前跟踪的订单不在筛选结果中，已清空明细')
+      return
+    }
+    await reloadTracking()
+  }
+
+  /**
+   * 订单跟踪页的「重置」= 清空状态筛选，并清掉当前跟踪对象。
+   *
+   * 【为什么不能直接用通用的 resetQuery】
+   *   通用 resetQuery 只清筛选字段，不会清掉已打开的订单详情，
+   *   于是「重置」后筛选栏空空如也、下方却还挂着上一张订单的明细，
+   *   两边状态对不上。订单跟踪页必须把「选中订单 + 明细」一起清掉。
+   */
+  function resetTrackingQuery() {
+    query.status = ''
+    detail.value = null
+    selectedOrder.value = null
+  }
+
+  /**
+   * 订单跟踪页的「状态」筛选下拉：只保留具体状态（去掉「全部」）。
+   * 状态筛选直接约束「跟踪订单」下拉的候选，
+   * 所以这里不重复提供「全部」——空值由「重置」按钮恢复。
+   */
+  const trackingStatusOptions = computed(() =>
+    statusOptions.filter((item) => item.value !== '')
+  )
+
+  /** 跟踪订单下拉的可选项：受状态筛选约束。 */
+  const trackingOrderOptions = computed(() =>
+    rows.value
+      .filter((row) => row.orderNo)
+      .filter((row) => !query.status || row.orderStatus === query.status)
+      .map((row) => ({ orderNo: row.orderNo, label: `${row.orderNo} · ${row.supplierName || '-'}` }))
+  )
+
+  /** 「明细」= 打开采购订单明细弹窗（与「查看」→ 订单跟踪页互补）。 */
+  async function openOrderDetail(row: PurchaseOrderRow) {
+    try {
+      selectOrder(row)
+      detail.value = await fetchPurchaseOrderDetail(row.orderNo)
+      showOrderDetailDialog.value = true
+    } catch (error) {
+      notify.error(errorMessage(error))
+    }
+  }
+
+  async function runSelectedOrderAction(action: 'submit' | 'approve' | 'send') {
     if (!selectedOrder.value) {
       notify.warning('请先选择一条采购订单')
       return
@@ -859,6 +1149,13 @@ export function usePurchaseManagement() {
     closeReason,
     detail,
     selectedOrder,
+    selectedOrderNos,
+    allOrdersSelected,
+    someOrdersSelected,
+    selectedOrderCount,
+    toggleOrderSelection,
+    toggleSelectAllOrders,
+    sendSelectedOrders,
     showOrderDetailDialog,
     orderOperationMode,
     orderOperationText,
@@ -868,6 +1165,17 @@ export function usePurchaseManagement() {
     orderAttachmentPreviewUrl,
     orderAttachmentPreviewType,
     orderAttachmentPreviewName,
+    demandEntryMode,
+    trackingOrderOptions,
+    trackingStatusOptions,
+    trackingLoading,
+    reloadTracking,
+    resetTrackingQuery,
+    submitTrackingQuery,
+    planActionTarget,
+    planActionName,
+    planActionText,
+    planActionPending,
     query,
     form,
     productSearchQuery,
@@ -915,8 +1223,13 @@ export function usePurchaseManagement() {
     submitClose,
     runDemandAction,
     runPlanAction,
+    openPlanAction,
+    closePlanAction,
+    submitPlanAction,
     openDetail,
     openTracking,
+    switchTrackingOrder,
+    openOrderDetail,
     selectOrder,
     runSelectedOrderAction,
     openOrderOperation,

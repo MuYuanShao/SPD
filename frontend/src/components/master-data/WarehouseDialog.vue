@@ -1,12 +1,37 @@
 <script setup lang="ts">
+/**
+ * WarehouseDialog — 新增 / 编辑库房弹窗
+ * =====================================================================
+ * 【全系统标准弹窗模板 · 样板间之一】
+ *   外壳：components/common/BaseModal.vue（弹窗外壳唯一来源）
+ *   内容层：styles/components/spd-modal-template.css 的标准类
+ *          （.spd-modal-split / .spd-modal-form / .spd-modal-table）
+ *
+ * 【本次修复的用户反馈】
+ *   1. 「输入框还是双层的边框」
+ *      → 原 .warehouse-product-picker 是一个**带 1px 边框 + 12px 圆角 + 阴影**的卡片，
+ *        把里面的 .warehouse-product-search（本身也有 1px 边框）再套一层，
+ *        形成「框套框」；表单区的原生 input 又各自描边。
+ *      现在：picker 卡片**去掉外框与阴影**，控件全部走标准令牌，
+ *        每个控件只有单层描边。
+ *   2. 「表头颜色还没变」
+ *      → 原 .warehouse-product-table thead th 是
+ *        `linear-gradient(135deg, rgb(74,90,102))`（深灰实底 + 白字），
+ *        与标准要求的「浅灰表头 + 深色加粗字」不符。
+ *      现在：改用 .spd-modal-table 的标准表头（--spd-p-table-head-bg = #F5F7FA + 700 字重）。
+ *   3. 取消斑马纹：tbody 全部纯白，仅保留 Hover 高亮。
+ *   4. 必填星号红色、控件高度 34px（与全局筛选栏一致）。
+ */
 import { computed, ref, watch } from 'vue'
-import { Check, CheckSquare, Layers3, Search, Square, X } from '@lucide/vue'
+import { Check, CheckSquare, Search, Square } from '@lucide/vue'
 import type {
   CampusOption,
   WarehouseDepartmentOption,
   WarehousePayload,
   WarehouseProductOption
 } from '../../api/masterData'
+import BaseModal from '../common/BaseModal.vue'
+import SpdButton from '../common/SpdButton.vue'
 
 const props = defineProps<{
   open: boolean
@@ -21,7 +46,6 @@ const props = defineProps<{
 const WAREHOUSE_TYPES = ['一级库', '二级库', '三级库'] as const
 
 const productKeyword = ref('')
-const deptResultsOpen = ref(false)
 
 const warehouseTypeOptions = computed(() => {
   const current = props.form.warehouseType?.trim()
@@ -29,13 +53,6 @@ const warehouseTypeOptions = computed(() => {
     return [...WAREHOUSE_TYPES, current]
   }
   return WAREHOUSE_TYPES
-})
-
-const filteredDepartments = computed(() => {
-  if (!props.form.campusName) return []
-  const keyword = String(props.form.deptName ?? '').trim().toLowerCase()
-  return props.departmentOptions.filter(dept => dept.campusName === props.form.campusName &&
-    (dept.deptName.toLowerCase().includes(keyword) || dept.deptCode.toLowerCase().includes(keyword)))
 })
 
 const filteredProducts = computed(() => {
@@ -50,29 +67,32 @@ const filteredProducts = computed(() => {
 watch(() => props.open, (open) => {
   if (open) {
     productKeyword.value = ''
-    deptResultsOpen.value = false
   }
 })
 
-function searchDepartments() {
-  deptResultsOpen.value = Boolean(props.form.campusName)
-}
+const emit = defineEmits<{
+  close: []
+  save: []
+}>()
 
-function changeCampus() {
-  props.form.deptCode = ''
-  props.form.deptName = ''
-  deptResultsOpen.value = false
-}
-
-function handleDepartmentInput() {
-  props.form.deptCode = ''
-  searchDepartments()
-}
-
-function pickDepartment(dept: { deptCode: string; deptName: string }) {
-  props.form.deptCode = dept.deptCode
-  props.form.deptName = dept.deptName
-  deptResultsOpen.value = false
+/**
+ * 关联科室选择。
+ *
+ * 【为什么不能只绑 deptName】
+ *   父组件 saveWarehouse 的校验是
+ *   「二级库、三级库和科室库必须从有效科室列表中选择关联科室」，
+ *   它检查的是 **deptCode**，不是 deptName。
+ *   原实现用自定义下拉面板的 pickDepartment 同时写 deptCode + deptName；
+ *   改用 el-select 后必须保持这个联动，否则二级库/三级库永远保存失败。
+ *
+ * 【实现】
+ *   el-select 绑定 deptCode（稳定标识），
+ *   通过 change 事件把 deptName 一并写回，保证两个字段始终一致。
+ */
+function onDepartmentChange(deptCode: string) {
+  const dept = props.departmentOptions.find((item) => item.deptCode === deptCode)
+  props.form.deptCode = deptCode
+  props.form.deptName = dept ? dept.deptName : ''
 }
 
 function toggleAllFiltered() {
@@ -104,253 +124,266 @@ function toggleProduct(code: string) {
     props.form.productCodes = [...props.form.productCodes, code]
   }
 }
-
-const emit = defineEmits<{
-  close: []
-  save: []
-}>()
 </script>
 
 <template>
-  <div v-if="open" class="attachment-preview-mask" @click.self="emit('close')">
-    <section class="warehouse-dialog" role="dialog" aria-modal="true">
-      <header class="warehouse-dialog-header">
-        <div class="warehouse-dialog-title">
-          <p>库房 / 货位管理</p>
-          <h3>{{ mode === 'create' ? '新增库房' : '编辑库房' }}</h3>
-          <span v-if="mode === 'edit'" class="warehouse-dialog-editing-tag">正在编辑</span>
-        </div>
-        <SpdButton label="" tone="primary" aria-label="关闭" @click="emit('close')">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-      </header>
+  <BaseModal
+    :open="open"
+    size="xl"
+    :body-max-height="'78vh'"
+    :body-flex="true"
+    :title="mode === 'create' ? '新增库房' : '编辑库房'"
+    subtitle="库房 / 货位管理"
+    @close="emit('close')"
+  >
+    <template #status>
+      <span v-if="mode === 'edit'" class="warehouse-dialog-editing-tag">正在编辑</span>
+    </template>
 
+    <template #body>
       <form class="warehouse-dialog-form" @submit.prevent="emit('save')">
-        <div class="warehouse-dialog-form-grid">
-          <label class="field-cell">
-            <span>库房编码</span>
-            <input v-model.trim="form.warehouseCode" :readonly="mode === 'edit'" required />
-          </label>
-          <label class="field-cell">
-            <span>库房名称</span>
-            <input v-model.trim="form.warehouseName" required />
-          </label>
-          <label class="field-cell">
-            <span>库房类型</span>
-            <select v-model.trim="form.warehouseType" required>
-              <option value="">请选择库房类型</option>
-              <option v-for="type in warehouseTypeOptions" :key="type" :value="type">{{ type }}</option>
-            </select>
-          </label>
-          <label class="field-cell">
-            <span>所属院区</span>
-            <select v-model.trim="form.campusName" required @change="changeCampus">
-              <option value="">请选择院区</option>
-              <option v-for="campus in campusOptions" :key="campus.code" :value="campus.name">
-                {{ campus.name }}
-              </option>
-            </select>
-          </label>
-          <label class="field-cell warehouse-dept-field">
-            <span>关联科室</span>
-            <div class="dept-search">
-              <div class="dept-search-input">
-                <input
-                  v-model.trim="form.deptName"
-                  :placeholder="form.campusName ? '输入科室名称或编码' : '请先选择所属院区'"
-                  :disabled="!form.campusName"
-                  @keyup.enter="searchDepartments"
-                  @input="handleDepartmentInput"
-                  @focus="searchDepartments"
+        <!-- 【标准两段式】表单在上、列表在下 -->
+        <div class="spd-modal-split">
+          <div class="spd-modal-split__form">
+            <div class="spd-modal-form warehouse-dialog-form-grid">
+              <label class="field-cell">
+                <span>库房编码 <b class="required-mark" aria-hidden="true">*</b></span>
+                <el-input
+                  v-model.trim="form.warehouseCode"
+                  :readonly="mode === 'edit'"
+                  placeholder="请输入库房编码"
+                  aria-label="库房编码"
+                  clearable
                 />
-                <SpdButton label="" tone="primary" icon-only aria-label="搜索科室"
-                  :disabled="!form.campusName" @click="searchDepartments">
-          <template #icon><Search :size="16" /></template>
-        </SpdButton>
-              </div>
-              <div v-if="deptResultsOpen" class="dept-results">
-                <button
-                  v-for="dept in filteredDepartments"
-                  :key="dept.deptCode"
-                  type="button"
-                  class="dept-result-option"
-                  :class="{ active: form.deptName === dept.deptName }"
-                  @click="pickDepartment(dept)"
+              </label>
+              <label class="field-cell">
+                <span>库房名称 <b class="required-mark" aria-hidden="true">*</b></span>
+                <el-input
+                  v-model.trim="form.warehouseName"
+                  placeholder="请输入库房名称"
+                  aria-label="库房名称"
+                  clearable
+                />
+              </label>
+              <label class="field-cell">
+                <span>库房类型 <b class="required-mark" aria-hidden="true">*</b></span>
+                <el-select
+                  v-model.trim="form.warehouseType"
+                  popper-class="spd-select-popper"
+                  placeholder="请选择库房类型"
+                  aria-label="库房类型"
                 >
-                  <span>{{ dept.deptName }}</span>
-                  <small>{{ dept.deptCode }}</small>
-                </button>
-                <p v-if="!filteredDepartments.length" class="dept-results-empty">未找到匹配科室</p>
-              </div>
-            </div>
-          </label>
-          <label class="field-cell">
-            <span>库房状态</span>
-            <select v-model.number="form.status">
-              <option :value="1">启用</option>
-              <option :value="0">停用</option>
-            </select>
-          </label>
-          <label class="field-cell">
-            <span>是否参与统计</span>
-            <select v-model="form.participateStats">
-              <option :value="true">参与</option>
-              <option :value="false">不参与</option>
-            </select>
-          </label>
-          <label class="field-cell">
-            <span>允许收货</span>
-            <select v-model="form.receivingEnabled">
-              <option :value="true">允许</option>
-              <option :value="false">不允许</option>
-            </select>
-          </label>
-          <label class="field-cell">
-            <span>统计分类</span>
-            <input v-model.trim="form.statsCategories" placeholder="耗材、试剂、高值" />
-          </label>
-        </div>
-
-        <section class="warehouse-product-picker" aria-label="商品绑定">
-          <div class="warehouse-product-toolbar">
-            <div class="warehouse-product-toolbar-text">
-              <strong>商品绑定</strong>
-              <span>选择该库房允许管理的商品，可按编码、名称或规格搜索</span>
-            </div>
-            <div class="warehouse-product-toolbar-right">
-              <span class="warehouse-product-counter">
-                已选 <b>{{ form.productCodes.length }}</b> / 500 项
-              </span>
+                  <el-option
+                    v-for="type in warehouseTypeOptions"
+                    :key="type"
+                    :label="type"
+                    :value="type"
+                  />
+                </el-select>
+              </label>
+              <label class="field-cell">
+                <span>所属院区 <b class="required-mark" aria-hidden="true">*</b></span>
+                <el-select
+                  v-model.trim="form.campusName"
+                  popper-class="spd-select-popper"
+                  placeholder="请选择院区"
+                  aria-label="所属院区"
+                >
+                  <el-option
+                    v-for="campus in campusOptions"
+                    :key="campus.code"
+                    :label="campus.name"
+                    :value="campus.name"
+                  />
+                </el-select>
+              </label>
+              <label class="field-cell">
+                <span>关联科室</span>
+                <!-- 【Element 标准组件】用 el-select 选择科室，
+                     不使用任何自定义非标下拉框。
+                     绑定 deptCode（稳定标识），change 时同步写回 deptName。 -->
+                <el-select
+                  :model-value="form.deptCode ?? ''"
+                  popper-class="spd-select-popper"
+                  filterable
+                  allow-create
+                  default-first-option
+                  reserve-keyword
+                  clearable
+                  placeholder="请选择关联科室"
+                  aria-label="关联科室"
+                  @change="onDepartmentChange"
+                >
+                  <el-option
+                    v-for="dept in departmentOptions"
+                    :key="dept.deptCode"
+                    :label="dept.deptName"
+                    :value="dept.deptCode"
+                  >
+                    <div class="dept-option">
+                      <span class="dept-name">{{ dept.deptName }}</span>
+                      <span class="dept-code">{{ dept.deptCode }}</span>
+                    </div>
+                  </el-option>
+                </el-select>
+              </label>
+              <label class="field-cell">
+                <span>库房状态</span>
+                <el-select
+                  v-model.number="form.status"
+                  popper-class="spd-select-popper"
+                  aria-label="库房状态"
+                >
+                  <el-option label="启用" :value="1" />
+                  <el-option label="停用" :value="0" />
+                </el-select>
+              </label>
+              <label class="field-cell">
+                <span>是否参与统计</span>
+                <el-select
+                  v-model="form.participateStats"
+                  popper-class="spd-select-popper"
+                  aria-label="是否参与统计"
+                >
+                  <el-option label="参与" :value="true" />
+                  <el-option label="不参与" :value="false" />
+                </el-select>
+              </label>
+              <label class="field-cell">
+                <span>允许收货</span>
+                <el-select
+                  v-model="form.receivingEnabled"
+                  popper-class="spd-select-popper"
+                  aria-label="是否允许收货"
+                >
+                  <el-option label="允许" :value="true" />
+                  <el-option label="不允许" :value="false" />
+                </el-select>
+              </label>
+              <label class="field-cell">
+                <span>统计分类</span>
+                <el-input
+                  v-model.trim="form.statsCategories"
+                  placeholder="耗材、试剂、高值"
+                  aria-label="统计分类"
+                  clearable
+                />
+              </label>
             </div>
           </div>
 
-          <div class="warehouse-product-controls">
-            <label class="warehouse-product-search">
-              <Search :size="16" />
-              <input v-model.trim="productKeyword" type="search" placeholder="搜索商品编码、名称或规格" />
-            </label>
-            <SpdButton tone="primary" :disabled="productsLoading || !filteredProducts.length"
-              @click="toggleAllFiltered">
-          <template #icon><component :is="isAllFilteredSelected ? CheckSquare : Square" :size="16" /></template>
-          {{ isAllFilteredSelected ? '取消当前结果' : '全选当前结果' }}
-        </SpdButton>
-          </div>
+          <!-- 【商品绑定】列表在下 -->
+          <div class="spd-modal-split__table">
+            <div class="warehouse-product-picker">
+              <div class="warehouse-product-toolbar">
+                <div class="warehouse-product-toolbar-text">
+                  <strong>商品绑定</strong>
+                  <span>选择该库房允许管理的商品，可按编码、名称或规格搜索</span>
+                </div>
+                <div class="warehouse-product-toolbar-right">
+                  <span class="warehouse-product-counter">
+                    已选 <b>{{ form.productCodes.length }}</b> / 500 项
+                  </span>
+                </div>
+              </div>
 
-          <div class="warehouse-product-options-wrap">
-            <table v-if="filteredProducts.length" class="warehouse-product-table">
-              <thead>
-                <tr>
-                  <th class="col-check">选择</th>
-                  <th>商品编码</th>
-                  <th>商品名称</th>
-                  <th>规格型号</th>
-                  <th class="col-unit">单位</th>
-                  <th class="col-qty">可选数量</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-for="product in filteredProducts"
-                  :key="product.productCode"
-                  class="warehouse-product-row"
-                  :class="{ selected: isProductSelected(product.productCode) }"
-                  @click="toggleProduct(product.productCode)"
+              <div class="warehouse-product-controls">
+                <el-input
+                  v-model.trim="productKeyword"
+                  class="warehouse-product-search"
+                  placeholder="搜索商品编码、名称或规格"
+                  aria-label="搜索商品编码、名称或规格"
+                  clearable
                 >
-                  <td class="col-check">
-                    <span class="check-box" :class="{ on: isProductSelected(product.productCode) }">
-                      <Check v-if="isProductSelected(product.productCode)" :size="12" />
-                    </span>
-                  </td>
-                  <td><span class="product-code">{{ product.productCode }}</span></td>
-                  <td><span class="product-name">{{ product.productName }}</span></td>
-                  <td><span class="product-spec">{{ product.specModel || '-' }}</span></td>
-                  <td class="col-unit"><span class="product-unit">{{ product.unit || '-' }}</span></td>
-                  <td class="col-qty">
-                    <span
-                      v-if="product.selectable != null"
-                      class="product-qty-badge"
-                      :class="{ zero: product.selectable === 0 }"
+                  <template #prefix><Search :size="16" /></template>
+                </el-input>
+                <SpdButton
+                  tone="primary"
+                  :disabled="productsLoading || !filteredProducts.length"
+                  @click="toggleAllFiltered"
+                >
+                  <template #icon><component :is="isAllFilteredSelected ? CheckSquare : Square" :size="16" /></template>
+                  {{ isAllFilteredSelected ? '取消当前结果' : '全选当前结果' }}
+                </SpdButton>
+              </div>
+
+              <div class="warehouse-product-options-wrap">
+                <table v-if="filteredProducts.length" class="spd-modal-table warehouse-product-table">
+                  <thead>
+                    <tr>
+                      <th class="col-check">选择</th>
+                      <th>商品编码</th>
+                      <th>商品名称</th>
+                      <th>规格型号</th>
+                      <th class="col-unit">单位</th>
+                      <th class="col-qty">可选数量</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr
+                      v-for="product in filteredProducts"
+                      :key="product.productCode"
+                      class="warehouse-product-row"
+                      :class="{ selected: isProductSelected(product.productCode) }"
+                      @click="toggleProduct(product.productCode)"
                     >
-                      {{ product.selectable }}
-                    </span>
-                    <span v-else class="product-qty-none">-</span>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-            <p v-else-if="productsLoading" class="warehouse-product-empty">正在加载可用商品...</p>
-            <p v-else class="warehouse-product-empty">没有匹配的可用商品</p>
+                      <td class="col-check">
+                        <span class="check-box" :class="{ on: isProductSelected(product.productCode) }">
+                          <Check v-if="isProductSelected(product.productCode)" :size="12" />
+                        </span>
+                      </td>
+                      <td><span class="product-code">{{ product.productCode }}</span></td>
+                      <td><span class="product-name">{{ product.productName }}</span></td>
+                      <td><span class="product-spec">{{ product.specModel || '-' }}</span></td>
+                      <td class="col-unit"><span class="product-unit">{{ product.unit || '-' }}</span></td>
+                      <td class="col-qty">
+                        <span
+                          v-if="product.selectable != null"
+                          class="product-qty-badge"
+                          :class="{ zero: product.selectable === 0 }"
+                        >
+                          {{ product.selectable }}
+                        </span>
+                        <span v-else class="product-qty-none">-</span>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+                <p v-else-if="productsLoading" class="warehouse-product-empty">正在加载可用商品...</p>
+                <p v-else class="warehouse-product-empty">没有匹配的可用商品</p>
+              </div>
+              <p class="warehouse-product-hint">商品绑定可后续编辑，单个库房最多绑定 500 项。</p>
+            </div>
           </div>
-          <p class="warehouse-product-hint">商品绑定可后续编辑，单个库房最多绑定 500 项。</p>
-        </section>
-
-        <div class="warehouse-dialog-actions">
-          <SpdButton label="取消" tone="neutral" @click="emit('close')"></SpdButton>
-          <SpdButton label="保存" tone="success" type="submit">
-          <template #icon><Check :size="16" /></template>
-        </SpdButton>
         </div>
       </form>
-    </section>
-  </div>
+    </template>
+
+    <template #footer>
+      <SpdButton label="取消" tone="neutral" @click="emit('close')"></SpdButton>
+      <SpdButton label="保存" tone="success" type="button" @click="emit('save')">
+        <template #icon><Check :size="16" /></template>
+      </SpdButton>
+    </template>
+  </BaseModal>
 </template>
 
 <style scoped>
 /* ============================================================
-   Dialog container
+   本文件只描述**内容层**的补充样式。
+   表单控件 / 列表表头 / 行底色 / 两段式布局 / 必填星号
+   全部来自全局 styles/components/spd-modal-template.css，
+   弹窗外壳来自 components/common/BaseModal.vue。
    ============================================================ */
-.warehouse-dialog {
-  width: min(1280px, calc(100vw - 32px)) !important;
-  max-height: 92vh !important;
-  display: flex !important;
-  flex-direction: column;
-  background: var(--spd-p-bg);
-  border: 0 !important;
-  border-radius: 16px !important;
-  box-shadow: var(--spd-p-shadow-dialog);
-  overflow: hidden;
-}
-
-.warehouse-dialog-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 18px 24px;
-  background: linear-gradient(135deg, var(--spd-p-primary) 0%, var(--spd-p-primary-strong) 100%);
-  color: var(--spd-p-bg);
-}
-
-.warehouse-dialog-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.warehouse-dialog-title p {
-  width: 100%;
-  margin: 0 0 4px;
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-  letter-spacing: 0.5px;
-  opacity: 0.85;
-}
-
-.warehouse-dialog-title h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-xl);
-  font-weight: 600;
-  color: var(--spd-p-bg);
-}
 
 .warehouse-dialog-editing-tag {
   padding: 3px 10px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--spd-p-bg) 22%, transparent);
+  background: var(--spd-p-primary-bg);
+  border: 1px solid var(--spd-p-primary-border);
   font-size: var(--spd-font-size-sm);
   font-weight: 600;
-  color: var(--spd-p-bg);
+  color: var(--spd-p-primary);
 }
 
 .warehouse-dialog-form {
@@ -361,14 +394,16 @@ const emit = defineEmits<{
   overflow: hidden;
 }
 
+/* 表单区：三列栅格
+   【注意】.spd-modal-form 默认是 flex 列容器（label 纵向排列），
+   这里需要**多列**排布，因此显式覆盖 display 为 grid。
+   显式写出来（而不是靠 scoped 权重碰巧压过），
+   避免以后有人调整 .spd-modal-form 时这里悄悄变形。 */
 .warehouse-dialog-form-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px 18px;
-  padding: 20px 24px 12px;
-  background: var(--spd-p-bg-subtle);
-  border-bottom: 1px solid var(--spd-p-border);
-  overflow-y: auto;
+  align-content: start;
 }
 
 @media (max-width: 1100px) {
@@ -383,214 +418,51 @@ const emit = defineEmits<{
   }
 }
 
-.field-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: var(--spd-font-size-sm);
-  color: var(--spd-p-text-muted);
-  font-weight: 500;
-}
-
-.field-cell input,
-.field-cell select {
-  min-height: 32px;
-  padding: 5px 10px;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 6px;
-  background: var(--spd-p-bg);
-  color: var(--spd-p-text);
-  font-size: var(--spd-font-size-base);
-  transition: border-color 0.18s, box-shadow 0.18s;
-}
-
-.field-cell input:focus,
-.field-cell select:focus {
-  outline: none;
-  border-color: var(--spd-p-primary);
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-.field-cell input[readonly] {
-  background: var(--spd-p-bg-muted);
-  color: var(--spd-p-text-secondary);
-  cursor: not-allowed;
-}
-
-/* ============================================================
-   Buttons
-   ============================================================ */
-.wdb-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 5px 14px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.18s, transform 0.18s, box-shadow 0.18s, color 0.18s;
-  font-family: inherit;
-}
-
-.wdb-btn:hover {
-  transform: translateY(-1px);
-}
-
-.wdb-btn:active {
-  transform: translateY(0);
-}
-
-.wdb-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-  transform: none;
-}
-
-.wdb-btn-icon {
-  width: 32px;
-  min-height: 32px;
-  padding: 0;
-  justify-content: center;
-}
-
-.wdb-btn-primary {
-  background: linear-gradient(135deg, var(--spd-p-primary) 0%, var(--spd-p-primary-strong) 100%);
-  color: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-2);
-}
-
-.wdb-btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--spd-p-primary) 0%, var(--spd-p-primary-strong) 100%);
-  box-shadow: var(--spd-p-shadow-2);
-}
-
-.wdb-btn-secondary {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--spd-p-primary) 10%, transparent), color-mix(in srgb, var(--spd-p-success-text) 10%, transparent));
-  color: var(--spd-p-primary-hover);
-  border-color: color-mix(in srgb, var(--spd-p-primary) 20%, transparent);
-}
-
-.wdb-btn-secondary:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-hover));
-  color: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-2);
-}
-
-.wdb-btn-info {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--spd-p-success-text) 10%, transparent), color-mix(in srgb, var(--spd-p-info) 10%, transparent));
-  color: var(--spd-p-primary-hover);
-  border-color: color-mix(in srgb, var(--spd-p-success-text) 20%, transparent);
-}
-
-.wdb-btn-info:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-info));
-  color: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-2);
-}
-
-.wdb-btn-ghost {
-  width: 32px;
-  min-height: 32px;
-  padding: 0;
-  justify-content: center;
-  background: color-mix(in srgb, var(--spd-p-bg) 18%, transparent);
-  color: var(--spd-p-bg);
-  border-color: color-mix(in srgb, var(--spd-p-bg) 30%, transparent);
-}
-
-.wdb-btn-ghost:hover {
-  background: color-mix(in srgb, var(--spd-p-bg) 30%, transparent);
-  box-shadow: none;
-}
-
-/* ============================================================
-   Department search
-   ============================================================ */
-.warehouse-dept-field {
-  position: relative;
-}
-
-.dept-search {
-  position: relative;
-  display: grid;
-  gap: 4px;
-}
-
-.dept-search-input {
+/* 科室下拉项：名称 + 编码 */
+.dept-option {
   display: flex;
   align-items: center;
-  gap: 6px;
-}
-
-.dept-search-input input {
-  flex: 1;
+  justify-content: space-between;
+  gap: 12px;
   min-width: 0;
 }
 
-.dept-results {
-  position: absolute;
-  top: calc(100% - 4px);
-  left: 0;
-  right: 0;
-  z-index: 20;
-  max-height: 220px;
-  overflow: auto;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 6px;
-  background: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-3);
+.dept-option > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
-.dept-result-option {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 9px 12px;
-  border: none;
-  border-bottom: 1px solid var(--spd-p-bg-muted);
-  background: var(--spd-p-bg);
+.dept-option .dept-name {
   color: var(--spd-p-text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
+  font-weight: 600;
 }
 
-.dept-result-option:hover,
-.dept-result-option.active {
-  background: var(--spd-p-primary-bg);
-}
-
-.dept-result-option small {
+.dept-option .dept-code {
   color: var(--spd-p-text-secondary);
-}
-
-.dept-results-empty {
-  margin: 0;
-  padding: 12px;
-  color: var(--spd-p-text-secondary);
-  font-size: var(--spd-font-size-base);
-  text-align: center;
+  font-size: var(--spd-font-size-sm);
 }
 
 /* ============================================================
-   Product picker
-   ============================================================ */
+   商品绑定区
+   ============================================================
+   【关键 · 去掉「框套框」】
+   旧写法给 .warehouse-product-picker 加了
+   `1px 边框 + 12px 圆角 + 阴影`，
+   把里面的搜索框（本身也有 1px 边框）再套进一层边框里，
+   形成用户反馈的「输入框双层边框」。
+   现在 picker 本身**不画外框、不加阴影**，
+   只靠工具条底色与分隔线划分区块，控件保持单层描边。 */
 .warehouse-product-picker {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  margin: 16px 24px 0;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 12px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
   background: var(--spd-p-bg);
   overflow: hidden;
-  box-shadow: var(--spd-p-shadow-1);
+  box-shadow: none;
 }
 
 .warehouse-product-toolbar {
@@ -598,9 +470,7 @@ const emit = defineEmits<{
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 14px 18px;
-  background: linear-gradient(135deg, var(--spd-p-bg-muted), var(--spd-p-bg-muted));
-  border-bottom: 1px solid var(--spd-p-border);
+  padding: 0 0 12px;
 }
 
 .warehouse-product-toolbar-text {
@@ -623,7 +493,7 @@ const emit = defineEmits<{
 .warehouse-product-counter {
   padding: 4px 12px;
   border-radius: 999px;
-  background: linear-gradient(135deg, color-mix(in srgb, var(--spd-p-info) 12%, transparent), color-mix(in srgb, var(--spd-p-primary-strong) 12%, transparent));
+  background: color-mix(in srgb, var(--spd-p-info) 12%, transparent);
   color: var(--spd-p-primary);
   font-size: var(--spd-font-size-sm);
   font-weight: 600;
@@ -635,118 +505,57 @@ const emit = defineEmits<{
   color: var(--spd-p-primary);
 }
 
+/* 搜索栏：控件本身单层描边（走 .spd-modal-form / el-input 标准令牌） */
 .warehouse-product-controls {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--spd-p-info-bg);
-  background: var(--spd-p-bg);
+  padding: 0 0 10px;
 }
 
 .warehouse-product-search {
-  display: flex;
-  align-items: center;
   flex: 1;
-  gap: 8px;
   min-width: 200px;
-  height: 36px;
-  padding: 0 12px;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 8px;
-  background: var(--spd-p-bg);
-  color: var(--spd-p-text-secondary);
-  transition: border-color 0.18s, box-shadow 0.18s;
 }
 
-.warehouse-product-search:focus-within {
-  border-color: var(--spd-p-primary);
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-.warehouse-product-search input {
-  min-width: 0;
-  flex: 1;
-  border: 0;
-  outline: 0;
-  font: inherit;
-  color: var(--spd-p-text);
-}
-
-.warehouse-product-options-wrap {
-  flex: 1;
-  min-height: 280px;
-  max-height: 100%;
-  overflow: auto;
-}
-
+/* ============================================================
+   商品表格
+   ============================================================
+   表头 / 行底色 / Hover 全部由 .spd-modal-table 提供：
+     表头 = --spd-p-table-head-bg (#F5F7FA) + 700 字重 + 深色字
+     行底 = 纯白，**取消斑马纹**
+     Hover = 主色浅底高亮 */
 .warehouse-product-table {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  table-layout: auto;
-  font-size: var(--spd-font-size-base);
-  color: var(--spd-p-text);
+  min-width: 620px;
 }
 
-.warehouse-product-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  padding: 10px 14px;
-  text-align: left;
-  font-size: var(--spd-font-size-table-head);
-  font-weight: 700;
-  letter-spacing: 0.3px;
-  color: var(--spd-p-bg);
-  background: linear-gradient(135deg, var(--spd-p-text-secondary) 0%, var(--spd-p-text-secondary) 100%);
-  white-space: nowrap;
-}
-
-.warehouse-product-table thead th.col-check {
+.warehouse-product-table .col-check {
   width: 72px;
   text-align: center;
 }
 
-.warehouse-product-table thead th.col-unit {
+.warehouse-product-table .col-unit {
   width: 80px;
   text-align: center;
 }
 
-.warehouse-product-table thead th.col-qty {
+.warehouse-product-table .col-qty {
   width: 96px;
   text-align: center;
 }
 
 .warehouse-product-table tbody td {
   padding: 8px 14px;
-  border-bottom: 1px solid var(--spd-p-bg-muted);
   vertical-align: middle;
 }
 
 .warehouse-product-table tbody tr {
   cursor: pointer;
-  transition: background 0.15s;
 }
 
-.warehouse-product-table tbody tr:nth-child(even) td {
-  background: var(--spd-p-bg-muted);
-}
-
-.warehouse-product-table tbody tr:hover td {
-  background: var(--spd-p-primary-bg);
-}
-
+/* 选中行：与 Hover 高亮区分开（选中态更明确） */
 .warehouse-product-table tbody tr.selected td {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--spd-p-info) 8%, transparent), color-mix(in srgb, var(--spd-p-primary-strong) 8%, transparent));
-}
-
-.warehouse-product-table tbody td.col-check {
-  text-align: center;
-}
-
-.warehouse-product-table tbody td.col-unit {
-  text-align: center;
+  background: color-mix(in srgb, var(--spd-p-primary) 10%, var(--spd-p-bg));
 }
 
 .check-box {
@@ -793,15 +602,6 @@ const emit = defineEmits<{
   font-weight: 600;
 }
 
-.warehouse-product-table thead th.col-qty {
-  width: 96px;
-  text-align: center;
-}
-
-.warehouse-product-table tbody td.col-qty {
-  text-align: center;
-}
-
 .product-qty-badge {
   display: inline-flex;
   align-items: center;
@@ -835,23 +635,9 @@ const emit = defineEmits<{
 
 .warehouse-product-hint {
   margin: 0;
-  padding: 8px 14px;
-  border-top: 1px solid var(--spd-p-border-subtle);
-  background: var(--spd-p-bg);
+  padding: 8px 0 0;
   color: var(--spd-p-text-secondary);
   font-size: var(--spd-font-size-sm);
-}
-
-/* ============================================================
-   Bottom actions
-   ============================================================ */
-.warehouse-dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  padding: 16px 24px 20px;
-  background: var(--spd-p-bg-subtle);
-  border-top: 1px solid var(--spd-p-border);
 }
 
 @media (max-width: 720px) {

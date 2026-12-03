@@ -6,6 +6,7 @@ import {
   type QuotaTemplateRow
 } from '../api/quotaPackages'
 import { downloadCsvContent } from '../utils/downloadCsv'
+import type { ConfirmRequest, RequestConfirm } from './useQuotaPackingTaskActions'
 
 /** 统一操作结果：tone=success 就地显示，tone=error/warning 弹出提示 */
 export type QuotaActionResult = { text: string; tone: 'success' | 'error' | 'warning' }
@@ -45,34 +46,46 @@ export function useQuotaTemplateActions(options: {
   importInput: Ref<HTMLInputElement | null>
   message: Ref<QuotaActionResult>
   reload: () => Promise<void>
-  /** 确认弹窗询问（注入后用主题化确认框；未注入则回退到 window.confirm） */
-  askConfirm?: (options: {
-    title?: string
-    description?: string | string[]
-    details?: string | string[]
-    tone?: 'danger' | 'warning' | 'primary' | 'success' | 'info'
-    confirmText?: string
-  }) => Promise<boolean>
+  /**
+   * 二次确认入口（必填）：由调用方打开全站标准确认弹窗
+   * （BaseConfirmModal → BaseModal 绝对居中外壳）。
+   */
+  requestConfirm: RequestConfirm
 }) {
-  /** 统一确认弹窗：优先使用主题化确认框，回退到浏览器 confirm */
+  /**
+   * 统一确认弹窗：简单的是-否确认一律走**全站标准弹窗** BaseConfirmModal。
+   *
+   * 【为什么不再用 ElMessageBox.confirm】
+   *   本项目里 `ElMessageBox` 被 styles/components/modal.css 覆写后，
+   *   `.el-overlay-message-box` 退化成 position: static / display: block，
+   *   弹窗被挤到视口左上角（实测 dCenterX=-160px、dCenterY=-329px），
+   *   既不居中也不可用。改用 BaseModal 系列后恢复绝对居中。
+   */
   async function confirmAction(
     question: string,
     optionsConfirm: {
       title?: string
-      description?: string | string[]
       details?: string | string[]
       tone?: 'danger' | 'warning' | 'primary' | 'success' | 'info'
       confirmText?: string
     } = {}
   ): Promise<boolean> {
-    if (options.askConfirm) {
-      try {
-        return await options.askConfirm({ description: question, ...optionsConfirm })
-      } catch {
-        return false
-      }
+    const details = Array.isArray(optionsConfirm.details)
+      ? optionsConfirm.details.filter((line) => !!line)
+      : optionsConfirm.details
+        ? [optionsConfirm.details]
+        : []
+    const body = [question, ...details].join('\n')
+    /* success 在标准确认弹窗里没有独立语义色，映射到 primary（主操作）。 */
+    const tone = optionsConfirm.tone === 'success' ? 'primary' : optionsConfirm.tone
+    const request: ConfirmRequest = {
+      title: optionsConfirm.title || '请确认',
+      description: body,
+      confirmText: optionsConfirm.confirmText || '确认',
+      cancelText: '返回',
+      tone
     }
-    return window.confirm(question)
+    return options.requestConfirm(request)
   }
   /** 写入操作结果，视图据此决定「就地提示」还是「弹出提示」 */
   function setResult(text: string, tone: QuotaActionResult['tone'] = 'success') {

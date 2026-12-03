@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { Landmark, UserRound, X } from '@lucide/vue'
+import { UserRound } from '@lucide/vue'
 import type { CampusPayload } from '../../api/masterData'
+import BaseModal from '../common/BaseModal.vue'
+import SpdButton from '../common/SpdButton.vue'
 
 defineProps<{
   open: boolean
@@ -15,31 +17,14 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div v-if="open" class="attachment-preview-mask" @click.self="emit('close')" @keydown.esc="emit('close')">
-    <section
-      class="supplier-dialog campus-dialog"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="campus-dialog-title"
-      aria-describedby="campus-dialog-description"
-    >
-      <header class="campus-dialog-header">
-        <div>
-          <p class="campus-dialog-kicker">
-            <Landmark :size="15" aria-hidden="true" />
-            组织基础档案
-          </p>
-          <h3 id="campus-dialog-title" class="campus-dialog-title">
-            {{ mode === 'create' ? '新增院区' : '编辑院区' }}
-          </h3>
-          <p id="campus-dialog-description" class="campus-dialog-subtitle">
-            带 <span class="required-mark">*</span> 的字段为必填项，院区将用于科室和库房归属。
-          </p>
-        </div>
-        <SpdButton :icon-only="true" class="campus-dialog-close" aria-label="关闭院区弹窗" @click="emit('close')">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-      </header>
+  <BaseModal
+    :open="open"
+    size="md"
+    :title="mode === 'create' ? '新增院区' : '编辑院区'"
+    subtitle="组织基础档案"
+    @close="emit('close')"
+  >
+    <template #body>
       <form class="supplier-form-grid campus-dialog-form" @submit.prevent="emit('save')">
         <section class="campus-form-section" aria-labelledby="campus-basic-heading">
           <div id="campus-basic-heading" class="campus-form-section-title">
@@ -99,21 +84,25 @@ const emit = defineEmits<{
 
           <label>
             <span>启停状态</span>
-            <select v-model.number="form.status" name="status">
-              <option :value="1">启用</option>
-              <option :value="0">停用</option>
-            </select>
+            <el-select v-model.number="form.status" popper-class="spd-select-popper" aria-label="院区启停状态">
+              <el-option label="启用" :value="1" />
+              <el-option label="停用" :value="0" />
+            </el-select>
             <small class="campus-form-hint">停用后不再出现在新增科室和库房的可选项中</small>
           </label>
         </section>
-
-        <div class="campus-dialog-actions">
-          <SpdButton label="取消" tone="neutral" @click="emit('close')"></SpdButton>
-          <SpdButton tone="primary" type="submit">
-          {{ mode === 'create' ? '创建院区' : '保存修改' }}
-        </SpdButton>
-        </div>
       </form>
-    </section>
-  </div>
+    </template>
+
+    <template #foot-hint>
+      带 <span class="required-mark">*</span> 的字段为必填项，院区将用于科室和库房归属。
+    </template>
+
+    <template #footer>
+      <SpdButton label="取消" tone="neutral" @click="emit('close')"></SpdButton>
+      <SpdButton tone="primary" type="button" @click="emit('save')">
+        {{ mode === 'create' ? '创建院区' : '保存修改' }}
+      </SpdButton>
+    </template>
+  </BaseModal>
 </template>

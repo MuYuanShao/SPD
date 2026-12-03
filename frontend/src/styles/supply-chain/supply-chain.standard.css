@@ -1,0 +1,989 @@
+/* =============================================================================
+ * 供应链业务模块 · UI 标准化（唯一出处）
+ * =============================================================================
+ * 标准页（唯一基准）：
+ *   - 「待审批目录」frontend/src/views/catalog/PendingProductCatalogView.vue
+ *   - 「医院目录」frontend/src/views/master-data/MasterDataListView.vue
+ *     的 isHospitalCatalog 分支
+ *   - 「证照管理」frontend/src/views/master-data/LicenseManagementView.vue
+ *     （中文日历 + 单边框的样板）
+ *
+ * 本文件负责**供应链业务模块**（不含定数包模块，其样式由
+ * styles/supply-chain/quota-package.standard.css 单独负责）：
+ *   1. Element Plus 中文日历：单边框（无「框中框」）、字段高度与宽度
+ *   2. 工具条：功能按钮 + 「列设置」同一行、全部靠左
+ *   3. 操作列：允许换行 + 足够列宽，按钮绝不溢出单元格
+ *   4. 列表状态条：统一 SpdStatusChip 规格
+ *   5. 筛选栏：字段栅格 + 「重置 → 查询」顺序
+ *
+ * ⚠️ 加载顺序：本文件在 main.css 中位于 global-standards.override.css **之后**，
+ *    以便压过它对 .ulc-actions 的 `flex-wrap: nowrap` 通用规则
+ *    （供应链模块的操作列必须允许换行，见第 3 节）。
+ * ============================================================================= */
+
+/* =============================================================================
+ * 1. Element Plus 中文日历（el-date-picker）—— 单边框
+ * -----------------------------------------------------------------------------
+ * 【el-date-picker 的 DOM 是三层】
+ *   外层 .el-input.el-date-editor   容器（**不画边框**）
+ *   中层 .el-input__wrapper         唯一那一圈描边（1px inset）
+ *   内层 .el-input__inner           真实输入层（**不画边框**）
+ *
+ * 若外层也画边框，就会出现「框里还有框」（框中框）。
+ * Element Plus 默认给 .el-input 画了一圈 box-shadow，
+ * 加上 .el-input__inner 自身的边框，视觉上就是两层。
+ *
+ * 规则与 LicenseManagementView.vue 的 .lf-dialog-form-grid 段完全一致，
+ * 这里提升到模块级，供供应链所有页面复用。
+ * ============================================================================= */
+
+/* (1a) 外层容器：彻底去掉实体描边 */
+.spd-unified-list .el-date-editor.el-input,
+.spd-unified-list .el-date-editor.el-input.el-input,
+body .el-date-editor.el-input {
+  display: block;
+  width: 100%;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+}
+
+/* (1b) 中层 wrapper：唯一那一圈描边，走字段令牌 */
+.spd-unified-list .el-date-editor .el-input__wrapper,
+.spd-unified-list .el-date-editor.el-input__wrapper,
+body .el-date-editor .el-input__wrapper,
+body .el-date-editor.el-input__wrapper {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--spd-p-field-height) !important;
+  height: var(--spd-p-field-height) !important;
+  max-height: var(--spd-p-field-height) !important;
+  border: 0 !important;
+  border-radius: var(--spd-p-field-radius) !important;
+  background: var(--spd-p-field-bg) !important;
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border) inset !important;
+  padding: 0 var(--spd-p-field-padding-x) !important;
+  font-size: var(--spd-font-size-base) !important;
+}
+
+.spd-unified-list .el-date-editor .el-input__wrapper:hover,
+body .el-date-editor .el-input__wrapper:hover {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border-hover) inset !important;
+}
+
+.spd-unified-list .el-date-editor .el-input__wrapper.is-focus,
+body .el-date-editor .el-input__wrapper.is-focus {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-focus-border) inset,
+    0 0 0 var(--spd-p-focus-width) var(--spd-p-field-focus-ring) !important;
+}
+
+/* (1c) 内层输入层：彻底排除在实体边框之外（「框中框」的关键防线） */
+.spd-unified-list .el-date-editor .el-input__inner,
+.spd-unified-list .el-date-editor input,
+body .el-date-editor .el-input__inner,
+body .el-date-editor input {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  outline: none !important;
+  padding: 0 !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  color: var(--spd-p-field-text) !important;
+  font-size: var(--spd-font-size-base) !important;
+}
+
+/* 占位文字颜色 */
+.spd-unified-list .el-date-editor .el-input__inner::placeholder,
+body .el-date-editor .el-input__inner::placeholder {
+  color: var(--spd-p-field-placeholder, var(--spd-text-muted)) !important;
+}
+
+/* (1d) 日期选择器在筛选栏 / 表单里撑满字段宽度 */
+.spd-unified-list .el-date-editor,
+.spd-unified-list .el-date-editor.el-input {
+  min-width: 0;
+}
+
+/* (1e) 各业务页给日期选择器加的宽度修饰类（统一撑满字段） */
+.oc-date-picker,
+.dept-req-date-picker,
+.charge-date-picker,
+.picking-record-date-picker,
+.invoice-date-picker,
+.receiving-date-picker,
+.purchase-date-picker {
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
+/* =============================================================================
+ * 2. 工具条：功能按钮 + 「列设置」同一行、全部靠左
+ * -----------------------------------------------------------------------------
+ * 标准页工具条结构（实测）：
+ *   .md-table-toolbar
+ *     └─ .md-table-toolbar-main   ← flex 行，gap 8px
+ *          ├─ 新增 / 修改 / 批量修改 / 停用 / 导出
+ *          └─ .ulc-col-settings      ← 「列设置」在同一行的最后
+ *     └─ .md-table-toolbar-info    ← 「共 N 条」在整行最右
+ *
+ * 供应链模块此前有些页面的工具条把「列设置」放在 .ulc-col-settings 里
+ * 但它是工具条主区的**第一个**子元素（拣配配送按用户要求），
+ * 这里保证工具条主区永远是一行、不换行、不留空条。
+ * ============================================================================= */
+.spd-unified-list .md-table-toolbar {
+  flex-wrap: nowrap;
+}
+
+.spd-unified-list .md-table-toolbar-main {
+  flex-wrap: nowrap;
+  row-gap: 6px;
+}
+
+/* 「列设置」浮层容器：作为工具条主区的一个 flex 子项，不额外占一行 */
+.spd-unified-list .md-table-toolbar-main > .ulc-col-settings {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+/* =============================================================================
+ * 2b. 高度链：多层嵌套的列表卡片也能吃掉剩余高度
+ * -----------------------------------------------------------------------------
+ * global-standards.override.css 用 `:has(> .md-table-card)` 定位
+ * 「列表卡片的直接父级」，但供应链模块的 DOM 往往多包了一层：
+ *   .hospital-catalog-panel            ← 页面壳的工作区面板
+ *     └─ .picking-workbench             ← 拣配工作台
+ *          └─ .picking-panel            ← 单个列表分区
+ *               └─ .md-table-card       ← 列表卡片
+ * 列表卡片的直接父级是 .picking-panel，不是页面壳的直接子级，
+ * 那条规则命中不到，页面因此被内容撑出滚动条、列表停在内容高度。
+ *
+ * 这里补一条更宽的规则：页面壳内的**任意**祖先容器，
+ * 只要它内部含列表卡片，就参与剩余空间分配。
+ * ============================================================================= */
+/* ⚠️ min-height 的取值必须区分「单面板」与「多面板」两种情形
+   ---------------------------------------------------------------------
+   global-standards.override.css 第 (2c) 节把「含列表卡片的面板」定成
+     flex: 1 1 auto; min-height: auto;
+   —— auto 的含义是「下限由内容决定」（卡片 320px 下限 + 面板自身内边距）。
+   对于**页面上只有一个列表面板**的标准页，auto 完全正确：
+   面板吃掉全部剩余高度，表格正好铺满。
+
+   但供应链有**一页多面板**的页面（如退货管理：上方「登记退货」+ 下方「退货记录」）。
+   两个面板都是 flex: 1 1 auto，会互相压缩：
+     面板1 114–461  卡片1 408–728   ← 卡片溢出面板 267px
+     卡片2 576–896                    ← 与卡片1 重叠
+     操作条 754–816                   ← 落进卡片2 的区域
+   重叠后，下方表格的 sticky 空状态块（.el-table__empty-block）
+   会盖在上方操作条的按钮上，鼠标根本点不到。
+
+   因此这里的取值规则是：
+     - 单面板页面 → min-height: 0（吃满剩余高度，表格铺满，不产生空白）
+     - 多面板页面 → min-height: auto（各自按内容撑开，绝不互相压扁/重叠；
+                     整体超出容器时由 .spd-content-inner 的滚动条承担滚动） */
+.spd-content-inner > :is(
+    .spd-unified-list,
+    .closure-page,
+    .purchase-page,
+    .receiving-page,
+    .udi-page,
+    .cold-chain-page,
+    .stock-return-page,
+    .picking-page,
+    .invoice-page,
+    .workbench-page,
+    .inventory-page,
+    .high-value-page,
+    .dept-req-page
+  ) :is(.hospital-catalog-panel, .delivery-workspace-card, .picking-workbench) {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+/* 多面板页面（同一页面壳下存在两个相邻的列表面板）：
+   面板一律按内容撑开，互不压扁、互不重叠。 */
+.spd-content-inner > :is(
+    .spd-unified-list,
+    .closure-page,
+    .purchase-page,
+    .receiving-page,
+    .udi-page,
+    .cold-chain-page,
+    .stock-return-page,
+    .picking-page,
+    .invoice-page,
+    .workbench-page,
+    .inventory-page,
+    .high-value-page,
+    .dept-req-page
+  ):has(> .hospital-catalog-panel + .hospital-catalog-panel) > .hospital-catalog-panel,
+.spd-content-inner > :is(
+    .spd-unified-list,
+    .closure-page,
+    .purchase-page,
+    .receiving-page,
+    .udi-page,
+    .cold-chain-page,
+    .stock-return-page,
+    .picking-page,
+    .invoice-page,
+    .workbench-page,
+    .inventory-page,
+    .high-value-page,
+    .dept-req-page
+  ):has(> .picking-workbench + .picking-workbench) > .picking-workbench {
+  min-height: auto !important;
+}
+
+/* =============================================================================
+ * 3. 操作列：允许换行 + 足够列宽，按钮绝不溢出单元格
+ * -----------------------------------------------------------------------------
+ * 【为什么必须覆盖 global-standards.override.css】
+ *   那份文件第 5 节把全站 .ulc-actions 定成
+ *     flex-wrap: nowrap; min-width: max-content; width: max-content;
+ *   理由是「标准页操作列固定右侧、按钮不折行」。
+ *   但供应链模块的操作列有 3~5 个按钮（新增 / 审批 / 详情 / 作废 …），
+ *   横排必然放不下 → 按钮组横向溢出、盖住相邻列。
+ *
+ * 【产品要求（本文件的唯一出处）】
+ *   「操作列也要自动换行，加大宽度，不要让按钮超过列宽」
+ *   → 允许换行 + 列宽按按钮数预留（useListColumns 里 minWidth 340 / 460），
+ *     按钮绝不横向溢出。
+ *
+ * ⚠️ 必须用 !important：global-standards.override.css 的选择器
+ *    `.spd-unified-list .ulc-table td.el-table__cell .cell > .ulc-actions`
+ *    特异度为 (0,4,2)，本文件靠「后置顺序 + !important」稳定覆盖。
+ * ============================================================================= */
+.spd-unified-list .ulc-table .ulc-actions {
+  flex-wrap: wrap !important;
+  gap: 6px;
+  justify-content: center;
+  white-space: normal;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  width: auto !important;
+}
+
+/* 单元格直接子元素不再被 max-width:100% 压回列宽，
+   按钮组宽度跟随列宽、按需折行。 */
+.spd-unified-list .ulc-table td.el-table__cell .cell > .ulc-actions {
+  max-width: none;
+  min-width: 0 !important;
+  width: auto !important;
+}
+
+.spd-unified-list .ulc-table td.el-table__cell .cell > .ulc-actions > * {
+  max-width: none;
+}
+
+/* 操作列单元格允许换行（按钮折行后不再被压回一行） */
+.spd-unified-list .ulc-table td.el-table__cell:has(.ulc-actions) .cell {
+  white-space: normal !important;
+  overflow: hidden;
+  text-overflow: clip;
+  flex-wrap: wrap !important;
+}
+
+/* 按钮本身不被压缩，始终完整显示（可折行但不截字） */
+.spd-unified-list .ulc-table .ulc-actions > *,
+.spd-unified-list .ulc-table .ulc-actions .ulc-action {
+  flex-shrink: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* =============================================================================
+ * 4. 列表状态条：统一 SpdStatusChip 规格
+ * -----------------------------------------------------------------------------
+ * 供应链模块此前大量使用自制 badge（各类 .xxx-badge），
+ * 底色 / 圆角 / 文字色与标准页不一致。
+ * 这里把供应链模块内残留的自制状态条拉回 SpdStatusChip 规格：
+ * 浅色底 + 深色字 + 4px 圆角 + 1px 描边。
+ * ============================================================================= */
+.spd-unified-list .ulc-table td.el-table__cell .spd-status-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+}
+
+/* =============================================================================
+ * 5. 筛选栏：字段栅格 + 「重置 → 查询」顺序
+ * -----------------------------------------------------------------------------
+ * SpdFilterBar 组件已保证按钮顺序（重置在左、查询在右）。
+ * 这里只保证供应链页面的字段控件高度与单边框，
+ * 与标准页完全一致（不另立一套栅格）。
+ * ============================================================================= */
+.spd-unified-list .spd-filter-bar .el-input__wrapper,
+.spd-unified-list .spd-filter-bar .el-select__wrapper {
+  min-height: var(--spd-p-field-height) !important;
+  height: var(--spd-p-field-height) !important;
+  max-height: var(--spd-p-field-height) !important;
+  border: 0 !important;
+  border-radius: var(--spd-p-field-radius) !important;
+  background: var(--spd-p-field-bg) !important;
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border) inset !important;
+  font-size: var(--spd-font-size-base) !important;
+}
+
+.spd-unified-list .spd-filter-bar .el-input__wrapper:hover,
+.spd-unified-list .spd-filter-bar .el-select__wrapper:hover {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border-hover) inset !important;
+}
+
+.spd-unified-list .spd-filter-bar .el-input__inner {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  outline: none !important;
+  font-size: var(--spd-font-size-base) !important;
+}
+
+/* =============================================================================
+ * 6. 退货管理（StockReturnView）· 页签条 / 筛选区 / 底部动作行
+ * -----------------------------------------------------------------------------
+ * 【为什么在这里而不是散在页面 scoped 里】
+ *   这三条规则是「退货管理」页面的**通用外观口径**，
+ *   与本模块其它页面（拣配配送 / 收货验收 / 发票 …）共享同一套标准：
+ *     - 页签条：标准页签（.md-tabs + .md-tab）在页面左上角，
+ *       且具备 tablist / tab / tabpanel 的无障碍语义；
+ *     - 筛选区：纯白底、**只有一层边框**，条件横向等分，
+ *       且**位于面板顶部**（紧贴它所过滤的表格）；
+ *     - 底部动作行：业务动作在左、主动作在右，**同一水平行**。
+ *   放在模块级样式里，页面 scoped 只需留类名钩子，
+ *   避免同一套外观在多个页面各写一遍、各漂移一次。
+ * ============================================================================= */
+
+/* (6a) 页签条
+   ---------------------------------------------------------------------
+   【根因】master-data.theme.css 的 .md-tabs 带 `margin: 0 24px`，
+   那是基础数据模块「左右留白」的版式；供应链页面壳本身已有内边距，
+   叠加后页签条既不靠左、也和下方内容左右不对齐。
+   这里把供应链页签条拉回左上角，并让它与页面内容同宽。 */
+.spd-unified-list > .md-tabs {
+  margin: 0;
+  align-self: flex-start;
+}
+
+/* 页签按钮：去掉主题里的默认尺寸继承，统一为标准页签的紧凑形态 */
+.spd-unified-list .md-tabs .md-tab {
+  min-height: 32px;
+  padding: 0 14px;
+}
+
+/* (6b) 筛选区：纯白底 + 单层边框
+   ---------------------------------------------------------------------
+   【根因】筛选栏若再被包进一张带边框的卡片，就会出现「框套框」；
+   而筛选栏本身已有 1px 描边（spd-filter-bar.css 第 1 节），
+   所以这里只保证背景纯白、描边是**唯一那一层**，不再叠加外框。
+   ⚠️ 字段栅格与按钮位置仍由 spd-filter-bar.css 独占，
+      这里不得写 grid-template-columns（verify:filter-bar 会拦截）。 */
+.spd-unified-list .spd-filter-bar {
+  background: var(--spd-p-bg);
+  border-color: var(--spd-p-border);
+}
+
+/* 筛选栏内的 el-select / el-input 只保留 Element Plus 那一层描边 */
+.spd-unified-list .spd-filter-bar .el-select__wrapper,
+.spd-unified-list .spd-filter-bar .el-input__wrapper {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border) inset !important;
+}
+
+/* (6c) 底部动作行：三个控件同一水平行，主动作在右
+   ---------------------------------------------------------------------
+   【根因】底部动作区过去自己画了一层边框卡片，且用
+   `justify-content: space-between` 把「退货原因」撑成一大块，
+   三个控件看上去「不在一行」（输入框被拉长、按钮高度不一致）。
+   现在统一走全站动作条 .spd-action-bar：
+     左区 = 退货原因（业务动作） + 批量选择查询结果（次要 / ghost）
+     右区 = 提交退库预占（实心）
+   容器自身不再画边框（动作行属于内容区，不是卡片）。
+
+   【本轮调整】按用户要求，「批量选择查询结果」从列表卡片上方的
+   工具条**移到本动作条的左组**，与「退货原因」输入框同一水平行；
+   上方工具条只保留「列设置」。
+   动作行**不换行**：空间不足时改为容器横向滚动（overflow-x: auto），
+   而不是把三个控件折行堆叠。 */
+.spd-unified-list .spd-action-bar.return-actions {
+  border: 0;
+  background: var(--spd-p-bg);
+  padding: 12px 16px;
+  border-radius: 12px;
+  /* 动作行本身不换行（窄屏改为横向滚动，见下方 @media 段） */
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+/* 左区：退货原因输入必须与右侧主动作同一水平行。
+   【根因】统一动作条 .spd-action-bar__main 默认 flex-wrap: wrap，
+   退货原因输入的 flex 基准 `1 1 320px` 在宽屏被压缩后内容会折行。 */
+.spd-unified-list .return-actions .spd-action-bar__main {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+/* 退货原因输入：吃掉左区剩余空间，但保留最小可读宽度 */
+.spd-unified-list .return-actions .return-reason {
+  flex: 1 1 320px;
+  min-width: 240px;
+}
+
+/* 窄屏：保持单行 + 横向滚动，不折行堆叠。
+   全站 .spd-action-bar 在 ≤760px 会转成 column，这里覆盖回单行。 */
+@media (max-width: 760px) {
+  .spd-unified-list .spd-action-bar.return-actions {
+    flex-direction: row !important;
+    align-items: center !important;
+  }
+
+  .spd-unified-list .return-actions .spd-action-bar__main {
+    flex: 0 0 auto;
+  }
+
+  .spd-unified-list .return-actions .spd-action-bar__aside {
+    margin-left: auto;
+    flex: 0 0 auto;
+  }
+}
+
+/* (6d) 表格密度 / 斑马纹与标准页一致
+   ---------------------------------------------------------------------
+   【实测】本页的表格密度已经与标准页（待审批目录 / 医院目录）完全一致：
+     单元格内边距 12px 0（= --spd-table-cell-padding-y，随字号档位缩放）
+     表头底色    rgb(31, 111, 109)（主色实底 + 白字）
+     斑马纹      rgb(245, 248, 249)
+   这些值来自全局统一规则（styles/spd-override.css 的 .el-table td.el-table__cell
+   带 !important，以及 styles/list/unified-list.css 的斑马纹规则），
+   本模块**不重复声明内边距** —— 重复声明只会让后续调令牌时出现两处口径。
+   ⚠️ 表头主色是用户明确要求保留的现状（「保持当前表头颜色不变」），
+      这里显式记录该口径，避免后续有人误以为是遗漏。 */
+.spd-unified-list .ulc-table .el-table__header th.el-table__cell {
+  background: var(--ulc-primary) !important;
+}
+
+/* =============================================================================
+ * 7. 登记消耗确认弹窗（OperationalClosureView · 科室消耗）
+ * -----------------------------------------------------------------------------
+ * 【为什么放在模块级样式表，而不是页面 scoped 样式】
+ *   el-dialog 用了 append-to-body，内容会被传送到 body 下，
+ *   scoped 的属性选择器命中不到（与 receiving-acceptance.css 的
+ *   .receiving-standard-dialog 同一处理方式）。
+ *   这里统一用**本页专有类名** .oc-consumption-dialog 限定作用域。
+ *
+ * 【弹窗形态】与全站标准弹窗同构：
+ *   - align-center —— 垂直居中（Element Plus 靠 .el-dialog.is-align-center
+ *     的 margin:auto + 遮罩 flex 容器实现居中，这里不得再写死 margin）；
+ *   - 标准头部：浅色渐变底 + 深色字 + 3px 主色竖条
+ *     （由 global-standards.override.css 统一提供）；
+ *   - 纯白主体 + 标准底部按钮条（1px 上边框 + 按钮右对齐）。
+ * ============================================================================= */
+.oc-consumption-dialog.el-dialog {
+  display: flex !important;
+  flex-direction: column !important;
+  padding: 0 !important;
+  background: var(--spd-p-bg, #fff) !important;
+  overflow: hidden !important;
+  /* ⚠️ 宽度必须在这里显式再写一次：
+   styles/components/modal.css 有一条全局
+     .el-dialog { width: min(1280px, calc(100vw - 64px)) !important; }
+   它会盖过 el-dialog 的 width 属性，让弹窗恒为 1280px。
+   本类名 + .el-dialog 的组合选择器比全局 .el-dialog 更具体，
+   加上 !important 后可以稳定覆盖（与 receiving-acceptance.css
+   的 .receiving-standard-dialog.el-dialog 同一处理方式）。
+   本弹窗只放一张五行的登记摘要，640px 足够。 */
+  width: min(640px, 94vw) !important;
+  max-width: calc(100vw - 64px) !important;
+  max-height: min(calc(100vh - 120px), 72vh) !important;
+}
+
+.oc-consumption-dialog .el-dialog__header {
+  flex: 0 0 auto;
+  padding: 16px 22px !important;
+  margin: 0;
+  background: var(--spd-p-bg, #fff) !important;
+}
+
+.oc-consumption-dialog .el-dialog__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 18px 22px !important;
+  overflow-y: auto;
+  background: var(--spd-p-bg, #fff) !important;
+}
+
+.oc-consumption-dialog .el-dialog__footer {
+  flex: 0 0 auto;
+  padding: 12px 22px !important;
+  border-top: 1px solid var(--spd-p-border, #d5e0e5) !important;
+  background: var(--spd-p-bg, #fff) !important;
+}
+
+/* 底部按钮条：右对齐（取消 → 确认登记消耗） */
+.oc-consumption-dialog .oc-consumption-dialog__footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  width: 100%;
+}
+
+/* ---------- 弹窗主体：登记前摘要（定义列表形态） ----------
+   一行一个「标签 / 取值」，标签固定宽度、取值左对齐，
+   三个数量用等宽数字，便于上下比较。 */
+.oc-consumption-dialog .oc-consumption-summary dl {
+  margin: 0;
+  border: 1px solid var(--spd-p-border, #d5e0e5);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.oc-consumption-dialog .oc-consumption-summary__row {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--spd-p-bg-muted, #eef2f4);
+}
+
+.oc-consumption-dialog .oc-consumption-summary__row:last-child {
+  border-bottom: 0;
+}
+
+.oc-consumption-dialog .oc-consumption-summary dt {
+  margin: 0;
+  color: var(--spd-p-text-secondary, #4a5a66);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+  line-height: var(--spd-lh-base);
+}
+
+.oc-consumption-dialog .oc-consumption-summary dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--spd-p-text-strong, #101820);
+  font-size: var(--spd-font-size-base);
+  line-height: var(--spd-lh-base);
+}
+
+/* 数量行：加粗 + 等宽数字 */
+.oc-consumption-dialog .oc-consumption-summary__value {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 剩余为负（本次登记数量超过当前库存）→ 危险色提示 */
+.oc-consumption-dialog .oc-consumption-summary__value.is-danger {
+  color: var(--spd-p-danger, #c0392b);
+}
+
+/* 商品行的次级说明（编码 / 规格） */
+.oc-consumption-dialog .oc-consumption-summary__meta {
+  display: block;
+  margin-top: 2px;
+  color: var(--spd-p-text-muted, #6b7b86);
+  font-size: var(--spd-font-size-xs);
+}
+
+/* 提示语 / 告警语 */
+.oc-consumption-dialog .oc-consumption-summary__hint,
+.oc-consumption-dialog .oc-consumption-summary__warn {
+  margin: 12px 0 0;
+  font-size: var(--spd-font-size-sm);
+  line-height: var(--spd-lh-base);
+}
+
+.oc-consumption-dialog .oc-consumption-summary__hint {
+  color: var(--spd-p-text-muted, #6b7b86);
+}
+
+.oc-consumption-dialog .oc-consumption-summary__warn {
+  color: var(--spd-p-danger, #c0392b);
+}
+
+/* =============================================================================
+ * 8. 盘点管理弹窗（InventoryWorkbenchView · 新增盘点表 / 盘点明细）
+ * -----------------------------------------------------------------------------
+ * 【为什么放在模块级样式表，而不是页面 scoped 样式】
+ *   el-dialog 用了 append-to-body，内容会被传送到 body 下，
+ *   scoped 的属性选择器命中不到（与本文件第 7 节
+ *   .oc-consumption-dialog、receiving-acceptance.css
+ *   .receiving-standard-dialog 同一处理方式）。
+ *   这里统一用**本页专有类名** .stocktaking-standard-dialog 限定作用域，
+ *   不会误伤其它页面的弹窗。
+ *
+ * 【弹窗形态】与全站标准弹窗同构：
+ *   - align-center —— 垂直居中（Element Plus 靠 .el-dialog.is-align-center
+ *     的 margin:auto + 遮罩 flex 容器实现居中，这里不得再写死 margin）；
+ *   - 标准头部：浅色渐变底 + 深色字 + 3px 主色竖条；
+ *   - 纯白主体 + 标准底部按钮条（1px 上边框 + 按钮右对齐）。
+ * ============================================================================= */
+.stocktaking-standard-dialog.el-dialog {
+  display: flex !important;
+  flex-direction: column !important;
+  padding: 0 !important;
+  background: var(--spd-p-bg, #fff) !important;
+  overflow: hidden !important;
+  /* ⚠️ 宽度必须在这里显式再写一次：
+   styles/components/modal.css 有一条全局
+     .el-dialog { width: min(1280px, calc(100vw - 64px)) !important; }
+   它会盖过 el-dialog 的 width 属性，让弹窗恒为 1280px。
+   本类名 + .el-dialog 的组合选择器比全局 .el-dialog 更具体，
+   加上 !important 后可以稳定覆盖（与 .receiving-standard-dialog.el-dialog
+   同一处理方式）。 */
+  width: min(1280px, 94vw) !important;
+  max-width: calc(100vw - 64px) !important;
+  max-height: min(calc(100vh - 96px), 90vh) !important;
+}
+
+/* 主体：纵向 flex 列，让「表单 + 范围选择 + 明细表」按比例分配高度，
+   明细表吃满剩余空间（表体成为唯一滚动区）。 */
+.stocktaking-standard-dialog .el-dialog__body {
+  display: flex !important;
+  flex-direction: column !important;
+  flex: 1 1 auto !important;
+  min-height: 0;
+  padding: 0 !important;
+  overflow: hidden !important;
+  background: var(--spd-p-bg, #fff) !important;
+}
+
+/* 标准头部：浅底 + 深色字 + 左侧 3px 主色竖条（竖条由 ::after 提供） */
+.stocktaking-standard-dialog .el-dialog__header {
+  flex: 0 0 auto;
+  padding: 0 !important;
+  margin: 0;
+  background: var(--spd-p-bg, #fff) !important;
+}
+
+/* 标准底栏：白底 + 1px 上边框 + 按钮右对齐 */
+.stocktaking-standard-dialog .el-dialog__footer {
+  flex: 0 0 auto;
+  padding: 12px 18px !important;
+  background: var(--spd-p-bg, #fff) !important;
+  border-top: 1px solid var(--spd-p-border, #d5e0e5) !important;
+}
+
+/* ---------- 弹窗头（自绘内容，规格与全局标准头一致） ---------- */
+.stocktaking-dialog-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  padding: 14px 18px 14px 22px;
+  background-image: linear-gradient(var(--spd-p-bg-page, #f7fafb) 0%, var(--spd-p-bg, #fff) 100%);
+  background-color: var(--spd-p-bg, #fff);
+  color: var(--spd-p-text-strong, #101820);
+}
+
+/* 左侧 3px 主色竖条 */
+.stocktaking-dialog-head::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--spd-p-accent-bar-gradient);
+  pointer-events: none;
+}
+
+.stocktaking-dialog-head p {
+  margin: 0;
+  color: var(--spd-p-text-secondary, #4a5a66);
+  font-size: var(--spd-font-size-xs, 13px);
+  font-weight: 600;
+}
+
+.stocktaking-dialog-head h3 {
+  margin: 2px 0 0;
+  color: var(--spd-p-text-strong, #101820);
+  font-size: var(--spd-font-size-2xl, 22px);
+  font-weight: 700;
+  font-family: var(--spd-font-family-mono, ui-monospace, monospace);
+}
+
+/* ---------- 弹窗主体容器 ---------- */
+.stocktaking-standard-dialog .stocktaking-dialog-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--spd-p-bg, #fff);
+}
+
+/* 底部按钮条：右对齐（取消 → 确认生成盘点明细） */
+.stocktaking-standard-dialog .stocktaking-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  width: 100%;
+}
+
+/* ---------- 表单区：统一栅格 + 字段令牌 ---------- */
+.stocktaking-standard-dialog .stocktaking-sheet-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  padding: 16px 18px 0;
+}
+
+/* 两个下拉同一行、等宽、标签在上方（与筛选栏口径一致） */
+.stocktaking-standard-dialog .stocktaking-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+
+.stocktaking-standard-dialog .stocktaking-form-grid label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.stocktaking-standard-dialog .stocktaking-form-grid label > span {
+  color: var(--spd-p-field-label, var(--spd-p-text-secondary, #4a5a66));
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+  line-height: var(--spd-lh-base);
+}
+
+/* 必填项：标签前加「*」（与基础数据弹窗同口径） */
+.stocktaking-standard-dialog .stocktaking-form-grid label.is-required > span::before {
+  content: "*";
+  color: var(--spd-p-danger, #c0392b);
+  margin-right: 2px;
+}
+
+/* 下拉框：去掉外层描边，只保留 .el-select__wrapper 那一圈，
+   高度严格等于 --spd-p-field-height（与筛选栏字段像素级同高）。 */
+.stocktaking-standard-dialog .stocktaking-form-grid .el-select {
+  width: 100%;
+  min-width: 0;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.stocktaking-standard-dialog .stocktaking-form-grid .el-select__wrapper {
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--spd-p-field-height) !important;
+  min-height: var(--spd-p-field-height) !important;
+  max-height: var(--spd-p-field-height) !important;
+  border: 0 !important;
+  border-radius: var(--spd-p-field-radius, 6px) !important;
+  background: var(--spd-p-field-bg, #fff) !important;
+  box-shadow: 0 0 0 var(--spd-p-field-border-width, 1px) var(--spd-p-field-border, #d5e0e5) inset !important;
+  font-size: var(--spd-font-size-base) !important;
+}
+
+.stocktaking-standard-dialog .stocktaking-form-grid .el-select__wrapper:hover {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width, 1px) var(--spd-p-field-border-hover, #b9cbd2) inset !important;
+}
+
+.stocktaking-standard-dialog .stocktaking-form-grid .el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width, 1px) var(--spd-p-field-focus-border, var(--spd-p-primary)) inset,
+    0 0 0 var(--spd-focus-width, 2px) var(--spd-p-field-focus-ring, rgba(31, 111, 109, 0.16)) !important;
+}
+
+/* ---------- 商品范围选择器：芯片式勾选项 ---------- */
+.stocktaking-standard-dialog .stocktaking-scope-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--spd-p-border, #d5e0e5);
+  border-radius: 10px;
+  background: var(--spd-p-bg, #fff);
+}
+
+.stocktaking-standard-dialog .stocktaking-scope-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.stocktaking-standard-dialog .stocktaking-scope-head strong {
+  color: var(--spd-p-text-strong, #101820);
+  font-size: var(--spd-font-size-base);
+  font-weight: 600;
+}
+
+.stocktaking-standard-dialog .stocktaking-scope-head span {
+  color: var(--spd-p-text-muted, #6b7b86);
+  font-size: var(--spd-font-size-sm);
+}
+
+/* 勾选项：一行若干个「芯片」，选中态用主色描边 + 浅主色底 */
+.stocktaking-standard-dialog .stocktaking-scope-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.stocktaking-standard-dialog .stocktaking-scope-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--spd-p-border, #d5e0e5);
+  border-radius: 999px;
+  background: var(--spd-p-bg, #fff);
+  color: var(--spd-p-text, #1f2933);
+  font-size: var(--spd-font-size-sm);
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.stocktaking-standard-dialog .stocktaking-scope-option:hover {
+  border-color: var(--spd-p-primary, #1f6f6d);
+  color: var(--spd-p-primary-strong, #175a58);
+  background: var(--spd-p-primary-bg, #eef6f6);
+}
+
+/* 选中态：主色描边 + 浅主色底 + 主色深字，与全站主色口径一致 */
+.stocktaking-standard-dialog .stocktaking-scope-option.is-checked {
+  border-color: var(--spd-p-primary, #1f6f6d);
+  background: var(--spd-p-primary-bg, #eef6f6);
+  color: var(--spd-p-primary-strong, #175a58);
+  font-weight: 600;
+}
+
+.stocktaking-standard-dialog .stocktaking-scope-option input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--spd-p-primary, #1f6f6d);
+  cursor: pointer;
+}
+
+/* 已选范围摘要 */
+.stocktaking-standard-dialog .stocktaking-scope-selected {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 22px;
+  color: var(--spd-p-text-secondary, #4a5a66);
+  font-size: var(--spd-font-size-sm);
+}
+
+.stocktaking-standard-dialog .stocktaking-scope-selected > span:first-child {
+  color: var(--spd-p-text-muted, #6b7b86);
+}
+
+/* 已选芯片：浅底 + 深字 + 4px 圆角（与 SpdStatusChip 同一套规格） */
+.stocktaking-standard-dialog .stocktaking-scope-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border: 1px solid var(--spd-p-primary-border, #b6d3d1);
+  border-radius: 4px;
+  background: var(--spd-p-primary-bg, #eef6f6);
+  color: var(--spd-p-primary-strong, #175a58);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+}
+
+.stocktaking-standard-dialog .stocktaking-scope-selected em {
+  font-style: normal;
+  color: var(--spd-p-text-muted, #6b7b86);
+}
+
+/* ---------- 待盘点商品预览（标准统一列表） ---------- */
+.stocktaking-standard-dialog .stocktaking-preview-block {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.stocktaking-standard-dialog .stocktaking-preview-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 8px;
+}
+
+.stocktaking-standard-dialog .stocktaking-preview-head strong {
+  color: var(--spd-p-text-strong, #101820);
+  font-size: var(--spd-font-size-base);
+  font-weight: 600;
+}
+
+.stocktaking-standard-dialog .stocktaking-preview-head span {
+  color: var(--spd-p-text-muted, #6b7b86);
+  font-size: var(--spd-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 预览表宿主：吃满剩余高度，表体成为唯一滚动区 */
+.stocktaking-standard-dialog .stocktaking-preview-table-wrap,
+.stocktaking-standard-dialog .stocktaking-detail-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+.stocktaking-standard-dialog .stocktaking-preview-hint {
+  margin: 8px 0 0;
+  color: var(--spd-p-text-muted, #6b7b86);
+  font-size: var(--spd-font-size-sm);
+}
+
+/* ---------- 差异数量语义色 ----------
+   口径与后端一致：diff = 实盘 - 库存。
+     正数 = 盘盈 → 绿（--spd-p-success）
+     负数 = 盘亏 → 红（--spd-p-danger）
+   ⚠️ 早期这两个类名是**反号**分配的（正数给红、负数给绿），
+      与列表页「差异」列的口径相反，已修正。 */
+.stocktaking-standard-dialog .stocktaking-diff-profit {
+  color: var(--spd-p-success, #1f6f6d);
+  font-weight: 600;
+}
+
+.stocktaking-standard-dialog .stocktaking-diff-loss {
+  color: var(--spd-p-danger, #c0392b);
+  font-weight: 600;
+}
+
+/* 差异数值后面的「盘盈 / 盘亏」小标签 */
+.stocktaking-standard-dialog .stocktaking-diff-tag {
+  margin-left: 4px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--spd-p-bg-page, #f7fafb);
+  color: var(--spd-p-text-muted, #6b7b86);
+  font-size: var(--spd-font-size-xs, 13px);
+  font-style: normal;
+  font-weight: 500;
+  vertical-align: 1px;
+}
+
+/* ---------- 窄屏 ---------- */
+@media (max-width: 900px) {
+  .stocktaking-standard-dialog .stocktaking-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+

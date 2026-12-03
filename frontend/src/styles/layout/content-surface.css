@@ -20,8 +20,20 @@
   background: var(--spd-bg-page-gradient) !important;
 }
 
+/* 内容区内层：纵向 flex 容器
+   ---------------------------------------------------------------------
+   作用：让「页面壳」（.master-page / .approval-page 等）可以 flex:1
+   撑满内容区高度，页面壳内部的 flex 列才能把剩余空间分给列表卡片，
+   实现「列表占满剩余高度」。
+
+   ⚠️ 完整的高度链说明与修复见
+      styles/master-data/master-data-standard.override.css 第 1 节
+      （那里是「基础数据管理」模块高度链的唯一出处）。
+      本文件只保留最小声明，避免两处规则互相覆盖。 */
 .spd-content-inner {
-  background: transparent !important;
+  display: flex !important;
+  flex-direction: column !important;
+  min-height: 100% !important;
 }
 
 /* 业务页面壳：透明，透出内容区渐变 */

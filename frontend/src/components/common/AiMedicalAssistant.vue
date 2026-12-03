@@ -703,7 +703,15 @@ onBeforeUnmount(() => {
 .ai-medical-fab {
   position: fixed;
   right: 34px;
-  bottom: 32px;
+  /* 【默认停靠位置要避开底部的分页条】
+     列表页的分页条（.md-pagination / .hospital-pagination）固定在
+     内容区底部，默认高度约 58px；悬浮球若停在 bottom: 32px，
+     它的矩形（56px 高）会与分页条重叠，把「下一页」盖住。
+     这里把默认 bottom 抬到 96px，悬浮球停在分页条上方；
+     用户仍然可以把它拖到任何位置 —— 真压到分页条时，
+     AiMedicalAssistant 的避让逻辑（dodgePaginationControls）会把它挪开，
+     而分页条本身**不会**移动。 */
+  bottom: 96px;
   /* Above the sticky top navbar (z-index 100) so the FAB stays clickable
      even when the page content scrolls beneath it. */
   z-index: 200;

@@ -1229,8 +1229,8 @@ ref="hospitalColSettingsPopRef"
                   <RouterLink class="ulc-action is-neutral" :to="{ name: 'hospital-product-detail', params: { productCode: String((row as Record<string, unknown>).code) } }">查看</RouterLink>
                   <button v-if="authStore.canWrite(code)" type="button" class="ulc-action" @click="openEditProduct(String((row as Record<string, unknown>).code), false)">修改</button>
                   <template v-if="authStore.canWrite(code)">
-                    <button v-if="row.status === '停用'" type="button" class="ulc-action is-info" @click="enableProducts([String(row.code)])">启用</button>
-                    <button v-else type="button" class="ulc-action is-danger" @click="disableProducts([String((row as Record<string, unknown>).code)])">停用</button>
+                    <button v-if="row.status === '停用'" type="button" class="ulc-action is-success" @click="enableProducts([String(row.code)])">启用</button>
+                    <button v-else type="button" class="ulc-action is-warning" @click="disableProducts([String((row as Record<string, unknown>).code)])">停用</button>
                   </template>
                 </div>
               </template>
@@ -3415,31 +3415,6 @@ ref="warehouseColSettingsPopRef"
 </template>
 
 <style scoped>
-.department-warehouse-catalog-list-card :deep(.el-table) {
-  --el-table-border-color: var(--spd-p-border);
-  --el-table-header-bg-color: var(--spd-p-text-strong);
-  --el-table-header-text-color: var(--spd-p-text-secondary);
-  --el-table-row-hover-bg-color: var(--spd-p-info-bg);
-  --el-table-current-row-bg-color: var(--spd-p-info-bg);
-  --el-fill-color-lighter: var(--spd-p-bg-muted);
-  overflow: visible;
-  border-radius: 0;
-  font-size: var(--spd-font-size-base);
-}
-
-.department-warehouse-catalog-list-card :deep(.el-table__inner-wrapper) {
-  overflow: visible;
-  border-radius: 0;
-}
-
-.department-warehouse-catalog-list-card :deep(.el-table__inner-wrapper::before) {
-  display: none;
-}
-
-.department-warehouse-catalog-list-card :deep(.el-table__body-wrapper) {
-  box-shadow: none;
-}
-
 .department-warehouse-catalog-list-card :deep(.el-table__body-wrapper .el-scrollbar__bar.is-horizontal) {
   z-index: 8;
   height: 12px;
@@ -3471,6 +3446,52 @@ ref="warehouseColSettingsPopRef"
   line-height: var(--spd-lh-base);
 }
 
+
+</style>
+
+<style scoped>
+/* ============================================================
+   科室库房目录列表 —— 与标准页（待审批目录 / 医院目录）完全同款
+   ------------------------------------------------------------
+   目标：斑马纹 + 边框 el-table、表头主色底白字、行高与内边距
+   与 styles/list/unified-list.css 一致。
+
+   历史问题（本段曾是本模块唯一「另起一套」的列表样式）：
+   1. 表头写成深色底（--spd-p-text-strong）+ 深灰字，
+      与标准页的「主色底白字」不一致 —— unified-list.css 只好用
+      !important 才能把白字抢回来；这里改成直接用主色令牌，
+      不再依赖 !important 兜底。
+   2. 行高写死 48px / 60px、内边距写死 0 16px / 8px 16px，
+      字号档位切换时不会跟着变；这里改为走统一令牌。
+   3. 横向滚动条被改成 info 蓝，与标准页不一致；这里还原标准样式。
+   ===================================================================== */
+.department-warehouse-catalog-list-card :deep(.el-table) {
+  --el-table-border-color: var(--ulc-border);
+  --el-table-header-bg-color: var(--ulc-primary);
+  --el-table-header-text-color: var(--spd-c-text-on-primary);
+  --el-table-row-hover-bg-color: var(--ulc-row-hover);
+  --el-table-current-row-bg-color: var(--ulc-row-hover);
+  --el-fill-color-lighter: var(--spd-p-bg-muted);
+  overflow: visible;
+  border-radius: 0;
+  font-size: var(--spd-font-size-base);
+}
+
+.department-warehouse-catalog-list-card :deep(.el-table__inner-wrapper) {
+  overflow: visible;
+  border-radius: 0;
+}
+
+.department-warehouse-catalog-list-card :deep(.el-table__inner-wrapper::before) {
+  display: none;
+}
+
+.department-warehouse-catalog-list-card :deep(.el-table__body-wrapper) {
+  box-shadow: none;
+}
+
+/* 固定列（操作列）不再画阴影 —— 与标准页一致，
+   固定列底色由 .el-table__fixed 的背景承接，避免出现「框中框」。 */
 .department-warehouse-catalog-list-card :deep(.el-table__fixed),
 .department-warehouse-catalog-list-card :deep(.el-table__fixed-right),
 .department-warehouse-catalog-list-card :deep(.el-table__fixed-left) {
@@ -3711,6 +3732,39 @@ ref="warehouseColSettingsPopRef"
   display: inline-flex;
   align-items: center;
   gap: 3px;
+}
+
+/* ============================================================
+   列表铺满剩余高度（院区 / 科室 / 供应商 / 厂家 / 医院目录 / 库房）
+   ------------------------------------------------------------
+   目标：对齐「待审批目录」与「医院目录」的标准页形态 ——
+   列表卡片占满内容区剩余高度，数据行少时页面不再留大片空白。
+
+   实现要点（完整的高度链说明见
+   styles/master-data/master-data-standard.override.css 第 1 节，
+   那里是全局样式表，scoped 样式改不到 .spd-content-inner）：
+   1. .spd-content-inner 改成纵向 flex 容器（全局样式表）；
+   2. .master-page 用 `flex: 1 1 0%` 拿到**确定高度**
+      —— flex-basis:0 才能让 flex 分配到全部剩余空间，
+         旧写法 `flex: 1 1 auto`（basis:auto=内容高度）在容器高度不确定时
+         分不到任何空间；
+   3. .master-page 内部用 **flex 纵向列**（不是 grid）：
+      本页 DOM 里还有 inline 的弹窗宿主与条件渲染的状态提示，
+      grid 会把它们当成额外的网格行、挤走列表卡片；
+   4. 列表卡片用 flex:1 + min-height:0 承接剩余高度，
+      纵向滚动交给 el-table 自身的 max-height。
+   ===================================================================== */
+.master-page.master-page--aligned {
+  flex: 1 1 0%;
+  height: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 列表卡片（.master-table-card）与其内层 .md-table-card 都要能收缩 */
+.master-page.master-page--aligned > .master-table-card,
+.master-page.master-page--aligned > .master-table-card > .md-table-card {
+  min-height: 0;
 }
 
 /* ============================================================

@@ -217,9 +217,6 @@ function selectProduct(productCode: string) {
   flex: 1;
   min-width: 0;
 }
-
-/* 搜索触发按钮：服从 SpdButton 统一几何（34px 正方形、1px 边框、4px 圆角），
-   这里只保留布局属性，不再用 !important 覆盖尺寸与配色。 */
 .catalog-search-box .search-trigger {
   flex: 0 0 auto;
 }
@@ -261,5 +258,33 @@ function selectProduct(productCode: string) {
 .catalog-search-empty {
   color: var(--spd-p-text-secondary);
   padding: 8px 10px;
+}
+
+</style>
+
+<style scoped>
+/* 科室 / 商品下拉：撑满字段宽度，与同区域原生 input 同高同形 */
+.catalog-dialog-section .supplier-form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.catalog-dialog-section .el-select,
+.catalog-dialog-section .el-select__wrapper {
+  width: 100%;
+}
+
+.catalog-field-hint {
+  margin: 0;
+  color: var(--spd-p-text-muted);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 400;
+}
+
+/* 商品字段占满整行，避免长商品名在两列网格里被挤窄 */
+.catalog-product-field {
+  grid-column: 1 / -1;
 }
 </style>

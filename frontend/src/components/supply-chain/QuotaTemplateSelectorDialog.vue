@@ -180,6 +180,79 @@ function closeDialog() {
   color: var(--spd-p-bg);
 }
 
+.qts-table tbody td {
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--spd-p-bg-muted);
+  vertical-align: middle;
+}
+
+.qts-table tbody tr:nth-child(even) td {
+  background: var(--spd-p-bg-muted);
+}
+
+.qts-table tbody tr:hover td {
+  background: var(--spd-p-primary-bg);
+}
+.qts-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 12px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  font-size: var(--spd-font-size-base);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.18s, transform 0.18s, box-shadow 0.18s, color 0.18s;
+  font-family: inherit;
+}
+
+.qts-btn:hover { transform: translateY(-1px); }
+.qts-btn:active { transform: translateY(0); }
+.qts-btn:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
+
+.qts-btn-sm {
+  min-height: 26px;
+  padding: 2px 10px;
+  font-size: var(--spd-font-size-sm);
+}
+
+.qts-btn-primary {
+  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-strong));
+  color: var(--spd-p-bg);
+  box-shadow: var(--spd-p-shadow-1);
+}
+
+.qts-btn-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-strong));
+  box-shadow: var(--spd-p-shadow-2);
+}
+
+.qts-btn-ghost {
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+  justify-content: center;
+  background: color-mix(in srgb, var(--spd-p-bg) 18%, transparent);
+  color: var(--spd-p-bg);
+  border-color: color-mix(in srgb, var(--spd-p-bg) 30%, transparent);
+}
+
+.qts-btn-ghost:hover {
+  background: color-mix(in srgb, var(--spd-p-bg) 30%, transparent);
+}
+
+</style>
+
+<style scoped>
+/* ============================================================
+   模板选择弹窗 · 内容层
+   ------------------------------------------------------------
+   弹窗外壳（遮罩 / 头部 / 底部操作条 / 滚动区）已统一由
+   frontend/src/components/common/BaseModal.vue 提供，
+   本文件只描述弹窗**内容**的排版。
+   ============================================================ */
 .qts-dialog-body {
   display: flex;
   flex-direction: column;
@@ -188,12 +261,38 @@ function closeDialog() {
   overflow: hidden;
 }
 
+/* ============================================================
+   筛选区
+   ------------------------------------------------------------
+   「查询」按钮与筛选框**同一行**（用户明确要求）：
+   筛选项占前两格，按钮与开关占第三格，垂直方向对齐筛选项的控件行。
+   ============================================================ */
+.qts-filter-row {
+  /* 三列：模板编码 | 模板名称 | 操作区 */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+}
+
+.qts-filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 1px;
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .qts-filter-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .qts-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 14px 18px;
+  padding: 12px 14px;
   background: var(--spd-p-bg-subtle);
   border-bottom: 1px solid var(--spd-p-border);
   flex-wrap: wrap;
@@ -262,25 +361,21 @@ function closeDialog() {
   overflow: auto;
 }
 
+/* ============================================================
+   模板选择弹窗 · 列表排版
+   ------------------------------------------------------------
+   【重要】表格的**配色与斑马纹规则由全局 .spd-modal-table 统一提供**：
+     浅灰表头 #F5F7FA + 700 加粗 + 深色字、行底纯白、无斑马纹、保留 Hover。
+   本文件早期版本用 scoped 选择器重写了 thead 背景（深色渐变 + 白字），
+   但变量 --spd-p-text-secondary 在部分配色下解析不到，
+   导致表头变成「透明底 + 白字」——整行表头直接看不见。
+   现在不再覆盖配色，只保留本弹窗特有的**列宽与交互**。
+   ============================================================ */
 .qts-table {
-  width: 100%;
-  border-collapse: collapse;
   table-layout: fixed;
-  font-size: var(--spd-font-size-base);
-  color: var(--spd-p-text);
 }
 
 .qts-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  padding: 10px 14px;
-  text-align: left;
-  font-size: var(--spd-font-size-table-head);
-  font-weight: 700;
-  letter-spacing: 0.3px;
-  color: var(--spd-p-bg);
-  background: linear-gradient(135deg, var(--spd-p-text-secondary), var(--spd-p-text-secondary));
   white-space: nowrap;
 }
 
@@ -289,23 +384,8 @@ function closeDialog() {
   width: 120px;
 }
 
-.qts-table tbody td {
-  padding: 9px 14px;
-  border-bottom: 1px solid var(--spd-p-bg-muted);
-  vertical-align: middle;
-}
-
-.qts-table tbody tr:nth-child(even) td {
-  background: var(--spd-p-bg-muted);
-}
-
 .qts-table tbody tr {
   cursor: pointer;
-  transition: background 0.15s;
-}
-
-.qts-table tbody tr:hover td {
-  background: var(--spd-p-primary-bg);
 }
 
 .qts-table tbody td.col-action {
@@ -342,56 +422,5 @@ function closeDialog() {
 
 .qts-row {
   font-size: var(--spd-font-size-base);
-}
-
-/* Buttons */
-.qts-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 30px;
-  padding: 4px 12px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.18s, transform 0.18s, box-shadow 0.18s, color 0.18s;
-  font-family: inherit;
-}
-
-.qts-btn:hover { transform: translateY(-1px); }
-.qts-btn:active { transform: translateY(0); }
-.qts-btn:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
-
-.qts-btn-sm {
-  min-height: 26px;
-  padding: 2px 10px;
-  font-size: var(--spd-font-size-sm);
-}
-
-.qts-btn-primary {
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-strong));
-  color: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-.qts-btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-strong));
-  box-shadow: var(--spd-p-shadow-2);
-}
-
-.qts-btn-ghost {
-  width: 32px;
-  min-height: 32px;
-  padding: 0;
-  justify-content: center;
-  background: color-mix(in srgb, var(--spd-p-bg) 18%, transparent);
-  color: var(--spd-p-bg);
-  border-color: color-mix(in srgb, var(--spd-p-bg) 30%, transparent);
-}
-
-.qts-btn-ghost:hover {
-  background: color-mix(in srgb, var(--spd-p-bg) 30%, transparent);
 }
 </style>

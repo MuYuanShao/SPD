@@ -197,7 +197,6 @@ function closeOnMask(event: MouseEvent) {
 </template>
 
 <style scoped>
-/* ===== 遮罩 ===== */
 .spd-confirm-mask {
   position: fixed;
   inset: 0;
@@ -210,8 +209,6 @@ function closeOnMask(event: MouseEvent) {
   -webkit-backdrop-filter: blur(2px);
   isolation: isolate;
 }
-
-/* ===== 弹窗主体 ===== */
 .spd-confirm-panel {
   position: relative;
   display: grid;
@@ -225,8 +222,6 @@ function closeOnMask(event: MouseEvent) {
   font-size: var(--spd-font-size-base);
   color: var(--spd-p-text-strong);
 }
-
-/* ===== Header ===== */
 .spd-confirm-head {
   display: flex;
   align-items: center;
@@ -245,35 +240,6 @@ function closeOnMask(event: MouseEvent) {
   line-height: var(--spd-lh-tight);
 }
 
-.spd-confirm-icon {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  flex-shrink: 0;
-  border-radius: 10px;
-  background: var(--spd-p-header-gradient);
-  color: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-2);
-}
-
-.spd-confirm-icon.is-danger {
-  background: var(--spd-p-danger);
-  box-shadow: var(--spd-p-shadow-2);
-}
-.spd-confirm-icon.is-warning {
-  background: var(--spd-p-warning);
-  box-shadow: var(--spd-p-shadow-2);
-}
-.spd-confirm-icon.is-success {
-  background: var(--spd-p-success);
-  box-shadow: var(--spd-p-shadow-2);
-}
-.spd-confirm-icon.is-info {
-  background: linear-gradient(135deg, var(--spd-p-primary) 0%, var(--spd-p-primary) 100%);
-  box-shadow: var(--spd-p-shadow-2);
-}
-
 .spd-confirm-close {
   display: grid;
   place-items: center;
@@ -286,72 +252,10 @@ function closeOnMask(event: MouseEvent) {
   cursor: pointer;
   transition: background 0.18s, color 0.18s;
 }
-/* 浅底深字（此前误用近黑底配深灰字，几乎不可见） */
 .spd-confirm-close:hover {
   background: var(--spd-p-bg-muted);
   color: var(--spd-p-text-strong);
 }
-
-/* ===== Body ===== */
-.spd-confirm-body {
-  padding: 18px 22px;
-  display: grid;
-  gap: 10px;
-}
-
-.spd-confirm-desc {
-  margin: 0;
-  color: var(--spd-p-text-secondary);
-  font-size: var(--spd-font-size-base);
-  line-height: var(--spd-lh-loose);
-}
-
-.spd-confirm-details {
-  margin: 0;
-  padding: 10px 14px;
-  list-style: none;
-  background: linear-gradient(135deg, var(--spd-p-warning-bg) 0%, var(--spd-p-warning-bg) 100%);
-  border-left: 3px solid var(--spd-p-warning);
-  border-radius: 8px;
-  display: grid;
-  gap: 4px;
-}
-
-.spd-confirm-details li {
-  color: var(--spd-p-danger-text);
-  font-size: var(--spd-font-size-sm);
-  line-height: 1.5;
-}
-
-.spd-confirm-details li::before {
-  content: '•';
-  margin-right: 6px;
-  color: var(--spd-p-warning-strong);
-  font-weight: 700;
-}
-
-.is-danger .spd-confirm-details {
-  background: linear-gradient(135deg, var(--spd-p-danger-bg) 0%, var(--spd-p-danger-bg) 100%);
-  border-left-color: var(--spd-p-danger);
-}
-.is-danger .spd-confirm-details li { color: var(--spd-p-danger-strong); }
-.is-danger .spd-confirm-details li::before { color: var(--spd-p-danger); }
-
-.is-success .spd-confirm-details {
-  background: linear-gradient(135deg, var(--spd-p-primary-bg) 0%, var(--spd-p-success-bg) 100%);
-  border-left-color: var(--spd-p-success);
-}
-.is-success .spd-confirm-details li { color: var(--spd-p-primary-strong); }
-.is-success .spd-confirm-details li::before { color: var(--spd-p-success); }
-
-.is-info .spd-confirm-details {
-  background: linear-gradient(135deg, var(--spd-p-info-bg) 0%, var(--spd-p-border) 100%);
-  border-left-color: var(--spd-p-info);
-}
-.is-info .spd-confirm-details li { color: var(--spd-p-info-strong); }
-.is-info .spd-confirm-details li::before { color: var(--spd-p-info); }
-
-/* ===== Footer / Buttons ===== */
 .spd-confirm-foot {
   display: flex;
   align-items: center;
@@ -439,7 +343,6 @@ function closeOnMask(event: MouseEvent) {
   border: 1px solid var(--spd-p-border-strong);
   box-shadow: none;
 }
-/* 浅底深字（此前误用近黑底配深灰字，几乎不可见） */
 .spd-confirm-btn-cancel:hover {
   background: var(--spd-p-bg-muted);
   border-color: var(--spd-p-border-strong);
@@ -447,8 +350,6 @@ function closeOnMask(event: MouseEvent) {
   transform: none;
   box-shadow: none;
 }
-
-/* ===== Loading spinner ===== */
 .spd-confirm-spinner {
   display: inline-block;
   width: 14px;
@@ -461,8 +362,6 @@ function closeOnMask(event: MouseEvent) {
 @keyframes spd-confirm-spin {
   to { transform: rotate(360deg); }
 }
-
-/* ===== Transition ===== */
 .spd-confirm-fade-enter-active,
 .spd-confirm-fade-leave-active {
   transition: opacity 0.18s ease;
@@ -480,4 +379,107 @@ function closeOnMask(event: MouseEvent) {
   transform: scale(0.96) translateY(8px);
   opacity: 0;
 }
+
+</style>
+
+<style scoped>
+/* ================================================================
+   SpdConfirmDialog · 内容层
+   ------------------------------------------------------------
+   外壳（遮罩 / 头部 / 底部操作条）全部来自 BaseModal，
+   这里只负责「图标 + 说明文字 + 明细列表」的排版。
+   颜色一律走 CSS 令牌，三套配色方案自动适配。
+   ================================================================ */
+
+.spd-confirm-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+
+.spd-confirm-icon.is-danger {
+  background: var(--spd-p-danger-bg);
+  color: var(--spd-p-danger-strong);
+}
+
+.spd-confirm-icon.is-warning {
+  background: var(--spd-p-warning-bg);
+  color: var(--spd-p-warning-strong);
+}
+
+.spd-confirm-icon.is-primary {
+  background: var(--spd-p-primary-bg);
+  color: var(--spd-p-primary-text);
+}
+
+.spd-confirm-icon.is-success {
+  background: var(--spd-p-success-bg);
+  color: var(--spd-p-success-strong);
+}
+
+.spd-confirm-icon.is-info {
+  background: var(--spd-p-info-bg);
+  color: var(--spd-p-info-strong);
+}
+
+.spd-confirm-body {
+  display: grid;
+  gap: 10px;
+}
+
+.spd-confirm-desc {
+  margin: 0;
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-base);
+  line-height: var(--spd-lh-loose);
+}
+
+.spd-confirm-details {
+  margin: 0;
+  padding: 10px 14px;
+  list-style: none;
+  background: linear-gradient(135deg, var(--spd-p-warning-bg) 0%, var(--spd-p-warning-bg) 100%);
+  border-left: 3px solid var(--spd-p-warning);
+  border-radius: 8px;
+  display: grid;
+  gap: 4px;
+}
+
+.spd-confirm-details li {
+  color: var(--spd-p-danger-text);
+  font-size: var(--spd-font-size-sm);
+  line-height: 1.5;
+}
+
+.spd-confirm-details li::before {
+  content: '•';
+  margin-right: 6px;
+  color: var(--spd-p-warning-strong);
+  font-weight: 700;
+}
+
+.is-danger .spd-confirm-details {
+  background: linear-gradient(135deg, var(--spd-p-danger-bg) 0%, var(--spd-p-danger-bg) 100%);
+  border-left-color: var(--spd-p-danger);
+}
+.is-danger .spd-confirm-details li { color: var(--spd-p-danger-strong); }
+.is-danger .spd-confirm-details li::before { color: var(--spd-p-danger); }
+
+.is-success .spd-confirm-details {
+  background: linear-gradient(135deg, var(--spd-p-primary-bg) 0%, var(--spd-p-success-bg) 100%);
+  border-left-color: var(--spd-p-success);
+}
+.is-success .spd-confirm-details li { color: var(--spd-p-success-strong); }
+.is-success .spd-confirm-details li::before { color: var(--spd-p-success); }
+
+.is-info .spd-confirm-details {
+  background: linear-gradient(135deg, var(--spd-p-info-bg) 0%, var(--spd-p-border) 100%);
+  border-left-color: var(--spd-p-info);
+}
+.is-info .spd-confirm-details li { color: var(--spd-p-info-strong); }
+.is-info .spd-confirm-details li::before { color: var(--spd-p-info); }
 </style>

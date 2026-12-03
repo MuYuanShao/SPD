@@ -977,28 +977,6 @@ ref="roleListColSettingsPopRef"
 </template>
 
 <style scoped>
-/* =====================================================================
-   系统管理 · 用户管理 / 角色权限
-   ---------------------------------------------------------------------
-   设计目标：
-   1. 顶部 4 张主题色 KPI 卡（用户/角色分主题色系）。
-   2. Tab：文字 underline 激活态。
-   3. 工具栏：搜索框 + 动作按钮组，同色系按钮。
-   4. 表格：蓝绿主题色表头，交替行，hover。
-   5. 弹窗：居中浅色卡片 + 统一表单控件。
-   6. 内容区 padding：16px 20px 24px。
-   ===================================================================== */
-.sys-page {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  width: 100%;
-  min-width: 0;
-  padding: 16px 20px 24px;
-  box-sizing: border-box;
-}
-
-/* ---------- 顶部 4 项 KPI 摘要（不同主题色卡） ---------- */
 .sys-kpi-card {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1021,32 +999,22 @@ ref="roleListColSettingsPopRef"
   transform: translateY(-1px);
   box-shadow: var(--spd-p-shadow-2);
 }
-
-/* ① 蓝色：总用户数 / 总角色数 */
 .sys-kpi-item.is-blue {
   background: linear-gradient(180deg, var(--spd-p-border) 0%, var(--spd-p-info-border) 100%);
   border-color: var(--spd-p-info-border);
 }
-
-/* ② 绿色：启用用户 / 启用角色 */
 .sys-kpi-item.is-green {
   background: linear-gradient(180deg, var(--spd-p-success-bg) 0%, var(--spd-p-success-border) 100%);
   border-color: var(--spd-p-success);
 }
-
-/* ③ 红色：停用用户 */
 .sys-kpi-item.is-red {
   background: linear-gradient(180deg, var(--spd-p-danger-bg) 0%, var(--spd-p-danger-border) 100%);
   border-color: var(--spd-p-danger-border);
 }
-
-/* ④ 紫色：已分配角色 / 关联用户 */
 .sys-kpi-item.is-purple {
   background: linear-gradient(180deg, var(--spd-p-info-bg) 0%, var(--spd-p-info-bg) 100%);
   border-color: var(--spd-p-info-border);
 }
-
-/* 橙色：权限点 */
 .sys-kpi-item.is-orange {
   background: linear-gradient(180deg, var(--spd-p-warning-bg) 0%, var(--spd-p-warning-border) 100%);
   border-color: var(--spd-p-warning-border);
@@ -1096,8 +1064,6 @@ ref="roleListColSettingsPopRef"
   line-height: var(--spd-lh-tight);
   opacity: 0.75;
 }
-
-/* 文字颜色 */
 .sys-kpi-item.is-blue   .sys-kpi-label,
 .sys-kpi-item.is-blue   .sys-kpi-value,
 .sys-kpi-item.is-blue   .sys-kpi-hint { color: var(--spd-p-info-strong); }
@@ -1113,44 +1079,6 @@ ref="roleListColSettingsPopRef"
 .sys-kpi-item.is-orange .sys-kpi-label,
 .sys-kpi-item.is-orange .sys-kpi-value,
 .sys-kpi-item.is-orange .sys-kpi-hint { color: var(--spd-p-warning-strong); }
-
-/* ---------- Tab ---------- */
-.sys-tabs {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 4px;
-}
-
-.sys-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 16px;
-  border: none;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--spd-text-secondary);
-  font-size: var(--spd-font-size-base);
-  font-weight: 500;
-  cursor: pointer;
-  transition: color 0.15s, border-color 0.15s;
-  border-radius: 6px 6px 0 0;
-}
-
-.sys-tab:hover {
-  color: var(--spd-primary);
-  background: var(--spd-p-primary-bg);
-}
-
-.sys-tab.active {
-  color: var(--spd-primary);
-  border-bottom-color: var(--spd-primary);
-  background: var(--spd-p-primary-bg);
-  font-weight: 600;
-}
-
-/* ---------- 工具栏 ---------- */
 .sys-toolbar-panel {
   display: flex;
   align-items: center;
@@ -1215,8 +1143,6 @@ ref="roleListColSettingsPopRef"
   background: var(--spd-p-border);
   margin: 0 4px;
 }
-
-/* ---------- 按钮 ---------- */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -1307,8 +1233,6 @@ ref="roleListColSettingsPopRef"
 }
 
 .btn-text:hover { background: var(--spd-p-success-bg); }
-
-/* ---------- 消息条 ---------- */
 .sys-msg {
   display: flex;
   align-items: center;
@@ -1320,15 +1244,11 @@ ref="roleListColSettingsPopRef"
   font-size: var(--spd-font-size-sm);
   box-shadow: var(--spd-p-shadow-1);
 }
-
-/* ---------- 内容区 ---------- */
 .sys-content {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
-
-/* ---------- 表格卡片 ---------- */
 .sys-table-card {
   display: flex;
   flex-direction: column;
@@ -1375,8 +1295,6 @@ ref="roleListColSettingsPopRef"
 
 .text-center { text-align: center; }
 .muted { color: var(--spd-p-text-muted); padding: 32px; font-size: var(--spd-font-size-base); }
-
-/* 角色 / 编码 tag */
 .sys-tag {
   display: inline-flex;
   align-items: center;
@@ -1410,8 +1328,6 @@ ref="roleListColSettingsPopRef"
   /* 角色编码是长英文标识，需要在断点处折行 */
   word-break: break-word;
 }
-
-/* 状态 badge */
 .sys-badge {
   display: inline-flex;
   align-items: center;
@@ -1432,8 +1348,6 @@ ref="roleListColSettingsPopRef"
   background: var(--spd-p-danger-bg);
   border: 1px solid var(--spd-p-danger-border);
 }
-
-/* 分页 */
 .sys-pagination {
   display: flex;
   align-items: center;
@@ -1445,8 +1359,6 @@ ref="roleListColSettingsPopRef"
 }
 
 .sys-pagination strong { color: var(--spd-p-text); font-weight: 700; }
-
-/* ---------- 弹窗 ---------- */
 .sys-dialog-mask {
   position: fixed;
   inset: 0;
@@ -1507,8 +1419,79 @@ ref="roleListColSettingsPopRef"
   border-top: 1px solid var(--spd-p-border);
   background: var(--spd-p-bg);
 }
+@media (max-width: 1200px) {
+  .sys-kpi-card { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sys-toolbar-panel { gap: 10px; }
+}
 
-/* ---------- 表单 ---------- */
+</style>
+
+<style scoped>
+/* =====================================================================
+   系统管理 · 用户管理 / 角色权限
+   ---------------------------------------------------------------------
+   设计目标（统一列表页标准）：
+   1. 无页面标题、无 KPI 概览卡片：筛选区（SpdFilterBar）→ 列表（MdDataTableCard）。
+   2. Tab：文字 underline 激活态（页内模式切换，保留）。
+   3. 动作按钮统一放在 MdDataTableCard #toolbar，「列设置」固定最后一位。
+   4. 表格：蓝绿主题色表头，交替行，hover。
+   5. 弹窗：统一使用全站标准组件 BaseModal。
+   6. 内容区 padding：16px 20px 24px。
+   ===================================================================== */
+.sys-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+  padding: 16px 20px 24px;
+  box-sizing: border-box;
+  flex: 1 1 0%;
+  min-height: 0;
+}
+
+/* 筛选区与列表之间留出略大的纵向间距；列表占满剩余高度 */
+.sys-page > .spd-filter-bar {
+  margin-bottom: 6px;
+}
+
+
+.sys-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px;
+}
+
+.sys-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--spd-text-secondary);
+  font-size: var(--spd-font-size-base);
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+  border-radius: 6px 6px 0 0;
+}
+
+.sys-tab:hover {
+  color: var(--spd-primary);
+  background: var(--spd-p-primary-bg);
+}
+
+.sys-tab.active {
+  color: var(--spd-primary);
+  border-bottom-color: var(--spd-primary);
+  background: var(--spd-p-primary-bg);
+  font-weight: 600;
+}
+
+
 .sys-form-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1607,17 +1590,10 @@ ref="roleListColSettingsPopRef"
 .sys-perm-checkboxes label input[type="checkbox"] { accent-color: var(--spd-p-success); width: 15px; height: 15px; }
 
 /* ---------- 响应式 ---------- */
-@media (max-width: 1200px) {
-  .sys-kpi-card { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .sys-toolbar-panel { gap: 10px; }
-}
 @media (max-width: 900px) {
-  .sys-toolbar-search { flex: 1; min-width: 0; }
   .sys-form-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
-  .sys-kpi-card { grid-template-columns: 1fr; }
-  .sys-toolbar-actions { gap: 6px; }
   .sys-page { padding: 12px; }
 }
 </style>

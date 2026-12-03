@@ -537,6 +537,31 @@ ref="pickingRecordsColSettingsPopRef"
 </template>
 
 <style scoped>
+.record-table-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--md-primary, var(--primary));
+}
+
+.record-table-title h3 {
+  margin: 0;
+  color: var(--md-text-heading, var(--spd-text-heading));
+  font-size: var(--spd-font-size-lg);
+  font-weight: 600;
+}
+
+.record-table-title > span {
+  margin-left: auto;
+  color: var(--md-text-muted, var(--spd-text-tertiary));
+  font-size: var(--spd-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+</style>
+
+<style scoped>
 /* =====================================================================
    拣配记录 picking-record-page
    ---------------------------------------------------------------------
@@ -584,7 +609,17 @@ ref="pickingRecordsColSettingsPopRef"
   border-radius: var(--spd-radius-md, 10px);
 }
 
-/* ---------- 工作区卡片：查询 + 列表 ---------- */
+/* ---------- 工作区：查询 + 列表 ----------
+   【标准化 / T2 · 单边框】
+   原先 .record-workspace 自己画了一圈 1px 边框 + 阴影 + 白底，
+   里面又挂着 .md-table-card（自带 1px 边框）与 SpdFilterBar（自带 1px 边框），
+   形成「框中框」的多层嵌套。
+
+   收敛后的边框层级只有两圈，且互不嵌套：
+     1) SpdFilterBar —— 筛选卡片，1px 边框（保留）
+     2) .md-table-card —— 列表卡片，1px 边框（保留）
+   .record-workspace 退化为**纯布局容器**（只负责纵向排列与间距），
+   不再有自己的边框 / 阴影 / 背景。 */
 .record-workspace {
   box-sizing: border-box;
   display: flex;
@@ -592,11 +627,19 @@ ref="pickingRecordsColSettingsPopRef"
   flex-direction: column;
   gap: 14px;
   min-height: 420px;
-  padding: 16px 18px 18px;
-  background: var(--md-bg-card, var(--spd-p-bg));
-  border: 1px solid var(--md-border, var(--spd-border-subtle));
-  border-radius: var(--md-radius-md, 10px);
-  box-shadow: var(--spd-p-shadow-1);
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* 表格宿主不再自己画外边框 —— 列表卡片（.md-table-card）已提供唯一边框，
+   避免出现「卡片边框 + 表格边框」的紧邻双线。 */
+.record-workspace .md-table-wrap > .ulc-table-wrap {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 /* ---------- 查询区 ----------
@@ -604,29 +647,6 @@ ref="pickingRecordsColSettingsPopRef"
    栅格列数 / 换行规则 / 控件高度 / 操作区位置全部由
    styles/components/spd-filter-bar.css 的「标准规则」统一控制，
    本页不再覆写列数与间距（避免各页各写一套换行规则）。 */
-
-/* ---------- 列表标题 ---------- */
-.record-table-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  color: var(--md-primary, var(--primary));
-}
-
-.record-table-title h3 {
-  margin: 0;
-  color: var(--md-text-heading, var(--spd-text-heading));
-  font-size: var(--spd-font-size-lg);
-  font-weight: 600;
-}
-
-.record-table-title > span {
-  margin-left: auto;
-  color: var(--md-text-muted, var(--spd-text-tertiary));
-  font-size: var(--spd-font-size-sm);
-  font-variant-numeric: tabular-nums;
-}
 
 /* ---------- 表格：md 密度 + sticky ---------- */
 .record-table-viewport {
@@ -742,7 +762,7 @@ ref="pickingRecordsColSettingsPopRef"
   }
 
   .record-workspace {
-    padding: 14px;
+    padding: 0;
   }
 }
 </style>

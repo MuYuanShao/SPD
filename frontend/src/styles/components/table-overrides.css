@@ -34,6 +34,45 @@
   padding: 8px 12px;
 }
 
+/* =====================================================================
+ * 【全局规范】页面级列表去除斑马纹
+ * ---------------------------------------------------------------------
+ * 需求：页面级列表（列表页主表格）保留主色实底表头，
+ *       但**行底统一纯白**，不再有隔行深浅交错。
+ *
+ * 背景：部分页面用的是原生 <el-table> 而不是统一列表组件
+ *      （.spd-unified-list / .ulc-table），它们不经过 unified-list.css
+ *      的 --ulc-row-stripe 令牌，因此这里补一条全局兜底，
+ *      保证任何 el-table 开 stripe 时隔行也是纯白。
+ *
+ * ⚠️ 本规则只覆盖**行底**，不触碰表头颜色：
+ *      上方 `.el-table th.el-table__cell` 的浅灰表头保持不变，
+ *      页面级主色表头由 unified-list.css 的 --ulc-primary 规则负责。
+ * ⚠️ 弹窗内嵌列表（.spd-modal-table）用的是原生 <table>，
+ *      不受本规则影响。 */
+.el-table .el-table__row--striped td.el-table__cell {
+  background-color: var(--spd-p-bg);
+}
+
+/* 行底同样显式设为纯白，避免 Element 的透明背景
+   被算成 rgba(0,0,0,0) 导致「看起来仍是斑马纹」。 */
+.el-table .el-table__body tr td.el-table__cell {
+  background-color: var(--spd-p-bg);
+}
+
+/* Hover 高亮：鼠标悬浮哪一行，哪一行高亮。
+   必须加 !important —— Element Plus 内置的 hover 规则
+   （.el-table--enable-row-hover .el-table__body tr:hover > td.el-table__cell）
+   特异性相同但源顺序更靠后，会把这里的主色浅底覆盖掉。 */
+.el-table .el-table__body tr:hover > td.el-table__cell {
+  background-color: var(--spd-p-primary-bg) !important;
+}
+
+/* 选中的行（current-row）保持选中态，不被上面的行底规则清掉 */
+.el-table .el-table__body tr.current-row > td.el-table__cell {
+  background-color: var(--spd-p-primary-bg) !important;
+}
+
 /* Column settings popover */
 .column-settings-list {
   display: flex;

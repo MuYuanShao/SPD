@@ -573,27 +573,6 @@ ref="fieldOptionColSettingsPopRef"
 </template>
 
 <style scoped>
-/* =====================================================================
-   系统管理 · 字段管理
-   ---------------------------------------------------------------------
-   设计目标：
-   1. 顶部 4 张主题色 KPI 卡。
-   2. 顶部条不放按钮：所有动作（重置 / 新增字段 / 新增选项）全部进工具栏。
-   3. 工具栏：左侧搜索框 + 右侧动作按钮组。
-   4. 左：字段侧栏（绿点激活态）；右：选项表（绿渐变表头）。
-   5. 弹窗：统一表单控件。
-   ===================================================================== */
-.sys-page {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  width: 100%;
-  min-width: 0;
-  padding: 16px 20px 24px;
-  box-sizing: border-box;
-}
-
-/* ---------- 顶部 4 项 KPI ---------- */
 .sys-kpi-card {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -690,8 +669,6 @@ ref="fieldOptionColSettingsPopRef"
 .sys-kpi-item.is-orange .sys-kpi-label,
 .sys-kpi-item.is-orange .sys-kpi-value,
 .sys-kpi-item.is-orange .sys-kpi-hint { color: var(--spd-p-warning-strong); }
-
-/* ---------- 工具栏 ---------- */
 .sys-toolbar-panel {
   display: flex;
   align-items: center;
@@ -755,6 +732,132 @@ ref="fieldOptionColSettingsPopRef"
   height: 22px;
   background: var(--spd-p-border);
   margin: 0 4px;
+}
+
+.sys-table-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--spd-p-border);
+  background: var(--spd-p-bg);
+  gap: 12px;
+}
+
+.sys-table-card-header h4 {
+  margin: 0;
+  font-size: var(--spd-font-size-base);
+  font-weight: 700;
+  color: var(--spd-text-heading);
+}
+
+.sys-table-card-header p {
+  margin: 3px 0 0;
+  font-size: var(--spd-font-size-sm);
+  color: var(--spd-text-tertiary);
+}
+
+.sys-table-card-header code {
+  /* 浅底深字（此前误用近黑底配深灰字，几乎不可见） */
+  background: var(--spd-p-bg-muted);
+  border: 1px solid var(--spd-p-border);
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-family: var(--spd-font-family-mono);
+  font-size: var(--spd-font-size-xs);
+  color: var(--spd-p-text-secondary);
+}
+.sys-dialog-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--spd-p-text-strong) 50%, transparent);
+  backdrop-filter: blur(2px);
+}
+
+.sys-dialog {
+  background: var(--spd-p-bg);
+  border-radius: var(--spd-radius-lg, 14px);
+  box-shadow: var(--spd-p-shadow-dialog);
+  width: 100%;
+  max-width: 520px;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: dialog-in 0.2s ease;
+}
+
+@keyframes dialog-in {
+  from { opacity: 0; transform: scale(0.95) translateY(-8px); }
+  to   { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.sys-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--spd-p-border);
+}
+
+.sys-dialog-header h3 {
+  margin: 0;
+  font-size: var(--spd-font-size-lg);
+  font-weight: 700;
+  color: var(--spd-text-heading);
+}
+
+.sys-dialog-body {
+  padding: 18px 20px;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+.sys-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--spd-p-border);
+  background: var(--spd-p-bg);
+}
+@media (max-width: 1200px) {
+  .sys-kpi-card { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+</style>
+
+<style scoped>
+/* =====================================================================
+   系统管理 · 字段管理
+   ---------------------------------------------------------------------
+   设计目标（统一列表页标准）：
+   1. 无页面标题、无 KPI 概览卡片：筛选区（SpdFilterBar）→ 列表（MdDataTableCard）。
+   2. 动作按钮统一放在 MdDataTableCard #toolbar，「列设置」固定最后一位。
+   3. 左：字段侧栏（绿点激活态）；右：选项表（绿渐变表头）。
+   4. 弹窗：统一使用全站标准组件 BaseModal。
+   ===================================================================== */
+.sys-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+  padding: 16px 20px 24px;
+  box-sizing: border-box;
+  flex: 1 1 0%;
+  min-height: 0;
+}
+
+/* 筛选区与列表之间留出略大的纵向间距；列表占满剩余高度 */
+.sys-page > .spd-filter-bar {
+  margin-bottom: 6px;
 }
 
 /* ---------- 按钮 ---------- */
@@ -871,12 +974,21 @@ ref="fieldOptionColSettingsPopRef"
   box-shadow: var(--spd-p-shadow-1);
 }
 
-/* ---------- 左右双栏 ---------- */
+/* ---------- 左右双栏 ----------
+   高度链：列表必须占满页面剩余高度。
+   .sys-page 已经是 flex 列（由 global-standards.override.css 收口为 flex:1 1 0%），
+   这里让 .sys-field-layout 吃掉剩余高度，右侧 .sys-table-card 再把高度传给
+   MdDataTableCard → .md-table-wrap → .ulc-table-wrap（表格宿主）。
+   ⚠️ 原来写的是 align-items: start —— 双栏各自按内容高度收缩，
+      表格停在内容高度（“列表没占满”）。改成 stretch 才能把高度传下去。 */
 .sys-field-layout {
   display: grid;
   grid-template-columns: 280px minmax(0, 1fr);
   gap: 12px;
-  align-items: start;
+  align-items: stretch;
+  /* 关键：双栏容器吃掉页面剩余高度 */
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .sys-field-side {
@@ -887,6 +999,8 @@ ref="fieldOptionColSettingsPopRef"
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  /* 侧栏与右侧列表等高（双栏 stretch），内部自己滚动 */
+  min-height: 0;
 }
 
 .sys-field-side-header {
@@ -936,7 +1050,9 @@ ref="fieldOptionColSettingsPopRef"
   flex-direction: column;
   gap: 4px;
   padding: 8px;
-  max-height: 600px;
+  /* 侧栏列表吃掉侧栏剩余高度并内部滚动（不再写死 600px 上限） */
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
 }
 
@@ -979,41 +1095,70 @@ ref="fieldOptionColSettingsPopRef"
   font-family: var(--spd-font-family-mono);
 }
 
-/* ---------- 表格 ---------- */
+/* ---------- 表格 ----------
+   【单一卡片原则】
+     右侧面板 .sys-table-card 曾经自己画了一圈「边框 + 圆角 + 阴影」，
+     里面又套了 MdDataTableCard（.md-table-card，同样有边框 + 圆角 + 阴影），
+     于是屏幕上出现**两层嵌套的卡片边框**。
+   现在：外层 .sys-table-card 变成「无边框 / 无阴影 / 透明」的纯布局容器，
+         唯一可见的那一圈边框由内层 MdDataTableCard 承担 —— 与标准页一致。 */
 .sys-table-card {
-  background: var(--spd-p-bg);
-  border: 1px solid var(--spd-p-border);
-  border-radius: var(--spd-radius-md, 10px);
-  overflow: hidden;
-  box-shadow: var(--spd-p-shadow-1);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+  display: flex;
+  flex-direction: column;
+  /* 高度链：把双栏分配到的剩余高度继续传给内层卡片 */
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 内层 MdDataTableCard：撑满右栏高度，并把高度传到表格宿主 */
+.sys-table-card > .master-table-card {
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
 
-.sys-table-card-header {
+.sys-table-card > .master-table-card > .md-table-wrap,
+.sys-table-card > .master-table-card > .md-table-wrap > .ulc-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sys-table-card > .master-table-card .ulc-table-wrap > .el-table {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 字段标题条：并入卡片工具条，不再单独画一条卡片边 */
+.sys-table-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--spd-p-border);
-  background: var(--spd-p-bg);
+  min-width: 0;
   gap: 12px;
 }
 
-.sys-table-card-header h4 {
+.sys-table-card-head h4 {
   margin: 0;
   font-size: var(--spd-font-size-base);
   font-weight: 700;
   color: var(--spd-text-heading);
 }
 
-.sys-table-card-header p {
+.sys-table-card-head p {
   margin: 3px 0 0;
   font-size: var(--spd-font-size-sm);
   color: var(--spd-text-tertiary);
 }
 
-.sys-table-card-header code {
+.sys-table-card-head code {
   /* 浅底深字（此前误用近黑底配深灰字，几乎不可见） */
   background: var(--spd-p-bg-muted);
   border: 1px solid var(--spd-p-border);
@@ -1022,6 +1167,54 @@ ref="fieldOptionColSettingsPopRef"
   font-family: var(--spd-font-family-mono);
   font-size: var(--spd-font-size-xs);
   color: var(--spd-p-text-secondary);
+}
+
+/* ---------- 表格单元格：全部列自动换行，不超出列宽 ----------
+   与标准页（待审批目录 / 医院目录）完全一致：
+     white-space: normal + overflow-wrap: anywhere + word-break: break-word
+   ⚠️ 用 !important 收口：全局 unified-list.css / global-standards.override.css
+      里的换行规则虽然存在，但页面 scoped 的 .sys-tag.is-code 等写法
+      特异度相当、且打包顺序更靠后，会把它们压掉。
+   这里统一以「页面 scoped + !important」的方式保证最终生效。 */
+.sys-table-card .ulc-table td.el-table__cell,
+.sys-table-card .ulc-table th.el-table__cell {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  overflow-wrap: anywhere !important;
+  word-break: break-word !important;
+  vertical-align: top;
+}
+
+.sys-table-card .ulc-table td.el-table__cell .cell {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  overflow-wrap: anywhere !important;
+  word-break: break-word !important;
+  line-height: var(--spd-lh-base, 1.5);
+}
+
+.sys-table-card .ulc-table td.el-table__cell .cell .ulc-wrap-text,
+.sys-table-card .ulc-table td.el-table__cell .cell .ulc-strong,
+.sys-table-card .ulc-table td.el-table__cell .cell .sys-tag,
+.sys-table-card .ulc-table td.el-table__cell .cell .md-audit-time {
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  overflow-wrap: anywhere !important;
+  word-break: break-word !important;
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* 表头同样允许换行（长表头不截断） */
+.sys-table-card .ulc-table th.el-table__cell .cell,
+.sys-table-card .ulc-table th.el-table__cell .ulc-th-text {
+  white-space: normal !important;
+  overflow-wrap: anywhere !important;
+  word-break: break-word !important;
+  text-overflow: clip !important;
 }
 
 .sys-table-scroll { overflow-x: auto; }
@@ -1061,16 +1254,23 @@ ref="fieldOptionColSettingsPopRef"
 .text-center { text-align: center; }
 .muted { color: var(--spd-p-text-muted); padding: 32px 16px; font-size: var(--spd-font-size-base); }
 
-/* 选项值 monospace tag */
+/* 选项值 monospace tag
+   【自动换行 —— 与标准页一致】
+     原来写死 `white-space: nowrap`，长选项值会溢出列宽 / 被表格裁掉。
+     标准页要求「所有列的文本都能自动换行、不超出列宽」。
+     这里改成 normal + overflow-wrap: anywhere + word-break: break-word，
+     并且 inline-flex 会让子项无法换行，改成 inline-block 容器 + 内部换行。 */
 .sys-tag.is-code {
-  display: inline-flex;
-  align-items: center;
+  display: inline-block;
+  max-width: 100%;
   border: 1px solid var(--spd-p-border);
   border-radius: 6px;
   padding: 1px 8px;
   font-size: var(--spd-font-size-base);
   font-weight: 500;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   color: var(--spd-p-text-secondary);
   /* 浅底深字（此前误用近黑底配深灰字，几乎不可见） */
   background: var(--spd-p-bg-muted);
@@ -1097,68 +1297,6 @@ ref="fieldOptionColSettingsPopRef"
   color: var(--spd-p-danger-strong);
   background: var(--spd-p-danger-bg);
   border: 1px solid var(--spd-p-danger-border);
-}
-
-/* ---------- 弹窗 ---------- */
-.sys-dialog-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: color-mix(in srgb, var(--spd-p-text-strong) 50%, transparent);
-  backdrop-filter: blur(2px);
-}
-
-.sys-dialog {
-  background: var(--spd-p-bg);
-  border-radius: var(--spd-radius-lg, 14px);
-  box-shadow: var(--spd-p-shadow-dialog);
-  width: 100%;
-  max-width: 520px;
-  max-height: 88vh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  animation: dialog-in 0.2s ease;
-}
-
-@keyframes dialog-in {
-  from { opacity: 0; transform: scale(0.95) translateY(-8px); }
-  to   { opacity: 1; transform: scale(1) translateY(0); }
-}
-
-.sys-dialog-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--spd-p-border);
-}
-
-.sys-dialog-header h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-lg);
-  font-weight: 700;
-  color: var(--spd-text-heading);
-}
-
-.sys-dialog-body {
-  padding: 18px 20px;
-  overflow-y: auto;
-  flex: 1;
-  min-height: 0;
-}
-
-.sys-dialog-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 14px 20px;
-  border-top: 1px solid var(--spd-p-border);
-  background: var(--spd-p-bg);
 }
 
 /* ---------- 表单 ---------- */
@@ -1207,17 +1345,11 @@ ref="fieldOptionColSettingsPopRef"
 }
 
 /* ---------- 响应式 ---------- */
-@media (max-width: 1200px) {
-  .sys-kpi-card { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
 @media (max-width: 900px) {
   .sys-field-layout { grid-template-columns: 1fr; }
   .sys-form-grid { grid-template-columns: 1fr; }
-  .sys-toolbar-panel { gap: 10px; }
-  .sys-toolbar-search { flex: 1; min-width: 0; }
 }
 @media (max-width: 640px) {
-  .sys-kpi-card { grid-template-columns: 1fr; }
   .sys-page { padding: 12px; }
 }
 </style>

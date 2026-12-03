@@ -2226,18 +2226,18 @@ ref="quotaPackingTaskColSettingsPopRef"
                   <template #default="{ row }">
                   <div class="ulc-actions">
                     <button v-if="row.status === 'pending_confirm' && authStore.hasPermission('quota-packing-task:confirm')"
-                        @click="approveTask(row)" class="ulc-action pt-btn-text" type="button"><CheckCircle2 :size="13" />
+                        @click="approveTask(row)" class="ulc-action is-success" type="button"><CheckCircle2 :size="13" />
                         确认</button>
                     <button v-if="(row.status === 'pending_confirm' || row.status === 'need_recalculate') && authStore.hasPermission('quota-packing-task:recalculate')"
-                        @click="recalculateTask(row)" class="ulc-action pt-btn-text" type="button"><RefreshCw :size="13" />
+                        @click="recalculateTask(row)" class="ulc-action is-primary" type="button"><RefreshCw :size="13" />
                         重算</button>
                     <button v-if="(row.status === 'pending_confirm' || row.status === 'need_recalculate') && authStore.hasPermission('quota-packing-task:cancel')"
                         @click="cancelTask(row)" class="ulc-action pt-btn-text pt-btn-text-danger" type="button"><X :size="13" />
                         取消</button>
                     <button v-if="(row.status === 'pending_confirm' || row.status === 'need_recalculate' || row.status === 'confirmed') && authStore.hasPermission('quota-packing-task:terminate')"
-                        @click="terminateTask(row)" class="ulc-action pt-btn-text pt-btn-text-danger" type="button"><Ban :size="13" />
+                        @click="terminateTask(row)" class="ulc-action is-danger" type="button"><Ban :size="13" />
                         终止</button>
-                    <button @click="viewTaskReservations(row)" class="ulc-action pt-btn-text" type="button"><ClipboardList :size="13" />
+                    <button @click="viewTaskReservations(row)" class="ulc-action is-info" type="button"><ClipboardList :size="13" />
                         预占明细</button>
                   </div>
                   </template>

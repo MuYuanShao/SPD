@@ -166,82 +166,6 @@ function priceText(value: unknown) {
   color: var(--spd-p-bg);
 }
 
-.qps-dialog-body {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.qps-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 18px;
-  background: var(--spd-p-bg-subtle);
-  border-bottom: 1px solid var(--spd-p-border);
-  flex-wrap: wrap;
-}
-
-.qps-search-group {
-  display: flex;
-  gap: 8px;
-  flex: 1;
-  flex-wrap: wrap;
-}
-
-.qps-search-group input {
-  min-height: 36px;
-  padding: 5px 12px;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 8px;
-  background: var(--spd-p-bg);
-  color: var(--spd-p-text);
-  font-size: var(--spd-font-size-base);
-  transition: border-color 0.18s, box-shadow 0.18s;
-  min-width: 140px;
-}
-
-.qps-search-group input:focus {
-  outline: none;
-  border-color: var(--spd-p-primary);
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-.qps-table-wrap {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
-
-.qps-table {
-  width: 100%;
-  border-collapse: collapse;
-  table-layout: auto;
-  font-size: var(--spd-font-size-base);
-  color: var(--spd-p-text);
-}
-
-.qps-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  padding: 10px 14px;
-  text-align: left;
-  font-size: var(--spd-font-size-table-head);
-  font-weight: 700;
-  letter-spacing: 0.3px;
-  color: var(--spd-p-bg);
-  background: linear-gradient(135deg, var(--spd-p-text-secondary), var(--spd-p-text-secondary));
-  white-space: nowrap;
-}
-
-.qps-table thead th.col-action {
-  text-align: center;
-  width: 90px;
-}
-
 .qps-table tbody td {
   padding: 9px 14px;
   border-bottom: 1px solid var(--spd-p-bg-muted);
@@ -252,38 +176,9 @@ function priceText(value: unknown) {
   background: var(--spd-p-bg-muted);
 }
 
-.qps-table tbody tr {
-  cursor: pointer;
-  transition: background 0.15s;
-}
-
 .qps-table tbody tr:hover td {
   background: var(--spd-p-primary-bg);
 }
-
-.qps-table tbody td.col-action {
-  text-align: center;
-}
-
-.cell-code {
-  color: var(--spd-p-primary);
-  font-weight: 700;
-  font-size: var(--spd-font-size-base);
-}
-
-.qps-empty {
-  padding: 32px 14px;
-  text-align: center;
-  color: var(--spd-p-text-secondary);
-}
-
-.qps-pagination {
-  padding: 12px 18px;
-  background: var(--spd-p-bg-subtle);
-  border-top: 1px solid var(--spd-p-border);
-}
-
-/* Buttons */
 .qps-btn {
   display: inline-flex;
   align-items: center;
@@ -332,5 +227,139 @@ function priceText(value: unknown) {
 
 .qps-btn-ghost:hover {
   background: color-mix(in srgb, var(--spd-p-bg) 30%, transparent);
+}
+
+</style>
+
+<style scoped>
+/* ============================================================
+   商品选择弹窗 · 内容层
+   ------------------------------------------------------------
+   弹窗外壳（遮罩 / 头部 / 底部操作条 / 滚动区）已统一由
+   frontend/src/components/common/BaseModal.vue 提供，
+   本文件只描述弹窗**内容**的排版。
+   ============================================================ */
+.qps-dialog-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ============================================================
+   筛选区
+   ------------------------------------------------------------
+   「查询」按钮与筛选框**同一行**（用户明确要求）。
+   ============================================================ */
+.qps-filter-row {
+  /* 三列：商品编码 | 商品名称 | 操作区 */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+}
+
+.qps-filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 1px;
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .qps-filter-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.qps-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--spd-p-bg-subtle);
+  border-bottom: 1px solid var(--spd-p-border);
+  flex-wrap: wrap;
+}
+
+.qps-search-group {
+  display: flex;
+  gap: 8px;
+  flex: 1;
+  flex-wrap: wrap;
+}
+
+.qps-search-group input {
+  min-height: 36px;
+  padding: 5px 12px;
+  border: 1px solid var(--spd-p-border);
+  border-radius: 8px;
+  background: var(--spd-p-bg);
+  color: var(--spd-p-text);
+  font-size: var(--spd-font-size-base);
+  transition: border-color 0.18s, box-shadow 0.18s;
+  min-width: 140px;
+}
+
+.qps-search-group input:focus {
+  outline: none;
+  border-color: var(--spd-p-primary);
+  box-shadow: var(--spd-p-shadow-1);
+}
+
+.qps-table-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* ============================================================
+   商品选择弹窗 · 列表排版
+   ------------------------------------------------------------
+   【重要】表格的**配色与斑马纹规则由全局 .spd-modal-table 统一提供**：
+     浅灰表头 #F5F7FA + 700 加粗 + 深色字、行底纯白、无斑马纹、保留 Hover。
+   本文件早期版本用 scoped 选择器重写了 thead 背景（深色渐变 + 白字），
+   但变量 --spd-p-text-secondary 在部分配色下解析不到，
+   导致表头变成「透明底 + 白字」——整行表头直接看不见。
+   现在不再覆盖配色，只保留本弹窗特有的**列宽与交互**。
+   ============================================================ */
+.qps-table {
+  table-layout: auto;
+}
+
+.qps-table thead th {
+  white-space: nowrap;
+}
+
+.qps-table thead th.col-action {
+  text-align: center;
+  width: 90px;
+}
+
+.qps-table tbody tr {
+  cursor: pointer;
+}
+
+.qps-table tbody td.col-action {
+  text-align: center;
+}
+
+.cell-code {
+  color: var(--spd-p-primary);
+  font-weight: 700;
+  font-size: var(--spd-font-size-base);
+}
+
+.qps-empty {
+  padding: 32px 14px;
+  text-align: center;
+  color: var(--spd-p-text-secondary);
+}
+
+.qps-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: 100%;
 }
 </style>

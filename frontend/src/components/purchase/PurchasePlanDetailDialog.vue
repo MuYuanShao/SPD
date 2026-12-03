@@ -83,4 +83,61 @@ p { margin: 12px 0; color: var(--spd-p-text-secondary); font-size: var(--spd-fon
 table { min-width: 1000px; width: 100%; }
 td { white-space: nowrap; }
 select { max-width: 220px; padding: 6px; border: 1px solid var(--spd-p-border-strong); border-radius: 4px; }
+
+</style>
+
+<style scoped>
+.ppd-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ppd-status {
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+
+.ppd-note {
+  margin: 0;
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+
+.ppd-empty {
+  margin: 0;
+  color: var(--spd-p-text-muted);
+  font-size: var(--spd-font-size-sm);
+}
+
+.ppd-error {
+  margin: 0;
+  color: var(--spd-p-danger-text);
+  font-size: var(--spd-font-size-sm);
+}
+
+.ppd-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--spd-p-border-subtle);
+  border-radius: 8px;
+}
+
+.ppd-table {
+  min-width: 1000px;
+  width: 100%;
+}
+
+.ppd-table td {
+  white-space: nowrap;
+}
+
+.ppd-supplier-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ppd-supplier-cell :deep(.el-select) {
+  width: 200px;
+}
 </style>

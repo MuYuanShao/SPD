@@ -1939,260 +1939,6 @@ ref="deptReqSmartColSettingsPopRef"
 </template>
 
 <style scoped>
-/* =====================================================================
-   科室申领 dept-req-page
-   ---------------------------------------------------------------------
-   视觉沿用采购管理 / 收货验收 / 库存管理的 md-* 设计语言：
-     1. 页头改用 MdPageHeader（渐变底 + 白色标题 + 内建刷新）
-     2. 查询区由无标签输入条改为「标签 + 控件」网格
-     3. 历史单 / 申领目录统一为单卡片 + 段标题 + md 密度表格
-     4. 提示条由彩色块改为可扫读的单行提示
-   ===================================================================== */
-.dept-req-page {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  width: 100%;
-  min-width: 0;
-  max-width: none;
-  margin: 0 !important;
-  padding: 16px 20px 24px;
-  border: 0 !important;
-  background: transparent;
-  overflow: visible;
-}
-
-.dept-req-page > .md-header {
-  border-radius: var(--spd-radius-md, 10px);
-}
-
-.dept-req-actions {
-  display: flex;
-  gap: 8px;
-}
-
-/* ---------- 历史申领单查询区：Element Plus 中文日期选择器 ----------
-   el-date-picker 外壳是 .el-input__wrapper，共享样式表
-   styles/components/spd-input.css 已把高度 / 圆角 / 边框 / 字号
-   统一到字段令牌（34px / --spd-p-field-radius / 1px 内阴影环 / 基础字号）。
-   这里只补两件事：
-     1) 选择器撑满栅格列宽（EP 默认是 inline-block，不会跟着 label 走）；
-     2) 兜住共享样式表里「原生 input 统一规格」那条通用规则，
-        避免内层 input 被画成第二层小框（框中框）。
-   三套配色方案都走同一批令牌，无需额外适配。 */
-.dept-req-date-picker {
-  width: 100%;
-}
-
-.dept-req-date-picker .el-input__wrapper {
-  width: 100%;
-}
-
-.dept-req-actions .btn {
-  min-height: 32px;
-  padding: 0 14px;
-  font-size: var(--spd-font-size-base);
-  border-radius: var(--spd-radius-sm, 6px);
-}
-
-/* ---------- 提示条 ---------- */
-.dept-req-tags {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 0;
-  padding: 10px 14px;
-  background: var(--md-bg-card, var(--spd-p-bg));
-  border: 1px solid var(--md-border, var(--spd-border-subtle));
-  border-radius: var(--md-radius-md, 10px);
-  color: var(--md-text-secondary, var(--spd-text-secondary));
-}
-
-.dept-req-tags > svg {
-  flex-shrink: 0;
-  color: var(--md-primary, var(--primary));
-}
-
-.dept-req-tags span {
-  display: inline-flex;
-  align-items: center;
-  min-height: 22px;
-  padding: 0 8px;
-  border-radius: 4px;
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-}
-
-.dept-req-tags .blue {
-  background: color-mix(in srgb, var(--md-primary, var(--primary)) 8%, var(--spd-p-bg));
-  color: var(--md-primary-deep, var(--spd-p-info-strong));
-}
-
-.dept-req-tags .yellow {
-  background: var(--spd-p-warning-bg);
-  color: var(--spd-p-warning);
-}
-
-.dept-req-tags .orange {
-  background: var(--spd-p-warning-bg);
-  color: var(--spd-p-danger-text);
-}
-
-/* ---------- 查询区 ---------- */
-/* 历史申领单查询区已迁移为统一筛选栏组件 <SpdFilterBar>：
-   栅格列数 / 换行规则 / 控件高度 / 标签排版 / 操作区位置
-   统一由 styles/components/spd-filter-bar.css 的「标准规则」提供，
-   本页不再覆写（原先写死 32px，与标准 --spd-p-field-height 34px 不一致）。 */
-
-.dept-req-submit-btn {
-  margin-left: auto;
-  border-color: var(--md-primary, var(--primary)) !important;
-  background: var(--md-primary, var(--primary)) !important;
-  color: var(--spd-p-bg) !important;
-}
-
-.dept-req-submit-btn:disabled {
-  opacity: 0.55;
-}
-
-/* ---------- 列表卡片 ---------- */
-.dept-req-table-wrap {
-  min-width: 0;
-  overflow: auto;
-  background: var(--md-bg-card, var(--spd-p-bg));
-  border: 1px solid var(--md-border, var(--spd-border-subtle));
-  border-radius: var(--md-radius-md, 10px);
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-.dept-req-section-title {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 14px 16px 12px;
-  background: var(--md-bg-card, var(--spd-p-bg));
-  border-bottom: 1px solid var(--md-border-subtle, var(--spd-border-subtle));
-  color: var(--md-primary, var(--primary));
-}
-
-.dept-req-section-title h3 {
-  margin: 0;
-  color: var(--md-text-heading, var(--spd-text-heading));
-  font-size: var(--spd-font-size-lg);
-  font-weight: 600;
-}
-
-.dept-req-section-title > span {
-  margin-left: auto;
-  color: var(--md-text-muted, var(--spd-text-tertiary));
-  font-size: var(--spd-font-size-xs);
-  font-variant-numeric: tabular-nums;
-}
-
-/* 段标题右侧的主操作：新增申领 / 智能补货 */
-/* 「新增申领 / 智能生成」按钮：完全服从 SpdButton 统一几何，
-   仅保留靠右布局，不再覆盖高度 / 内边距 / 字号 / 圆角。 */
-.dept-req-create-btn,
-.dept-req-smart-btn {
-  margin-left: auto;
-}
-
-/* ---------- 表格：md 密度 ---------- */
-.dept-req-table {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: var(--spd-font-size-base);
-}
-
-.dept-req-table th,
-.dept-req-table td {
-  padding: 9px 12px;
-  max-width: 210px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: middle;
-  border-bottom: 1px solid var(--md-border-subtle, var(--spd-border-subtle));
-}
-
-.dept-req-table th {
-  position: sticky;
-  top: 46px;
-  z-index: 2;
-  background: var(--md-bg-subtle, var(--spd-p-bg-subtle));
-  color: var(--md-text-secondary, var(--spd-text-secondary));
-  font-size: var(--spd-font-size-table-head);
-  font-weight: 700;
-  line-height: var(--spd-lh-tight);
-}
-
-.dept-req-table td {
-  color: var(--md-text, var(--spd-text-primary));
-  background: var(--md-bg-card, var(--spd-p-bg));
-}
-
-.dept-req-table tbody tr:nth-child(even) td {
-  background: color-mix(in srgb, var(--md-bg-subtle, var(--spd-p-bg-subtle)) 46%, var(--spd-p-bg));
-}
-
-.dept-req-table tbody tr:hover td {
-  background: color-mix(in srgb, var(--md-primary, var(--primary)) 6%, var(--spd-p-bg));
-}
-
-.dept-req-table tr.selected td {
-  background: color-mix(in srgb, var(--md-primary, var(--primary)) 9%, var(--spd-p-bg)) !important;
-}
-
-.dept-req-table tr.low:not(.selected) td {
-  background: var(--spd-p-warning-bg) !important;
-}
-
-.requisition-order-table {
-  min-width: 1180px;
-}
-
-.requisition-catalog-table {
-  min-width: 1540px;
-}
-
-.requisition-catalog-table strong,
-.requisition-catalog-table small {
-  display: block;
-}
-
-.requisition-catalog-table small {
-  margin-top: 2px;
-  color: var(--md-text-muted, var(--spd-text-tertiary));
-  font-size: var(--spd-font-size-sm);
-}
-
-.requisition-catalog-table select {
-  min-height: 30px;
-  padding: 0 8px;
-  color: var(--md-text, var(--spd-text-primary));
-  background: var(--md-bg-card, var(--spd-p-bg));
-  border: 1px solid var(--md-border, var(--spd-border-subtle));
-  border-radius: var(--spd-radius-sm, 6px);
-  font-size: var(--spd-font-size-sm);
-}
-
-.requisition-catalog-table .shortage {
-  color: var(--spd-p-warning-strong);
-}
-
-:deep(.hospital-pagination) {
-  margin: 0;
-  padding: 12px 16px;
-  border-top: 1px solid var(--md-border-subtle, var(--spd-border-subtle));
-}
-
-/* ---------- 已选清单 ---------- */
 .dept-req-selected {
   margin: 0;
   overflow: hidden;
@@ -2287,47 +2033,6 @@ ref="deptReqSmartColSettingsPopRef"
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-
-/* ---------- 数量步进器 ---------- */
-.qty-stepper {
-  display: inline-grid;
-  grid-template-columns: 28px 88px 28px;
-  align-items: center;
-  overflow: hidden;
-  border: 1px solid var(--md-border, var(--spd-border-subtle));
-  border-radius: var(--spd-radius-sm, 6px);
-}
-
-.qty-stepper button {
-  display: grid;
-  place-items: center;
-  width: 100%;
-  min-width: 0;
-  min-height: 30px;
-  height: 30px;
-  border: 0;
-  background: var(--md-bg-subtle, var(--spd-p-bg-subtle));
-  cursor: pointer;
-}
-
-.qty-stepper button:hover {
-  background: color-mix(in srgb, var(--md-primary, var(--primary)) 10%, var(--spd-p-bg));
-}
-
-.qty-stepper input {
-  box-sizing: border-box;
-  width: 88px;
-  min-width: 0;
-  height: 30px;
-  padding: 0 6px;
-  border: 0;
-  border-inline: 1px solid var(--md-border, var(--spd-border-subtle));
-  text-align: center;
-  font-size: var(--spd-font-size-base);
-  font-variant-numeric: tabular-nums;
-}
-
-/* ---------- 明细弹窗 ---------- */
 .dept-req-modal-backdrop {
   position: fixed;
   inset: 0;
@@ -2388,32 +2093,6 @@ ref="deptReqSmartColSettingsPopRef"
   box-shadow: none;
 }
 
-.dept-req-approval-quantity {
-  box-sizing: border-box;
-  width: 3.25rem;
-  min-height: 30px;
-  margin-inline-end: 4px;
-  padding: 3px 5px;
-  border: 1px solid var(--spd-p-info-border);
-  border-radius: 6px;
-  background: var(--spd-p-bg);
-  color: inherit;
-  font: inherit;
-  text-align: center;
-  appearance: textfield;
-}
-
-.dept-req-approval-quantity::-webkit-inner-spin-button,
-.dept-req-approval-quantity::-webkit-outer-spin-button {
-  appearance: none;
-  margin: 0;
-}
-
-.dept-req-approval-quantity:focus-visible {
-  outline: 2px solid var(--primary, var(--spd-p-info));
-  outline-offset: 2px;
-}
-
 .dept-req-approval-actions {
   display: flex;
   flex-shrink: 0;
@@ -2423,165 +2102,6 @@ ref="deptReqSmartColSettingsPopRef"
   border-top: 1px solid var(--spd-p-text);
   background: var(--spd-p-info-bg);
 }
-
-.requisition-detail-table {
-  min-width: 820px;
-}
-
-.requisition-detail-table th,
-.requisition-detail-table td {
-  padding-inline: 8px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-overflow: clip;
-}
-
-.requisition-detail-table td small {
-  color: var(--spd-p-text-secondary);
-}
-
-.requisition-detail-table th {
-  top: 0;
-}
-
-/* ---------- 智能补货弹窗 ---------- */
-/* 智能补货弹窗：放宽、按钮间距加大、表格撑满 */
-.dept-req-smart-dialog :deep(.el-dialog) {
-  margin: 12px auto !important;
-  width: min(1280px, 98vw) !important;
-  min-height: 560px;
-  max-height: calc(100vh - 24px);
-  border-radius: 12px;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.dept-req-smart-dialog :deep(.el-dialog__body) {
-  padding: 0 !important;
-  flex: 1 1 auto;
-  min-height: 480px;
-  display: flex;
-  flex-direction: column;
-  background: var(--spd-p-bg);
-}
-
-.dept-req-smart-dialog :deep(.el-dialog__header) {
-  padding: 14px 22px;
-  border-bottom: 1px solid var(--spd-p-bg-muted);
-  flex: 0 0 auto;
-}
-
-.dept-req-smart-dialog :deep(.el-dialog__title) {
-  font-size: var(--spd-font-size-xl);
-  font-weight: 600;
-  /* 标题文字：深色（此前误用边框浅色作文字，几乎不可见） */
-  color: var(--spd-p-text);
-}
-
-.dept-req-smart-dialog :deep(.el-dialog__footer) {
-  padding: 12px 22px;
-  border-top: 1px solid var(--spd-p-bg-muted);
-  flex: 0 0 auto;
-}
-
-.dept-req-smart-footer {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 16px;
-}
-
-.dept-req-smart-footer .btn {
-  min-width: 96px;
-  height: 34px;
-  padding: 0 18px;
-  font-size: var(--spd-font-size-base);
-  border-radius: 6px;
-}
-
-.smart-toolbar {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 10px 22px;
-  margin: 0;
-  background: var(--spd-p-bg-muted);
-  border-bottom: 1px solid var(--spd-p-bg-muted);
-  color: var(--spd-p-text-secondary);
-  font-size: var(--spd-font-size-sm);
-}
-
-.smart-toolbar label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.smart-toolbar select {
-  min-height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 5px;
-  font: inherit;
-  font-size: var(--spd-font-size-sm);
-  background: var(--spd-p-bg);
-  /* 输入文字：深色（此前误用边框浅色作文字，几乎不可见） */
-  color: var(--spd-p-text);
-}
-
-.smart-toolbar span {
-  color: var(--spd-p-text-secondary);
-}
-
-.smart-table-wrap {
-  flex: 1 1 auto;
-  min-height: 420px;
-  overflow: auto;
-  margin: 0;
-  border: none;
-  border-radius: 0;
-  background: var(--spd-p-bg);
-}
-
-.smart-table {
-  min-width: 980px;
-}
-
-.smart-table td strong,
-.smart-table td small {
-  display: block;
-}
-
-.smart-table td input[type='number'] {
-  width: 90px;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.smart-table .shortage {
-  color: var(--spd-p-warning-text);
-  font-weight: 600;
-}
-
-/* ---------- 响应式 ---------- */
-@media (max-width: 760px) {
-  .dept-req-page {
-    padding: 12px 12px 20px;
-  }
-
-  .dept-req-selected {
-    padding: 14px;
-  }
-
-  .dept-req-submit-btn {
-    margin-left: 0;
-  }
-}
-
-/* ---------- 新增申领弹窗 ---------- */
 .dept-req-dialog :deep(.el-dialog) {
   margin: 12px auto !important;
   width: min(1320px, 98vw);
@@ -2616,8 +2136,6 @@ ref="deptReqSmartColSettingsPopRef"
   display: flex;
   flex-direction: column;
 }
-
-/* 自定义 header 区域 */
 .dept-req-dialog-title {
   display: flex;
   align-items: center;
@@ -2641,31 +2159,12 @@ ref="deptReqSmartColSettingsPopRef"
   gap: 10px;
 }
 
-.dept-req-selected-count {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 10px;
-  height: 28px;
-  font-size: var(--spd-font-size-sm);
-  color: var(--spd-p-info-strong);
-  background: var(--spd-p-info-bg);
-  border-radius: 14px;
-}
-
-.dept-req-selected-count strong {
-  color: var(--spd-p-info-strong);
-  font-weight: 700;
-}
-
 .dept-req-dialog-submit .btn {
   height: 30px;
   padding: 0 12px;
   font-size: var(--spd-font-size-base);
   border-radius: 6px;
 }
-
-/* 筛选条：单行（左侧 label/输入紧凑，右侧按钮） */
 .dept-req-filterbar {
   flex: 0 0 auto;
   display: flex;
@@ -2727,41 +2226,6 @@ ref="deptReqSmartColSettingsPopRef"
   font-size: var(--spd-font-size-base);
   border-radius: 5px;
 }
-
-/* 摘要条：单行小字，浅色背景 */
-.dept-req-summary {
-  flex: 0 0 auto;
-  padding: 8px 22px;
-  background: var(--spd-p-bg-muted);
-  font-size: var(--spd-font-size-sm);
-  color: var(--spd-p-text-secondary);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  border-bottom: 1px solid var(--spd-p-bg-muted);
-}
-
-.dept-req-summary-ok {
-  color: var(--spd-p-success-strong);
-  background: var(--spd-p-primary-bg);
-  padding: 4px 10px;
-  border-radius: 4px;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.dept-req-summary-hint {
-  color: var(--spd-p-text-secondary);
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* 已选列表：浅色背景面板 */
 .dept-req-selected {
   flex: 0 0 auto;
   margin: 10px 22px 0 22px;
@@ -2902,57 +2366,6 @@ ref="deptReqSmartColSettingsPopRef"
   cursor: pointer;
 }
 
-/* 目录：占大头 */
-.dept-req-catalog {
-  flex: 1 1 auto;
-  min-height: 460px;
-  display: flex;
-  flex-direction: column;
-  margin: 10px 22px 14px 22px;
-  background: var(--spd-p-bg);
-  border-radius: 10px;
-  box-shadow: var(--spd-p-shadow-1);
-  overflow: hidden;
-}
-
-.dept-req-catalog-head {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 16px;
-  background: var(--spd-p-bg-muted);
-  border-bottom: 1px solid var(--spd-p-bg-muted);
-}
-
-.dept-req-catalog-head h3 {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  font-size: var(--spd-font-size-lg);
-  font-weight: 600;
-  /* 标题文字：深色（此前误用边框浅色作文字，几乎不可见） */
-  color: var(--spd-p-text);
-}
-
-.dept-req-catalog-head h3 svg {
-  color: var(--spd-p-info);
-}
-
-.dept-req-catalog-meta {
-  font-size: var(--spd-font-size-xs);
-  color: var(--spd-p-text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.dept-req-catalog-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
-  padding: 0;
-}
-
 .dept-req-catalog-body table {
   width: 100%;
   border-collapse: separate;
@@ -2998,10 +2411,1073 @@ ref="deptReqSmartColSettingsPopRef"
   background: var(--spd-p-danger-bg);
 }
 
+</style>
+
+<style scoped>
+/* =====================================================================
+   科室申领 dept-req-page
+   ---------------------------------------------------------------------
+   视觉沿用采购管理 / 收货验收 / 库存管理的 md-* 设计语言：
+     1. 页头改用 MdPageHeader（渐变底 + 白色标题 + 内建刷新）
+     2. 查询区由无标签输入条改为「标签 + 控件」网格
+     3. 历史单 / 申领目录统一为单卡片 + 段标题 + md 密度表格
+     4. 提示条由彩色块改为可扫读的单行提示
+   ===================================================================== */
+.dept-req-page {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  margin: 0 !important;
+  padding: 16px 20px 24px;
+  border: 0 !important;
+  background: transparent;
+  overflow: visible;
+}
+
+.dept-req-page > .md-header {
+  border-radius: var(--spd-radius-md, 10px);
+}
+
+.dept-req-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* ---------- 历史申领单查询区：Element Plus 中文日期选择器 ----------
+   el-date-picker 外壳是 .el-input__wrapper，共享样式表
+   styles/components/spd-input.css 已把高度 / 圆角 / 边框 / 字号
+   统一到字段令牌（34px / --spd-p-field-radius / 1px 内阴影环 / 基础字号）。
+   这里只补两件事：
+     1) 选择器撑满栅格列宽（EP 默认是 inline-block，不会跟着 label 走）；
+     2) 兜住共享样式表里「原生 input 统一规格」那条通用规则，
+        避免内层 input 被画成第二层小框（框中框）。
+   三套配色方案都走同一批令牌，无需额外适配。 */
+.dept-req-date-picker {
+  width: 100%;
+}
+
+.dept-req-date-picker .el-input__wrapper {
+  width: 100%;
+}
+
+.dept-req-actions .btn {
+  min-height: 32px;
+  padding: 0 14px;
+  font-size: var(--spd-font-size-base);
+  border-radius: var(--spd-radius-sm, 6px);
+}
+
+/* ---------- 提示条 ---------- */
+.dept-req-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 14px;
+  background: var(--md-bg-card, var(--spd-p-bg));
+  border: 1px solid var(--md-border, var(--spd-border-subtle));
+  border-radius: var(--md-radius-md, 10px);
+  color: var(--md-text-secondary, var(--spd-text-secondary));
+}
+
+.dept-req-tags > svg {
+  flex-shrink: 0;
+  color: var(--md-primary, var(--primary));
+}
+
+.dept-req-tags span {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 8px;
+  border-radius: 4px;
+  font-size: var(--spd-font-size-sm);
+  font-weight: 500;
+}
+
+.dept-req-tags .blue {
+  background: color-mix(in srgb, var(--md-primary, var(--primary)) 8%, var(--spd-p-bg));
+  color: var(--md-primary-deep, var(--spd-p-info-strong));
+}
+
+.dept-req-tags .yellow {
+  background: var(--spd-p-warning-bg);
+  color: var(--spd-p-warning);
+}
+
+.dept-req-tags .orange {
+  background: var(--spd-p-warning-bg);
+  color: var(--spd-p-danger-text);
+}
+
+/* ---------- 查询区 ---------- */
+/* 历史申领单查询区已迁移为统一筛选栏组件 <SpdFilterBar>：
+   栅格列数 / 换行规则 / 控件高度 / 标签排版 / 操作区位置
+   统一由 styles/components/spd-filter-bar.css 的「标准规则」提供，
+   本页不再覆写（原先写死 32px，与标准 --spd-p-field-height 34px 不一致）。 */
+
+.dept-req-submit-btn {
+  margin-left: auto;
+  border-color: var(--md-primary, var(--primary)) !important;
+  background: var(--md-primary, var(--primary)) !important;
+  color: var(--spd-p-bg) !important;
+}
+
+.dept-req-submit-btn:disabled {
+  opacity: 0.55;
+}
+
+/* ---------- 列表卡片 ---------- */
+.dept-req-table-wrap {
+  min-width: 0;
+  overflow: auto;
+  background: var(--md-bg-card, var(--spd-p-bg));
+  border: 1px solid var(--md-border, var(--spd-border-subtle));
+  border-radius: var(--md-radius-md, 10px);
+  box-shadow: var(--spd-p-shadow-1);
+}
+
+/* ---------------------------------------------------------------------
+ * 【标准化 · 筛选栏与列表卡片之间留出呼吸间距】
+ *
+ * 【根因】科室申领的筛选栏（.spd-filter-bar，自带 1px 边框 + 圆角）
+ *   与下方列表卡片（.md-table-card，自带 1px 边框 + 圆角）是**紧挨着**的
+ *   两个兄弟节点：实测两者的边框间距为 0px，
+ *   于是页面上出现「两条贴在一起的横线」，中间没有一点留白，
+ *   看起来像「框套框」而不是两个独立区块。
+ *
+ * 【修法】与全站筛选栏的相邻间距口径一致 —— 用间距令牌 --spd-space-3(12px)：
+ *   styles/components/spd-filter-bar.css 里
+ *     .spd-filter-bar + .spd-action-bar { margin-top: var(--spd-space-3); }
+ *   就是筛选栏与下一个区块之间唯一的间距来源。
+ *   筛选栏与列表各自保留自己的边框，两者之间不再「边框贴边框」。
+ * ------------------------------------------------------------------- */
+.dept-req-history-card > .spd-filter-bar {
+  margin-bottom: var(--spd-space-3);
+}
+
+.dept-req-section-title {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 16px 12px;
+  background: var(--md-bg-card, var(--spd-p-bg));
+  border-bottom: 1px solid var(--md-border-subtle, var(--spd-border-subtle));
+  color: var(--md-primary, var(--primary));
+}
+
+.dept-req-section-title h3 {
+  margin: 0;
+  color: var(--md-text-heading, var(--spd-text-heading));
+  font-size: var(--spd-font-size-lg);
+  font-weight: 600;
+}
+
+.dept-req-section-title > span {
+  margin-left: auto;
+  color: var(--md-text-muted, var(--spd-text-tertiary));
+  font-size: var(--spd-font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 段标题右侧的主操作：新增申领 / 智能补货 */
+/* 「新增申领 / 智能生成」按钮：完全服从 SpdButton 统一几何，
+   仅保留靠右布局，不再覆盖高度 / 内边距 / 字号 / 圆角。
+   ⚠️ 【T4】「新增申领」已移入列表工具条的第一位（与「列设置」同一行、靠左），
+      这里必须去掉 margin-left:auto，否则它会被推到工具条最右、
+      跑到「列设置」后面，与标准页顺序相反。 */
+.dept-req-create-btn,
+.dept-req-smart-btn {
+  margin-left: auto;
+}
+
+/* 工具条里的「新增申领」：靠左，与其它主操作按钮一致 */
+.md-table-toolbar-main > .dept-req-create-btn {
+  margin-left: 0;
+}
+
+/* ---------- 表格：md 密度 ---------- */
+.dept-req-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--spd-font-size-base);
+}
+
+.dept-req-table th,
+.dept-req-table td {
+  padding: 9px 12px;
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--md-border-subtle, var(--spd-border-subtle));
+}
+
+.dept-req-table th {
+  position: sticky;
+  top: 46px;
+  z-index: 2;
+  background: var(--md-bg-subtle, var(--spd-p-bg-subtle));
+  color: var(--md-text-secondary, var(--spd-text-secondary));
+  font-size: var(--spd-font-size-table-head);
+  font-weight: 700;
+  line-height: var(--spd-lh-tight);
+}
+
+.dept-req-table td {
+  color: var(--md-text, var(--spd-text-primary));
+  background: var(--md-bg-card, var(--spd-p-bg));
+}
+
+.dept-req-table tbody tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--md-bg-subtle, var(--spd-p-bg-subtle)) 46%, var(--spd-p-bg));
+}
+
+.dept-req-table tbody tr:hover td {
+  background: color-mix(in srgb, var(--md-primary, var(--primary)) 6%, var(--spd-p-bg));
+}
+
+.dept-req-table tr.selected td {
+  background: color-mix(in srgb, var(--md-primary, var(--primary)) 9%, var(--spd-p-bg)) !important;
+}
+
+.dept-req-table tr.low:not(.selected) td {
+  background: var(--spd-p-warning-bg) !important;
+}
+
+.requisition-order-table {
+  min-width: 1180px;
+}
+
+.requisition-catalog-table {
+  min-width: 1540px;
+}
+
+.requisition-catalog-table strong,
+.requisition-catalog-table small {
+  display: block;
+}
+
+.requisition-catalog-table small {
+  margin-top: 2px;
+  color: var(--md-text-muted, var(--spd-text-tertiary));
+  font-size: var(--spd-font-size-sm);
+}
+
+.requisition-catalog-table select {
+  min-height: 30px;
+  padding: 0 8px;
+  color: var(--md-text, var(--spd-text-primary));
+  background: var(--md-bg-card, var(--spd-p-bg));
+  border: 1px solid var(--md-border, var(--spd-border-subtle));
+  border-radius: var(--spd-radius-sm, 6px);
+  font-size: var(--spd-font-size-sm);
+}
+
+.requisition-catalog-table .shortage {
+  color: var(--spd-p-warning-strong);
+}
+
+:deep(.hospital-pagination) {
+  margin: 0;
+  padding: 12px 16px;
+  border-top: 1px solid var(--md-border-subtle, var(--spd-border-subtle));
+}
+
+/* ---------- 已选清单 ----------
+   「请购列表」已改用标准表格卡片（.dept-req-selected-card），
+   旧的 .dept-req-selected / .dept-req-selected-list / .selected-* 规则已移除，
+   避免两套规格并存。 */
+
+/* ---------- 数量步进器 ---------- */
+.qty-stepper {
+  display: inline-grid;
+  grid-template-columns: 28px 88px 28px;
+  align-items: center;
+  overflow: hidden;
+  border: 1px solid var(--md-border, var(--spd-border-subtle));
+  border-radius: var(--spd-radius-sm, 6px);
+}
+
+.qty-stepper button {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  height: 30px;
+  border: 0;
+  background: var(--md-bg-subtle, var(--spd-p-bg-subtle));
+  cursor: pointer;
+}
+
+.qty-stepper button:hover {
+  background: color-mix(in srgb, var(--md-primary, var(--primary)) 10%, var(--spd-p-bg));
+}
+
+.qty-stepper input {
+  box-sizing: border-box;
+  width: 88px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 6px;
+  border: 0;
+  border-inline: 1px solid var(--md-border, var(--spd-border-subtle));
+  text-align: center;
+  font-size: var(--spd-font-size-base);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 明细弹窗（标准 el-dialog） ----------
+   【标准化·重构】原来的 .dept-req-modal-backdrop / .dept-req-modal
+   （手写遮罩 + 手写卡片）已全部移除，弹窗改用标准 <el-dialog>：
+     - 外壳（宽度 / 居中 / 头 / 身 / 底）由**全局样式表**提供，
+       因为 el-dialog 默认 append-to-body，scoped 的 data-v 标记命中不到弹窗根节点；
+     - 这里只保留**写在模板里的元素**（带作用域标记，可以命中）的排版：
+       .dept-req-detail-body / .dept-req-detail-meta / .dept-req-detail-footer
+       与审批数量输入框。 */
+.dept-req-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spd-space-3);
+  min-height: 0;
+  flex: 1 1 auto;
+  width: 100%;
+}
+
+/* 弹窗顶部的单据摘要条：申领单号 / 明细条数 / 当前状态 */
+.dept-req-detail-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--spd-p-border);
+  border-radius: 10px;
+  background: var(--spd-p-bg-subtle);
+}
+
+.dept-req-detail-meta article {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding-right: 16px;
+}
+
+.dept-req-detail-meta span {
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+
+.dept-req-detail-meta strong {
+  color: var(--spd-p-text-strong);
+  font-size: var(--spd-font-size-base);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 审批数量输入：与全站字段令牌同高、单边框 */
+.dept-req-approval-quantity {
+  box-sizing: border-box;
+  width: 3.25rem;
+  height: var(--spd-p-field-height, 34px);
+  min-height: var(--spd-p-field-height, 34px);
+  margin-inline-end: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--spd-p-field-border, var(--spd-p-info-border));
+  border-radius: var(--spd-p-field-radius, 6px);
+  background: var(--spd-p-field-bg, var(--spd-p-bg));
+  color: var(--spd-p-text);
+  font: inherit;
+  font-size: var(--spd-font-size-base);
+  text-align: center;
+  appearance: textfield;
+}
+
+.dept-req-approval-quantity::-webkit-inner-spin-button,
+.dept-req-approval-quantity::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+.dept-req-approval-quantity:focus-visible {
+  outline: 2px solid var(--spd-p-primary);
+  outline-offset: 2px;
+}
+
+/* 底部标准操作条：提示在左、按钮在右 */
+.dept-req-detail-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spd-space-3);
+  width: 100%;
+}
+
+.dept-req-detail-footer__hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+
+.dept-req-detail-footer__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.requisition-detail-table {
+  min-width: 820px;
+}
+
+.requisition-detail-table th,
+.requisition-detail-table td {
+  padding-inline: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
+
+.requisition-detail-table td small {
+  color: var(--spd-p-text-secondary);
+}
+
+.requisition-detail-table th {
+  top: 0;
+}
+
+/* ---------- 智能补货弹窗 ---------- */
+/* 智能补货弹窗：放宽、按钮间距加大、表格撑满 */
+.dept-req-smart-dialog :deep(.el-dialog) {
+  margin: 12px auto !important;
+  width: min(1280px, 98vw) !important;
+  min-height: 560px;
+  max-height: calc(100vh - 24px);
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.dept-req-smart-dialog :deep(.el-dialog__body) {
+  padding: 0 !important;
+  flex: 1 1 auto;
+  min-height: 480px;
+  display: flex;
+  flex-direction: column;
+  background: var(--spd-p-bg);
+}
+
+.dept-req-smart-dialog :deep(.el-dialog__header) {
+  padding: 14px 22px;
+  border-bottom: 1px solid var(--spd-p-bg-muted);
+  flex: 0 0 auto;
+}
+
+/* 弹窗标题：与标准页一致（22px / 700 / 深色）。
+   此前这里写的是 --spd-font-size-xl / 600 / --spd-p-text，
+   与标准页（待审批目录、医院目录）的 22px/700 不一致，
+   统一改为 --spd-font-size-2xl / 700 / --spd-p-text-strong。 */
+.dept-req-smart-dialog :deep(.el-dialog__title) {
+  font-size: var(--spd-font-size-2xl);
+  font-weight: 700;
+  /* 标题文字：深色（此前误用边框浅色作文字，几乎不可见） */
+  color: var(--spd-p-text-strong);
+}
+
+.dept-req-smart-dialog :deep(.el-dialog__footer) {
+  padding: 12px 22px;
+  border-top: 1px solid var(--spd-p-bg-muted);
+  flex: 0 0 auto;
+}
+
+.dept-req-smart-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 16px;
+}
+
+.dept-req-smart-footer .btn {
+  min-width: 96px;
+  height: 34px;
+  padding: 0 18px;
+  font-size: var(--spd-font-size-base);
+  border-radius: 6px;
+}
+
+.smart-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 22px;
+  margin: 0;
+  background: var(--spd-p-bg-muted);
+  border-bottom: 1px solid var(--spd-p-bg-muted);
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+
+.smart-toolbar label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.smart-toolbar select {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--spd-p-border);
+  border-radius: 5px;
+  font: inherit;
+  font-size: var(--spd-font-size-sm);
+  background: var(--spd-p-bg);
+  /* 输入文字：深色（此前误用边框浅色作文字，几乎不可见） */
+  color: var(--spd-p-text);
+}
+
+.smart-toolbar span {
+  color: var(--spd-p-text-secondary);
+}
+
+.smart-table-wrap {
+  flex: 1 1 auto;
+  min-height: 420px;
+  overflow: auto;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: var(--spd-p-bg);
+}
+
+.smart-table {
+  min-width: 980px;
+}
+
+.smart-table td strong,
+.smart-table td small {
+  display: block;
+}
+
+.smart-table td input[type='number'] {
+  width: 90px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.smart-table .shortage {
+  color: var(--spd-p-warning-text);
+  font-weight: 600;
+}
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 760px) {
+  .dept-req-page {
+    padding: 12px 12px 20px;
+  }
+
+  .dept-req-submit-btn {
+    margin-left: 0;
+  }
+}
+
+/* =====================================================================
+   新增申领弹窗（标准弹窗）
+   ---------------------------------------------------------------------
+   【为什么这里只剩「插槽内容」样式，弹窗本体样式在全局样式表】
+   <el-dialog> 默认 append-to-body，弹窗根节点被 teleport 到 <body>，
+   Vue 的 scoped 标记（data-v-xxx）**不会**加到子组件根节点上，
+   因此 `.dept-req-standard-dialog.el-dialog[data-v-xxx]` 永远匹配不到弹窗本体。
+   弹窗本体（宽度 / 居中 / 头 / 身 / 底）统一放在全局样式表
+   frontend/src/styles/supply-chain/department-requisition.css
+   （由 styles/main.css 引入），按本页专有类名 .dept-req-standard-dialog 限定作用域。
+
+   这里只保留**写在模板里的元素**（带作用域标记，可以命中）的排版：
+     - .dept-req-dialog-head：标准头内容（标题 + 副标题 + 关闭按钮）
+     - .dept-req-dialog-body：弹窗主体的纵向布局
+     - .dept-req-form-grid：申领条件表单栅格
+     - .dept-req-selected-card：已选清单的标准表格卡片
+     - .dept-req-dialog-footer：底部标准操作条
+   ===================================================================== */
+
+/* 头部内容：左侧标题组 + 右侧关闭按钮
+   浅底 / 深色字 / 3px 主色竖条由全局样式表提供（同标准页 .receiving-dialog-head）。 */
+.dept-req-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+}
+
+.dept-req-dialog-head p {
+  margin: 0;
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-xs);
+  font-weight: 600;
+}
+
+.dept-req-dialog-head h3 {
+  margin: 2px 0 0;
+  color: var(--spd-p-text-strong);
+  font-size: var(--spd-font-size-2xl);
+  font-weight: 700;
+}
+
+/* 弹窗主体：表单 → 摘要 → 筛选 → 已选清单 → 目录表，纵向分配高度 */
+.dept-req-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spd-space-3);
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+/* ---------------------------------------------------------------------
+ * 【标准化 · 弹窗主体的 flex 高度链】
+ * ---------------------------------------------------------------------
+ * 【根因】弹窗的滚动区是 .el-dialog__body，它被共享样式表写成
+ *   .dept-req-standard-dialog .el-dialog__body { flex: 1 1 auto; overflow-y: auto }
+ * 但**没有写 display: flex** —— 它是 block 容器。
+ * 于是：
+ *   · .dept-req-dialog-body 的 `flex: 1 1 auto` 在 block 父级里**完全无效**
+ *     （block 父级不参与 flex 布局，子元素的 flex 属性不参与高度分配）；
+ *   · .dept-req-dialog-body 的高度 = 内容的自然高度（申领条件 + 摘要 + 筛选
+ *     + 已选清单 + 目录表全部加起来），而不是「弹窗可用高度」；
+ *   · 结果：.el-dialog__body 的 scrollHeight > clientHeight，
+ *     弹窗主体自己出现滚动条，目录表被挤到视口下方、需要滚动才看得见，
+ *     用户报的「弹窗内容被截断看不全」就是这个现象。
+ *
+ * 【修法】把 .el-dialog__body 变成纵向 flex 列：
+ *   · .dept-req-dialog-body 因此真正拿到「弹窗可用高度」；
+ *   · 目录块（flex: 1 1 auto; min-height: 0）吃掉剩余高度；
+ *   · 目录表体（.ulc-table-wrap）成为弹窗内唯一的滚动区；
+ *   · 弹窗主体本身不再出现滚动条（内容放不下时由目录表体滚动承担）。
+ *
+ * 【为什么用 :global()】el-dialog 用了 append-to-body，弹窗根节点与
+ * .el-dialog__body 都不在本组件模板里，scoped 的 data-v 标记命中不到。
+ * 特异度必须高于共享样式表的 `.dept-req-standard-dialog .el-dialog__body`
+ * （0,2,0），这里用 `.el-dialog.dept-req-standard-dialog .el-dialog__body`
+ * （0,3,0）稳定压过它，不依赖源码顺序。
+ * --------------------------------------------------------------------- */
+:global(.el-dialog.dept-req-standard-dialog .el-dialog__body) {
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+/* =============================================================================
+   弹窗本体的高度
+   ---------------------------------------------------------------------
+   【为什么要写死高度】
+     弹窗内容是「申领条件 + 摘要 + 商品检索 + 请购列表 + 目录表」五段，
+     每一段的高度都随数据变化。若弹窗高度由内容决定（height: auto），
+     目录表这一段就没有可分配的空间 —— 高度链（flex-basis: 0）会整体塌缩，
+     目录表只剩 2px，用户看到的是「弹窗里什么都没有」。
+
+   【口径与全站标准大弹窗一致】
+     styles/supply-chain/receiving-acceptance.css 里的
+       .receiving-approve-dialog.el-dialog {
+         height: min(88vh, 1000px) !important;
+         max-height: min(calc(100vh - 96px), 1000px) !important;
+       }
+     本弹窗沿用同一口径：固定 88vh（上限 1000px），
+     目录表吃掉剩余空间，表体成为弹窗内唯一的滚动区。
+
+   【为什么用 :global()】
+     el-dialog 默认 append-to-body，弹窗根节点被 teleport 到 <body>，
+     Vue 的 scoped 标记不会加到子组件根节点上，
+     写在 scoped 块里的 `.dept-req-standard-dialog.el-dialog[data-v-x]`
+     永远匹配不到弹窗本体。
+   --------------------------------------------------------------------- */
+:global(.el-dialog.dept-req-standard-dialog.el-dialog) {
+  height: min(88vh, 1000px) !important;
+  max-height: min(calc(100vh - 96px), 1000px) !important;
+}
+
+/* 申领条件：标准表单栅格（标签在控件上方，与筛选栏同一套标签排版） */
+.dept-req-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--spd-space-3) var(--spd-space-4);
+  flex: 0 0 auto;
+}
+
+.dept-req-form-grid > label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  align-content: start;
+}
+
+.dept-req-form-grid > label > span {
+  color: var(--spd-p-field-label, var(--spd-p-text-secondary));
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+  line-height: var(--spd-lh-base);
+}
+
+/* 表单内的下拉 / 输入框：与全站字段令牌等高同形（34px / 单边框） */
+.dept-req-form-grid .el-select {
+  width: 100%;
+}
+
+.dept-req-form-grid .el-select__wrapper,
+.dept-req-form-grid .el-input__wrapper {
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--spd-p-field-height);
+  min-height: var(--spd-p-field-height);
+  max-height: var(--spd-p-field-height);
+  border-radius: var(--spd-p-field-radius);
+  font-size: var(--spd-font-size-base);
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border) inset;
+}
+
+/* 已选清单：标准表格卡片（外框 + 工具条标题） */
+.dept-req-selected-card {
+  flex: 0 0 auto;
+  /* 【标准化】请购列表内部滚动：
+     el-table 用 :max-height="190" 让**表体**滚动、表头固定，
+     卡片本身不再需要 max-height / 内部滚动容器，
+     这样「已选清单」再多也不会把弹窗主体撑出滚动条。 */
+  border: 1px solid var(--spd-p-border);
+  border-radius: var(--spd-p-radius-md, 10px);
+  background: var(--spd-p-bg);
+  overflow: hidden;
+}
+
+.dept-req-selected-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--spd-p-border-subtle, var(--spd-p-border));
+  background: var(--spd-p-bg-muted);
+}
+
+.dept-req-selected-card-head strong {
+  color: var(--spd-p-text-strong);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+}
+
+.dept-req-selected-card-head span {
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-xs);
+}
+
+/* 已选清单里的数量步进器 */
+.dept-req-selected-card .qty-stepper {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--spd-p-border);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.dept-req-selected-card .qty-stepper .spd-btn {
+  width: 22px;
+  min-width: 22px;
+  height: 22px;
+  min-height: 22px;
+  background: transparent;
+  border: none;
+  color: var(--spd-p-text-secondary);
+}
+
+.dept-req-selected-card .qty-stepper input {
+  width: 56px;
+  height: 22px;
+  border: none;
+  border-left: 1px solid var(--spd-p-border);
+  border-right: 1px solid var(--spd-p-border);
+  text-align: center;
+  font-size: var(--spd-font-size-base);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 底部标准操作条：左「已选计数」+ 右「取消 / 智能补货 / 提交申领」 */
+.dept-req-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spd-space-3);
+  width: 100%;
+}
+
+.dept-req-dialog-footer__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.dept-req-selected-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px;
+  height: 28px;
+  font-size: var(--spd-font-size-sm);
+  color: var(--spd-p-info-strong);
+  background: var(--spd-p-info-bg);
+  border-radius: 14px;
+}
+
+.dept-req-selected-count strong {
+  color: var(--spd-p-info-strong);
+  font-weight: 700;
+}
+
+/* 摘要条：单行小字，浅色背景 */
+.dept-req-summary {
+  flex: 0 0 auto;
+  padding: 8px 12px;
+  background: var(--spd-p-bg-muted);
+  font-size: var(--spd-font-size-sm);
+  color: var(--spd-p-text-secondary);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 6px;
+}
+
+.dept-req-summary-ok {
+  color: var(--spd-p-success-strong);
+  background: var(--spd-p-primary-bg);
+  padding: 4px 10px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dept-req-summary-hint {
+  color: var(--spd-p-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 已选清单的旧浅蓝面板样式（.dept-req-selected / .dept-req-selected-list）
+   已随「请购列表」改用标准表格卡片（.dept-req-selected-card）一并移除，
+   避免两套规格并存。 */
+
+/* 目录：占大头 */
+.dept-req-catalog {
+  /* flex-basis: 0 —— 高度完全由弹窗主体的剩余空间决定（详见下方高度链注释）。 */
+  flex: 1 1 0;
+  /* 【标准化】目录块**可伸缩**（min-height: 0），高度完全交给 flex 分配。
+     为什么不能写成 min-height: 320px：
+       弹窗里「申领条件 + 摘要 + 筛选 + 请购列表」都是可增高的内容，
+       目录块若写死 320px，弹窗主体（.el-dialog__body）就会被撑出滚动条，
+       底部操作条被推到视口外。
+       目录表是否被裁切，由**表格宿主自身**兜底：
+       useFillHeightTable 已把本表的 minHeight 降到 120px，
+       表格高度 = 宿主可视高度，永远装得下；行多了由表体自身滚动。 */
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  background: var(--spd-p-bg);
+  border: 1px solid var(--spd-p-border);
+  border-radius: var(--spd-p-radius-md, 10px);
+  box-shadow: var(--spd-p-shadow-1);
+  overflow: hidden;
+}
+
+/* 弹窗内目录的最小高度：用 :deep() 提高特异度，
+   压过 styles/supply-chain/department-requisition.css 里
+   `.dept-req-standard-dialog .dept-req-catalog { min-height: 260px }`。
+   （那条规则与本页 scoped 规则特异度相同（都是 0,2,0），
+     靠源码顺序决胜在构建产物里并不可靠。）
+
+   【为什么是 0】
+     目录块可伸缩，高度交给 flex 分配，弹窗内容多时由弹窗主体兜底滚动，
+     不会把底部操作条顶出视口。
+     目录表本身不会被裁切：本页已把该表的 useFillHeightTable.minHeight
+     降到 120px，表格高度 = 宿主可视高度，永远装得下。 */
+.dept-req-standard-dialog :deep(.dept-req-catalog) {
+  min-height: 0;
+}
+
+.dept-req-catalog-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px;
+  background: var(--spd-p-bg-muted);
+  border-bottom: 1px solid var(--spd-p-bg-muted);
+}
+
+.dept-req-catalog-head h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--spd-font-size-lg);
+  font-weight: 600;
+  /* 标题文字：深色（此前误用边框浅色作文字，几乎不可见） */
+  color: var(--spd-p-text);
+}
+
+.dept-req-catalog-head h3 svg {
+  color: var(--spd-p-info);
+}
+
+.dept-req-catalog-meta {
+  font-size: var(--spd-font-size-xs);
+  color: var(--spd-p-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------------
+ * 【标准化 · 弹窗内目录卡片的高度链】
+ * ---------------------------------------------------------------------
+ * 【真实 DOM 层级】弹窗里目录这一段的层级是：
+ *   .dept-req-catalog
+ *     └─ .dept-req-catalog-body
+ *          └─ .md-table-card
+ *               ├─ .md-table-toolbar
+ *               ├─ .md-table-wrap        ← flex: 1 1 auto
+ *               │    └─ .ulc-table-wrap   ← 真正的表格宿主
+ *               └─ .md-pagination
+ * .md-table-wrap / .ulc-table-wrap 是子组件内部的节点（要 :deep 穿透），
+ * .md-table-card 本身来自 MdDataTableCard 子组件（也要 :deep）。
+ *
+ * 【为什么要接这条链】
+ *   全局样式 global-standards.override.css 写了
+ *     .spd-unified-list .md-table-card { min-height: 320px !important }
+ *   弹窗根节点挂着 .spd-unified-list，于是弹窗内的目录卡片被强制
+ *   「至少 320px 高」。叠加「申领条件 + 摘要 + 筛选 + 已选清单」之后，
+ *   弹窗主体内容超出可用高度 → 主体出现滚动条、目录表被挤到下面看不全。
+ *   这里在弹窗内解除这个下限（min-height: 0），
+ *   高度完全交给 flex 分配，目录表体成为弹窗内唯一的滚动区。
+ *
+ * 【为什么写 !important】
+ *   上面那条全局规则带 !important，普通声明压不住它；
+ *   而这里必须解除下限，否则高度链断在第一环。
+ * --------------------------------------------------------------------- */
+/* =============================================================================
+   【标准化 · 弹窗内目录卡片的高度链】
+   ---------------------------------------------------------------------
+   【真实 DOM 层级】弹窗里目录这一段的层级是：
+     .dept-req-catalog
+       └─ .dept-req-catalog-body
+            └─ .md-table-card
+               ├─ .md-table-toolbar
+               ├─ .md-table-wrap        ← flex: 1 1 0
+               │    └─ .ulc-table-wrap   ← 真正的表格宿主
+               └─ .md-pagination
+   .md-table-wrap / .ulc-table-wrap 是子组件内部的节点（要 :deep 穿透），
+   .md-table-card 本身来自 MdDataTableCard 子组件（也要 :deep）。
+
+   【为什么整条链都用 flex-basis: 0（而不是 auto）】
+     目录表（el-table）的 max-height 由 useFillHeightTable 给出，
+     它的取值是「表格宿主的可视高度」—— 即宿主高，表格就高。
+     如果宿主的 flex-basis 是 auto（= 内容高度），就出现了**循环依赖**：
+       宿主高度 ← 表格内容高度 ← 表格 max-height ← 宿主高度
+     结果整条链收敛到最小值（表里看到 120px），
+     目录表被压成「表头 + 一行半」，后面的商品根本点不到。
+
+     把这条链上的每一环都改成 flex-basis: 0（配合 flex-grow: 1），
+     高度就完全由**父级的剩余空间**决定，与表格内容无关：
+       弹窗主体剩余空间 → 目录块 → 目录卡片 → md-table-wrap → ulc-table-wrap
+     此时宿主高度是「空间驱动」的确定值，useFillHeightTable 量到的就是
+     真正可用的高度，表格高度 = 宿主高度，**恒不越界**。
+     行数超过时由 el-table 的表体自身滚动。
+
+   【为什么写 !important】
+     全局样式表 index.css / global-standards.override.css 里写了
+       .spd-unified-list .md-table-card { min-height: 320px !important }
+       .spd-unified-list .md-table-wrap { min-height: 0 !important }
+       .spd-unified-list .md-table-card > .ulc-table-wrap { min-height: 0 !important }
+     弹窗根节点挂着 .spd-unified-list，不带 !important 压不住它们。
+   --------------------------------------------------------------------- */
+.dept-req-catalog :deep(.dept-req-catalog-body) {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.dept-req-catalog :deep(.md-table-card) {
+  flex: 1 1 0;
+  /* !important：压过全局 global-standards.override.css 的
+     `.spd-unified-list .md-table-card { min-height: 320px !important }`。
+     解除后高度交给 flex 分配，避免目录卡片在弹窗里被撑成固定高度、
+     把弹窗主体顶出滚动条。 */
+  min-height: 0 !important;
+  display: flex;
+  flex-direction: column;
+}
+
+.dept-req-catalog :deep(.md-table-wrap) {
+  flex: 1 1 0;
+  /* 目录表的下限已经由 useFillHeightTable 的 minHeight(120) 接管，
+     这里保持同一口径，避免两层下限互相打架。
+     带 !important：全局样式表 index.css 里写了
+       .spd-unified-list .md-table-wrap { min-height: 0 !important } */
+  min-height: 120px !important;
+  display: flex;
+  flex-direction: column;
+}
+
+.dept-req-catalog :deep(.ulc-table-wrap) {
+  flex: 1 1 0;
+  /* 表格宿主：flex-basis: 0 表示高度完全由父级剩余空间决定，
+     不再受表格自身内容高度影响 —— 这是解开「宿主 ↔ 表格」循环依赖的关键。
+     120px 下限与 useFillHeightTable 的 minHeight(120) 同一口径，
+     保证目录表至少露出几行。
+     带 !important：全局样式表 index.css 里写了
+       .spd-unified-list .md-table-card > .ulc-table-wrap { min-height: 0 !important } */
+  min-height: 120px !important;
+}
+
+/* 目录块：flex-basis: 0，高度完全由弹窗主体的剩余空间决定。 */
+.dept-req-standard-dialog :deep(.dept-req-catalog) {
+  flex: 1 1 0;
+  min-height: 0 !important;
+}
+
+.dept-req-catalog-body {
+  flex: 1 1 0;
+  min-height: 0;
+  /* 【标准化】目录表体是弹窗内唯一的滚动区。
+     这里不再画任何原生 <table> 样式 —— 目录表已统一为 Element Plus
+     的 <el-table class="ulc-table">，表头底色 / 字重 / 换行规则
+     全部由 styles/list/unified-list.css 统一提供（主色实底 + 加粗白字）。
+     旧的 .dept-req-catalog-body thead th { background: var(--spd-p-bg) }
+     是一套「原生表格」写法，若继续保留会与 Element Plus 渲染出来的
+     thead th 叠加，出现「主色表头被刷成白底」的回归风险。 */
+  overflow: hidden;
+  padding: 0;
+}
+
 /* ---------- 数字列：居中 + 等宽数字 ----------
    与统一列表标准一致：金额 / 数量类单元格与普通列一样**居中**，
    数字使用等宽字体，便于纵向比对。
    具体样式统一由 styles/list/unified-list.css 的 .ulc-number 提供，
    这里不再重复定义，避免各页面出现不同的对齐口径。 */
 </style>
-

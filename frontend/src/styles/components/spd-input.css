@@ -353,21 +353,52 @@ select:disabled,
 }
 
 /* --- 5.2 下拉浮层（teleport 到 body，必须全局命中） --- */
-/* 浮层容器：实底 + 4px 圆角 + 1px 描边 + 统一投影。
-   两条规则并列：
-     - `.el-select-dropdown`（0,1,0）兜底所有 el-select，
-       包括本人未改动的页面（分页器的每页条数下拉等）；
-     - `:root[data-spd-theme] .el-select-dropdown`（0,3,0）
-       压过三套方案主题文件里 (0,3,0) + !important 的同款规则，
-       但源顺序在 spd-input.css 之后（main.ts 里最后引入），
-       同特指度时后写的胜出。 */
+/* 【浮层只有一层边框 —— 消除「框套框」】
+   ---------------------------------------------------------------------
+   Element Plus 的下拉浮层是两层结构：
+     外层 .el-select__popper   —— 浮层外壳（Element Plus 自带边框 + 阴影）
+     内层 .el-select-dropdown  —— 真正的选项容器（撑满外壳）
+   旧写法把「边框 + 圆角 + 投影」全部加在**内层** .el-select-dropdown 上，
+   而 Element Plus 自带的外壳又画了一层边框与一层阴影，
+   两者叠加 → 下拉面板出现**双层边框 + 双层阴影**（用户报：字段套字段）。
+
+   现在的分工（单一职责，不再叠加）：
+     - 外壳 .el-select__popper —— 唯一承担边框 / 圆角 / 投影 / 底色；
+     - 内层 .el-select-dropdown —— 完全透明，只保留内边距。
+   因此外层规则必须同时压过：
+     1) Element Plus 自带的 .el-select__popper 边框（普通特指度即可）；
+     2) styles/spd-theme.css:729-733 的 .el-select-dropdown 边框 + 阴影；
+     3) styles/theme/calm-paper.css:471 与 night-black.css:472 的
+        `:root[data-spd-theme='…'] .el-select-dropdown`（0,3,0）+ !important。
+   三套配色方案都走同一批令牌，无需按方案另写一套。 */
+
+/* 内层：去掉边框 / 阴影 / 底色，只保留内边距 —— 外壳才是唯一的边框来源。 */
 .el-select-dropdown,
 :root[data-spd-theme] .el-select-dropdown {
   padding: 4px !important;
+  border: 0 !important;
+  border-radius: var(--spd-p-field-radius) !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* 外壳：唯一的边框 / 圆角 / 投影 / 底色来源。
+   用 :root[data-spd-theme] 前缀把特指度提到 (0,3,0) 以上，
+   确保在标准白 / 静墨宣纸 / 暗夜黑三套方案下都压过主题文件的同款规则。 */
+.el-select__popper,
+:root[data-spd-theme] .el-select__popper {
+  padding: 0 !important;
   border: var(--spd-p-field-border-width) solid var(--spd-p-field-border) !important;
   border-radius: var(--spd-p-field-radius) !important;
   background: var(--spd-p-bg) !important;
   box-shadow: var(--spd-p-shadow-3) !important;
+}
+
+/* 浮层箭头：跟随外壳底色与描边，避免箭头与面板之间出现断线 */
+.el-select__popper .el-popper__arrow::before,
+:root[data-spd-theme] .el-select__popper .el-popper__arrow::before {
+  background: var(--spd-p-bg) !important;
+  border-color: var(--spd-p-field-border) !important;
 }
 
 /* 浮层内的滚动条：与页面滚动条一致 */

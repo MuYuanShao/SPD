@@ -1031,12 +1031,14 @@ ref="cockpitColSettingsPopRef"
 .cockpit-compare-card :deep(.el-table__body-wrapper) {
   background: transparent;
 }
+/* 【全局规范】页面级列表去除斑马纹：行底统一纯白（不透明），
+   不再是隔行深浅交错。表头颜色不变。 */
 .cockpit-compare-card :deep(.el-table tr),
 .cockpit-compare-card :deep(.el-table td.el-table__cell) {
-  background: transparent;
+  background: var(--spd-p-bg);
 }
 .cockpit-compare-card :deep(.el-table__row--striped td.el-table__cell) {
-  background: var(--spd-p-bg-muted) !important;
+  background: var(--spd-p-bg) !important;
 }
 .cockpit-compare-card :deep(.el-table__row:hover > td.el-table__cell) {
   background: var(--spd-p-primary-bg) !important;

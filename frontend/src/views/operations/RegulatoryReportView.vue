@@ -1066,30 +1066,6 @@ ref="regulatoryColSettingsPopRef"
 </template>
 
 <style scoped>
-/* =====================================================================
-   报表中心 / 监管报表 RegulatoryReportView
-   ---------------------------------------------------------------------
-   1. MdPageHeader 渐变页头（无动作按钮）
-   2. 工具区：查询与动作同卡
-   3. 汇总条：报告类型不同，指标不同
-   4. 三种 el-table：supplier / centralized / inventory
-   5. 内容区 padding 16/20/24
-   ===================================================================== */
-.report-page {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  width: 100%;
-  min-width: 0;
-  padding: 16px 20px 24px;
-  box-sizing: border-box;
-}
-.report-page > .md-header {
-  border-radius: var(--spd-radius-md, 10px);
-}
-/* 工具区：查询 + 动作同一张卡
-   边框色与基准页（科室库房目录的 SpdFilterBar）保持一致，
-   统一取 --spd-p-border，不使用更浅的 --spd-p-border-subtle。 */
 .report-toolbar {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1115,14 +1091,6 @@ ref="regulatoryColSettingsPopRef"
   font-size: var(--spd-font-size-sm);
   font-weight: 600;
 }
-/* 原生输入框 / 下拉（物资分类 / 集采中选状态 …）
-   ---------------------------------------------------------------------
-   标准规则 3「字段高度」：所有筛选控件高度严格等于 --spd-p-field-height（34px）。
-   原写法用 min-height: 36px + border-radius: 7px + font-weight: 500，
-   与全站其它筛选控件（34px / 4px / 400）不一致，
-   同一个筛选栏里出现两种高度与两种圆角。
-   这里改用字段令牌（--spd-p-field-*），
-   与 styles/components/spd-input.css 的原生控件规格保持一致。 */
 .report-filters input,
 .report-filters select {
   box-sizing: border-box;
@@ -1149,8 +1117,6 @@ ref="regulatoryColSettingsPopRef"
   border-color: var(--spd-p-field-focus-border);
   box-shadow: 0 0 0 var(--spd-p-focus-width) var(--spd-p-field-focus-ring);
 }
-/* el-select（供应商 / 科室）同样锁死字段高度并撑满栅格列宽，
-   避免同一筛选栏里出现「一个 34px、一个 36px」的高低不齐。 */
 .report-filters .el-select {
   width: 100%;
 }
@@ -1169,6 +1135,74 @@ ref="regulatoryColSettingsPopRef"
 .report-filters .el-select__wrapper.is-focused {
   box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-focus-border) inset,
     0 0 0 var(--spd-p-focus-width) var(--spd-p-field-focus-ring);
+}
+.report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.report-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 22px;
+  min-height: 44px;
+  padding: 8px 16px;
+  background: var(--spd-p-bg);
+  border: 1px solid var(--spd-line, var(--spd-p-border-subtle));
+  border-radius: 10px;
+  color: var(--spd-p-text-muted);
+  font-size: var(--spd-font-size-base);
+}
+.report-summary strong { color: var(--spd-p-text); font-size: var(--spd-font-size-lg); font-weight: 800; }
+.report-summary .primary-text { color: var(--spd-primary, var(--spd-p-primary)); }
+.report-summary .danger-text { color: var(--spd-p-danger-strong); }
+.report-summary .warning-text { color: var(--spd-p-warning-text); font-weight: 800; }
+
+@media (max-width: 1480px) {
+  .report-toolbar { grid-template-columns: 1fr; }
+  .report-actions { justify-content: flex-start; }
+  .report-filters { grid-template-columns: repeat(3, minmax(160px, 1fr)); }
+}
+@media (max-width: 1100px) {
+  .report-filters { grid-template-columns: repeat(2, minmax(160px, 1fr)); }
+}
+@media (max-width: 720px) {
+  .report-filters { grid-template-columns: 1fr; }
+  .report-actions { display: grid; grid-template-columns: repeat(2, 1fr); }
+  .report-actions .btn { width: 100%; }
+}
+
+</style>
+
+<style scoped>
+/* =====================================================================
+   报表中心 / 监管报表 RegulatoryReportView
+   ---------------------------------------------------------------------
+   标准化后本页只保留两块内容：
+     1. 筛选区（SpdFilterBar，自带白底 + 单层外框）
+     2. 列表卡片（MdDataTableCard）
+   不再自绘工具区 / 汇总条 / 额外外框，避免双层边框。
+   ===================================================================== */
+.report-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+  padding: 16px 20px 24px;
+  box-sizing: border-box;
+}
+.report-page > .md-header {
+  border-radius: var(--spd-radius-md, 10px);
+}
+/* 筛选区：统一使用 SpdFilterBar（标准筛选栏组件）。
+   组件自带白底 + 1px 外框与字段栅格，这里只做页面级微调，
+   不重画边框（避免「框套框」）。 */
+.regulatory-filter-bar {
+  background: var(--spd-p-bg);
 }
 
 /* ---------- 下拉面板：去掉「框中框」 ----------
@@ -1256,30 +1290,6 @@ ref="regulatoryColSettingsPopRef"
 .report-date-picker .el-input__wrapper {
   width: 100%;
 }
-.report-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.report-summary {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px 22px;
-  min-height: 44px;
-  padding: 8px 16px;
-  background: var(--spd-p-bg);
-  border: 1px solid var(--spd-line, var(--spd-p-border-subtle));
-  border-radius: 10px;
-  color: var(--spd-p-text-muted);
-  font-size: var(--spd-font-size-base);
-}
-.report-summary strong { color: var(--spd-p-text); font-size: var(--spd-font-size-lg); font-weight: 800; }
-.report-summary .primary-text { color: var(--spd-primary, var(--spd-p-primary)); }
-.report-summary .danger-text { color: var(--spd-p-danger-strong); }
-.report-summary .warning-text { color: var(--spd-p-warning-text); font-weight: 800; }
 
 /* ---------- 表格 ----------
    表头 / 斑马纹 / 拖拽热区等通用外观由 unified-list.css 的
@@ -1325,24 +1335,11 @@ ref="regulatoryColSettingsPopRef"
 .ulc-table :deep(.strong-number) { color: var(--spd-p-text); font-weight: 800; }
 .ulc-table :deep(.warning-text) { color: var(--spd-p-warning-text); font-weight: 800; }
 
-@media (max-width: 1480px) {
-  .report-toolbar { grid-template-columns: 1fr; }
-  .report-actions { justify-content: flex-start; }
-  .report-filters { grid-template-columns: repeat(3, minmax(160px, 1fr)); }
-}
-@media (max-width: 1100px) {
-  .report-filters { grid-template-columns: repeat(2, minmax(160px, 1fr)); }
-}
-@media (max-width: 720px) {
-  .report-filters { grid-template-columns: 1fr; }
-  .report-actions { display: grid; grid-template-columns: repeat(2, 1fr); }
-  .report-actions .btn { width: 100%; }
-}
 @media print {
-  .sidebar, .topbar, .report-toolbar, .report-page > .md-header, .hospital-pagination { display: none !important; }
+  .sidebar, .topbar, .regulatory-filter-bar, .report-page > .md-header, .hospital-pagination { display: none !important; }
   .app-shell { display: block !important; height: auto !important; }
   .main-area { overflow: visible !important; padding: 0 !important; background: var(--spd-p-bg) !important; }
   .report-page { padding: 0 !important; }
-  .report-summary, .md-table-card { box-shadow: none; border-color: var(--spd-p-text-secondary); }
+  .md-table-card { box-shadow: none; border-color: var(--spd-p-text-secondary); }
 }
 </style>

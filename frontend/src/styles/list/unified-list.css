@@ -27,7 +27,12 @@
   --ulc-border: var(--spd-c-border, var(--spd-p-border));
   --ulc-head-bg: var(--spd-c-bg-subtle, var(--spd-p-bg-subtle));
   --ulc-head-text: var(--spd-c-text-strong, var(--spd-p-text-strong));
-  --ulc-row-stripe: var(--spd-c-bg-page, var(--spd-p-bg-page));
+  /* 【全局规范】页面级列表去除斑马纹：隔行底色改为纯白，
+     与普通行完全一致，列表不再有隔行深浅交错。
+     Hover 高亮仍由 --ulc-row-hover 单独控制（见下方 :hover 规则）。
+     ⚠️ 注意：.spd-unified-list 的选择器比全局 .el-table 兜底规则更具体，
+        所以必须改这个令牌才能真正去掉斑马纹。 */
+  --ulc-row-stripe: var(--spd-c-bg, var(--spd-p-bg));
   --ulc-row-hover: var(--spd-c-primary-soft, var(--spd-p-primary-bg));
   --ulc-text: var(--spd-c-text, var(--spd-p-text));
   --ulc-muted: var(--spd-c-text-muted, var(--spd-p-text-muted));
@@ -118,6 +123,82 @@
   width: 100%;
   /* T-02 表格数据单元格：--spd-font-size-base（14/16/18px） */
   font-size: var(--spd-font-size-base, 14px);
+}
+
+/* ============================================================
+ * 页面级列表 · 原生 <table class="ulc-table">
+ *   ---------------------------------------------------------------------
+ *   有些页面（订单跟踪、科室库房目录等）的列表是**原生 <table>**，
+ *   不是 Element Plus 的 <el-table>。
+ *   上面的 `.el-table__header th` 规则只作用于 el-table，
+ *   原生 table 拿不到任何表头 / 行底样式 —— 结果就是
+ *   「表头没有主色底、也没有加粗白字」，跟标准页对不上。
+ *
+ *   这里补齐原生 table 的页面级规范，与 el-table 完全一致：
+ *     表头：主色实底 + 加粗白字 + 居中
+ *     行底：纯白、无斑马纹、保留 Hover 高亮
+ *     单元格：居中、长文本自动换行
+ * ============================================================ */
+.spd-unified-list table.ulc-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--spd-font-size-base, 14px);
+  color: var(--ulc-text);
+}
+
+/* 表头：主色实底 + 加粗白字 */
+.spd-unified-list table.ulc-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: var(--spd-table-cell-padding-y, 10px) 8px;
+  text-align: center;
+  vertical-align: middle;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  background: var(--ulc-primary);
+  color: var(--spd-c-text-on-primary);
+  font-size: var(--spd-font-size-table-head, 14px);
+  font-weight: 700;
+  line-height: var(--spd-lh-tight, 1.35);
+  border-bottom: 1px solid color-mix(in srgb, var(--spd-p-bg) 32%, var(--ulc-primary));
+  border-right: 1px solid color-mix(in srgb, var(--spd-p-bg) 32%, var(--ulc-primary));
+}
+
+/* 行底：纯白、无斑马纹 */
+.spd-unified-list table.ulc-table tbody td {
+  padding: var(--spd-table-cell-padding-y, 10px) 8px;
+  text-align: center;
+  vertical-align: middle;
+  color: var(--ulc-text);
+  font-size: var(--spd-font-size-base, 14px);
+  font-weight: 400;
+  line-height: var(--spd-lh-tight, 1.35);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  background: var(--spd-p-bg);
+  border-bottom: 1px solid var(--ulc-border);
+  border-right: 1px solid var(--ulc-border);
+}
+
+/* 兜底：彻底杜绝斑马纹（奇偶行都是纯白） */
+.spd-unified-list table.ulc-table tbody tr:nth-child(even) td,
+.spd-unified-list table.ulc-table tbody tr:nth-child(odd) td {
+  background: var(--spd-p-bg);
+}
+
+/* Hover：鼠标悬浮哪一行，哪一行高亮 */
+.spd-unified-list table.ulc-table tbody tr:hover td {
+  background: var(--ulc-row-hover);
+}
+
+/* 数值列：与其它标准页一致（居中 + 等宽数字） */
+.spd-unified-list table.ulc-table .col-num {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ===== 表头固定（sticky header） =====
@@ -495,11 +576,38 @@
   word-break: break-word;
 }
 
-/* 拼接文本的内层片段：始终保持在一行内，不单独折行。
-   整体放不下时由外层换行，避免长编码 / 长电话横向溢出侵占相邻列。 */
+/* 拼接文本的内层片段：默认保持在一行内，整体放不下时由外层换行。
+   避免长编码 / 长电话横向溢出侵占相邻列。
+
+   ⚠️ 例外：片段自身**比整列还宽**时（例如 12 位的纯编码 + 前缀，
+   在窄列里 nowrap 会直接横向溢出单元格、压到相邻列上）。
+   这时必须允许片段自身断行，否则「所有列允许换行」的要求就落空了。
+   用 `min-width: 0` + `overflow-wrap: anywhere` 收口：
+   片段能放下时仍保持一行，放不下时在片段内部断行。 */
 .spd-unified-list .ulc-joined > span {
   display: inline;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* 片段整体不折行（放得下时保持一行）的场景：
+   只有「单位 / 后缀」这类短尾缀才需要；
+   主值与编码一律允许自身断行。
+
+   ⚠️ 这里用 `break-word` 而不是 `anywhere`：
+   `anywhere` 会在任何位置断开（把「021-60000003」这种编码/电话
+   拦腰截成「021-6000」+「0003」），`break-word` 优先在已有的
+   连字符处断开（拆成「021-」+「60000003」），可读性更好。 */
+.spd-unified-list .ulc-joined > span.ulc-sub {
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+/* 片段内部再包一层时（span > span），同样允许断行 */
+.spd-unified-list .ulc-joined > span > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* 拼接文本里的次级片段（如单位）：与主值之间留一个间隔
@@ -646,6 +754,32 @@
 
 .spd-unified-list .ulc-action.is-info:hover:not(:disabled) {
   background: color-mix(in srgb, var(--spd-c-info) 26%, var(--spd-p-bg));
+}
+
+/* 启用（成功语义）：与「停用 / 删除」的危险红拉开区分度。
+   之前启用也用 is-info（信息蓝），与删除的 is-danger 并列时只有色调差异，
+   在密集操作列里辨识度不足；这里改成成功绿 + 明确的 is-success 变体。 */
+.spd-unified-list .ulc-action.is-success {
+  border-color: var(--spd-c-success-border);
+  background: var(--spd-c-chip-bg-success);
+  color: var(--spd-c-success);
+}
+
+.spd-unified-list .ulc-action.is-success:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--spd-c-success) 26%, var(--spd-p-bg));
+}
+
+/* 停用（警告语义）：介于「启用」与「删除」之间。
+   停用是可逆操作，不应该和真正不可逆的「删除」用同一个危险红，
+   否则用户分不清两个按钮的后果差别。 */
+.spd-unified-list .ulc-action.is-warning {
+  border-color: var(--spd-c-warning-border);
+  background: var(--spd-c-chip-bg-warning);
+  color: var(--spd-c-warning);
+}
+
+.spd-unified-list .ulc-action.is-warning:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--spd-c-warning) 26%, var(--spd-p-bg));
 }
 
 .spd-unified-list .ulc-action.is-danger {

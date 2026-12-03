@@ -603,8 +603,9 @@ a.el-link {
   border-bottom: 1px solid var(--spd-border-subtle) !important;
 }
 
+/* 【全局规范】页面级列表去除斑马纹：隔行也是纯白 */
 .spd-data-table__el.el-table--striped .el-table__body tr.el-table__row--striped td.el-table__cell {
-  background-color: var(--spd-p-row-stripe) !important;
+  background-color: var(--spd-p-bg) !important;
 }
 
 .spd-data-table__el.el-table--enable-row-hover .el-table__body tr:hover > td.el-table__cell {
@@ -1035,8 +1036,10 @@ a.el-link {
   line-height: var(--spd-lh-tight) !important;
 }
 
+/* 【全局规范】页面级列表去除斑马纹：隔行也是纯白
+   （旧值 --spd-p-row-header-bg 是浅灰表头色，用在行底就成了斑马纹） */
 .el-table--striped .el-table__body tr.el-table__row--striped td.el-table__cell {
-  background-color: var(--spd-p-row-header-bg) !important;
+  background-color: var(--spd-p-bg) !important;
 }
 
 .el-table--enable-row-hover .el-table__body tr:hover > td.el-table__cell {

@@ -223,11 +223,6 @@ onMounted(loadData)
 </template>
 
 <style scoped>
-.hv-ops-panel {
-  display: grid;
-  gap: 14px;
-}
-
 .hv-ops-card {
   border: 1px solid var(--md-border, var(--spd-border-subtle));
   border-radius: var(--spd-radius-md, 10px);
@@ -349,5 +344,99 @@ onMounted(loadData)
   .hv-ops-form { grid-template-columns: 1fr; }
   .hv-ops-form .wide-field { grid-column: span 1; }
   .hv-ops-actions { grid-column: span 1; }
+}
+
+</style>
+
+<style scoped>
+/* =====================================================================
+   高值耗材计费操作 — 标准化重构
+   ---------------------------------------------------------------------
+   结构与标准页一致：
+     操作条（spd-action-bar） → 列表卡片（MdDataTableCard，含表格 + 分页）
+   业务表单收敛进弹窗，页面不再常驻大段输入区。
+   ===================================================================== */
+.hv-ops-panel {
+  display: grid;
+  gap: 12px;
+}
+
+/* ---------- 列表卡片 ----------
+   卡片自带 1px 外框（MdDataTableCard 标准），
+   这里只压平内部表格包裹层，避免「框套框」。 */
+.hv-ops-card :deep(.ulc-table-wrap) {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+/* ---------- 弹窗 ----------
+   弹窗外壳（遮罩 / 头部 / 底部操作条 / 滚动区）统一由
+   frontend/src/components/common/BaseModal.vue 提供；
+   本页只保留弹窗**内容**的排版规则。 */
+.hv-ops-dialog-hint {
+  margin: 0 0 14px;
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+  line-height: var(--spd-lh-base);
+}
+
+.hv-ops-dialog-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 14px;
+}
+
+.hv-ops-dialog-grid label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.hv-ops-dialog-grid label.is-wide {
+  grid-column: 1 / -1;
+}
+
+.hv-ops-dialog-grid label > span {
+  color: var(--spd-p-field-label);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+}
+
+.hv-ops-dialog-grid label > span em {
+  color: var(--spd-p-danger);
+  font-style: normal;
+}
+
+.hv-ops-dialog-grid input {
+  box-sizing: border-box;
+  min-height: var(--spd-p-field-height);
+  height: var(--spd-p-field-height);
+  border: 1px solid var(--spd-p-border);
+  border-radius: var(--spd-p-field-radius, 6px);
+  padding: 0 11px;
+  background: var(--spd-p-field-bg);
+  color: var(--spd-p-text-primary);
+  font-size: var(--spd-font-size-base);
+}
+
+.hv-ops-dialog-grid input:focus {
+  border-color: var(--spd-p-primary);
+  outline: none;
+}
+
+.hv-ops-dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .hv-ops-dialog-grid {
+    grid-template-columns: 1fr;
+  }
+  .hv-ops-dialog-grid label.is-wide {
+    grid-column: auto;
+  }
 }
 </style>

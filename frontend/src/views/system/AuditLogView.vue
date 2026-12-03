@@ -510,7 +510,7 @@ watch(() => query.value.bizType, (v) => {
             </template>
             <template #default="{ row }">
               <div class="ulc-actions">
-                <button class="ulc-action is-outline" type="button" @click="openDetail(row)">
+                <button class="ulc-action is-info" type="button" @click="openDetail(row)">
                   <Eye :size="14" /> 详情
                 </button>
               </div>
@@ -637,16 +637,6 @@ watch(() => query.value.bizType, (v) => {
 </template>
 
 <style scoped>
-/* =====================================================================
-   系统管理 · 审计日志
-   ---------------------------------------------------------------------
-   设计目标：
-   1. 顶部 4 张主题色 KPI 卡。
-   2. 查询条件卡：绿底 Filter 图标 + section-title 风格。
-   3. 表格：浅绿渐变表头；操作类型彩色 chip（按语义分配颜色）。
-   4. 详情弹窗：字段小卡 + 绿色 tab 切分变更对比 / 前 / 后。
-   5. 变更对比：变更行用淡橙底 + "变更"badge，未变更"无变化"灰色 badge。
-   ===================================================================== */
 .sys-page {
   display: flex;
   flex-direction: column;
@@ -656,8 +646,6 @@ watch(() => query.value.bizType, (v) => {
   padding: 16px 20px 24px;
   box-sizing: border-box;
 }
-
-/* ---------- 顶部 4 项 KPI ---------- */
 .sys-kpi-card {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -743,8 +731,6 @@ watch(() => query.value.bizType, (v) => {
 .sys-kpi-item.is-purple .sys-kpi-label,
 .sys-kpi-item.is-purple .sys-kpi-value,
 .sys-kpi-item.is-purple .sys-kpi-hint { color: var(--spd-p-primary-strong); }
-
-/* ---------- 查询条件卡 ---------- */
 .sys-form-section {
   background: var(--spd-p-bg);
   border: 1px solid var(--spd-p-border);
@@ -829,8 +815,6 @@ watch(() => query.value.bizType, (v) => {
 
 .sys-input:focus,
 .sys-select:focus { outline: none; border-color: var(--spd-p-border-strong); }
-
-/* ---------- 按钮 ---------- */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -896,8 +880,6 @@ watch(() => query.value.bizType, (v) => {
 }
 
 .btn-text:hover { background: var(--spd-p-success-bg); }
-
-/* ---------- 消息 / 错误 ---------- */
 .sys-error {
   display: flex;
   align-items: center;
@@ -909,8 +891,6 @@ watch(() => query.value.bizType, (v) => {
   font-size: var(--spd-font-size-sm);
   box-shadow: var(--spd-p-shadow-1);
 }
-
-/* ---------- Tab ---------- */
 .sys-tabs {
   display: flex;
   align-items: center;
@@ -943,8 +923,6 @@ watch(() => query.value.bizType, (v) => {
   background: var(--spd-p-primary-bg);
   font-weight: 600;
 }
-
-/* ---------- 表格 ---------- */
 .sys-table-card {
   background: var(--spd-p-bg);
   border: 1px solid var(--spd-p-border);
@@ -1012,8 +990,6 @@ watch(() => query.value.bizType, (v) => {
 .sys-table tbody tr:nth-child(even) td { background: var(--spd-p-bg); }
 .sys-table tbody tr:hover td { background: var(--spd-p-primary-bg) !important; }
 .sys-table tbody tr:last-child td { border-bottom: none; }
-
-/* 单元格前小图标 */
 .sys-cell-icon {
   display: inline-flex;
   align-items: center;
@@ -1040,8 +1016,6 @@ watch(() => query.value.bizType, (v) => {
   white-space: nowrap;
   color: var(--spd-p-text-secondary);
 }
-
-/* ---------- 通用 tag / chip / badge ---------- */
 .sys-tag.is-code {
   display: inline-flex;
   align-items: center;
@@ -1056,8 +1030,6 @@ watch(() => query.value.bizType, (v) => {
   background: var(--spd-p-bg-muted);
   font-family: var(--spd-font-family-mono);
 }
-
-/* 操作类型 chip（语义色） */
 .sys-chip {
   display: inline-flex;
   align-items: center;
@@ -1101,8 +1073,6 @@ watch(() => query.value.bizType, (v) => {
   background: var(--spd-p-bg-muted);
   border: 1px solid var(--spd-p-border);
 }
-
-/* ---------- 分页 ---------- */
 .sys-pagination {
   display: flex;
   align-items: center;
@@ -1117,8 +1087,6 @@ watch(() => query.value.bizType, (v) => {
 }
 
 .sys-pagination strong { color: var(--spd-p-success-strong); font-weight: 700; }
-
-/* ---------- 详情弹窗 ---------- */
 .sys-dialog-mask {
   position: fixed;
   inset: 0;
@@ -1181,8 +1149,6 @@ watch(() => query.value.bizType, (v) => {
   border-top: 1px solid var(--spd-p-border);
   background: var(--spd-p-bg);
 }
-
-/* 详情信息网格 */
 .sys-detail-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1233,8 +1199,6 @@ watch(() => query.value.bizType, (v) => {
   font-weight: 600;
   word-break: break-all;
 }
-
-/* 变更对比 / JSON */
 .sys-diff-card {
   margin-top: 10px;
   border: 1px solid var(--spd-p-border);
@@ -1274,8 +1238,6 @@ watch(() => query.value.bizType, (v) => {
   word-break: break-all;
   line-height: var(--spd-lh-base);
 }
-
-/* ---------- 响应式 ---------- */
 @media (max-width: 1200px) {
   .sys-kpi-card { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sys-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1289,4 +1251,17 @@ watch(() => query.value.bizType, (v) => {
   .sys-form-grid { grid-template-columns: 1fr; }
   .sys-page { padding: 12px; }
 }
+
+</style>
+
+<style scoped>
+@import "../../styles/system/audit-log.css";
+
+/* 说明：
+   「更多条件」原为弹窗，现已改为 SpdFilterBar 的 `collapsible` 行内展开
+   （与「医院商品目录」标准页完全同款）：次要筛选条件直接放在筛选栏的
+   默认插槽里，与主字段共用同一个 auto-fit 栅格，
+   因此原先手写的 .audit-more-fields 栅格样式已整体移除；
+   弹窗外壳（BaseModal）与详情弹窗内容样式统一由
+   frontend/src/styles/system/audit-log.css 提供。 */
 </style>

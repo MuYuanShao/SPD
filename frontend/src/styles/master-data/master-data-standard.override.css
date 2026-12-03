@@ -1,0 +1,632 @@
+/* =============================================================================
+ * 基础数据管理 · 界面标准化（唯一出处）
+ * =============================================================================
+ * 标准页（唯一基准）：
+ *   - 「待审批目录」frontend/src/views/catalog/PendingProductCatalogView.vue
+ *   - 「医院目录」frontend/src/views/master-data/MasterDataListView.vue
+ *     的 isHospitalCatalog 分支
+ *
+ * 标准页当前形态：
+ *   MdPageHeader（只有隐藏的无障碍标题 + 右上角「刷新」按钮，没有 hero 条）
+ *   → SpdFilterBar（筛选区）
+ *   → MdDataTableCard + .ulc-table-wrap + el-table.ulc-table.is-sticky
+ *   → MdPagination
+ *
+ * 本文件负责：
+ *   1. 高度链：让「列表卡片」确定地吃掉剩余高度（结构性修复，不再靠一次性测量）
+ *   2. 页面壳：去掉顶部 hero 条（.md-header--partner），只保留页签
+ *   3. 表格容器：给表格一个**确定高度**的宿主，供 useFillHeightTable 直接读取
+ *   4. 操作列：预留宽度 + 出现横向滚动时固定右侧
+ *   5. 表单控件：统一字段令牌（34px / 圆角 / 1px inset 描边），去掉「框中框」
+ *
+ * ⚠️ 加载顺序：本文件在 main.css 中引入，但 supplier-management.css /
+ *    manufacturer-management.css 等是 MasterDataListView.vue **组件内 import**，
+ *    构建后排在 main.css 之后。同名选择器会覆盖本文件，
+ *    因此这里凡是需要压过组件内样式的规则，一律用 `body` 前缀 + !important。
+ * ============================================================================= */
+
+/* =============================================================================
+ * 1. 高度链：让列表卡片确定地占满剩余高度
+ * -----------------------------------------------------------------------------
+ * 【原根因】
+ *   .spd-content-inner 只声明了 `min-height: 100%`（不是确定高度），
+ *   页面壳 .master-page 用的是 `flex: 1 1 auto`（flex-basis: auto）。
+ *
+ *   flex-basis: auto → 弹性基准尺寸 = 内容高度；
+ *   容器高度又是不确定的（只有 min-height）→ 可用自由空间为 0 →
+ *   flex-grow 分不到任何空间 → .master-page 的高度 = 内容高度（不确定）。
+ *
+ *   于是 .master-page 里的 `grid-template-rows: auto minmax(0, 1fr)`
+ *   失去了可解析的确定高度，1fr 行退化成内容高度，
+ *   列表卡片不会撑开 —— 表格高度完全依赖 JS 一次性测量，
+ *   测量时机稍有偏差就出现「列表没占满、刷新后又正常」。
+ *
+ * 【结构性修复（用 flex 纵向列，不用 grid）】
+ *   1) .spd-content-inner：min-height: 100% + flex column（高度链的起点）
+ *   2) .master-page：flex-basis 改为 0（`flex: 1 1 0%`）
+ *      → 弹性基准尺寸为 0，容器把**全部**可用高度分给它，
+ *        高度变成确定的，内部才能真正分配剩余空间；
+ *      → 同时保留 `min-height: min-content`，内容真的更高时仍然按内容撑开
+ *        （窄屏 / 短窗口下由 .spd-content 正常滚动，不会裁切）。
+ *   3) .master-page 内部改用 **flex column** 而不是 grid：
+ *      本页的 DOM 里除了筛选区与列表卡片，还有
+ *      「弹窗宿主」（ProductDialog / BatchProductDialog / 各 MasterData 弹窗，
+ *      它们是 inline 的，没有 Teleport）与
+ *      「提交审批后的状态提示」（.standard-status-message，条件渲染）。
+ *      grid 会把它们当成**额外的网格行**：
+ *        - 弹窗打开时凭空多出一行，把列表卡片挤到下一行；
+ *        - 状态提示出现时抢占 1fr 行，列表卡片被推到没有定义的行上。
+ *      flex column 不存在这个问题：非 flex 项（弹窗 / 提示）按内容高度排在
+ *      末尾并 `flex-shrink: 0`，只有显式声明 `flex: 1` 的列表卡片吃剩余空间。
+ *   4) .master-table-card / .md-table-card / 表格宿主：min-height: 0 + flex:1
+ *      → 纵向滚动交给 el-table 自身的 max-height，页面不再出现双滚动条。
+ *
+ *   不再使用 :has() 补高度：那类写法只在「特定直接子元素」存在时生效，
+ *   页面结构一变就失效，且强制 height:100% 会在内容超高时裁切内容。
+ * ============================================================================= */
+
+.spd-content-inner {
+  display: flex !important;
+  flex-direction: column !important;
+  /* height + min-height 双写：
+     - height:100% 让这个 flex 容器拿到**确定高度**，
+       内部页面壳的 `flex: 1 1 0%` 才能把剩余空间分配下去；
+     - min-height:100% 保证内容真的更高时仍然按内容撑开
+       （窄屏 / 短窗口由 .spd-content 的 overflow-y:auto 承担滚动）。
+     只写 min-height 时 flex 容器的高度是「内容高度 + 最小值」，
+     在浏览器解析百分比时可能仍被视为不确定高度，
+     导致内部 flex-basis:0 的项目分不到剩余空间
+     —— 这正是「列表有时未占满高度、刷新后又正常」的根因。 */
+  height: 100% !important;
+  min-height: 100% !important;
+}
+
+/* 页面壳（医院目录 / 供应商 / 厂家 / 院区 / 科室 / 科室库房目录 / 库房货位） */
+.master-page.master-page--aligned {
+  flex: 1 1 0% !important;
+  /* 内容真的更高时按内容撑开（窄屏滚动由 .spd-content 承担） */
+  min-height: min-content;
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+/* 供应商厂家合并页：结构与 --aligned 相同（flex column） */
+.master-page.master-page--partner {
+  flex: 1 1 0% !important;
+  min-height: min-content;
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+/* 筛选区（.md-partner-page）：按内容高度，不参与剩余空间分配 */
+.master-page > .md-partner-page {
+  flex: 0 0 auto;
+}
+
+/* 列表卡片：唯一吃剩余空间的元素 */
+.master-page.master-page--aligned > .master-table-card,
+.master-page.master-page--partner > .master-table-card {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 卡片内部：工具条 / 表格 / 分页条的纵向分配 */
+.master-page.master-page--aligned > .master-table-card > .md-table-card,
+.master-page.master-page--partner > .master-table-card > .md-table-card {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 条件渲染的状态提示：按内容高度排在末尾，不影响列表卡片 */
+.master-page > .standard-status-message {
+  flex: 0 0 auto;
+}
+
+/* =============================================================================
+ * 证照管理页：同样的高度链
+ * -----------------------------------------------------------------------------
+ * 直接子元素依次为：
+ *   1. MdPageHeader（隐藏的无障碍标题 + 右上角「刷新」按钮）
+ *   2. .license-tabs（页签）
+ *   3. SpdFilterBar（筛选区）
+ *   4. .md-table-card（列表卡片，吃掉剩余高度；
+ *      「新增」按钮已移入卡片内的工具条，与标准页同款）
+ * ===================================================================== */
+.license-page {
+  flex: 1 1 0% !important;
+  min-height: min-content;
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+.license-page > .license-tabs,
+.license-page > .spd-filter-bar {
+  flex: 0 0 auto;
+}
+
+.license-page > .md-table-card {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  display: flex;
+  flex-direction: column;
+}
+
+/* =============================================================================
+ * 2. 表格宿主：给表格一个确定高度的容器
+ * -----------------------------------------------------------------------------
+ * 统一列表的标准表格外壳是 .ulc-table-wrap。
+ * 它在卡片内必须是一个**高度确定**的盒子：
+ *   - flex: 1 1 auto  → 吃掉卡片里除工具条/分页条以外的全部高度
+ *   - min-height: 0  → 允许在窄屏收缩，不把卡片撑破
+ * useFillHeightTable 直接读取这个宿主的 clientHeight，
+ * 因此不需要再做任何「相减」运算，也就不会因为上方元素高度变化而失真。
+ *
+ * ⚠️ 【真实 DOM 层级 —— 这里曾经漏了一层，是「列表没占满」的隐藏根因】
+ *   MdDataTableCard 的结构是：
+ *     .md-table-card
+ *       ├─ .md-table-toolbar
+ *       ├─ .md-table-wrap      ← flex: 1 1 auto（卡片层已经撑满）
+ *       │    └─ .ulc-table-wrap  ← **真正的表格宿主**
+ *       └─ .md-pagination
+ *
+ *   旧规则只写了 `.md-table-card > .ulc-table-wrap`（直接子级），
+ *   但真实 DOM 里 .ulc-table-wrap 是**孙级**（隔着 .md-table-wrap），
+ *   于是：
+ *     - .md-table-wrap 拿到 544px（卡片里除工具条/分页条以外的全部高度）；
+ *     - .ulc-table-wrap 仍然是 flex: 0 1 auto（内容高度 190~262px），
+ *       **没有跟着长**，父级多出来的空间被白白浪费；
+ *     - useFillHeightTable 读到的宿主高度只是内容高度，
+ *       表格因此永远「差一截」，看起来就是没占满。
+ *   现在把 .ulc-table-wrap 在**两级父级**里都设为 flex: 1 1 auto，
+ *   宿主才会真正拿到卡片分配给它的全部高度。
+ * ============================================================================= */
+
+/* 层级 1：卡片 → 表格外壳（.md-table-wrap / 直接的 .ulc-table-wrap） */
+.master-page .md-table-card > .ulc-table-wrap,
+.master-page .md-table-card > .md-table-wrap,
+.license-page .md-table-card > .ulc-table-wrap,
+.license-page .md-table-card > .md-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 层级 2：表格外壳 → 真正的宿主 .ulc-table-wrap（真实 DOM 里的孙级） */
+.master-page .md-table-card > .md-table-wrap > .ulc-table-wrap,
+.license-page .md-table-card > .md-table-wrap > .ulc-table-wrap,
+.master-page .md-table-card > .ulc-table-wrap > .ulc-table-wrap,
+.license-page .md-table-card > .ulc-table-wrap > .ulc-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 表格本体在宿主内纵向撑满（高度由 max-height 控制，这里只是让 wrapper 居中） */
+.master-page .ulc-table-wrap > .el-table,
+.license-page .ulc-table-wrap > .el-table {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* =============================================================================
+ * 3. 页面壳：去掉顶部 hero 条
+ * -----------------------------------------------------------------------------
+ * 用户诉求：「供应商厂家管理的顶部条去掉；标准页本来就没有这种顶部 hero 条」。
+ * 标准页（待审批目录 / 医院目录）只有 MdPageHeader 的无障碍隐藏标题 +
+ * 右上角「刷新」按钮，没有面包屑 + 大标题 + 副标题的 hero 条。
+ * 这里把 hero 条整体隐藏，页签（供应商 / 厂家切换）保留。
+ * ============================================================================= */
+.master-page--partner > .md-header.md-header--partner {
+  display: none !important;
+}
+
+/* 页签条：与标准页的筛选栏 / 表格卡片同级，靠上排列 */
+.master-page--partner > .md-tabs.sys-master-tabs {
+  display: flex !important;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  padding: 6px;
+  border: 1px solid var(--spd-p-border);
+  border-radius: var(--spd-content-radius, 12px);
+  background: var(--spd-p-bg);
+  box-shadow: var(--spd-p-shadow-1);
+  margin: 0 !important;
+  width: 100%;
+}
+
+.master-page--partner > .md-tabs.sys-master-tabs .md-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-base);
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.master-page--partner > .md-tabs.sys-master-tabs .md-tab:hover {
+  color: var(--spd-p-primary);
+  background: var(--spd-p-primary-bg);
+}
+
+.master-page--partner > .md-tabs.sys-master-tabs .md-tab.active {
+  color: var(--spd-p-primary);
+  background: var(--spd-p-primary-bg);
+  font-weight: 700;
+}
+
+/* =============================================================================
+ * 4. 操作列：预留足够宽度 + 横向滚动时固定右侧
+ * -----------------------------------------------------------------------------
+ * 固定策略统一走 composables/useActionColumnFix：
+ *   「表格出现横向滚动条时才固定右侧，没有滚动条时不固定」
+ * （与标准页 PendingProductCatalogView 的写法完全一致）。
+ * 这里只负责把「按钮组不被压扁」的排版规则补齐，
+ * 保证不同字号档位下按钮都完整可见。
+ * ============================================================================= */
+.master-page .ulc-table .ulc-actions {
+  flex-wrap: nowrap !important;
+  gap: 8px;
+  justify-content: center;
+  white-space: nowrap;
+  max-width: none;
+}
+
+/* ---- 证照管理操作列：列宽不足时**自动换行到多行** ----
+   证照管理一行有 5 个操作按钮（编辑 / 续证 / 历史 / 附件 / 删除），
+   比其它列表页多，横排必然放不下。
+   旧写法统一 `flex-wrap: nowrap` + `min-width: max-content`，
+   按钮组会横向溢出到相邻列之上（实测：单元格 284px、按钮组 376px，
+   溢出 92px，盖住「创建时间」列）。
+   这里改成：允许换行 + 宽度上限回到列宽，
+   按钮按需折成 2~3 行，既不溢出也不遮挡相邻列，
+   同时不再制造横向滚动条。
+
+   ⚠️ 必须带 !important：
+     styles/global-standards.override.css（main.css 里排在本文件**之后**引入）
+     有 `.spd-unified-list .ulc-table td.el-table__cell .cell > .ulc-actions
+      { min-width: max-content }`（特异度 0,4,2），
+     单靠特异度压不住，只能用 !important 收口。 */
+.license-page .ulc-table .ulc-actions {
+  flex-wrap: wrap !important;
+  gap: 6px;
+  justify-content: center;
+  white-space: normal;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  width: auto !important;
+}
+
+/* 单元格直接子元素不再被 unified-list.css 的 max-width:100% 压回列宽，
+   否则按钮组被压缩、最后一个按钮被表格右缘裁掉。 */
+.master-page .ulc-table td.el-table__cell .cell > .ulc-actions,
+.license-page .ulc-table td.el-table__cell .cell > .ulc-actions {
+  max-width: none;
+}
+
+.master-page .ulc-table td.el-table__cell .cell > .ulc-actions > *,
+.license-page .ulc-table td.el-table__cell .cell > .ulc-actions > * {
+  max-width: none;
+}
+
+/* 【按钮组宽度下限 —— 不依赖列宽配置】
+   列宽会被 useListColumns 持久化到 localStorage（storageKey），
+   老用户本地存的旧列宽可能比新默认值窄（改代码不会覆盖已存的数据），
+   这时按钮组就会被压缩、最后一个按钮被裁掉。
+   这里给按钮组一个「按内容」的宽度下限：
+     min-width: max-content 让它至少等于自身内容宽度，
+   再配合 overflow: visible，单元格不够宽时按钮会溢出到相邻单元格之上，
+   而不是被裁掉 —— 与标准页「操作列固定在右侧」的观感一致。
+
+   ⚠️ 证照管理例外：它的按钮更多，必须允许换行而不是溢出，
+   所以 min-width / width 回到「跟随列宽」，由上面的 flex-wrap: wrap 收口。 */
+.master-page .ulc-table td.el-table__cell .cell > .ulc-actions {
+  min-width: max-content;
+  width: max-content;
+}
+
+.license-page .ulc-table td.el-table__cell .cell > .ulc-actions {
+  min-width: 0 !important;
+  width: auto !important;
+  max-width: 100% !important;
+}
+
+/* 证照管理：单元格允许换行，不再 nowrap（否则按钮组换行后仍被压成一行）
+   ⚠️ 同样要 !important：global-standards.override.css 里
+   `.spd-unified-list .ulc-table td.el-table__cell:has(.ulc-actions) .cell`
+   写的是 white-space: nowrap !important / flex-wrap: nowrap。 */
+.license-page .ulc-table td.el-table__cell:has(.ulc-actions) .cell {
+  white-space: normal !important;
+  overflow: hidden;
+  text-overflow: clip;
+  flex-wrap: wrap !important;
+}
+
+.master-page .ulc-table td.el-table__cell:has(.ulc-actions) .cell {
+  white-space: nowrap !important;
+  overflow: visible;
+  text-overflow: clip;
+  flex-wrap: nowrap;
+}
+
+/* =============================================================================
+ * 5. 表单控件：统一字段令牌，去掉「框中框」
+ * -----------------------------------------------------------------------------
+ * 规则来源：styles/components/spd-input.css（34px / 圆角 / 1px inset 描边）。
+ * 弹窗内的原生 input / select 一律走同一套令牌；
+ * Element Plus 控件不再叠加额外实体边框（框中框的来源）。
+ *
+ * ⚠️ 关键：绝不给 .el-select__wrapper 写 display:block
+ *    （详见 styles/master-data/master-dialog-standard.override.css 的根因注释）。
+ * ============================================================================= */
+
+/* 弹窗内原生控件：统一到字段令牌 */
+body .supplier-dialog .supplier-form-grid input:not([type='checkbox']):not([type='radio']):not([type='hidden']):not(.el-input__inner):not(.el-select__input):not(.el-range-input),
+body .supplier-dialog .supplier-form-grid select:not([class*='el-']),
+body .supplier-dialog .supplier-form-grid textarea,
+body .supplier-dialog .manufacturer-form-grid input:not([type='checkbox']):not([type='radio']):not([type='hidden']):not(.el-input__inner):not(.el-select__input):not(.el-range-input),
+body .supplier-dialog .manufacturer-form-grid textarea,
+body .supplier-dialog .campus-dialog-form input:not([type='checkbox']):not([type='radio']):not([type='hidden']):not(.el-input__inner):not(.el-select__input):not(.el-range-input),
+body .supplier-dialog .campus-dialog-form textarea,
+body .supplier-dialog .department-dialog-form input:not([type='checkbox']):not([type='radio']):not([type='hidden']):not(.el-input__inner):not(.el-select__input):not(.el-range-input),
+body .supplier-dialog .department-dialog-form textarea {
+  box-sizing: border-box !important;
+  height: var(--spd-p-field-height) !important;
+  min-height: var(--spd-p-field-height) !important;
+  max-height: var(--spd-p-field-height) !important;
+  border: var(--spd-p-field-border-width) solid var(--spd-p-field-border) !important;
+  border-radius: var(--spd-p-field-radius) !important;
+  background: var(--spd-p-field-bg) !important;
+  color: var(--spd-p-field-text) !important;
+  font-size: var(--spd-font-size-base) !important;
+  padding: 0 var(--spd-p-field-padding-x) !important;
+}
+
+/* textarea 不锁死高度（多行文本必须能撑开），但圆角 / 描边 / 底色一致 */
+body .supplier-dialog .supplier-form-grid textarea,
+body .supplier-dialog .manufacturer-form-grid textarea,
+body .supplier-dialog .campus-dialog-form textarea,
+body .supplier-dialog .department-dialog-form textarea {
+  height: auto !important;
+  max-height: none !important;
+  min-height: 72px !important;
+  padding: 8px var(--spd-p-field-padding-x) !important;
+  line-height: var(--spd-lh-base) !important;
+}
+
+/* 弹窗内的 el-select：只撑满外层容器，wrapper 保持 Element Plus 原生 flex 布局 */
+body .supplier-dialog .el-select,
+body .supplier-dialog .manufacturer-form-grid .el-select,
+body .supplier-dialog .campus-dialog-form .el-select,
+body .supplier-dialog .department-dialog-form .el-select {
+  display: block;
+  width: 100%;
+}
+
+body .supplier-dialog .el-select__wrapper {
+  display: flex;
+  width: 100%;
+}
+
+/* =============================================================================
+ * 6. 列表页工具条 / 操作按钮：与标准页同款配色
+ * -----------------------------------------------------------------------------
+ * 标准页（待审批目录 / 医院目录）工具条按钮统一走 SpdButton：
+ *   主色浅底 + 深青玉字（--spd-c-chip-bg-primary / --spd-c-primary-strong）
+ * 本模块页面此前存在实心主色 + 白字的旧写法，这里统一拉回标准规格。
+ * ============================================================================= */
+body .master-page .md-table-toolbar .md-btn,
+body .master-page .md-table-toolbar-main .md-btn {
+  min-height: 34px;
+  border: var(--spd-c-chip-border-width, 1px) solid var(--spd-c-primary-strong);
+  border-radius: var(--ulc-radius, 4px);
+  background: var(--spd-c-chip-bg-primary);
+  color: var(--spd-c-primary-strong);
+  font-size: var(--spd-button-font-size, var(--spd-font-size-base));
+  font-weight: 600;
+}
+
+body .master-page .md-table-toolbar .md-btn-primary,
+body .master-page .md-table-toolbar-main .md-btn-primary {
+  border-color: var(--spd-c-primary-strong);
+  background: var(--spd-c-chip-bg-primary);
+  color: var(--spd-c-primary-strong);
+}
+
+body .master-page .md-table-toolbar .md-btn-primary:hover:not(:disabled),
+body .master-page .md-table-toolbar-main .md-btn-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--spd-c-primary) 26%, var(--spd-p-bg));
+  color: var(--spd-c-primary-strong);
+}
+
+body .master-page .md-table-toolbar .md-btn-danger,
+body .master-page .md-table-toolbar-main .md-btn-danger {
+  border-color: var(--spd-c-danger-border);
+  background: var(--spd-c-chip-bg-danger);
+  color: var(--spd-c-danger);
+}
+
+body .master-page .md-table-toolbar .md-btn-info,
+body .master-page .md-table-toolbar-main .md-btn-info {
+  border-color: var(--spd-c-info-border);
+  background: var(--spd-c-chip-bg-info);
+  color: var(--spd-c-info);
+}
+
+body .master-page .md-table-toolbar .md-btn-warning,
+body .master-page .md-table-toolbar-main .md-btn-warning {
+  border-color: var(--spd-c-warning-border);
+  background: var(--spd-c-chip-bg-warning);
+  color: var(--spd-c-warning);
+}
+
+body .master-page .md-table-toolbar .md-btn-neutral,
+body .master-page .md-table-toolbar-main .md-btn-neutral {
+  border-color: var(--spd-c-disabled-border);
+  background: var(--spd-c-chip-bg-disabled);
+  color: var(--spd-c-disabled);
+}
+
+/* =============================================================================
+ * 7. 其余弹窗家族：字段令牌与分组分隔线一并收口
+ * -----------------------------------------------------------------------------
+ * master-dialog-standard.override.css 已经覆盖了「供应商 / 厂家 / 院区 / 科室 /
+ * 科室库房目录」这一族（它们的弹窗外壳都是 .supplier-dialog）。
+ * 本节补上本模块**还没有被覆盖**的其余弹窗家族：
+ *
+ *   - .warehouse-dialog          库房编辑
+ *   - .warehouse-location-dialog 货位管理
+ *   - .product-dialog            商品编辑
+ *   - .batch-product-dialog      批量商品编辑
+ *   - .hpd-dialog                医院目录商品详情
+ *
+ * 这些弹窗此前各自写死了控件高度（36px / 32px / 38px）与独立描边，
+ * 同一屏里出现「高矮不一 + 边框粗细不一」的输入框。
+ * 这里统一到 styles/components/spd-input.css 的字段令牌，
+ * 让整个模块的弹窗控件与标准页筛选栏里的输入框完全同款。
+ * ============================================================================= */
+
+/* 7.1 原生字段控件：34px + 字段令牌 */
+body .warehouse-dialog .warehouse-dialog-form-grid input:not([type='checkbox']):not([type='radio']):not([type='hidden']):not(.el-input__inner):not(.el-select__input):not(.el-range-input),
+body .warehouse-dialog .warehouse-dialog-form-grid select:not([class*='el-']),
+body .warehouse-dialog .warehouse-dialog-form-grid textarea,
+body .warehouse-location-dialog input:not([type='checkbox']):not([type='radio']):not([type='hidden']):not(.el-input__inner):not(.el-select__input):not(.el-range-input),
+body .warehouse-location-dialog select:not([class*='el-']),
+body .warehouse-location-dialog textarea,
+body .product-dialog .product-form-grid input:not([type='checkbox']):not([type='radio']):not([type='hidden']):not(.el-input__inner):not(.el-select__input):not(.el-range-input),
+body .product-dialog .product-form-grid select:not([class*='el-']),
+body .product-dialog .product-form-grid textarea,
+body .product-dialog .form-grid input:not([type='checkbox']):not([type='radio']):not([type='hidden']):not(.el-input__inner):not(.el-select__input):not(.el-range-input),
+body .product-dialog .form-grid select:not([class*='el-']),
+body .product-dialog .form-grid textarea,
+body .batch-product-dialog input:not([type='checkbox']):not([type='radio']):not([type='hidden']):not(.el-input__inner):not(.el-select__input):not(.el-range-input),
+body .batch-product-dialog select:not([class*='el-']),
+body .batch-product-dialog textarea {
+  box-sizing: border-box !important;
+  height: var(--spd-p-field-height) !important;
+  min-height: var(--spd-p-field-height) !important;
+  max-height: var(--spd-p-field-height) !important;
+  border: var(--spd-p-field-border-width) solid var(--spd-p-field-border) !important;
+  border-radius: var(--spd-p-field-radius) !important;
+  background: var(--spd-p-field-bg) !important;
+  color: var(--spd-p-field-text) !important;
+  font-size: var(--spd-font-size-base) !important;
+  padding: 0 var(--spd-p-field-padding-x) !important;
+}
+
+/* textarea 允许撑开 */
+body .warehouse-dialog .warehouse-dialog-form-grid textarea,
+body .warehouse-location-dialog textarea,
+body .product-dialog .product-form-grid textarea,
+body .product-dialog .form-grid textarea,
+body .batch-product-dialog textarea {
+  height: auto !important;
+  max-height: none !important;
+  min-height: 72px !important;
+  padding: 8px var(--spd-p-field-padding-x) !important;
+  line-height: var(--spd-lh-base) !important;
+}
+
+/* 7.2 弹窗内的 el-select：外层撑满，wrapper 保持 Element Plus 原生 flex 布局
+     （绝不能给 .el-select__wrapper 写 display:block，根因见
+      styles/master-data/master-dialog-standard.override.css 第 4 节） */
+body .warehouse-dialog .el-select,
+body .warehouse-location-dialog .el-select,
+body .product-dialog .el-select,
+body .batch-product-dialog .el-select,
+body .hpd-dialog .el-select {
+  display: block;
+  width: 100%;
+}
+
+body .warehouse-dialog .el-select__wrapper,
+body .warehouse-location-dialog .el-select__wrapper,
+body .product-dialog .el-select__wrapper,
+body .batch-product-dialog .el-select__wrapper,
+body .hpd-dialog .el-select__wrapper {
+  display: flex;
+  width: 100%;
+}
+
+/* 7.3 分组标题：左侧主色竖条 + 下方细分隔线（与已标准化的弹窗同款，
+       不再出现「分组自带外框 + 圆角卡片」的框中框）。
+       注：.warehouse-dialog / .warehouse-location-dialog 本身是平铺栅格
+       （没有分组容器），因此不参与本条规则。 */
+body .product-dialog .product-dialog-section,
+body .batch-product-dialog .batch-product-section {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+body .product-dialog .product-dialog-section + .product-dialog-section,
+body .batch-product-dialog .batch-product-section + .batch-product-section {
+  border-top: 1px solid var(--spd-p-border-subtle) !important;
+  padding-top: 10px !important;
+}
+
+/* 7.4 弹窗底部操作条：一条上边框 + 纯白底，不再叠一层灰底 */
+body .warehouse-dialog .warehouse-dialog-actions,
+body .warehouse-location-dialog .warehouse-location-actions,
+body .product-dialog .product-dialog-actions,
+body .batch-product-dialog .batch-product-actions {
+  border-top: 1px solid var(--spd-p-border-subtle) !important;
+  background: var(--spd-p-bg) !important;
+}
+
+/* =============================================================================
+ * 8. 必填标识符（*）：全模块统一为红色
+ * -----------------------------------------------------------------------------
+ * 【用户反馈】「必填标识符要是红色而不是黑色的」。
+ *
+ * 【原根因】必填星号此前分散在各弹窗自己的样式文件里：
+ *   supplier-management.css      → .supplier-dialog-form .required-mark
+ *   campus-management.css        → .campus-dialog-form .required-mark
+ *   department-management.css    → .department-dialog-form .required-mark
+ *   manufacturer-management.css  → .manufacturer-form-grid .required-mark
+ * 凡是**没有**命中上面任一条选择器的弹窗（例如库房 / 货位 / 科室库房目录），
+ * 星号就会继承标签的默认文字色 —— 渲染成黑色。
+ *
+ * 【现在】这里用一条**全模块兜底**规则统一收口：
+ *   作用域覆盖本模块全部弹窗外壳 + 标签行，
+ *   颜色只认危险色令牌（--spd-p-danger-strong / --spd-p-danger），
+ *   不写死任何 hex，保证三套配色方案（标准白 / 静墨宣纸 / 暗夜黑）下都可读。
+ * ============================================================================= */
+body .master-page .required-mark,
+body .supplier-dialog .required-mark,
+body .warehouse-dialog .required-mark,
+body .warehouse-location-dialog .required-mark,
+body .department-warehouse-dialog .required-mark,
+body .department-warehouse-catalog-dialog .required-mark,
+body .product-dialog .required-mark,
+body .batch-product-dialog .required-mark,
+body .hpd-dialog .required-mark {
+  color: var(--spd-p-danger-strong) !important;
+  font-weight: 700;
+}
+
+/* 标签行里的星号与文字对齐（星号略微上提，避免与中文基线错位） */
+body .master-page label > span .required-mark,
+body .supplier-dialog label > span .required-mark,
+body .warehouse-dialog label > span .required-mark,
+body .warehouse-location-dialog label > span .required-mark,
+body .department-warehouse-dialog label > span .required-mark,
+body .department-warehouse-catalog-dialog label > span .required-mark,
+body .product-dialog label > span .required-mark,
+body .batch-product-dialog label > span .required-mark,
+body .hpd-dialog label > span .required-mark {
+  line-height: 1;
+  vertical-align: 2px;
+}

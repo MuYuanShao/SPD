@@ -90,6 +90,15 @@ async function save() {
 </template>
 
 <style scoped>
+.password-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+
+</style>
+
+<style scoped>
 .password-form {
   display: grid;
   gap: 12px;
@@ -104,11 +113,5 @@ async function save() {
 .password-hint {
   margin: 0;
   color: var(--el-text-color-secondary);
-}
-
-.password-actions {
-  display: flex;
-  justify-content: flex-end;
-  padding-top: 4px;
 }
 </style>

@@ -1,0 +1,953 @@
+/* =====================================================================
+ * 主数据弹窗标准化（院区 / 科室 / 供应商 / 厂家 / 库房 / 货位 / 科室库房目录）
+ * ---------------------------------------------------------------------
+ * 【目标】
+ *   1. 所有下拉框统一为 Element Plus 的 <el-select>（不再使用原生 <select>）；
+ *      样式由 styles/components/spd-input.css 的第 5 节全站收口
+ *      （34px 高 / 4px 圆角 / 1px 内阴影描边 / 统一浮层），
+ *      本文件只补「弹窗内」场景需要的宽度与字号对齐。
+ *   2. 去掉层层嵌套的「框中框」：弹窗内部分组不再有外边框、圆角卡片、
+ *      渐变底色和投影；各部分之间只用一条下划线（分隔线）区分。
+ *   3. 弹窗头部统一为「浅色底 + 深色文字」，与「待审批目录」「医院目录」
+ *      两个参考标准页保持一致。
+ *
+ * 【为什么统一加 body 前缀】
+ *   supplier-management.css / manufacturer-management.css /
+ *   campus-management.css / department-management.css 是**组件内 import**，
+ *   在打包顺序上晚于 main.css 引入的样式；其中 supplier / manufacturer
+ *   的分组样式还带 !important。
+ *   因此这里统一用 `body xxx`（特指度 0,2,0）压过它们的 0,1,0，
+ *   保证「弹窗分组只有下划线、没有外框」这条规则真正生效。
+ *
+ * 【与主数据页弹窗的层级关系】
+ *   本文件必须在 main.css 中排在 master-data/*.css 之后引入。
+ * ===================================================================== */
+
+/* =====================================================================
+ * 1. 分组：用下划线分隔，不再套卡片
+ * ---------------------------------------------------------------------
+ * 参考标准：catalog/product-approval-create-form.css
+ *   .approval-create-section { border:0; border-radius:0; background:transparent; padding:0 }
+ *   .approval-create-section h4 { padding:10px 0 8px; border-bottom:1px solid var(--line) }
+ * ===================================================================== */
+body .master-dialog-section,
+body .supplier-form-section,
+body .manufacturer-form-section,
+body .campus-form-section,
+body .department-form-section {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 0 6px !important;
+  transition: none !important;
+}
+
+body .master-dialog-section:hover,
+body .supplier-form-section:hover,
+body .manufacturer-form-section:hover,
+body .campus-form-section:hover,
+body .department-form-section:hover {
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+/* 分组之间用一条细分隔线（而不是各自的边框框） */
+body .master-dialog-section + .master-dialog-section,
+body .supplier-form-section + .supplier-form-section,
+body .manufacturer-form-section + .manufacturer-form-section,
+body .campus-form-section + .campus-form-section,
+body .department-form-section + .department-form-section {
+  border-top: 1px solid var(--spd-p-border-subtle) !important;
+  padding-top: 10px !important;
+}
+
+/* =====================================================================
+ * 2. 分组标题：左侧竖向主色条 + 标题下方的下划线
+ * ===================================================================== */
+body .master-dialog-section-title,
+body .supplier-form-section-title,
+body .manufacturer-form-section-title,
+body .campus-form-section-title,
+body .department-form-section-title {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  grid-column: 1 / -1;
+  margin: 0 0 4px;
+  padding: 8px 0 8px 10px !important;
+  border-bottom: 1px solid var(--spd-p-border-subtle) !important;
+  color: var(--spd-p-text-strong) !important;
+  font-size: var(--spd-font-size-lg);
+  font-weight: 700;
+  background: transparent !important;
+}
+
+/* 左侧 3px 竖向主色条 */
+body .master-dialog-section-title::before,
+body .supplier-form-section-title::before,
+body .manufacturer-form-section-title::before,
+body .campus-form-section-title::before,
+body .department-form-section-title::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--spd-p-accent-bar-gradient);
+}
+
+/* 旧的下划线渐变装饰条（::after 60px 渐变）去掉，避免出现两条线 */
+body .master-dialog-section-title::after,
+body .supplier-form-section-title::after,
+body .manufacturer-form-section-title::after,
+body .campus-form-section-title::after,
+body .department-form-section-title::after {
+  content: none !important;
+  display: none !important;
+}
+
+body .master-dialog-section-title svg,
+body .supplier-form-section-title svg,
+body .manufacturer-form-section-title svg,
+body .campus-form-section-title svg,
+body .department-form-section-title svg {
+  color: var(--spd-p-primary) !important;
+}
+
+/* =====================================================================
+ * 3. 弹窗表单容器：去掉渐变底色，统一纯白底
+ * ===================================================================== */
+body .supplier-dialog .supplier-dialog-form,
+body .supplier-dialog .manufacturer-dialog-form,
+body .supplier-dialog .campus-dialog-form,
+body .supplier-dialog .department-dialog-form {
+  gap: 14px !important;
+  background: var(--spd-p-bg) !important;
+  padding: 18px 20px 0 !important;
+}
+
+/* =====================================================================
+ * 4. 弹窗内的 el-select：撑满字段宽度，与旁边原生 input 同高同形
+ * ---------------------------------------------------------------------
+ * 【根因修复 —— 不能再给 .el-select__wrapper 写 display: block】
+ *   本规则原本写成：
+ *     body .supplier-dialog .el-select,
+ *     body .supplier-dialog .el-select__wrapper { display: block; width: 100% }
+ *
+ *   Element Plus 的 .el-select__wrapper 自身是 **display: flex** 的横向布局：
+ *     ├─ .el-select__selection（占位文字 / 选中项，flex: 1）
+ *     └─ .el-select__suffix（右侧下拉箭头）
+ *   一旦被改成 display: block：
+ *     - 上面两个子元素从「并排」变成「上下堆叠」，
+ *       .el-select__suffix 变成整行宽（width: 100% 的父级），
+ *       箭头跑到左上角，压住了占位文字；
+ *     - .el-select__selection 是 position: relative 的 0 高度容器，
+ *       其中的 .el-select__placeholder 是 position: absolute; inset: 0 0 -24px，
+ *       参照系变成 0 高度 → 占位文字整体上移约 12px，跑到边框外面，
+ *       视觉上就是「选择框里的字飘在框上、箭头跑位」= 用户报的「样式乱掉了」。
+ *
+ *   正确做法：只把 **外层 .el-select**（真正的字段容器）撑满，
+ *   .el-select__wrapper 保留 Element Plus 原生的 display: flex。
+ * ===================================================================== */
+body .supplier-dialog .el-select {
+  display: block;
+  width: 100%;
+}
+
+body .supplier-dialog .el-select__wrapper {
+  display: flex;
+  width: 100%;
+}
+
+/* el-select 内的文字字号与同表单的原生 input 对齐 */
+body .supplier-dialog .el-select__placeholder,
+body .supplier-dialog .el-select__selected-item {
+  font-size: var(--spd-font-size-base) !important;
+}
+
+/* =====================================================================
+ * 5. 弹窗底部操作条：一条上边框 + 纯白底，不再叠一层灰底
+ * ===================================================================== */
+body .supplier-dialog .supplier-dialog-actions,
+body .supplier-dialog .manufacturer-dialog-actions,
+body .supplier-dialog .campus-dialog-actions,
+body .supplier-dialog .department-dialog-actions {
+  border-top: 1px solid var(--spd-p-border-subtle) !important;
+  background: var(--spd-p-bg) !important;
+}
+
+/* =====================================================================
+ * 6. 科室「关联库房」/ 库房「新增库房」/「货位」弹窗：与标准页完全一致
+ * ---------------------------------------------------------------------
+ * 【覆盖范围】
+ *   - .department-warehouse-dialog  科室管理 →「关联库房」（外壳是
+ *     .warehouse-location-dialog，内部复用了 .warehouse-location-header /
+ *      .warehouse-location-tools / .warehouse-location-search）
+ *   - .warehouse-dialog              库房/货位管理 →「新增/编辑库房」
+ *   - .warehouse-location-dialog     库房/货位管理 →「维护货位」
+ *
+ * 【为什么要单独写在这里，而不是只改组件内的 scoped 样式】
+ *   1) styles/components/spd-input.css 是**最后**引入的全局样式（见 main.ts），
+ *      它的 `input:not([type='checkbox'])…` 规则特异度 (0,6,1)，
+ *      会把组件内 scoped 的 `.xxx-search input { border: 0 }` 压掉；
+ *      scoped 样式**无法**压过它，只能在这里用 body 前缀 + !important 收口。
+ *   2) 组件内 scoped 的 `.department-warehouse-dialog .warehouse-location-header`
+ *      特异度已经高于 foundation.css 里的 `.warehouse-location-header`，
+ *      要让「浅色底 + 主色竖条」真正生效，必须在全局层再压一次。
+ *
+ * 【统一规格】（与「待审批目录」「医院目录」标准弹窗同源）
+ *   头部：浅色渐变底 + 深色文字 + 左侧 3px 主色竖条 + 底部 1px 描边
+ *   分组：无线框 / 无圆角 / 无渐变，分组之间只用 1px 细分隔线
+ *   分组标题：左侧 3px 主色竖条 + 标题下方细分隔线
+ *   控件：--spd-p-field-height(34px) / --spd-p-field-radius / 1px 描边
+ *   底部操作条：一条上边框 + 纯白底
+ * ===================================================================== */
+
+/* ---------------------------------------------------------------------
+ * 6.1 弹窗头部：浅色底 + 深色字 + 左侧主色竖条
+ * --------------------------------------------------------------------- */
+body .department-warehouse-dialog .warehouse-location-header,
+body .warehouse-dialog .warehouse-dialog-header,
+body .warehouse-location-dialog .warehouse-location-header,
+body .department-dialog .department-dialog-header,
+body .campus-dialog .campus-dialog-header {
+  position: relative;
+  background: linear-gradient(180deg, var(--spd-p-bg-page) 0%, var(--spd-p-bg) 100%) !important;
+  color: var(--spd-p-text-strong) !important;
+  border-bottom: 1px solid var(--spd-p-border) !important;
+  box-shadow: none !important;
+}
+
+/* 左侧 3px 主色竖条：与 .approval-create-head::after 同构 */
+body .department-warehouse-dialog .warehouse-location-header::after,
+body .warehouse-dialog .warehouse-dialog-header::after,
+body .warehouse-location-dialog .warehouse-location-header::after,
+body .department-dialog .department-dialog-header::after,
+body .campus-dialog .campus-dialog-header::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--spd-p-accent-bar-gradient);
+}
+
+/* 副标题 / kicker：次级深灰（浅底上可读）
+   【注意】旧写法给 kicker 留了「白底 + 白色边框」的深底配色残留
+   （background: color(srgb 1 1 1 / 0.18)），浅底上会糊成一片，
+   这里改回标准页的「主色浅底 + 主色描边」胶囊徽标。 */
+body .department-warehouse-dialog .supplier-dialog-kicker,
+body .department-dialog .department-dialog-kicker,
+body .campus-dialog .campus-dialog-kicker {
+  color: var(--spd-p-text-secondary) !important;
+  background: var(--spd-p-primary-bg) !important;
+  border: 1px solid var(--spd-p-primary-border) !important;
+  backdrop-filter: none !important;
+  font-size: var(--spd-font-size-xs) !important;
+  font-weight: 600 !important;
+}
+
+body .department-warehouse-dialog .supplier-dialog-subtitle,
+body .department-dialog .department-dialog-subtitle,
+body .campus-dialog .campus-dialog-subtitle,
+body .warehouse-dialog .warehouse-dialog-title p,
+body .warehouse-location-dialog .warehouse-location-title p {
+  color: var(--spd-p-text-secondary) !important;
+  font-size: var(--spd-font-size-xs) !important;
+  font-weight: 600 !important;
+}
+
+/* 货位弹窗的院区/库房小徽标：旧写法是「白底 + 白字」（深底配色残留），
+   浅底上不可读，改为次级深灰 + 淡底。 */
+body .warehouse-location-dialog .warehouse-location-sub {
+  color: var(--spd-p-text-secondary) !important;
+  background: var(--spd-p-bg-muted) !important;
+  border: 1px solid var(--spd-p-border) !important;
+}
+
+/* 主标题：深色 + 弹窗标题档字号 + 700 字重
+   字号令牌用 --spd-font-size-2xl（弹窗标题档：20/22/24px），
+   与标准页 .approval-create-head h3 的**实际渲染值**一致
+   （= 22px），也与已标准化的供应商/厂家/院区/科室弹窗
+   （supplier-management.css 的 .supplier-dialog-title）同源。 */
+body .department-warehouse-dialog .supplier-dialog-title,
+body .department-dialog .department-dialog-title,
+body .campus-dialog .campus-dialog-title,
+body .warehouse-dialog .warehouse-dialog-title h3,
+body .warehouse-location-dialog .warehouse-location-title h3 {
+  color: var(--spd-p-text-strong) !important;
+  font-size: var(--spd-font-size-2xl) !important;
+  font-weight: 700 !important;
+}
+
+/* 关闭按钮：浅底上的中性样式，hover 才转危险色 */
+body .department-warehouse-dialog .supplier-dialog-close,
+body .department-dialog .department-dialog-close,
+body .campus-dialog .campus-dialog-close,
+body .warehouse-dialog .warehouse-dialog-header .spd-btn,
+body .warehouse-location-dialog .warehouse-location-header .spd-btn {
+  background: var(--spd-p-bg) !important;
+  border: 1px solid var(--spd-p-border) !important;
+  color: var(--spd-p-text-secondary) !important;
+  box-shadow: none !important;
+}
+
+body .department-warehouse-dialog .supplier-dialog-close:hover,
+body .department-dialog .department-dialog-close:hover,
+body .campus-dialog .campus-dialog-close:hover,
+body .warehouse-dialog .warehouse-dialog-header .spd-btn:hover,
+body .warehouse-location-dialog .warehouse-location-header .spd-btn:hover {
+  border-color: var(--spd-p-danger) !important;
+  background: var(--spd-p-danger-bg) !important;
+  color: var(--spd-p-danger) !important;
+}
+
+/* ---------------------------------------------------------------------
+ * 6.2 弹窗内分组：去掉外框 / 圆角 / 渐变，只用细分隔线
+ * --------------------------------------------------------------------- */
+body .department-warehouse-dialog .warehouse-location-form,
+body .department-warehouse-dialog .department-warehouse-body,
+body .warehouse-dialog .warehouse-dialog-form-grid,
+body .warehouse-dialog .warehouse-product-picker,
+body .warehouse-location-dialog .warehouse-location-form,
+body .warehouse-location-dialog .warehouse-location-table-panel {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* 分组之间：一条细分隔线（而不是各自的边框框）
+   说明：.department-warehouse-body 是纵向 grid（工具条 + 表格），
+   分隔线落在「工具条 → 表格」之间；新增库房弹窗则落在
+   「字段栅格 → 商品绑定」之间；货位弹窗落在「表单标题」处。 */
+body .department-warehouse-dialog .department-warehouse-tools + .warehouse-location-table-wrap,
+body .warehouse-dialog .warehouse-dialog-form-grid + .warehouse-product-picker,
+body .warehouse-location-dialog .warehouse-location-form .section-title.compact {
+  border-top: 1px solid var(--spd-p-border-subtle) !important;
+  padding-top: 10px !important;
+}
+
+/* ---------------------------------------------------------------------
+ * 6.3 分组标题：左侧主色竖条（与标准页 .approval-create-section h4 同构）
+ * ---------------------------------------------------------------------
+ * 标准页写法：display:flex + gap:8px，::before 是**行内**的
+ * 3px × 14px 竖条（不是绝对定位的整高竖条），标题字号
+ * --spd-font-size-lg（区块标题档：16/18/20px）/ 700。
+ * 分组之间的分隔线由 6.2 的 border-top 承担，标题本身不再画底线。
+ * --------------------------------------------------------------------- */
+body .department-warehouse-dialog .department-warehouse-filter strong,
+body .department-warehouse-dialog .warehouse-location-tools strong,
+body .warehouse-dialog .warehouse-product-toolbar-text strong,
+body .warehouse-location-dialog .warehouse-location-form .section-title.compact h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--spd-p-text-strong) !important;
+  font-size: var(--spd-font-size-lg) !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.2px;
+}
+
+/* 左侧 3px 主色竖条 */
+body .department-warehouse-dialog .department-warehouse-filter strong::before,
+body .department-warehouse-dialog .warehouse-location-tools strong::before,
+body .warehouse-dialog .warehouse-product-toolbar-text strong::before,
+body .warehouse-location-dialog .warehouse-location-form .section-title.compact h3::before {
+  content: "";
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--spd-p-accent-bar-gradient);
+  flex-shrink: 0;
+}
+
+/* ---------------------------------------------------------------------
+ * 6.4 【已迁移】去掉「框中框」：控件只保留一层边框
+ * ---------------------------------------------------------------------
+ * 【历史背景】
+ *   「关联库房」搜索框曾经是「包裹容器 + 内层 input」两层，
+ *   两层各画一圈边框 -> 用户看到的「框中框」；
+ *   放大镜图标也落在输入框外面。
+ *
+ * 【现状 —— 本文件里的旧规则已全部失效，故删除】
+ *   旧规则限定在
+ *     body .department-warehouse-dialog .department-warehouse-search
+ *     body .warehouse-dialog .warehouse-product-search / .dept-search-input
+ *     body .warehouse-location-dialog .product-search-input
+ *   而这些弹窗（科室库房目录 / 关联库房 / 库房 / 货位）早已全部迁移到
+ *   **BaseModal**，实际渲染出来的外层类名是 .base-modal，
+ *   旧选择器彻底失配 -> 修复失效，双层边框回归。
+ *
+ * 【现在的唯一出处】
+ *   styles/components/spd-modal-template.css 第 5.1 节
+ *   「弹窗内『带放大镜的搜索框』：只保留一层边框 + 图标在输入框内部」
+ *   —— 统一用内容层类 .spd-search-field 维护，
+ *   与弹窗外壳（BaseModal）解耦，以后再换外壳也不会失配。
+ * --------------------------------------------------------------------- */
+
+/* ---------------------------------------------------------------------
+ * 6.5 字段控件统一到 34px 令牌（去掉组件内写死的 32/36/40px）
+ * --------------------------------------------------------------------- */
+body .warehouse-dialog .warehouse-dialog-form-grid input:not([type='checkbox']):not([type='radio']):not([type='hidden']):not(.el-input__inner):not(.el-select__input):not(.el-range-input),
+body .warehouse-dialog .warehouse-dialog-form-grid select:not([class*='el-']),
+body .warehouse-dialog .warehouse-dialog-form-grid textarea,
+body .warehouse-location-dialog .warehouse-location-form input:not([type='checkbox']):not([type='radio']):not([type='hidden']):not(.el-input__inner):not(.el-select__input):not(.el-range-input),
+body .warehouse-location-dialog .warehouse-location-form select:not([class*='el-']),
+body .warehouse-location-dialog .warehouse-location-form textarea {
+  box-sizing: border-box !important;
+  height: var(--spd-p-field-height) !important;
+  min-height: var(--spd-p-field-height) !important;
+  max-height: var(--spd-p-field-height) !important;
+  border: var(--spd-p-field-border-width) solid var(--spd-p-field-border) !important;
+  border-radius: var(--spd-p-field-radius) !important;
+  background: var(--spd-p-field-bg) !important;
+  color: var(--spd-p-field-text) !important;
+  font-size: var(--spd-font-size-base) !important;
+  padding: 0 var(--spd-p-field-padding-x) !important;
+}
+
+/* textarea 允许撑开（多行文本必须能长高） */
+body .warehouse-dialog .warehouse-dialog-form-grid textarea,
+body .warehouse-location-dialog .warehouse-location-form textarea {
+  height: auto !important;
+  max-height: none !important;
+  min-height: 72px !important;
+  padding: 8px var(--spd-p-field-padding-x) !important;
+  line-height: var(--spd-lh-base) !important;
+}
+
+/* ---------------------------------------------------------------------
+ * 6.6 el-select：只撑满外层容器，wrapper 保持 Element Plus 原生 flex 布局
+ *   （绝不能给 .el-select__wrapper 写 display:block，根因见第 4 节）
+ * --------------------------------------------------------------------- */
+body .department-warehouse-dialog .el-select,
+body .warehouse-dialog .el-select,
+body .warehouse-location-dialog .el-select {
+  display: block;
+  width: 100%;
+}
+
+body .department-warehouse-dialog .el-select__wrapper,
+body .warehouse-dialog .el-select__wrapper,
+body .warehouse-location-dialog .el-select__wrapper {
+  display: flex;
+  width: 100%;
+}
+
+/* ---------------------------------------------------------------------
+ * 6.7 弹窗底部操作条：一条上边框 + 纯白底
+ * ---------------------------------------------------------------------
+ * 注意：「关联库房」弹窗的「刷新 / 保存关联」按钮在**顶部工具条**
+ * （.department-warehouse-actions 位于 .department-warehouse-tools 内），
+ * 不是底部操作条，因此**不适用**这条「上边框 + 白底」规则；
+ * 这里只处理真正的底部操作条：
+ *   - .warehouse-dialog .warehouse-dialog-actions        （新增/编辑库房）
+ *   - .warehouse-location-dialog .warehouse-location-actions（货位）
+ * --------------------------------------------------------------------- */
+body .warehouse-dialog .warehouse-dialog-actions,
+body .warehouse-location-dialog .warehouse-location-actions {
+  border-top: 1px solid var(--spd-p-border-subtle) !important;
+  background: var(--spd-p-bg) !important;
+  padding-top: 12px !important;
+  margin-top: 4px !important;
+}
+
+/* 「关联库房」顶部工具条：保持透明底，不加边框（它不是底部操作条） */
+body .department-warehouse-dialog .department-warehouse-actions {
+  border-top: 0 !important;
+  background: transparent !important;
+  padding-top: 0 !important;
+  margin-top: 0 !important;
+}
+
+/* =====================================================================
+ * 7. 证照管理弹窗：与标准页（「待审批目录」「医院目录」）完全一致
+ * ---------------------------------------------------------------------
+ * 【覆盖范围】
+ *   - .license-form-dialog        「新增 / 编辑 / 续证证照」
+ *   - .license-attachment-dialog  「附件阅览」「历史附件阅览」（外壳 .la-dialog-header）
+ *
+ * 【为什么在这里再写一遍（组件内 scoped 样式已改过）】
+ *   1) styles/components/spd-input.css 是**最后**引入的全局样式（见 main.ts），
+ *      它的 input 规则特异度 (0,6,1)，组件内 scoped 样式压不过它，
+ *      只能在这里用 body 前缀 + !important 收口到字段令牌。
+ *   2) 本文件的加载顺序晚于 master-data/*.css（main.css 里在它们之后引入），
+ *      body 前缀（特指度 0,2,x）能稳定压过组件内的 0,1,x 写法。
+ *
+ * 【统一规格】
+ *   头部：浅色渐变底 + 深色文字 + 左侧 3px 主色竖条 + 底部 1px 描边
+ *   表单区：纯白底（不再叠灰底），分组之间只用 1px 细分隔线
+ *   控件：--spd-p-field-height(34px) / --spd-p-field-radius / 1px 描边
+ *   底部操作条：一条上边框 + 纯白底
+ *   附件「移除」按钮：浅底 + 深色图标，hover 才转危险红（**不用纯黑**）
+ * ===================================================================== */
+
+/* ---------------------------------------------------------------------
+ * 7.1 弹窗头部：浅色底 + 深色字 + 左侧主色竖条
+ * --------------------------------------------------------------------- */
+body .license-form-dialog .lf-dialog-header,
+body .license-attachment-dialog .la-dialog-header {
+  position: relative;
+  background: linear-gradient(180deg, var(--spd-p-bg-page) 0%, var(--spd-p-bg) 100%) !important;
+  color: var(--spd-p-text-strong) !important;
+  border-bottom: 1px solid var(--spd-p-border) !important;
+  box-shadow: none !important;
+}
+
+/* 左侧 3px 主色竖条：与 .approval-create-head::after 同构 */
+body .license-form-dialog .lf-dialog-header::after,
+body .license-attachment-dialog .la-dialog-header::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--spd-p-accent-bar-gradient);
+}
+
+/* 副标题 / kicker：次级深灰（浅底上可读）
+   字号/字重与标准页 .approval-create-head p 完全一致：
+     --spd-font-size-xs(13px) / 600 / --spd-p-text-secondary */
+body .license-form-dialog .lf-dialog-title p,
+body .license-attachment-dialog .la-dialog-title p {
+  color: var(--spd-p-text-secondary) !important;
+  font-size: var(--spd-font-size-xs) !important;
+  font-weight: 600 !important;
+  text-transform: none !important;
+}
+
+/* 主标题：深色 + 弹窗标题档字号 + 700 字重
+   字号令牌用 --spd-font-size-2xl（= 22px），与标准页
+   .approval-create-head h3 的实际渲染值一致。
+   （不要用 --spd-p-font-size-xl：该令牌在全仓库不存在，会回退成继承值。） */
+body .license-form-dialog .lf-dialog-title h3,
+body .license-attachment-dialog .la-dialog-title h3 {
+  color: var(--spd-p-text-strong) !important;
+  font-size: var(--spd-font-size-2xl) !important;
+  font-weight: 700 !important;
+}
+
+/* 头部关闭按钮：常态中性（浅底 + 灰字），hover 才转危险色 */
+body .license-form-dialog .lf-dialog-header .spd-btn,
+body .license-attachment-dialog .la-dialog-header .spd-btn {
+  background: var(--spd-p-bg) !important;
+  border: 1px solid var(--spd-p-border) !important;
+  color: var(--spd-p-text-secondary) !important;
+  box-shadow: none !important;
+}
+
+body .license-form-dialog .lf-dialog-header .spd-btn:hover,
+body .license-attachment-dialog .la-dialog-header .spd-btn:hover {
+  border-color: var(--spd-p-danger) !important;
+  background: var(--spd-p-danger-bg) !important;
+  color: var(--spd-p-danger) !important;
+}
+
+/* ---------------------------------------------------------------------
+ * 7.2 表单区：纯白底（去掉灰底堆叠）
+ * ---------------------------------------------------------------------
+ * 原实现里 .lf-dialog-form-grid / .lf-dialog-actions 都用
+ * --spd-p-bg-subtle（灰），与浅色头部 + 白色附件区叠成「三段不同底色」，
+ * 与标准页「整块纯白 + 只靠分隔线分区」的观感不一致。
+ * --------------------------------------------------------------------- */
+body .license-form-dialog .lf-dialog-form-grid {
+  background: var(--spd-p-bg) !important;
+}
+
+body .license-form-dialog .lf-dialog-upload {
+  background: var(--spd-p-bg) !important;
+  border-top: 1px solid var(--spd-p-border-subtle) !important;
+  border-bottom: 0 !important;
+}
+
+/* ---------------------------------------------------------------------
+ * 7.3 底部操作条：一条上边框 + 纯白底
+ * --------------------------------------------------------------------- */
+body .license-form-dialog .lf-dialog-actions {
+  border-top: 1px solid var(--spd-p-border-subtle) !important;
+  background: var(--spd-p-bg) !important;
+}
+
+/* ---------------------------------------------------------------------
+ * 7.4 字段控件统一到 34px 令牌
+ * --------------------------------------------------------------------- */
+body .license-form-dialog .lf-field input:not([type='checkbox']):not([type='radio']):not([type='hidden']):not(.el-input__inner):not(.el-select__input):not(.el-range-input),
+body .license-form-dialog .lf-field select:not([class*='el-']),
+body .license-form-dialog .lf-owner-search input {
+  box-sizing: border-box !important;
+  height: var(--spd-p-field-height) !important;
+  min-height: var(--spd-p-field-height) !important;
+  max-height: var(--spd-p-field-height) !important;
+  border: var(--spd-p-field-border-width) solid var(--spd-p-field-border) !important;
+  border-radius: var(--spd-p-field-radius) !important;
+  background: var(--spd-p-field-bg) !important;
+  color: var(--spd-p-field-text) !important;
+  font-size: var(--spd-font-size-base) !important;
+  padding: 0 var(--spd-p-field-padding-x) !important;
+}
+
+/* textarea 允许撑开（多行文本必须能长高） */
+body .license-form-dialog .lf-field textarea {
+  height: auto !important;
+  max-height: none !important;
+  min-height: 72px !important;
+  padding: 8px var(--spd-p-field-padding-x) !important;
+  line-height: var(--spd-lh-base) !important;
+}
+
+/* ---------------------------------------------------------------------
+ * 7.5 el-select：只撑满外层容器，wrapper 保持 Element Plus 原生 flex 布局
+ *   （绝不能给 .el-select__wrapper 写 display:block，根因见第 4 节）
+ * --------------------------------------------------------------------- */
+body .license-form-dialog .el-select {
+  display: block;
+  width: 100%;
+}
+
+body .license-form-dialog .el-select__wrapper {
+  display: flex;
+  width: 100%;
+}
+
+body .license-form-dialog .el-select__placeholder,
+body .license-form-dialog .el-select__selected-item {
+  font-size: var(--spd-font-size-base) !important;
+}
+
+/* ---------------------------------------------------------------------
+ * 7.6 附件行 + 「移除」按钮
+ * ---------------------------------------------------------------------
+ * 【原实现的问题】
+ *   「移除」按钮走 SpdButton 的 danger/solid 规格，视觉上是一块**实心红底**，
+ *   在纯白底 + 细分隔线的附件列表里显得过于抢眼；
+ *   而历史上这个位置还出现过「hover 文字色写成 var(--spd-p-bg) / #000」，
+ *   在浅色弹窗底上直接变成黑字黑块，完全看不清。
+ *
+ * 【现在的规格】
+ *   常态：白底 + 细边框 + 深灰图标（安静，不抢焦点）
+ *   hover：浅红底（--spd-p-danger-bg）+ 红色图标/文字（--spd-p-danger）
+ *   绝不使用纯黑 / 黑底黑字。
+ * --------------------------------------------------------------------- */
+body .license-form-dialog .lf-file-list li {
+  background: var(--spd-p-bg) !important;
+  border: 1px solid var(--spd-p-border-subtle) !important;
+}
+
+body .license-form-dialog .lf-file-remove {
+  border-color: var(--spd-p-border) !important;
+  background: var(--spd-p-bg) !important;
+  color: var(--spd-p-text-secondary) !important;
+}
+
+body .license-form-dialog .lf-file-remove:hover:not(:disabled):not(.is-loading),
+body .license-form-dialog .lf-file-remove:focus-visible {
+  border-color: var(--spd-p-danger-border) !important;
+  background: var(--spd-p-danger-bg) !important;
+  color: var(--spd-p-danger) !important;
+}
+
+/* 图标跟随文字色（避免图标仍是深灰 / 纯黑） */
+body .license-form-dialog .lf-file-remove .spd-btn__icon,
+body .license-form-dialog .lf-file-remove svg {
+  color: currentColor;
+}
+
+/* ---------------------------------------------------------------------
+ * 7.7 证照「历史记录」弹窗：头部与标准弹窗完全一致
+ * ---------------------------------------------------------------------
+ * 【原实现的问题】
+ *   .lh-dialog-header 用的是
+ *     background: linear-gradient(135deg, var(--spd-p-text-secondary), …)
+ *     color: var(--spd-p-bg)
+ *   即**深灰底 + 白字**，与标准弹窗（浅色渐变底 + 深色字 + 3px 主色竖条）
+ *   完全不是一套观感；标题也只有 20px / 600（标准是 22px / 700）。
+ *
+ * 【现在的规格】与 7.1 同源：浅色渐变底 + 深色字 + 左侧 3px 主色竖条。
+ * --------------------------------------------------------------------- */
+body .lh-dialog .lh-dialog-header {
+  position: relative;
+  background: linear-gradient(180deg, var(--spd-p-bg-page) 0%, var(--spd-p-bg) 100%) !important;
+  color: var(--spd-p-text-strong) !important;
+  border-bottom: 1px solid var(--spd-p-border) !important;
+  box-shadow: none !important;
+}
+
+/* 左侧 3px 主色竖条 */
+body .lh-dialog .lh-dialog-header::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--spd-p-accent-bar-gradient);
+}
+
+body .lh-dialog .lh-dialog-title p {
+  color: var(--spd-p-text-secondary) !important;
+  font-size: var(--spd-font-size-xs) !important;
+  font-weight: 600 !important;
+}
+
+body .lh-dialog .lh-dialog-title h3 {
+  color: var(--spd-p-text-strong) !important;
+  font-size: var(--spd-font-size-2xl) !important;
+  font-weight: 700 !important;
+}
+
+/* 头部关闭按钮：常态中性（浅底 + 灰字），hover 才转危险色 */
+body .lh-dialog .lh-dialog-header .spd-btn {
+  background: var(--spd-p-bg) !important;
+  border: 1px solid var(--spd-p-border) !important;
+  color: var(--spd-p-text-secondary) !important;
+  box-shadow: none !important;
+}
+
+body .lh-dialog .lh-dialog-header .spd-btn:hover {
+  border-color: var(--spd-p-danger) !important;
+  background: var(--spd-p-danger-bg) !important;
+  color: var(--spd-p-danger) !important;
+}
+
+/* 内容区纯白底 */
+body .lh-dialog .lh-dialog-body {
+  background: var(--spd-p-bg) !important;
+}
+
+/* 「查看附件」按钮：图标与文字不重叠，文案不溢出 */
+body .lh-dialog .lh-rev-file-btn {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+  max-width: 100%;
+  height: auto;
+  min-height: 28px;
+}
+
+body .lh-dialog .lh-rev-file-btn .spd-btn__icon,
+body .lh-dialog .lh-rev-file-btn svg {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: currentColor;
+}
+
+body .lh-dialog .lh-rev-file-btn > span:not(.spd-btn__icon):not(.spd-btn__spinner) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* =====================================================================
+ * 8. 浮层层级：确认弹窗必须盖在业务弹窗之上
+ * ---------------------------------------------------------------------
+ * 【问题】
+ *   业务弹窗的自绘遮罩 .attachment-preview-mask 是 z-index: 99999
+ *   （见 styles/components/modal.css），
+ *   而函数式确认弹窗 .spd-confirm-mask 只有 z-index: 3000
+ *   （见 components/common/ConfirmDialog.vue 的 scoped 样式）。
+ *
+ *   结果：在「维护货位」弹窗里点「删除」→ 弹出的「删除货位」确认框
+ *   被货位弹窗的遮罩整个盖住，用户**点不到「确认删除」**，
+ *   看起来就像「删除按钮点了没反应」。
+ *
+ * 【修法】
+ *   把确认弹窗的遮罩抬到业务弹窗之上（--spd-confirm-z），
+ *   仍低于 Element Plus 的下拉浮层（--spd-popper-z），
+ *   保证「确认框」压住业务弹窗，而「弹窗里的 el-select 下拉」也能压住确认框。
+ *
+ *   三个层级值统一由 styles/components/popper-layer.css 的令牌给出：
+ *     --spd-modal-z-max  业务弹窗档位上界
+ *     --spd-confirm-z    确认弹窗
+ *     --spd-popper-z     下拉浮层
+ * ===================================================================== */
+body .spd-confirm-mask {
+  z-index: var(--spd-confirm-z, 100100) !important;
+}
+
+body .spd-confirm-mask .spd-confirm-panel {
+  z-index: calc(var(--spd-confirm-z, 100100) + 1) !important;
+}
+
+/* =====================================================================
+ * 9. BaseModal 迁移收口：旧弹窗外壳样式一律让位给公共组件
+ * ---------------------------------------------------------------------
+ * 【背景】
+ *   全站弹窗外壳已统一抽离到
+ *   frontend/src/components/common/BaseModal.vue（唯一出处）。
+ *   基础数据管理的各弹窗（供应商 / 厂家 / 院区 / 科室 / 科室库房 /
+ *   库房 / 货位 / 商品 / 批量商品）已全部改为引用 BaseModal。
+ *
+ * 【为什么还需要这一节】
+ *   styles/master-data/supplier-management.css、manufacturer-management.css、
+ *   campus-management.css、department-management.css、foundation.css
+ *   里还留着一整套「自绘外壳」样式（弹窗宽度 / 头部深色渐变 /
+ *   内容区灰底渐变 / 底部操作条灰底），它们作用在
+ *   .supplier-dialog / .manufacturer-dialog / ... 这些**外壳类**上。
+ *   迁移到 BaseModal 后，这些类名已不再出现在 DOM 里，
+ *   规则自然失效；但仍有少量规则挂在**内容类**上
+ *   （.supplier-dialog-form / .supplier-form-grid / .supplier-form-section …），
+ *   它们会继续给 BaseModal 的内容区加灰底渐变 + 二次内边距 +
+ *   「分组自带外框」的框套框 —— 与基准（详情弹窗）不一致。
+ *
+ *   因此这里统一：
+ *     1) 内容区纯白底（去掉灰底渐变）；
+ *     2) 去掉二次内边距（BaseModal 的 body 已经给了 18px 20px 20px）；
+ *     3) 分组不套卡片（去掉外框 / 圆角 / 阴影），只用 1px 细分隔线；
+ *     4) 分组标题：左侧 3px 主色竖条 + 标题下方细分隔线。
+ * ===================================================================== */
+
+/* ---------------------------------------------------------------------
+ * 9.1 内容区：纯白底 + 去掉二次内边距
+ * --------------------------------------------------------------------- */
+body .base-modal__body .supplier-dialog-form,
+body .base-modal__body .manufacturer-dialog-form,
+body .base-modal__body .campus-dialog-form,
+body .base-modal__body .department-dialog-form,
+body .base-modal__body .product-dialog-form,
+body .base-modal__body .warehouse-dialog-form,
+body .base-modal__body .warehouse-location-form,
+body .base-modal__body .batch-product-form {
+  gap: 0 !important;
+  padding: 0 !important;
+  background: var(--spd-p-bg) !important;
+  overflow-x: hidden !important;
+}
+
+/* 内容滚动容器：BaseModal 的 body 已经滚动并给了内边距，
+   这里去掉旧的二次内边距，否则会出现双层留白。 */
+body .base-modal__body .product-dialog-scroll {
+  padding: 0 !important;
+  overflow: visible !important;
+}
+
+/* ---------------------------------------------------------------------
+ * 9.2 分组：不套卡片（去外框 / 圆角 / 阴影 / 渐变），只用细分隔线
+ * --------------------------------------------------------------------- */
+body .base-modal__body .supplier-form-section,
+body .base-modal__body .manufacturer-form-section,
+body .base-modal__body .campus-form-section,
+body .base-modal__body .department-form-section,
+body .base-modal__body .product-dialog-section,
+body .base-modal__body .batch-product-section,
+body .base-modal__body .catalog-dialog-section,
+body .base-modal__body .warehouse-dialog-section {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 0 6px !important;
+}
+
+body .base-modal__body .supplier-form-section:hover,
+body .base-modal__body .manufacturer-form-section:hover,
+body .base-modal__body .campus-form-section:hover,
+body .base-modal__body .department-form-section:hover,
+body .base-modal__body .product-dialog-section:hover,
+body .base-modal__body .batch-product-section:hover,
+body .base-modal__body .catalog-dialog-section:hover,
+body .base-modal__body .warehouse-dialog-section:hover {
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+/* 分组之间：一条细分隔线 */
+body .base-modal__body .supplier-form-section + .supplier-form-section,
+body .base-modal__body .manufacturer-form-section + .manufacturer-form-section,
+body .base-modal__body .campus-form-section + .campus-form-section,
+body .base-modal__body .department-form-section + .department-form-section,
+body .base-modal__body .product-dialog-section + .product-dialog-section,
+body .base-modal__body .batch-product-section + .batch-product-section,
+body .base-modal__body .catalog-dialog-section + .catalog-dialog-section,
+body .base-modal__body .warehouse-dialog-section + .warehouse-dialog-section {
+  border-top: 1px solid var(--spd-p-border-subtle) !important;
+  padding-top: 10px !important;
+}
+
+/* ---------------------------------------------------------------------
+ * 9.3 分组标题：左侧 3px 主色竖条 + 标题下方细分隔线
+ * --------------------------------------------------------------------- */
+body .base-modal__body .supplier-form-section-title,
+body .base-modal__body .manufacturer-form-section-title,
+body .base-modal__body .campus-form-section-title,
+body .base-modal__body .department-form-section-title,
+body .base-modal__body .product-dialog-section h4,
+body .base-modal__body .batch-product-section h4,
+body .base-modal__body .catalog-dialog-section h4,
+body .base-modal__body .warehouse-dialog-section h4 {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  grid-column: 1 / -1;
+  margin: 0 0 4px;
+  padding: 10px 0 10px 10px !important;
+  border-bottom: 1px solid var(--spd-p-border-subtle) !important;
+  color: var(--spd-p-text-strong) !important;
+  font-size: var(--spd-font-size-base) !important;
+  font-weight: 700;
+  background: transparent !important;
+}
+
+/* 左侧 3px 主色竖条（与 BaseModal 标题栏的竖条同源） */
+body .base-modal__body .supplier-form-section-title::before,
+body .base-modal__body .manufacturer-form-section-title::before,
+body .base-modal__body .campus-form-section-title::before,
+body .base-modal__body .department-form-section-title::before,
+body .base-modal__body .product-dialog-section h4::before,
+body .base-modal__body .batch-product-section h4::before,
+body .base-modal__body .catalog-dialog-section h4::before,
+body .base-modal__body .warehouse-dialog-section h4::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 12px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--spd-p-accent-bar-gradient);
+}
+
+/* 旧的下划线渐变装饰条去掉，避免出现两条线 */
+body .base-modal__body .supplier-form-section-title::after,
+body .base-modal__body .manufacturer-form-section-title::after,
+body .base-modal__body .campus-form-section-title::after,
+body .base-modal__body .department-form-section-title::after {
+  content: none !important;
+  display: none !important;
+}
+
+/* ---------------------------------------------------------------------
+ * 9.4 底部操作条：旧的自绘操作条类不再出现在 DOM 里；
+ *     若仍有残留（例如内容区内的 sticky 条），让它退回普通流式，
+ *     避免与 BaseModal 的底部操作条叠出双层边框。
+ * --------------------------------------------------------------------- */
+body .base-modal__body .supplier-dialog-actions,
+body .base-modal__body .manufacturer-dialog-actions,
+body .base-modal__body .campus-dialog-actions,
+body .base-modal__body .department-dialog-actions,
+body .base-modal__body .product-dialog-actions,
+body .base-modal__body .batch-product-actions,
+body .base-modal__body .warehouse-dialog-actions,
+body .base-modal__body .warehouse-location-actions {
+  position: static !important;
+  border-top: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}

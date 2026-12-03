@@ -156,3 +156,34 @@ watch(featureCode, loadFeature)
     <p>请从左侧功能菜单重新进入。</p>
   </section>
 </template>
+
+<style scoped>
+/* =====================================================================
+   功能导航页（/features/<group>）· 标准化
+   ---------------------------------------------------------------------
+   【T2 / 单边框】子功能列表外层不再画边框：
+     .module-detail（页面壳）已经有一圈 1px 边框，
+     .feature-list（列表容器）再画一圈就成了「框中框」双边框，
+     而 .feature-row（每一行子功能）本身也各自带边框。
+
+   收敛后的边框层级只有两圈，且互不嵌套：
+     1) .module-detail —— 页面壳，1px 边框（保留）
+     2) .feature-row —— 每个子功能条目，1px 边框（保留）
+
+   .feature-list 作为纯布局容器（grid），不再有自己的边框 / 阴影 / 背景。
+   ===================================================================== */
+.feature-list {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+
+/* 能力清单（.feature-capabilities）与子功能列表同规格处理 */
+.feature-list.feature-capabilities {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+</style>

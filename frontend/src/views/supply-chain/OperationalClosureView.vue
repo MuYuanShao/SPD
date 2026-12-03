@@ -4677,18 +4677,106 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
 </template>
 
 <style scoped>
+.settlement-filters label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.settlement-filters span,
+.settlement-query-hint { color: var(--md-text-secondary, var(--spd-p-text-secondary)); font-size: var(--spd-font-size-sm); }
+.settlement-query-hint { margin: 8px 0 0; }
+
+.delivery-acceptance-page .picking-panel .muted-hint {
+  color: var(--md-text-muted, var(--spd-text-tertiary));
+  font-size: var(--spd-font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.delivery-acceptance-page :is(.picking-panel--requisition, .picking-panel--loose) :is(th, td):last-child {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background: var(--md-bg-card, var(--spd-p-bg)) !important;
+  box-shadow: -1px 0 0 var(--md-border-subtle, var(--spd-border-subtle));
+}
+
+.delivery-acceptance-page :is(.picking-panel--requisition, .picking-panel--loose) thead th:last-child {
+  z-index: 3;
+  background: var(--md-bg-subtle, var(--spd-p-bg-subtle)) !important;
+}
+
+.consumption-section-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--consumption-border);
+}
+
+.consumption-section-title > div {
+  min-width: 0;
+}
+
+.consumption-section-title h3 {
+  margin: 0;
+  color: var(--spd-p-text);
+  font-size: var(--spd-font-size-lg);
+  font-weight: 600;
+}
+
+.consumption-section-description {
+  display: block !important;
+  margin: 4px 0 0;
+  color: var(--consumption-muted);
+  font-size: var(--spd-font-size-sm);
+  line-height: var(--spd-lh-base);
+}
+
+.consumption-section-icon.is-history {
+  color: var(--consumption-green);
+  background: var(--spd-p-success-bg);
+}
+.consumption-saas-page .consumption-form-grid > label {
+  min-width: 0;
+}
+
+.consumption-saas-page .consumption-form-grid > label > span {
+  margin-bottom: 0;
+  color: var(--spd-p-field-label);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+}
+.shortage-task-page .spd-action-bar {
+  margin-bottom: 12px;
+}
+
+.shortage-task-page .spd-action-bar .section-title {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.shortage-task-page .spd-action-bar__aside {
+  gap: 10px;
+}
+
+.shortage-task-page .spd-action-bar__aside .consumption-action-hint,
+.shortage-task-page .spd-action-bar__aside .delivery-action-hint {
+  max-width: 640px;
+}
+
+</style>
+
+<style scoped>
 .settlement-query {
   padding: 12px 16px;
 }
 /* 结算 / 拣配 / 红冲 / 召回 各筛选区统一样式 */
+/* 【T7】结算筛选已迁移到 SpdFilterBar：字段栅格与右侧操作区
+   （重置 → 查询）统一由共享样式表 styles/components/spd-filter-bar.css 接管，
+   这里不再重复定义栅格，避免两套规则互相覆盖。 */
 .settlement-filters {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
-  gap: 10px 12px;
-}
-.settlement-filters label {
-  display: grid;
-  gap: 5px;
   min-width: 0;
 }
 .settlement-query-actions {
@@ -4697,9 +4785,14 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   flex-wrap: wrap;
   gap: 8px;
 }
-.settlement-filters span,
-.settlement-query-hint { color: var(--md-text-secondary, var(--spd-p-text-secondary)); font-size: var(--spd-font-size-sm); }
-.settlement-query-hint { margin: 8px 0 0; }
+.settlement-filters span { color: var(--md-text-secondary, var(--spd-p-text-secondary)); font-size: var(--spd-font-size-sm); }
+
+/* 【T1】Element Plus 日期选择器：撑满筛选字段宽度，
+   高度由 styles/components/spd-input.css 的共享规则锁死（34px）。 */
+.oc-date-picker {
+  width: 100%;
+  min-width: 0;
+}
 /* =====================================================================
    拣配配送 delivery-acceptance-page
    ---------------------------------------------------------------------
@@ -4727,16 +4820,50 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   border-radius: var(--spd-radius-md, 10px);
 }
 
-/* ---------- 操作卡片：查询 + 拣配工作台合并为一块 ---------- */
+/* ---------- 操作卡片：查询 + 拣配工作台合并为一块 ----------
+   【单边框 / 扁平化】用户报「拣配配送……列表去掉外层边框」。
+
+   【根因】这一层 .hospital-catalog-panel.delivery-workspace-card 自带
+   1px 边框 + 圆角 + 白底 + 浅阴影 + 16px/18px 内边距，
+   里面又同时装着：
+     · <SpdFilterBar>  —— 自带 1px 边框 + 圆角
+     · .picking-panel--requisition → .md-table-card —— 再自带 1px 边框
+   → 用户看到的是「框里还有框」（实测三层描边）。
+
+   【修法】与标准页「待审批目录」（.approval-list-card 同样拍平）同构：
+     · 外壳拍平（border / 圆角 / 阴影 / 底色 / 内边距全清）；
+     · 只保留 .spd-filter-bar 与 .md-table-card 各自那一圈标准边框；
+     · 两者作为**并列的兄弟节点**坐在页面底色上，中间留 14px 呼吸间距。
+
+   ⚠️ 全局 .hospital-catalog-panel 的边框 / 底色 / 阴影都带 !important，
+      这里同样带 !important，靠
+      「.delivery-acceptance-page > .delivery-workspace-card」(0,2,0)
+      > 全局的 (0,1,0) 稳压。 */
 .delivery-acceptance-page > .delivery-workspace-card {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 16px 18px 18px;
-  background: var(--md-bg-card, var(--spd-p-bg));
-  border: 1px solid var(--md-border, var(--spd-border-subtle));
-  border-radius: var(--md-radius-md, 10px);
-  box-shadow: var(--spd-p-shadow-1);
+  padding: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  /* 【T2】卡片吃掉页面剩余高度，拣配工作台再按比例分给列表，
+     页面因此不会被撑出滚动条，列表也不会留下死区。 */
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 筛选栏与下方列表卡片之间保留可见间距（不贴边）。 */
+.delivery-acceptance-page > .delivery-workspace-card > .spd-filter-bar {
+  margin-bottom: 0;
+}
+
+/* 页签条不再自带分隔线 —— 它上方的筛选栏、下方的列表卡片
+   各自有一圈标准边框，再画一条横线会形成三条紧挨着的横线。 */
+.delivery-acceptance-page > .delivery-workspace-card > .delivery-tabs {
+  border-bottom: 0;
+  padding-bottom: 0;
 }
 
 .delivery-acceptance-page .delivery-section-title {
@@ -4795,33 +4922,102 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   border-radius: var(--spd-radius-sm, 6px);
 }
 
-/* ---------- 拣配工作台：单列三段式 ---------- */
+/* ---------- 拣配工作台：单列表 + 弹窗 ----------
+   【拣配配送改造】
+   页面只保留一张列表（待拣配申领单），占满页面剩余高度；
+   货源明细（散货 / 定数包 / 唯一码）连同分页与「确认拣配出库」
+   全部移入标准弹窗，不再同屏堆叠三张列表。 */
 .delivery-acceptance-page .picking-workbench {
   display: flex;
   flex-direction: column;
   grid-template-columns: none;
   gap: 12px;
+  /* 唯一的列表吃掉页面剩余高度，表格体成为独立滚动区。 */
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ---- 主列表（待拣配申领单）：占满 ---- */
+.delivery-acceptance-page .picking-panel--requisition {
+  flex: 1 1 100%;
+  min-height: 220px;
+}
+
+/* ---- 弹窗内的货源明细面板（散货 / 定数包 / 唯一码） ---- */
+.delivery-acceptance-page .picking-panel:not(.picking-panel--requisition) {
+  flex: 1 1 100%;
+  min-height: 200px;
+}
+
+/* 列表卡片在面板里必须把剩余高度全部让给表格宿主，
+   否则 useFillHeightTable 量到的宿主高度是「内容高度」，
+   表格就停在内容高度、面板下方留下大片死区。 */
+.delivery-acceptance-page .picking-panel > .md-table-card {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .delivery-acceptance-page .picking-panel {
   display: flex;
   flex-direction: column;
   gap: 0;
-  padding: 0;
-  background: transparent;
-  border: 0;
-  box-shadow: none;
   min-width: 0;
+  /* flex 子项默认 min-height:auto（= 内容高度），
+     不置 0 的话面板不会被压缩，表格仍停在内容高度、页面被撑出滚动条。 */
+  min-height: 0;
+  overflow: hidden;
 }
 
+/* ---------------------------------------------------------------------
+ * 【单边框 / 扁平化】拣配管理列表：只保留 .md-table-card 这一圈边框
+ * ---------------------------------------------------------------------
+ * 用户诉求：「拣配配送的拣配管理……列表去掉外层边框」。
+ *
+ * 【根因】三处叠加：
+ *   1) styles/medical-saas.css 把 .picking-panel 统一成
+ *      「24px 内边距 + 1px 边框 + 12px 圆角 + 阴影」的面板外观，
+ *      而且这几条都带 !important；
+ *   2) 面板内的 .md-table-card 自带 1px 边框 + 圆角；
+ *   3) 表格外壳 .ulc-table-wrap 又带 1px 边框 + 圆角 + 阴影。
+ *   → 用户看到的是「框里还有框」两层（实际三层）描边。
+ *
+ * 【修法】与标准页「待审批目录」同构：
+ *   · 外壳 .picking-panel 拍平（边框 / 圆角 / 阴影 / 底色 / 内边距全清）；
+ *   · 表格外壳 .ulc-table-wrap 的描边一并去掉（网格线保留）；
+ *   · 只保留 .md-table-card 这一圈标准边框。
+ *
+ * ⚠️ 这里的 !important 是必须的：全局 medical-saas.css 的那几条
+ *    也带 !important，只能靠「更高特指度 + !important」压过去。
+ *    特异度：.delivery-acceptance-page .picking-panel[data-v-*] = (0,3,0)
+ *    > 全局的 .picking-panel = (0,1,0)。 */
+.delivery-acceptance-page .picking-panel {
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* 表格外壳不再画第二圈框，只保留卡片那一圈。 */
+.delivery-acceptance-page .picking-panel .ulc-table-wrap {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+
+/* 列表标题：保留有意义的标题「待拣配申领单」，
+   但去掉标题下方的分隔线 —— 下方 .md-table-card 自带一圈边框，
+   标题再画一条横线会形成「两条紧挨着的横线」（观感上又是双线）。 */
 .delivery-acceptance-page .picking-panel .section-title.compact {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 8px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--md-border-subtle, var(--spd-border-subtle));
+  padding-bottom: 0;
+  border-bottom: 0;
 }
 
 .delivery-acceptance-page .picking-panel .section-title.compact h3 {
@@ -4831,11 +5027,305 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   font-weight: 600;
 }
 
-.delivery-acceptance-page .picking-panel .muted-hint {
+/* ---------------------------------------------------------------------
+ * 【拣配配送】提示语只允许出现在**弹窗内**的货源明细面板
+ *
+ * 【根因】用户报「点击申领单行进入拣配出库的提示语不需要」——
+ *   页面级「拣配出库」列表（.picking-panel--requisition）曾带一句
+ *   「共 N 条，请选择需要拣配的申领单」的引导语，点开弹窗后又要再读一遍，
+ *   属于重复提示。
+ *
+ * 【现状】页面级列表的引导语已在【拣配配送改造】里随标题一起去掉；
+ *   页面级列表现在只剩标题「待拣配申领单」（原「拣配出库」副标题
+ *   与弹窗标题同名、用户报「不要拣配出库副标题」，已改成能说明
+ *   列表内容的标题）。
+ *
+ * 【修法】把这条 .muted-hint 样式**收窄**到弹窗内的三个货源面板
+ *   （唯一码 / 定数包 / 散货，它们展示「已选 / 待拣配」的进度），
+ *   页面级列表即使再写 .muted-hint 也不会被这条规则兜住，
+ *   避免提示语重新长回页面上。
+ * ------------------------------------------------------------------- */
+.delivery-acceptance-page .picking-panel:not(.picking-panel--requisition) .muted-hint {
   color: var(--md-text-muted, var(--spd-text-tertiary));
   font-size: var(--spd-font-size-xs);
   font-variant-numeric: tabular-nums;
 }
+
+/* ---------- 【拣配配送改造】拣配出库弹窗 ----------
+   标准弹窗形态：
+     - align-center 居中于视口；
+     - 浅色标准头（3px 主色竖条由 global-standards.override.css 统一提供）；
+     - 纯白主体 + 标准底部按钮条（1px 上边框）。
+   弹窗内只放**一张**货源明细表 + 它的分页 + 底部「确认拣配出库」。
+   ------------------------------------------------------------------- */
+
+.picking-dialog__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+/* ---------------------------------------------------------------------
+ * 【拣配出库弹窗】消除「双层边框」
+ * ---------------------------------------------------------------------
+ * 【根因】
+ *   弹窗内的货源明细表用的是页面级列表组件 MdDataTableCard，它自带两层框：
+ *     · .md-table-card    → border: 1px + border-radius + box-shadow
+ *                            （styles/master-data/master-data.theme.css）
+ *     · .ulc-table-wrap   → border: 1px + border-radius + box-shadow
+ *                            （styles/list/unified-list.css）
+ *   BaseModal 的内容区本身是纯白的 → 两者叠在白底上，
+ *   用户看到的就是**框里还有框**（用户原话「不要使用两个边框，
+ *   你列表外层的边框去掉」）。
+ *
+ * 【修法 —— 与标准弹窗内容层同构】
+ *   弹窗内只保留**表格自身**的分隔线：
+ *     · .md-table-card  拍平（border / radius / shadow / 底色全清）
+ *     · .ulc-table-wrap 拍平（border / radius / shadow 全清）
+ *     · 表格的表头下边框 / 行分隔线由 .spd-modal-el-table 保留
+ *
+ * ⚠️ 这里的 !important 是必须的：上面两条全局规则本身没有 !important，
+ *    但 .md-table-card / .ulc-table-wrap 的选择器特指度与本文件里的
+ *    scoped 规则相当，必须靠「.base-modal .picking-dialog__card」这一层
+ *    额外限定（特异度 0,3,0 > 0,1,0）压过去；
+ *    底色/圆角同理，用 !important 兜底。
+ *
+ * ⚠️ 另一个必须用 :deep() 的原因：scoped 样式只给**选择器最后一段**
+ *    打上 data-v-* 标记，而 .md-table-wrap / .ulc-table-wrap /
+ *    .md-table-toolbar / .el-table__body 都是子组件内部节点，
+ *    不带本组件的 data-v-* → 必须用 :deep() 才能命中。
+ * ------------------------------------------------------------------- */
+.base-modal .picking-dialog__card {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  overflow: visible;
+}
+
+/* 表格外壳同样拍平：只留表格自身的分隔线，不再画第二圈框 */
+.base-modal .picking-dialog__card :deep(.md-table-wrap),
+.base-modal .picking-dialog__card :deep(.ulc-table-wrap) {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  overflow: visible;
+}
+
+/* 卡片工具条不再画下边框 —— 表格表头已有自己的分隔线，
+   工具条再画一条会形成「两条紧挨着的横线」（观感上又是双线）。 */
+.base-modal .picking-dialog__card :deep(.md-table-toolbar) {
+  border-bottom: 0 !important;
+  padding: 0 0 8px;
+  background: transparent !important;
+}
+
+/* 弹窗内的列表不做斑马纹：el-table 的 stripe 属性已在模板里去掉，
+   这里再兜底一次，确保历史 localStorage / 其它路径带来的 striped 行
+   也保持纯白（标准：纯白行 + 保留 Hover 高亮）。 */
+.base-modal .picking-dialog__card :deep(.el-table__body tr.el-table__row td.el-table__cell),
+.base-modal .picking-dialog__card :deep(.el-table__body tr.el-table__row--striped td.el-table__cell) {
+  background-color: var(--spd-p-bg) !important;
+}
+
+/* ---------------------------------------------------------------------
+ * 【拣配出库弹窗】列表不被截断
+ * ---------------------------------------------------------------------
+ * 【根因】
+ *   弹窗内容区是 `max-height: 78vh; overflow-y: auto` 的独立滚动容器，
+ *   页面那套「.ulc-table-wrap 由页面 flex 撑满 → 表格 max-height = 宿主高度」
+ *   的分配在弹窗内**根本不存在**；.md-table-card 又是 `overflow: hidden`，
+ *   于是表格高度算错 → 表体被裁掉一截（用户原话「列表被截断了」）。
+ *
+ * 【修法】
+ *   1) 模板里改用固定上限 PICKING_DIALOG_TABLE_MAX_HEIGHT（见脚本区注释）；
+ *   2) 这里让 .md-table-card / .md-table-wrap / .ulc-table-wrap 在弹窗内
+ *      **不参与高度分配**（flex 初始值 + min-height:0 + overflow:visible），
+ *      表格按自己的 max-height 撑开，超出部分由 el-table 内部滚动，
+ *      分页条跟在表格下方正常显示；
+ *   3) 分页条不吸顶、不裁切。
+ * ------------------------------------------------------------------- */
+.base-modal .picking-dialog__card {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  min-height: 0;
+}
+
+.base-modal .picking-dialog__card :deep(.md-table-wrap) {
+  flex: 0 0 auto;
+  min-height: 0;
+}
+
+.base-modal .picking-dialog__card :deep(.ulc-table-wrap) {
+  flex: 0 0 auto;
+  min-height: 0;
+  max-height: none;
+}
+
+/* 表体超出上限时由 el-table 自己滚动（表头保持可见） */
+.base-modal .picking-dialog__card :deep(.el-table__body-wrapper) {
+  overflow-y: auto;
+}
+
+/* 分页条完整显示、不被裁切 */
+.base-modal .picking-dialog__card :deep(.md-pagination) {
+  flex: none;
+  margin-top: 8px;
+}
+
+/* ---------------------------------------------------------------------
+ * 【拣配出库弹窗】货源明细面板外壳也拍平
+ * ---------------------------------------------------------------------
+ * 【根因】
+ *   .picking-panel 的「拍平」规则都带 .delivery-acceptance-page 前缀，
+ *   而 BaseModal 通过 Teleport 渲染到 <body>，**不在页面壳内**，
+ *   于是弹窗里的 .picking-panel 落回全局样式
+ *   （styles/main.css + styles/medical-saas.css）：
+ *   24px 内边距 + 1px 边框 + 12px 圆角 + 浅阴影
+ *   → 弹窗里又出现一圈「框中框」。
+ *
+ * 【修法】
+ *   在 .base-modal 作用域内把 .picking-panel 拍平：
+ *   边框 / 圆角 / 阴影 / 底色 / 内边距全清，只保留小节标题与表格。
+ * ------------------------------------------------------------------- */
+.base-modal .picking-dialog__body .picking-panel {
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  overflow: visible;
+  min-height: 0;
+}
+
+/* 小节标题：保留标题文字，但去掉标题下方的分隔线
+   （下方表格表头已有自己的分隔线，两条线紧挨着会形成「双线」）。 */
+.base-modal .picking-dialog__body .picking-panel :deep(.section-title.compact) {
+  padding: 0 0 8px;
+  border-bottom: 0;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.base-modal .picking-dialog__body .picking-panel :deep(.section-title.compact h3) {
+  margin: 0;
+  font-size: var(--spd-font-size-lg);
+  font-weight: 600;
+  color: var(--md-text-heading, var(--spd-text-heading));
+}
+
+/* 扫码条：弹窗内不留多余下边距 */
+.base-modal .picking-dialog__body .picking-package-scan {
+  margin-bottom: 10px;
+}
+
+/* =====================================================================
+ * 【登记消耗确认弹窗】选择 + 确认两段式
+ * ---------------------------------------------------------------------
+ * 用户原话：「应该点击出现弹窗要用户去做选择，再去消耗，
+ *   点一下报错的流程有问题」。
+ *
+ * 【本段的作用】
+ *   1) 弹窗内容分两段：上「选择商品 / 填数量」，下「消耗摘要」，
+ *      结构与标准弹窗模板 .spd-modal-split 一致；
+ *   2) 弹窗内的表单控件走 .spd-modal-form 的单层边框 + 34px 高度，
+ *      不再出现「框中框」；
+ *   3) 弹窗内的可选商品列表走 .spd-modal-table
+ *      （浅灰表头 + 纯白行 + Hover 高亮 + 无斑马纹），
+ *      列数 4 列，在 6 列上限之内；
+ *   4) 摘要块沿用既有 .oc-consumption-summary 规格
+ *      （全局 supply-chain.standard.css 里那组规则以
+ *      .oc-consumption-dialog 为前缀，这里补上该类名即可复用）。
+ *
+ * ⚠️ scoped 注意事项：弹窗内容通过 Teleport 渲染到 <body>，
+ *    但 scoped 只看**属性标记**不看 DOM 位置，
+ *    所以本组件模板里的节点仍然带 data-v-*，规则照常命中；
+ *    子组件内部节点（.spd-modal-form 的 label / .spd-modal-table 的 th）
+ *    则必须用 :deep()。
+ * ===================================================================== */
+.oc-consumption-dialog {
+  gap: 14px;
+}
+
+/* 选择区：两列栅格，扫码行占满整行 */
+.oc-consumption-dialog .spd-modal-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+
+.oc-consumption-dialog .oc-consumption-dialog__code {
+  grid-column: 1 / -1;
+}
+
+.oc-consumption-dialog .oc-consumption-dialog__list-title {
+  grid-column: 1 / -1;
+}
+
+/* 小节标题：左标题 + 右提示，整体压紧 */
+.oc-consumption-dialog .oc-consumption-dialog__list-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0;
+  font-size: var(--spd-font-size-base);
+  font-weight: 600;
+  color: var(--spd-p-text);
+}
+
+.oc-consumption-dialog .oc-consumption-dialog__list-title .muted-hint {
+  color: var(--spd-p-text-muted, var(--spd-p-text-secondary));
+  font-size: var(--spd-font-size-xs);
+  font-weight: 400;
+}
+
+/* 扫码 / 输码行：输入框 + 查询按钮并排，按钮与输入框同高 */
+.oc-consumption-dialog .oc-consumption-dialog__code-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.oc-consumption-dialog .oc-consumption-dialog__code-row > input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.oc-consumption-dialog .oc-consumption-dialog__code-row .spd-btn {
+  flex: 0 0 auto;
+  height: var(--spd-p-field-height, 34px);
+}
+
+/* 可选商品列表：外层不画框（列表自身有表头下边框） */
+.oc-consumption-dialog .oc-consumption-dialog__list {
+  grid-column: 1 / -1;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  max-height: 260px;
+  overflow: auto;
+}
+
+/* 选中的行：加浅主色底 + 左侧主色竖条，提示「当前选中哪一行」 */
+.oc-consumption-dialog .oc-consumption-dialog__list tbody tr.is-selected td {
+  background: var(--spd-p-primary-bg, #eef4f3) !important;
+  box-shadow: inset 3px 0 0 var(--spd-p-primary, #1f6f6d);
+  font-weight: 600;
+}
+
+/* 摘要块：沿用全局 .oc-consumption-summary 规格（该组规则需要
+   .oc-consumption-dialog 这个祖先类名，模板里已挂上）。 */
+.oc-consumption-dialog .oc-consumption-summary {
+  min-width: 0;
+}
+
+
+
 
 /* 扫码条：定数包类型 */
 .delivery-acceptance-page .picking-package-scan {
@@ -4916,18 +5406,22 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   border-radius: 0;
 }
 
-.delivery-acceptance-page :is(.picking-panel--requisition, .picking-panel--loose) :is(th, td):last-child {
-  position: sticky;
-  right: 0;
-  z-index: 1;
-  background: var(--md-bg-card, var(--spd-p-bg)) !important;
-  box-shadow: -1px 0 0 var(--md-border-subtle, var(--spd-border-subtle));
-}
+/* 【T2 · 修复「最后一列没有表头」】
+   ---------------------------------------------------------------------
+   下面这组规则原本是给**旧版原生表格**（.purchase-detail-table）写的：
+   末列冻结 + 末列表头用浅色底。
+   拣配配送改用 el-table 之后，这些选择器仍然命中了 el-table 的
+   th / td —— 于是「末列表头」被强制刷成浅色底，
+   而表头文字是白色（标准表头规则），结果就是
+   **白字压浅底：最后一列看起来根本没有表头**。
 
-.delivery-acceptance-page :is(.picking-panel--requisition, .picking-panel--loose) thead th:last-child {
-  z-index: 3;
-  background: var(--md-bg-subtle, var(--spd-p-bg-subtle)) !important;
-}
+   现在统一列表的表头配色统一由 styles/list/unified-list.css 的
+   `.spd-unified-list .ulc-table .el-table__header th.el-table__cell`
+   负责（主色实底 + 白字），
+   固定列由 useActionColumnFix（fixed="right"）负责，
+   这里不再重复设置底色与 sticky 定位，避免两套规则互相覆盖。 */
+/* 末列表头配色统一交给统一列表样式表
+   （styles/list/unified-list.css），这里不再重复覆盖。 */
 
 .delivery-acceptance-page .picking-panel--requisition tbody tr.selected td {
   background: color-mix(in srgb, var(--md-primary, var(--primary)) 8%, var(--spd-p-bg)) !important;
@@ -5138,38 +5632,17 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   box-shadow: var(--spd-p-shadow-1);
 }
 
-.consumption-section-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 14px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--consumption-border);
-}
+/* 【已删除 · 科室消耗的区块标题样式】
+   .consumption-section-title / .consumption-section-title > div /
+   .consumption-section-title h3 / .consumption-section-description /
+   .consumption-section-icon.is-history
 
-.consumption-section-title > div {
-  min-width: 0;
-}
-
-.consumption-section-title h3 {
-  margin: 0;
-  color: var(--spd-p-text);
-  font-size: var(--spd-font-size-lg);
-  font-weight: 600;
-}
-
-.consumption-section-description {
-  display: block !important;
-  margin: 4px 0 0;
-  color: var(--consumption-muted);
-  font-size: var(--spd-font-size-sm);
-  line-height: var(--spd-lh-base);
-}
-
-.consumption-section-icon.is-history {
-  color: var(--consumption-green);
-  background: var(--spd-p-success-bg);
-}
+   【根因】科室消耗页的标题块（「消耗记录」+ 说明文字）已按用户诉求删除
+   （模板里改成 v-if="type !== 'consumption'"，页面直接进入
+   「筛选 → 列表 → 分页」，与标准页一致），
+   这些选择器在全站都找不到对应元素，属于死规则。
+   `.consumption-section-icon` 的基础样式仍与 .consumption-stat-icon 共用，
+   故只删掉 .is-history 这个变体（历史列表标题图标已不存在）。 */
 
 .consumption-live-badge {
   display: inline-flex;
@@ -5201,24 +5674,120 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
    字段只能落在唯一一条 1fr 轨道上 → 每个字段仅 106px 宽（低于 160px 下限），
    5 个字段全部竖着叠在一列里（用户报「筛选部分全部叠在一起了」）。
 
-   现在只保留页面需要的「上分隔线 + 顶部留白」，
-   字段排布完全交给 SpdFilterBar 自己的 .spd-filter-bar__fields
-   （repeat(auto-fit, minmax(160px, 1fr))）按容器宽度自动换行。 */
+   现在字段排布完全交给 SpdFilterBar 自己的 .spd-filter-bar__fields
+   （repeat(auto-fit, minmax(160px, 1fr))）按容器宽度自动换行。
+
+   ---------------------------------------------------------------------
+   【根因 · 筛选栏内边距被手写覆盖】
+   `padding-top: 0` 这条是本页**手写覆盖**标准筛选栏内边距的元凶：
+   .consumption-form-grid 这个类是通过 :class 直接挂在 <SpdFilterBar>
+   **根元素**上的（不是挂在里面的字段栅格上），
+   于是 `padding-top: 0` 把 styles/components/spd-filter-bar.css 里
+   标准筛选栏的 `padding: 16px 18px` 的上内边距清成了 0
+   → 筛选栏第一行标签紧贴上边框（实测 padding 变成 "0px 18px 16px"），
+     整个筛选区看上去「上边被切掉一块」。
+
+   【修法】把上内边距恢复成标准值（16px），
+   不再手写覆盖组件的内边距 —— 内边距统一由
+   styles/components/spd-filter-bar.css 提供。
+   （外层 .consumption-entry-card 已经去边框，不再需要靠顶部分隔线
+     来区分层次，因此这里也不需要 border-top。）
+   ------------------------------------------------------------------- */
 .consumption-saas-page .consumption-form-grid {
-  padding-top: 20px;
-  /* 顶部分隔线用标准边框色（--spd-p-border），
-     此前用 --spd-p-bg-muted（#eef3f5）覆盖了 <SpdFilterBar> 的
-     1px solid var(--spd-p-border) 边框，导致筛选栏上边框偏淡、与其它页面不一致。 */
-  border-top: 1px solid var(--spd-p-border);
+  /* 恢复标准筛选栏内边距（16px 18px）；不再手写覆盖组件内边距。 */
+  padding: 16px 18px;
 }
 
-/* 字段标签：与 SpdFilterBar 的标准标签规则（--spd-p-field-label / sm / 600）一致，
-   这里只保留页面需要的标签与控件间距，不再另立一套颜色与字号。 */
-.consumption-saas-page .consumption-form-grid > label {
+/* ---------------------------------------------------------------------
+ * 【G4 / 筛选区不要两个边框】
+ *
+ * 现状：科室消耗的登记区被包在 .hospital-catalog-panel.consumption-entry-card 里，
+ *       而 .hospital-catalog-panel 自身带 1px 边框 + 圆角 + 阴影，
+ *       里面的 <SpdFilterBar> 又带 1px 边框 + 圆角
+ *       → 用户看到的是「框里还有框」两层边框。
+ *
+ * 现在：登记区外层不再画边框 / 圆角 / 阴影 / 背景，
+ *       只保留内边距与栅格间距；
+ *       视觉边界完全交给筛选栏自己与下方表格卡片（两者是并列的兄弟节点，
+ *       与标准页 PendingProductCatalogView 的结构一致）。
+ * ------------------------------------------------------------------- */
+.consumption-saas-page .consumption-entry-card {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding: 0 !important;
+  gap: 14px;
+}
+
+/* 登记区内的表格卡片与筛选栏之间保留外边距（标准页同样有这段留白）。 */
+.consumption-saas-page .consumption-entry-card > .spd-filter-bar {
+  margin-bottom: 16px;
+}
+
+/* ---------------------------------------------------------------------
+ * 【标准化 · 消耗记录列表：单边框 + 与筛选栏的呼吸间距】
+ *
+ * 科室消耗去掉区块标题后，这一层外壳里只剩一张 .md-table-card，
+ * 而 .hospital-catalog-panel 自身带 1px 边框 + 圆角 + 白底 + 浅阴影，
+ * .md-table-card 又带 1px 边框，.ulc-table-wrap 再带 1px 边框
+ * → 实测是**三层描边**（用户报「框套框」）。
+ *
+ * 现在与标准页「待审批目录」完全同构：
+ *   · 外壳拍平（border/圆角/阴影/背景/内边距全清）
+ *   · 只保留 .md-table-card 这一圈标准边框
+ *   · 表格外壳 .ulc-table-wrap 的描边一并去掉（网格线保留）
+ *   · 筛选栏与列表卡片之间留 16px 呼吸间距（同标准页）
+ * ------------------------------------------------------------------- */
+.consumption-saas-page .consumption-history-card {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  gap: 0;
+}
+
+/* 表格外壳（.ulc-table-wrap）不再画第二圈框，只保留卡片那一圈。 */
+.consumption-saas-page .consumption-history-card .ulc-table-wrap {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+
+/* ---------------------------------------------------------------------
+ * 【标准化 · 科室消耗：筛选栏标签与控件的间距（10px）】
+ *
+ * ⚠️ 这里**必须**用 :deep() 才能命中：
+ *   .spd-filter-bar__fields 是 <SpdFilterBar> 组件**内部**的元素，
+ *   它不会带父组件的 data-v-xxxx 属性；
+ *   而 scoped CSS 编译后会把属性选择器加到**最后一个**复合选择器上，
+ *   写成 `.consumption-form-grid .spd-filter-bar__fields > label[data-v-x]`
+ *   时属性落在 label 上（label 是插槽内容，属父作用域，确实带属性），
+ *   但中间的 .spd-filter-bar__fields 仍需匹配 —— 这条其实成立。
+ *   真正空转的历史原因有二：
+ *     ① 曾写成 `.consumption-form-grid > label`（直接子选择），
+ *        而 label 实际在 .spd-filter-bar__fields 里 → 匹配不到；
+ *     ② .spd-filter-bar__fields 上没有 data-v 属性，
+ *        改用 :deep() 包裹后代部分即可稳定命中。
+ *
+ * 目标：标准筛选栏字段栅格是 `display: grid; gap: 5px`，
+ *      标签文字与控件之间只有 5px，实测文字几乎贴着控件上边框
+ *      （用户报「文字离边框的距离要加大」）。
+ *      这里把本页的标签→控件间距放大到 10px：
+ *        · 只加「标签与控件之间」的间距，栅格的行间距 / 列间距不变；
+ *        · 标签字号、行高仍走标准令牌，不另立一套排版。
+ *      ⚠️ 写在 label 上而不是 .spd-filter-bar__fields 上：
+ *         后者是**栅格容器**，那里的 gap 是「行间距 + 列间距」，
+ *         在那里加大会把整个字段栅格拉散，不是用户要的效果。
+ * ------------------------------------------------------------------- */
+.consumption-saas-page .consumption-form-grid :deep(.spd-filter-bar__fields > label) {
   min-width: 0;
+  gap: 10px;
 }
 
-.consumption-saas-page .consumption-form-grid > label > span {
+.consumption-saas-page .consumption-form-grid :deep(.spd-filter-bar__fields > label > span) {
   margin-bottom: 0;
   color: var(--spd-p-field-label);
   font-size: var(--spd-font-size-sm);
@@ -5279,6 +5848,45 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
 .consumption-saas-page .consumption-resolved small {
   color: var(--spd-p-success);
 }
+
+/* 【消耗登记】已消耗数量 / 还可消耗数量
+   —— 两个数字来自后端账本，标签与数值用不同字重区分，
+   数值使用等宽数字，避免跳动。 */
+.consumption-saas-page .consumption-resolved-qty {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--spd-p-success-border);
+}
+
+.consumption-saas-page .consumption-resolved-qty em {
+  font-style: normal;
+  font-size: var(--spd-font-size-sm);
+  color: var(--spd-p-text-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 【消耗记录】登记 / 反消耗 / 红冲 三类结果的标签
+   ---------------------------------------------------------------------
+   用户报「记录类型的状态条的文字要居中」。
+   现在这一列改用全站唯一的状态条组件 SpdStatusChip，
+   它的几何 / 配色全部来自 styles/components/spd-status-chip.css，
+   本身已经带 justify-content:center + text-align:center；
+   这里只做两件事：
+     1. 把状态条在单元格里水平居中（列已设 align="center"，
+        再兜一层 margin 保险，避免 el-table 的 align 只作用于表头）；
+     2. 不再自带底色 / 文字色 —— 配色交给状态条组件，
+        避免本页另立一套「状态条配色」造成全站不一致。 */
+.oc-consumption-record-type {
+  margin: 0 auto;
+  justify-content: center;
+  text-align: center;
+}
+
+/* 【G5】反消耗确认弹窗使用全站标准组件 SpdConfirmDialog（视口居中），
+   这里不需要额外的页面级覆盖。 */
 
 .consumption-action-row {
   display: flex;
@@ -5774,6 +6382,104 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
 }
 
 /* =====================================================================
+   召回与隔离 / PDA 离线记录 / 结算对账 / 红冲管理
+   ---------------------------------------------------------------------
+   【标准化 · 筛选区与列表之间不要「嵌套边框」】
+   这四页的筛选区（SpdFilterBar）与列表卡片（MdDataTableCard）
+   都被包在同一个 .hospital-catalog-panel 外壳里，而外壳自带
+   1px 边框 + 圆角 + 白底 + 浅阴影（全局 styles/main.css、
+   styles/spd-override.css、styles/theme.css 均带 !important），
+   内层的筛选栏与列表卡片又各自带一圈边框
+   → 实测是「框里还有框」的多层描边（用户报「框套框」）。
+
+   【修法】与标准页「待审批目录」（.approval-list-card 拍平）
+   及本页「科室消耗」（.consumption-history-card 拍平）完全同构：
+     · 外壳拍平：border / 圆角 / 阴影 / 底色 / 内边距全清，
+       视觉边界完全交给内层的筛选栏与列表卡片；
+     · 只保留 .md-table-card 与 .spd-filter-bar 各自那一圈标准边框；
+     · 表格外壳 .ulc-table-wrap 不再画第二圈框（表格网格线保留）；
+     · 筛选栏与列表卡片之间留 16px 呼吸间距（同标准页）。
+
+   ⚠️ 特异度说明：全局 .hospital-catalog-panel 的边框 / 底色 / 阴影
+      都带 !important，本页这条覆盖同样带 !important，
+      靠「.recall-isolation-page > .hospital-catalog-panel」(0,2,0)
+      > 全局的 (0,1,0) 稳压。
+   ===================================================================== */
+.recall-isolation-page > .hospital-catalog-panel,
+.pda-offline-page > .hospital-catalog-panel,
+.finance-settlement-page > .hospital-catalog-panel {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  gap: 0;
+}
+
+/* 表格外壳不再画第二圈框，只保留列表卡片那一圈。 */
+.recall-isolation-page > .hospital-catalog-panel .ulc-table-wrap,
+.pda-offline-page > .hospital-catalog-panel .ulc-table-wrap,
+.finance-settlement-page > .hospital-catalog-panel .ulc-table-wrap {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+
+/* 筛选栏与列表卡片之间的呼吸间距（标准页口径 16px）。 */
+.recall-isolation-page > .hospital-catalog-panel .spd-filter-bar,
+.pda-offline-page > .hospital-catalog-panel .spd-filter-bar,
+.finance-settlement-page > .hospital-catalog-panel .spd-filter-bar {
+  margin-bottom: 16px;
+}
+
+/* ---------------------------------------------------------------------
+ * 【标准化 · 结算 / 红冲的筛选区外壳】
+ *
+ * 结算对账与红冲管理的筛选区被包在 .settlement-query 里，
+ * 而 .settlement-query 之前带 12px/16px 内边距 —— 筛选栏因此
+ * 被「内缩」在面板里，与标准页（筛选栏直接坐在页面底色上）不一致。
+ * 现在把这一层也拍平：内边距清零，只保留筛选栏自己那一圈，
+ * 间距交给上面那条 margin-bottom: 16px。
+ * ------------------------------------------------------------------- */
+.finance-settlement-page .settlement-query {
+  padding: 0 !important;
+  background: transparent !important;
+}
+
+/* ---------------------------------------------------------------------
+ * 【红冲消耗弹窗】表单排版
+ *
+ * 弹窗外壳（遮罩 / 头部 / 内容区 / 底部操作条）由
+ * frontend/src/components/common/BaseModal.vue 统一提供，
+ * 这里只描述**内容**的排版规则。
+ * ------------------------------------------------------------------- */
+.oc-red-flush-consume-form {
+  display: grid;
+  gap: 12px;
+}
+
+.oc-red-flush-consume-form label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.oc-red-flush-consume-form label > span {
+  color: var(--spd-p-field-label);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+  line-height: var(--spd-lh-base);
+}
+
+.oc-red-flush-consume-hint {
+  margin: 0;
+  color: var(--spd-p-text-muted);
+  font-size: var(--spd-font-size-sm);
+  line-height: var(--spd-lh-base);
+}
+
+/* =====================================================================
    补货任务 shortage-task-page
    ---------------------------------------------------------------------
    范围：仅 type === 'shortage'（补货任务 / 缺货提醒共用同一 type）。
@@ -5846,6 +6552,61 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   box-shadow: var(--spd-p-shadow-1);
 }
 
+/* ---------- 筛选区：不要「框套框」 ----------
+   【根因】补货任务的筛选栏被包在 .hospital-catalog-panel 里，
+   而 .hospital-catalog-panel 在全局样式里自带
+   1px 边框 + 圆角 + 白底 + 浅阴影 + 18px/20px 内边距
+   （styles/main.css、styles/master-data/master-data-all.override.css、
+   styles/master-data/master-data-list.override.css、styles/theme.css），
+   里面的 <SpdFilterBar> 又自带 1px 边框 + 圆角
+   → 用户看到的是「框里还有框」两层描边（用户报「框套框」）。
+
+   【修法】把筛选区这一层外壳拍平：
+     · border: 0        → 去掉外圈描边，只剩筛选栏自己那一圈
+     · box-shadow: none → 去掉外壳阴影
+     · background       → 透明，不再出现「卡片里的卡片」底色差
+     · padding: 0       → 内边距交给 .spd-filter-bar 自己
+   筛选栏因此**直接坐在页面底色上**，与标准页「待审批目录」
+   （.approval-list-card 同样拍平）的结构完全一致。
+
+   ⚠️ 特异度说明：全局 .hospital-catalog-panel 的边框/底色/阴影都带
+   !important，本页这条覆盖同样带 !important，靠
+   「.shortage-task-page > .hospital-catalog-panel.shortage-filter-panel」
+   这一层的更高特指度稳压（(0,3,0) > 全局的 (0,1,0)）。
+
+   ⚠️ 只拍平**筛选区**这一层外壳；下方「业务单据」列表面板保持
+   卡片外观不变（它需要与上方筛选栏明确区分）。 */
+.shortage-task-page > .hospital-catalog-panel.shortage-filter-panel {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  gap: 0;
+}
+
+/* ---------- 列表面板：单边框（只保留 .md-table-card 那一圈） ----------
+   用户报「补货任务……不要双层边框」。
+   与筛选区同理，下方「业务单据」列表面板原本也是
+   「外壳 1px 边框 + .md-table-card 1px 边框 + .ulc-table-wrap 1px 边框」
+   三层描边；现在外壳与表格外壳一并拍平，
+   只留 .md-table-card 这一圈标准边框（与标准页「待审批目录」一致）。 */
+.shortage-task-page > .hospital-catalog-panel.shortage-list-panel {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  gap: 0;
+}
+
+.shortage-task-page > .hospital-catalog-panel.shortage-list-panel .ulc-table-wrap {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+
 .shortage-task-page .section-title h3 {
   color: var(--md-text-heading, var(--spd-text-heading));
   font-size: var(--spd-font-size-lg);
@@ -5856,29 +6617,17 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   color: var(--md-primary, var(--spd-primary));
 }
 
-/* ---------- 动作条（业务动作标题 + 动作按钮 同行左右分列） ----------
-   用户诉求：「智能补货分析这个按钮不要单独一行，和业务动作在一行，
-   使用 flex 布局的 space-between 分别在两边对齐就好」。
-   基础布局（.spd-action-bar / __main / __aside）由
-   styles/components/spd-filter-bar.css 统一提供，这里只做本页微调：
-   分区标题进入动作条后不再保留自己的下边框（分隔线由动作条统一承担）。 */
-.shortage-task-page .spd-action-bar {
-  margin-bottom: 12px;
-}
-
-.shortage-task-page .spd-action-bar .section-title {
-  margin-bottom: 0;
-  padding-bottom: 0;
-  border-bottom: 0;
-}
-
-.shortage-task-page .spd-action-bar__aside {
-  gap: 10px;
-}
-
-.shortage-task-page .spd-action-bar__aside .consumption-action-hint,
-.shortage-task-page .spd-action-bar__aside .delivery-action-hint {
+/* ---------- 动作条 ----------
+   【标准化 T1】原「业务动作」面板（.spd-action-bar）已整体删除：
+   它的按钮已移入各列表的 MdDataTableCard #toolbar，与「列设置」同一行。
+   这里只保留「拣配提示文案」的样式：它现在位于列表工具条内，
+   靠左排布并允许换行，避免把「列设置」挤出可视区。 */
+.delivery-acceptance-page .md-table-toolbar .delivery-action-hint {
   max-width: 640px;
+  margin-right: auto;
+  color: var(--md-text-secondary, var(--spd-text-secondary));
+  font-size: var(--spd-font-size-sm);
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---------- 表单区 ----------
@@ -6040,7 +6789,7 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   }
 
   .delivery-acceptance-page .delivery-workspace-card {
-    padding: 14px;
+    padding: 0;
   }
 
   .delivery-acceptance-page .delivery-action-row {

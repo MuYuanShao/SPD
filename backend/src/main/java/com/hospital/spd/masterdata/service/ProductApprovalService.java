@@ -149,11 +149,18 @@ public class ProductApprovalService {
                                a.is_high_value, a.is_cold_chain, a.is_quota_managed, a.is_key_monitored,
                                a.storage_condition,
                                a.change_diff, a.submit_by, submitter.dept_id AS submit_dept_id, a.submit_time, a.create_time, a.update_time,
+                               a.initial_review_time, a.final_review_time, a.approve_time,
+                               COALESCE(NULLIF(initial_user.real_name, ''), initial_user.username, CAST(a.initial_review_by AS CHAR)) AS initial_actor,
+                               COALESCE(NULLIF(final_user.real_name, ''), final_user.username, CAST(a.final_review_by AS CHAR)) AS final_actor,
+                               COALESCE(NULLIF(decider.real_name, ''), decider.username, CAST(a.approve_by AS CHAR)) AS decision_actor,
                                a.approve_opinion, a.initial_review_opinion,
                                a.final_review_opinion, a.return_reason, a.reject_reason
                         FROM pending_product_application a
                         LEFT JOIN supplier s ON s.supplier_id = a.supplier_id
                         LEFT JOIN sys_user submitter ON submitter.user_id = a.submit_by
+                        LEFT JOIN sys_user initial_user ON initial_user.user_id = a.initial_review_by
+                        LEFT JOIN sys_user final_user ON final_user.user_id = a.final_review_by
+                        LEFT JOIN sys_user decider ON decider.user_id = a.approve_by
                         WHERE a.application_no = ?
                         """,
                 (rs, rowNum) -> {
@@ -186,7 +193,7 @@ public class ProductApprovalService {
                                 CATALOG_FEATURE_CODE, CATALOG_NODE_CODE,
                                 currentStepOrder(status, approvalSteps), nullableLong(rs, "submit_dept_id"), rs.getLong("submit_by"));
                     }
-                    List<ApprovalTimelineNode> timeline = buildTimeline(status, applicant, submitTime, approvalSteps);
+                    List<ApprovalTimelineNode> timeline = buildTimeline(rs, status, applicant, submitTime, approvalSteps);
                     return ProductApprovalMapper.mapDetail(
                             rs,
                             status,
@@ -269,7 +276,7 @@ public class ProductApprovalService {
         queryArgs.add(pageReq.size());
         queryArgs.add(pageReq.offset());
         List<PendingProductApplicationRow> rows = jdbcTemplate.query("""
-                        SELECT a.application_no, a.application_type, a.product_name, a.product_code,
+                        SELECT a.application_no, a.application_type, a.product_name, a.product_code, a.spec_model,
                                a.registration_no, a.registration_expire_date,
                                a.production_license_no, a.business_license_no,
                                a.manufacturer_name,
@@ -1179,7 +1186,7 @@ public class ProductApprovalService {
                     row.firstCategory(), row.secondCategory(), row.thirdCategory(),
                     row.volumeBased(), row.centralizedProcurement(), row.domestic(),
                     row.chargeable(), row.purchasePrice(), row.purchaseUnit(), row.udiCode(),
-                    row.quotaManaged(), row.keyMonitored(), row.createTime(), row.updateTime()
+                    row.quotaManaged(), row.keyMonitored(), row.createTime(), row.updateTime(), row.specModel()
             ));
         }
         return enriched;
@@ -1223,27 +1230,66 @@ public class ProductApprovalService {
         return steps.isEmpty() ? legacyApprovalSteps() : steps;
     }
 
-    private List<ApprovalTimelineNode> buildTimeline(String status,
-                                                     String applicant,
-                                                     String submitTime,
-                                                     List<ConfiguredApprovalStep> approvalSteps) {
+    private List<ApprovalTimelineNode> buildTimeline(java.sql.ResultSet application, String status, String applicant,
+                                                     String submitTime, List<ConfiguredApprovalStep> steps) throws java.sql.SQLException {
+        int round = application.getInt("approval_round");
+        record Action(int round, int order, String step, String decision, String actor, String time, String opinion) {}
+        List<Action> actions = jdbcTemplate.query("""
+                SELECT h.approval_round, h.step_order, r.step_name, h.action,
+                       COALESCE(NULLIF(u.real_name, ''), u.username, CAST(h.actor_id AS CHAR)) AS actor,
+                       CASE WHEN h.source_type = 'legacy_import' THEN a.approve_time ELSE h.action_time END AS action_time, h.opinion
+                  FROM pending_product_approval_action h
+                  JOIN pending_product_application a ON a.application_id = h.application_id
+                  LEFT JOIN sys_user u ON u.user_id = h.actor_id
+                  LEFT JOIN pending_product_approval_route_step r ON r.application_id = h.application_id
+                       AND r.approval_round = h.approval_round AND r.route_order = h.step_order
+                 WHERE h.application_id = ?
+                 ORDER BY h.approval_round, h.action_time, h.action_id
+                """, (rs, n) -> new Action(rs.getInt("approval_round"), rs.getInt("step_order"),
+                rs.getString("step_name"), rs.getString("action"), rs.getString("actor"),
+                ProductApprovalMapper.formatRecordTimestamp(rs.getTimestamp("action_time")), rs.getString("opinion")),
+                application.getLong("application_id"));
         List<ApprovalTimelineNode> timeline = new ArrayList<>();
         timeline.add(new ApprovalTimelineNode("提交申请", applicant, submitTime, "done"));
-        if ("rejected".equals(status) || "returned".equals(status)) {
-            timeline.add(new ApprovalTimelineNode("审批结束", toStatusLabel(status, approvalSteps), "-", "reject"));
-            return timeline;
+        var recordedSteps = new java.util.HashSet<Integer>();
+        for (Action action : actions) {
+            String name = action.step();
+            if (isBlank(name) && action.round() == round) {
+                name = steps.stream().filter(step -> step.stepOrder() == action.order())
+                        .map(ConfiguredApprovalStep::stepName).findFirst().orElse(null);
+            }
+            String decision = switch (action.decision()) {
+                case "approve" -> "通过";
+                case "return" -> "退回";
+                case "reject" -> "驳回";
+                default -> action.decision();
+            };
+            String title = "第" + action.round() + "轮 · " + (isBlank(name) ? "审批" : name) + " · " + decision;
+            timeline.add(new ApprovalTimelineNode(title, action.actor(), action.time(),
+                    "approve".equals(action.decision()) ? "done" : "reject", action.opinion()));
+            if (action.round() == round) recordedSteps.add(action.order());
         }
-        int currentOrder = currentStepOrder(status, approvalSteps);
-        for (ConfiguredApprovalStep step : approvalSteps) {
-            if ("approved".equals(status) || step.stepOrder() < currentOrder) {
-                timeline.add(new ApprovalTimelineNode(step.stepName(), "通过", "-", "done"));
-            } else if (step.stepOrder() == currentOrder) {
-                timeline.add(new ApprovalTimelineNode(step.stepName(), "待审批", "-", "active"));
-            } else {
-                timeline.add(new ApprovalTimelineNode(step.stepName(), "待处理", "-", "wait"));
+        int currentOrder = currentStepOrder(status, steps);
+        boolean stopped = "rejected".equals(status) || "returned".equals(status);
+        for (ConfiguredApprovalStep step : steps) {
+            boolean completed = "approved".equals(status) || step.stepOrder() < currentOrder;
+            boolean first = step.equals(steps.get(0));
+            boolean last = step.equals(steps.get(steps.size() - 1));
+            String actor = first ? application.getString("initial_actor") : last ? application.getString("final_actor") : null;
+            var time = first ? application.getTimestamp("initial_review_time") : last ? application.getTimestamp("final_review_time") : null;
+            if (!recordedSteps.contains(step.stepOrder()) && (actor != null || time != null || (completed && !stopped))) {
+                timeline.add(new ApprovalTimelineNode(step.stepName(), actor == null ? "未记录" : actor,
+                        ProductApprovalMapper.formatRecordTimestamp(time), "done"));
+            }
+            if (!completed && !stopped) {
+                boolean active = step.stepOrder() == currentOrder;
+                timeline.add(new ApprovalTimelineNode(step.stepName(), active ? "待审批" : "待处理", "-", active ? "active" : "wait"));
             }
         }
-        timeline.add(new ApprovalTimelineNode("审批通过", "approved".equals(status) ? "已完成" : "已处理", "-", "approved".equals(status) ? "done" : "wait"));
+        String actor = application.getString("decision_actor");
+        timeline.add(new ApprovalTimelineNode(stopped ? "审批结束" : "审批通过", actor == null ? "—" : actor,
+                ProductApprovalMapper.formatRecordTimestamp(application.getTimestamp("approve_time")),
+                stopped ? "reject" : "approved".equals(status) ? "done" : "wait"));
         return timeline;
     }
 

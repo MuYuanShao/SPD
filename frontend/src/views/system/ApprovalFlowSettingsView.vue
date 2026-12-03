@@ -704,27 +704,6 @@ onMounted(loadAll)
 </template>
 
 <style scoped>
-/* =====================================================================
-   系统管理 · 审批流设置
-   ---------------------------------------------------------------------
-   设计目标：
-   1. 顶部 4 张主题色 KPI 卡。
-   2. Tab：菜单分组（绿色 underline 激活态）。
-   3. 工具栏：左侧搜索 + 状态过滤 + 右侧动作（重置 / 新增审批流）。
-   4. 列表：行卡（菜单/节点 pill + 状态 badge + 步骤时间线）。
-   5. 弹窗：左基本信息表单，右审批步骤表。
-   ===================================================================== */
-.sys-page {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  width: 100%;
-  min-width: 0;
-  padding: 16px 20px 24px;
-  box-sizing: border-box;
-}
-
-/* ---------- 顶部 4 项 KPI 摘要 ---------- */
 .sys-kpi-card { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 
 .sys-kpi-item {
@@ -767,29 +746,6 @@ onMounted(loadAll)
 .sys-kpi-item.is-green  .sys-kpi-label, .sys-kpi-item.is-green  .sys-kpi-value, .sys-kpi-item.is-green  .sys-kpi-hint { color: var(--spd-p-primary-strong); }
 .sys-kpi-item.is-orange .sys-kpi-label, .sys-kpi-item.is-orange .sys-kpi-value, .sys-kpi-item.is-orange .sys-kpi-hint { color: var(--spd-p-warning-strong); }
 .sys-kpi-item.is-purple .sys-kpi-label, .sys-kpi-item.is-purple .sys-kpi-value, .sys-kpi-item.is-purple .sys-kpi-hint { color: var(--spd-p-primary-strong); }
-
-/* ---------- Tab ---------- */
-.sys-tabs { display: flex; align-items: center; gap: 4px; overflow-x: auto; padding: 0 4px; }
-.sys-tab {
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 8px 14px;
-  border: none; border-bottom: 2px solid transparent; background: transparent;
-  color: var(--spd-text-secondary);
-  font-size: var(--spd-font-size-base); font-weight: 500; cursor: pointer;
-  transition: color 0.15s, border-color 0.15s, background 0.15s;
-  border-radius: 6px 6px 0 0; white-space: nowrap;
-}
-.sys-tab:hover { color: var(--spd-primary); background: var(--spd-p-primary-bg); }
-.sys-tab.active { color: var(--spd-primary); border-bottom-color: var(--spd-primary); background: var(--spd-p-primary-bg); font-weight: 600; }
-.sys-tab-count {
-  display: inline-flex; align-items: center; justify-content: center;
-  min-width: 20px; height: 20px;
-  border-radius: 999px; padding: 0 6px;
-  background: var(--spd-primary); color: var(--spd-p-bg);
-  font-size: var(--spd-font-size-xs); font-weight: 700; line-height: 1;
-}
-
-/* ---------- 工具栏 ---------- */
 .sys-toolbar-panel {
   display: flex; align-items: center; gap: 12px;
   padding: 12px 16px;
@@ -829,8 +785,136 @@ onMounted(loadAll)
 
 .sys-toolbar-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .sys-toolbar-sep { width: 1px; height: 22px; background: var(--spd-p-border); margin: 0 4px; }
+.sys-dialog-mask {
+  position: fixed; inset: 0; z-index: 1000;
+  display: flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--spd-p-text-strong) 50%, transparent); backdrop-filter: blur(2px);
+}
 
-/* ---------- 按钮 ---------- */
+.sys-dialog {
+  background: var(--spd-p-bg); border-radius: var(--spd-radius-lg, 14px);
+  box-shadow: var(--spd-p-shadow-dialog);
+  width: 100%; max-width: 720px; max-height: 90vh;
+  display: flex; flex-direction: column; overflow: hidden;
+  animation: dialog-in 0.2s ease;
+}
+.sys-dialog.sys-dialog-xl { max-width: 960px; }
+@keyframes dialog-in { from { opacity: 0; transform: scale(0.95) translateY(-8px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+
+.sys-dialog-header {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 16px 20px; border-bottom: 1px solid var(--spd-p-border);
+}
+.sys-dialog-header h3 { margin: 0; font-size: var(--spd-font-size-lg); font-weight: 700; color: var(--spd-text-heading); }
+.sys-dialog-header p  { margin: 3px 0 0; font-size: var(--spd-font-size-sm); color: var(--spd-text-tertiary); }
+
+.sys-dialog-body {
+  padding: 16px 20px;
+  overflow-y: auto; flex: 1; min-height: 0;
+  display: flex; flex-direction: column; gap: 16px;
+}
+
+.sys-input, .sys-select {
+  width: 100%; min-height: 32px; height: 32px;
+  border: 1px solid var(--spd-p-border-strong); border-radius: 6px;
+  background: var(--spd-p-bg); color: var(--spd-p-text);
+  padding: 0 10px; font-size: var(--spd-font-size-base); font-weight: 500;
+  transition: border-color 0.15s;
+}
+.sys-input:focus, .sys-select:focus { outline: none; border-color: var(--spd-p-text-muted); }
+.sys-input:read-only, .sys-select:disabled { background: var(--spd-p-bg-muted); color: var(--spd-p-text-muted); cursor: not-allowed; }
+
+.sys-dialog-footer {
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  padding: 14px 20px; border-top: 1px solid var(--spd-p-border); background: var(--spd-p-bg);
+}
+.sys-table.is-compact th, .sys-table.is-compact td {
+  padding: 6px 8px; font-size: var(--spd-font-size-sm);
+}
+
+.sys-table { width: 100%; border-collapse: collapse; font-size: var(--spd-font-size-base); }
+.sys-table thead tr {
+  background: linear-gradient(180deg, var(--spd-p-primary-bg) 0%, var(--spd-p-success-bg) 100%);
+  border-bottom: 1px solid var(--spd-p-success);
+}
+.sys-table th {
+  color: var(--spd-p-primary-strong); font-weight: 700; font-size: var(--spd-font-size-table-head);
+  text-align: left; padding: 10px 12px; white-space: nowrap; letter-spacing: 0.3px;
+}
+.sys-table td {
+  padding: 8px 12px; border-bottom: 1px solid var(--spd-p-text-strong);
+  color: var(--spd-p-text-secondary); vertical-align: middle;
+}
+.sys-table tbody tr:hover td { background: var(--spd-p-bg-muted); }
+.sys-table tbody tr:last-child td { border-bottom: none; }
+
+</style>
+
+<style scoped>
+/* =====================================================================
+   系统管理 · 审批流设置
+   ---------------------------------------------------------------------
+   设计目标（统一列表页标准）：
+   1. 无页面标题、无 KPI 概览卡片：筛选区（SpdFilterBar）→ 列表（MdDataTableCard）。
+   2. Tab：菜单分组（绿色 underline 激活态）。
+   3. 动作按钮统一放在列表卡片工具栏。
+   4. 列表：行卡（菜单/节点 pill + 状态 badge + 步骤时间线）。
+   5. 弹窗：统一使用全站标准组件 BaseModal。
+   ===================================================================== */
+.sys-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+  padding: 16px 20px 24px;
+  box-sizing: border-box;
+  flex: 1 1 0%;
+  min-height: 0;
+}
+
+/* 筛选区与列表之间留出略大的纵向间距；列表占满剩余高度 */
+.sys-page > .spd-filter-bar {
+  margin-bottom: 6px;
+}
+
+
+/* ── Tab 高度：固定不被内容压缩 ────────────────────────────────────────────
+   BUG：切到「全部菜单」时 Tab 条高度变小（实测 39px → 17px，标签被裁切）。
+   原因：.sys-page 是 flex 列容器，.sys-tabs 作为 flex item 默认 flex-shrink: 1；
+        且 overflow-x: auto 会把 min-height 解析为 0，于是列表变高时
+        Tab 条被压缩。
+   修法：Tab 条 flex: 0 0 auto + 固定 min-height，永不参与压缩；
+        高度富余交给下方列表卡片内部滚动。 */
+.sys-tabs {
+  display: flex; align-items: center; gap: 4px;
+  overflow-x: auto; overflow-y: hidden;
+  padding: 0 4px;
+  flex: 0 0 auto;
+  min-height: 40px;
+  box-sizing: border-box;
+}
+.sys-tab {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 14px;
+  border: none; border-bottom: 2px solid transparent; background: transparent;
+  color: var(--spd-text-secondary);
+  font-size: var(--spd-font-size-base); font-weight: 500; cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+  border-radius: 6px 6px 0 0; white-space: nowrap;
+  flex: 0 0 auto;
+}
+.sys-tab:hover { color: var(--spd-primary); background: var(--spd-p-primary-bg); }
+.sys-tab.active { color: var(--spd-primary); border-bottom-color: var(--spd-primary); background: var(--spd-p-primary-bg); font-weight: 600; }
+.sys-tab-count {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 20px; height: 20px;
+  border-radius: 999px; padding: 0 6px;
+  background: var(--spd-primary); color: var(--spd-p-bg);
+  font-size: var(--spd-font-size-xs); font-weight: 700; line-height: 1;
+}
+
+
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px;
   min-height: 32px; height: 32px; padding: 0 14px;
@@ -895,7 +979,34 @@ onMounted(loadAll)
 .sys-empty p { margin: 0; font-size: var(--spd-font-size-base); }
 
 /* ---------- 列表行卡 ---------- */
-.sys-flow-list { display: flex; flex-direction: column; gap: 10px; }
+/**
+ * 【Tab 面板高度一致】
+ * 列表卡片占满 .sys-page 剩余高度（flex: 1 1 0% + min-height: 0），
+ * 卡片内部（.md-table-wrap）负责滚动，列表自身也允许内部滚动。
+ * 这样「全部菜单」(9 条) 与「采购管理」(3 条) 切换时，
+ * Tab 条与列表面板高度完全一致，不再跳变。
+ */
+.sys-page > .sys-flow-table-card {
+  flex: 1 1 0%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.sys-page > .sys-flow-table-card :deep(.md-table-wrap) {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.sys-flow-list {
+  display: flex; flex-direction: column; gap: 10px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
 
 .sys-flow-card {
   background: var(--spd-p-bg); border: 1px solid var(--spd-p-border); border-radius: var(--spd-radius-md, 10px);
@@ -918,7 +1029,7 @@ onMounted(loadAll)
 
 .sys-flow-card-arrow { color: var(--spd-p-text-muted); display: inline-flex; }
 
-.sys-flow-card-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.sys-flow-card-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 
 .sys-flow-card-meta {
   display: flex; align-items: center; gap: 14px;
@@ -969,49 +1080,20 @@ onMounted(loadAll)
   display: inline-flex; align-items: center;
   border: 1px solid; border-radius: 6px; padding: 1px 8px;
   font-size: var(--spd-font-size-base); font-weight: 600; white-space: nowrap;
-}
-.sys-tag.is-menu  { color: var(--spd-p-info-strong); background: var(--spd-p-border); border-color: var(--spd-p-info-border); }
+}.sys-tag.is-menu  { color: var(--spd-p-info-strong); background: var(--spd-p-border); border-color: var(--spd-p-info-border); }
 .sys-tag.is-node  { color: var(--spd-p-primary); background: var(--spd-p-info-bg); border-color: var(--spd-p-info-border); }
 .sys-tag.is-scope { color: var(--spd-p-warning-text); background: var(--spd-p-warning-bg); border-color: var(--spd-p-warning-border); }
 
 /* 状态条统一走全站通用组件 <SpdStatusChip>（浅色底 + 深色字），
    本页不再保留自绘 badge，避免与按钮混淆。 */
 
-/* ---------- 弹窗 ---------- */
-.sys-dialog-mask {
-  position: fixed; inset: 0; z-index: 1000;
-  display: flex; align-items: center; justify-content: center;
-  background: color-mix(in srgb, var(--spd-p-text-strong) 50%, transparent); backdrop-filter: blur(2px);
-}
-
-.sys-dialog {
-  background: var(--spd-p-bg); border-radius: var(--spd-radius-lg, 14px);
-  box-shadow: var(--spd-p-shadow-dialog);
-  width: 100%; max-width: 720px; max-height: 90vh;
-  display: flex; flex-direction: column; overflow: hidden;
-  animation: dialog-in 0.2s ease;
-}
-.sys-dialog.sys-dialog-xl { max-width: 960px; }
-@keyframes dialog-in { from { opacity: 0; transform: scale(0.95) translateY(-8px); } to { opacity: 1; transform: scale(1) translateY(0); } }
-
-.sys-dialog-header {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 16px 20px; border-bottom: 1px solid var(--spd-p-border);
-}
-.sys-dialog-header h3 { margin: 0; font-size: var(--spd-font-size-lg); font-weight: 700; color: var(--spd-text-heading); }
-.sys-dialog-header p  { margin: 3px 0 0; font-size: var(--spd-font-size-sm); color: var(--spd-text-tertiary); }
-
-.sys-dialog-body {
-  padding: 16px 20px;
-  overflow-y: auto; flex: 1; min-height: 0;
-  display: flex; flex-direction: column; gap: 16px;
-}
-
+/* ---------- 弹窗内容（BaseModal body 内） ---------- */
 .sys-dialog-section {
   border: 1px solid var(--spd-p-border); border-radius: 10px;
   background: var(--spd-p-bg);
   overflow: hidden;
 }
+.sys-dialog-section + .sys-dialog-section { margin-top: 12px; }
 
 .sys-dialog-section-title {
   display: flex; align-items: center; gap: 8px;
@@ -1019,26 +1101,23 @@ onMounted(loadAll)
   background: var(--spd-p-bg);
   border-bottom: 1px solid var(--spd-p-border);
 }
-
 .sys-dialog-section-title h4 {
   margin: 0; font-size: var(--spd-font-size-base); font-weight: 700; color: var(--spd-text-heading);
 }
-
 .sys-dialog-section-icon {
   display: inline-flex; align-items: center; justify-content: center;
   width: 24px; height: 24px; border-radius: 6px;
 }
 .sys-dialog-section-icon.is-green { background: var(--spd-p-success-bg); color: var(--spd-p-success-strong); }
 .sys-dialog-section-icon.is-blue  { background: var(--spd-p-border); color: var(--spd-p-info-strong); }
-
 .sys-dialog-section-meta {
   margin-left: auto;
   font-size: var(--spd-font-size-sm); color: var(--spd-p-text-secondary);
 }
 .sys-dialog-section-meta strong { color: var(--spd-p-success-strong); font-weight: 700; }
-
 .sys-dialog-section .sys-form-grid { padding: 14px; }
 
+/* ---------- 表单控件（与全站字段令牌同高同形，单边框） ---------- */
 .sys-form-grid {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px 14px;
@@ -1046,58 +1125,108 @@ onMounted(loadAll)
 .sys-form-grid label { display: grid; gap: 5px; font-size: var(--spd-font-size-sm); font-weight: 600; color: var(--spd-p-text-secondary); }
 .sys-form-grid label.sys-form-wide { grid-column: 1 / -1; }
 
-.sys-input, .sys-select {
+.sys-input {
   width: 100%; min-height: 32px; height: 32px;
   border: 1px solid var(--spd-p-border-strong); border-radius: 6px;
   background: var(--spd-p-bg); color: var(--spd-p-text);
   padding: 0 10px; font-size: var(--spd-font-size-base); font-weight: 500;
-  transition: border-color 0.15s;
 }
-.sys-input:focus, .sys-select:focus { outline: none; border-color: var(--spd-p-text-muted); }
-/* 只读/禁用态：浅底 + 弱化文字（此前误用近黑底，几乎不可见） */
-.sys-input:read-only, .sys-select:disabled { background: var(--spd-p-bg-muted); color: var(--spd-p-text-muted); cursor: not-allowed; }
+.sys-input:focus { outline: none; border-color: var(--spd-p-text-muted); }
+.sys-input:read-only, .sys-input:disabled { background: var(--spd-p-bg-muted); color: var(--spd-p-text-muted); cursor: not-allowed; }
 .sys-input.is-tiny { min-width: 60px; }
 
-.sys-dialog-footer {
-  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
-  padding: 14px 20px; border-top: 1px solid var(--spd-p-border); background: var(--spd-p-bg);
-}
-
-/* 弹窗内表格（紧凑） */
-.sys-table.is-compact th, .sys-table.is-compact td {
-  padding: 6px 8px; font-size: var(--spd-font-size-sm);
-}
-
+/* ---------- 弹窗内步骤表（el-table 变体） ---------- */
 .sys-table-scroll { overflow-x: auto; }
 
-.sys-table { width: 100%; border-collapse: collapse; font-size: var(--spd-font-size-base); }
-.sys-table thead tr {
-  background: linear-gradient(180deg, var(--spd-p-primary-bg) 0%, var(--spd-p-success-bg) 100%);
-  border-bottom: 1px solid var(--spd-p-success);
+/*
+ * 【弹窗内 el-table 的局部补充】
+ *   表格本体规格（浅灰表头 + 700 加粗 + 纯白行底 + 无斑马纹 + Hover 高亮）
+ *   全部由全局 .base-modal .spd-modal-el-table 提供，这里不重复定义。
+ *   本节只补两处本页特有需求：
+ *     1. 表格内容不换行（列宽由用户拖拽决定，不因内容自动撑开）；
+ *     2. 单元格内的控件与全站字段令牌同高（--spd-p-field-height = 34px）。
+ */
+.sys-step-table :deep(.el-table__cell) {
+  padding: 8px 10px;
 }
-.sys-table th {
-  color: var(--spd-p-primary-strong); font-weight: 700; font-size: var(--spd-font-size-table-head);
-  text-align: left; padding: 10px 12px; white-space: nowrap; letter-spacing: 0.3px;
+.sys-step-table :deep(.cell) {
+  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
 }
-.sys-table td {
-  padding: 8px 12px; border-bottom: 1px solid var(--spd-p-text-strong);
-  color: var(--spd-p-text-secondary); vertical-align: middle;
+/* 单元格内的输入框 / 下拉：单层描边、与全站字段同高 */
+.sys-step-table :deep(.sys-input),
+.sys-step-table :deep(.el-select__wrapper),
+.sys-step-table :deep(.el-input__wrapper) {
+  width: 100%;
+  min-height: var(--spd-p-field-height, 34px);
+  height: var(--spd-p-field-height, 34px);
+  box-sizing: border-box;
 }
-.sys-table tbody tr:hover td { background: var(--spd-p-bg-muted); }
-.sys-table tbody tr:last-child td { border-bottom: none; }
+.sys-step-table :deep(.el-select__wrapper) {
+  padding: 0 8px;
+}
 
-/* ---------- 响应式 ---------- */
+/*
+ * 【操作列 · 按钮排布】
+ *   照抄样板间 WarehouseLocationDialog 的 .warehouse-action-cell /
+ *   .warehouse-action-inner 写法：
+ *   **td 保持默认的 table-cell 布局**（不能改成 inline-flex）——
+ *   td 一旦脱离表格行的匿名单元格布局，行高就不再由它参与计算，
+ *   兄弟列文字换行变高时，操作列的高度不会跟着变高，
+ *   按钮会被挤到上一行 / 下一行之间。
+ *   这里用内部 flex 容器把按钮排成一行并垂直居中。
+ */
+.sys-step-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  min-height: 28px;
+}
+
+/*
+ * 【操作列 · 语义分色】
+ *   「停用 / 启用」走全站按钮注册表 SpdButton（启用=success 绿 / 停用=danger 红），
+ *   「删除」是本页新增的独立 danger 描边按钮：
+ *   停用用实心红、删除用**描边红** —— 同一色系但形态不同，
+ *   既能一眼区分「可逆的停用」与「不可逆的删除」，又不会引入第四种色相。
+ */
+.sys-step-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  font-family: inherit;
+  font-size: var(--spd-font-size-base);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.18s, border-color 0.18s, color 0.18s;
+}
+.sys-step-action-btn.is-danger {
+  background: color-mix(in srgb, var(--spd-p-danger) 10%, transparent);
+  border-color: color-mix(in srgb, var(--spd-p-danger) 28%, transparent);
+  color: var(--spd-p-danger);
+}
+.sys-step-action-btn.is-danger:hover {
+  background: color-mix(in srgb, var(--spd-p-danger) 20%, transparent);
+  border-color: var(--spd-p-danger);
+}
+
 @media (max-width: 1200px) {
-  .sys-kpi-card { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sys-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .sys-toolbar-search { flex: 1; min-width: 0; }
 }
 @media (max-width: 800px) {
   .sys-flow-card-head { flex-direction: column; align-items: flex-start; }
   .sys-flow-step-stat { margin-left: 0; }
 }
 @media (max-width: 640px) {
-  .sys-kpi-card { grid-template-columns: 1fr; }
   .sys-form-grid { grid-template-columns: 1fr; }
   .sys-page { padding: 12px; }
 }

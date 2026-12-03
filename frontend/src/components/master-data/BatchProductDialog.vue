@@ -115,13 +115,6 @@ defineEmits<{
 </template>
 
 <style scoped>
-/* ============================================================
-   批量修改弹窗 —— 与「科室库房目录」弹窗保持同一套视觉标准
-   ------------------------------------------------------------
-   1. 头部：浅色渐变 + 主题色 kicker + 标题 + 说明
-   2. 字段区：浅底卡片，标签 / 输入框字号全部走 --spd-font-size-* 令牌
-   3. 按钮：与标准列表页一致的主色实心按钮
-   ============================================================ */
 .batch-product-dialog {
   width: min(1040px, calc(100vw - 32px));
   max-height: calc(100vh - 32px);
@@ -133,8 +126,6 @@ defineEmits<{
   border-radius: 10px;
   box-shadow: var(--spd-p-shadow-dialog);
 }
-
-/* ===== 头部 ===== */
 .batch-product-header {
   flex: none;
   display: flex;
@@ -166,8 +157,6 @@ defineEmits<{
   font-size: var(--spd-font-size-sm);
   line-height: var(--spd-lh-tight);
 }
-
-/* kicker：主题色小胶囊标签 */
 .batch-product-kicker {
   display: inline-flex;
   align-items: center;
@@ -178,6 +167,17 @@ defineEmits<{
   font-weight: 800;
   letter-spacing: 0.06em;
 }
+
+</style>
+
+<style scoped>
+/* ============================================================
+   批量修改弹窗 —— 内容区样式
+   ------------------------------------------------------------
+   外壳（遮罩 / 头部 / 底部操作条）已迁移到
+   frontend/src/components/common/BaseModal.vue，与全站标准弹窗一致。
+   本文件只保留字段区与分组标题的样式。
+   ============================================================ */
 
 /* 关闭按钮 */
 .batch-product-header .btn-icon {

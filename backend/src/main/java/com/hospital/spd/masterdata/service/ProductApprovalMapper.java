@@ -53,7 +53,8 @@ final class ProductApprovalMapper {
                 rs.getInt("is_quota_managed") == 1,
                 rs.getInt("is_key_monitored") == 1,
                 formatRecordTimestamp(rs.getTimestamp("create_time")),
-                formatRecordTimestamp(rs.getTimestamp("update_time"))
+                formatRecordTimestamp(rs.getTimestamp("update_time")),
+                rs.getString("spec_model")
         );
     }
 
@@ -80,7 +81,7 @@ final class ProductApprovalMapper {
                 rs.getString("supplier_name"),
                 rs.getString("unit"),
                 getBigDecimal(rs, "purchase_price"),
-                getBigDecimal(rs, "retail_price"),
+                rs.getBigDecimal("retail_price"),
                 getBigDecimal(rs, "min_purchase_qty"),
                 rs.getString("purchase_unit"),
                 getBigDecimal(rs, "conversion_rate"),

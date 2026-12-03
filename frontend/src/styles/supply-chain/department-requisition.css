@@ -2,7 +2,9 @@
    DepartmentRequisitionView.vue 的 scoped 样式接管（md-* 设计语言）。
    旧版全局规则（.dept-req-page 边框 / .dept-req-workspace 网格 /
    无标签筛选条 / 表格 1px 全框线 / 800 字重表头）已移除，
-   避免与 scoped 规则叠加冲突。此文件仅保留弹窗内复用到的少量样式。 */
+   避免与 scoped 规则叠加冲突。本文件保留：
+     1) 弹窗内复用到的少量样式；
+     2) 「新增科室申领」标准弹窗的**弹窗本体**样式（必须全局，见下）。 */
 
 .dept-req-table-wrap {
   min-width: 0;
@@ -28,4 +30,278 @@
   color: var(--spd-p-text-muted);
   /* 图片占位符内的图标字形：尺寸固定（白名单：图标尺寸） */
   font-size: var(--spd-font-size-xs);
+}
+
+/* =============================================================================
+   新增科室申领 · 标准弹窗（全局）
+   -----------------------------------------------------------------------------
+   【为什么必须放在全局样式表，而不是 DepartmentRequisitionView.vue 的 scoped 块】
+     <el-dialog> 默认 append-to-body，弹窗根节点被 teleport 到 <body>，
+     Vue 的 scoped 标记（data-v-xxx）只会加到「本组件模板里书写的元素」上，
+     子组件（el-dialog）的根节点拿不到这个标记，因此
+     `.dept-req-standard-dialog.el-dialog[data-v-xxx]`
+     与 `.el-dialog__body[data-v-xxx]` 都匹配不到实际节点（写进 scoped 也不生效）。
+
+   【标准弹窗规格】（与收货验收 .receiving-standard-dialog 完全同构）
+     - align-center：垂直 + 水平居中
+       （Element Plus 靠 `.el-dialog.is-align-center { margin: auto }` 实现，
+        因此这里**不得**再写死 margin，写死会把 auto 解析成 0、弹窗贴到视口顶部）；
+     - 标准头部：浅色渐变底 + 深色字 + 左侧 3px 主色竖条 + 1px 下边框；
+     - 纯白主体；
+     - 标准底部操作条：白底 + 1px 上边框 + 按钮右对齐。
+
+   作用域：本页专有类名 .dept-req-standard-dialog，不会误伤其它页面的 el-dialog。
+   ============================================================================= */
+
+/* ---------- 弹窗本体 ---------- */
+.dept-req-standard-dialog.el-dialog {
+  display: flex !important;
+  flex-direction: column !important;
+  padding: 0 !important;
+  background: var(--spd-p-bg, #fff) !important;
+  overflow: hidden !important;
+  /* ⚠️ 宽度必须在这里显式再写一次：
+     styles/components/modal.css 有一条全局
+       .el-dialog { width: min(1280px, calc(100vw - 64px)) !important; }
+     它会盖过 el-dialog 的 width 属性，让弹窗恒为 1280px。
+     本类名 + .el-dialog 的组合选择器比全局 .el-dialog 更具体，可稳定覆盖
+     （与 receiving-acceptance.css 的 .receiving-standard-dialog 同一处理方式）。 */
+  width: min(1320px, 96vw) !important;
+  max-width: calc(100vw - 64px) !important;
+  max-height: min(calc(100vh - 96px), 92vh) !important;
+}
+
+/* ---------- 标准头部 ---------- */
+.dept-req-standard-dialog .el-dialog__header {
+  flex: 0 0 auto;
+  padding: 0 !important;
+  margin: 0;
+  background: var(--spd-p-bg, #fff) !important;
+}
+
+/* 头部内容容器自带浅底渐变 + 左侧 3px 主色竖条
+   （.el-dialog__header 的 ::after 竖条画在插槽外层容器上，
+    自有容器需自己再画一条才能与标准页一致 —— 同 .receiving-dialog-head）。 */
+.dept-req-standard-dialog .dept-req-dialog-head {
+  position: relative;
+  padding: 14px 18px 14px 22px;
+  background-image: linear-gradient(var(--spd-p-bg-page, #f7fafb) 0%, var(--spd-p-bg, #fff) 100%);
+  background-color: var(--spd-p-bg, #fff);
+  color: var(--spd-p-text-strong, #101820);
+  border-bottom: 1px solid var(--spd-p-border, #d5e0e5);
+}
+
+.dept-req-standard-dialog .dept-req-dialog-head::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--spd-p-accent-bar-gradient);
+  pointer-events: none;
+}
+
+/* 头部关闭按钮：常态中性（浅底 + 灰字），hover 才转危险色 */
+.dept-req-standard-dialog .dept-req-dialog-head .spd-btn {
+  background: var(--spd-p-bg, #fff) !important;
+  border: 1px solid var(--spd-p-border, #d5e0e5) !important;
+  color: var(--spd-p-text-secondary, #4a5a66) !important;
+  box-shadow: none !important;
+}
+
+.dept-req-standard-dialog .dept-req-dialog-head .spd-btn:hover:not(:disabled) {
+  border-color: var(--spd-p-danger, #c0392b) !important;
+  background: var(--spd-p-danger-bg, #fdecea) !important;
+  color: var(--spd-p-danger, #c0392b) !important;
+}
+
+/* ---------- 纯白主体 ---------- */
+.dept-req-standard-dialog .el-dialog__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 14px 18px !important;
+  overflow-y: auto !important;
+  background: var(--spd-p-bg, #fff) !important;
+}
+
+/* ---------- 标准底部操作条 ---------- */
+.dept-req-standard-dialog .el-dialog__footer {
+  flex: 0 0 auto;
+  padding: 12px 18px !important;
+  background: var(--spd-p-bg, #fff) !important;
+  border-top: 1px solid var(--spd-p-border, #d5e0e5) !important;
+}
+
+/* =============================================================================
+   弹窗内的表格与控件：与列表页同一套规格
+   ============================================================================= */
+/* 目录表宿主：吃满剩余高度，表体成为唯一滚动区 */
+.dept-req-standard-dialog .dept-req-catalog {
+  flex: 1 1 auto;
+  min-height: 260px;
+}
+
+/* 弹窗内的标准表格：主色实底 + 加粗白字表头
+   （.spd-unified-list 已挂在弹窗根节点上，命中统一列表的标准表头规格） */
+.dept-req-standard-dialog .ulc-table-wrap {
+  border-top: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* 弹窗内的字段控件：与全站字段令牌等高同形（单边框，无「框中框」） */
+.dept-req-standard-dialog .el-select__wrapper,
+.dept-req-standard-dialog .el-input__wrapper {
+  box-sizing: border-box;
+  height: var(--spd-p-field-height, 34px);
+  min-height: var(--spd-p-field-height, 34px);
+  max-height: var(--spd-p-field-height, 34px);
+  border-radius: var(--spd-p-field-radius, 6px);
+  box-shadow: 0 0 0 var(--spd-p-field-border-width, 1px) var(--spd-p-field-border, #d5e0e5) inset;
+}
+
+.dept-req-standard-dialog .el-select {
+  width: 100%;
+}
+
+/* =============================================================================
+   科室申领明细 / 科室申领审批 · 标准弹窗（全局）
+   -----------------------------------------------------------------------------
+   【标准化·重构】这两个弹窗原来是**自绘**的
+   （DepartmentRequisitionView.vue 里的 .dept-req-modal-backdrop + .dept-req-modal）：
+     - 手写遮罩 + 手写卡片，宽度/高度/居中都由页面自己定，
+       与全站标准弹窗（Element Plus el-dialog）不是同一套规格；
+     - 头部是「标题 + 单号」两行自绘排版，没有左侧 3px 主色竖条；
+     - 底部操作条用自造的 .dept-req-approval-actions（蓝色底），
+       与标准底栏（白底 + 1px 上边框 + 按钮右对齐）不一致；
+     - 明细表上方还塞了「列设置」按钮 —— 弹窗内不放列设置。
+   现改为标准 <el-dialog>，规格与 .dept-req-standard-dialog 完全同构。
+
+   【为什么必须放在全局样式表，而不是 DepartmentRequisitionView.vue 的 scoped 块】
+     <el-dialog> 默认 append-to-body，弹窗根节点被 teleport 到 <body>，
+     Vue 的 scoped 标记（data-v-xxx）只会加到「本组件模板里书写的元素」上，
+     子组件（el-dialog）的根节点拿不到这个标记，因此
+     `.dept-req-detail-dialog.el-dialog[data-v-xxx]`
+     与 `.el-dialog__body[data-v-xxx]` 都匹配不到实际节点（写进 scoped 也不生效）。
+     这里统一用**本页专有类名** .dept-req-detail-dialog 限定作用域，
+     不会误伤其它页面的 el-dialog。
+
+   【标准弹窗规格】
+     - align-center：垂直 + 水平居中
+       （Element Plus 靠 `.el-dialog.is-align-center { margin: auto }` 实现，
+        因此这里**不得**再写死 margin，写死会把 auto 解析成 0、弹窗贴到视口顶部）；
+     - 标准头部：浅色渐变底 + 深色字 + 左侧 3px 主色竖条 + 1px 下边框；
+     - 纯白主体；
+     - 标准底部操作条：白底 + 1px 上边框 + 按钮右对齐。
+   ============================================================================= */
+
+/* ---------- 弹窗本体 ---------- */
+.dept-req-detail-dialog.el-dialog {
+  display: flex !important;
+  flex-direction: column !important;
+  padding: 0 !important;
+  background: var(--spd-p-bg, #fff) !important;
+  overflow: hidden !important;
+  /* ⚠️ 宽度必须在这里显式再写一次：
+     styles/components/modal.css 有一条全局
+       .el-dialog { width: min(1280px, calc(100vw - 64px)) !important; }
+     它会盖过 el-dialog 的 width 属性，让弹窗恒为 1280px。
+     本类名 + .el-dialog 的组合选择器比全局 .el-dialog 更具体，可稳定覆盖。 */
+  width: min(1320px, 96vw) !important;
+  max-width: calc(100vw - 64px) !important;
+  max-height: min(calc(100vh - 96px), 92vh) !important;
+}
+
+/* ---------- 标准头部 ---------- */
+.dept-req-detail-dialog .el-dialog__header {
+  flex: 0 0 auto;
+  padding: 0 !important;
+  margin: 0;
+  background: var(--spd-p-bg, #fff) !important;
+}
+
+/* 头部内容容器自带浅底渐变 + 左侧 3px 主色竖条
+   （.el-dialog__header 的 ::after 竖条画在插槽外层容器上，
+    自有容器需自己再画一条才能与标准页一致 —— 同 .dept-req-dialog-head）。 */
+.dept-req-detail-dialog .dept-req-dialog-head {
+  position: relative;
+  padding: 14px 18px 14px 22px;
+  background-image: linear-gradient(var(--spd-p-bg-page, #f7fafb) 0%, var(--spd-p-bg, #fff) 100%);
+  background-color: var(--spd-p-bg, #fff);
+  color: var(--spd-p-text-strong, #101820);
+  border-bottom: 1px solid var(--spd-p-border, #d5e0e5);
+}
+
+.dept-req-detail-dialog .dept-req-dialog-head::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--spd-p-accent-bar-gradient);
+  pointer-events: none;
+}
+
+/* 头部关闭按钮：常态中性（浅底 + 灰字），hover 才转危险色 */
+.dept-req-detail-dialog .dept-req-dialog-head .spd-btn {
+  background: var(--spd-p-bg, #fff) !important;
+  border: 1px solid var(--spd-p-border, #d5e0e5) !important;
+  color: var(--spd-p-text-secondary, #4a5a66) !important;
+  box-shadow: none !important;
+}
+
+.dept-req-detail-dialog .dept-req-dialog-head .spd-btn:hover:not(:disabled) {
+  border-color: var(--spd-p-danger, #c0392b) !important;
+  background: var(--spd-p-danger-bg, #fdecea) !important;
+  color: var(--spd-p-danger, #c0392b) !important;
+}
+
+/* ---------- 纯白主体 ----------
+   主体改成纵向 flex 列：摘要条 + 错误提示 + 明细表按比例分配高度，
+   明细表吃满剩余空间（表体成为唯一滚动区），弹窗内部不再出现第二根滚动条。 */
+.dept-req-detail-dialog .el-dialog__body {
+  display: flex !important;
+  flex-direction: column !important;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 14px 18px !important;
+  overflow: hidden !important;
+  background: var(--spd-p-bg, #fff) !important;
+}
+
+/* ---------- 标准底部操作条 ---------- */
+.dept-req-detail-dialog .el-dialog__footer {
+  flex: 0 0 auto;
+  padding: 12px 18px !important;
+  background: var(--spd-p-bg, #fff) !important;
+  border-top: 1px solid var(--spd-p-border, #d5e0e5) !important;
+}
+
+/* ---------- 弹窗内的标准表格宿主 ---------- */
+.dept-req-detail-dialog .ulc-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* 弹窗内的表格卡片：不吃掉额外高度，让明细表自己撑满 */
+.dept-req-detail-dialog .md-table-card {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.dept-req-detail-dialog .md-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }

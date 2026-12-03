@@ -632,26 +632,6 @@ ref="configHitColSettingsPopRef"
 </template>
 
 <style scoped>
-/* =====================================================================
-   系统管理 · 配置命中说明
-   ---------------------------------------------------------------------
-   设计目标：
-   1. 顶部 4 张主题色 KPI 卡（候选数 / 命中数 / 被覆盖 / 高风险）。
-   2. 查询条件卡：绿底 Filter 图标 + section-title。
-   3. 命中结果：第 2 行 4 张详情卡 + 左右双面板（最终配置 / 优先级规则）。
-   4. 候选链路表：命中行浅绿底，被覆盖行灰底，状态 chip 彩色。
-   ===================================================================== */
-.sys-page {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  width: 100%;
-  min-width: 0;
-  padding: 16px 20px 24px;
-  box-sizing: border-box;
-}
-
-/* ---------- 顶部 4 项 KPI ---------- */
 .sys-kpi-card {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -740,8 +720,6 @@ ref="configHitColSettingsPopRef"
 .sys-kpi-item.is-teal   .sys-kpi-label,
 .sys-kpi-item.is-teal   .sys-kpi-value,
 .sys-kpi-item.is-teal   .sys-kpi-hint { color: var(--spd-p-primary-strong); }
-
-/* ---------- 查询条件卡 ---------- */
 .sys-form-section {
   background: var(--spd-p-bg);
   border: 1px solid var(--spd-p-border);
@@ -824,8 +802,6 @@ ref="configHitColSettingsPopRef"
 
 .sys-input:focus,
 .sys-select:focus { outline: none; }
-
-/* ---------- 按钮 ---------- */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -858,8 +834,6 @@ ref="configHitColSettingsPopRef"
   border-color: var(--spd-p-primary-strong);
   color: var(--spd-p-bg);
 }
-
-/* ---------- 加载 / 消息 / 错误 ---------- */
 .sys-loading-card {
   display: flex;
   flex-direction: column;
@@ -897,8 +871,6 @@ ref="configHitColSettingsPopRef"
   font-size: var(--spd-font-size-sm);
   box-shadow: var(--spd-p-shadow-1);
 }
-
-/* ---------- 左右双栏面板 ---------- */
 .sys-two-col {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -909,8 +881,6 @@ ref="configHitColSettingsPopRef"
 @media (max-width: 1000px) {
   .sys-two-col { grid-template-columns: 1fr; }
 }
-
-/* ---------- 详情面板卡片 ---------- */
 .sys-detail-card {
   background: var(--spd-p-bg);
   border: 1px solid var(--spd-p-border);
@@ -971,8 +941,6 @@ ref="configHitColSettingsPopRef"
 .sys-detail-body {
   padding: 14px 16px;
 }
-
-/* ---------- 详情 dl 网格 ---------- */
 .sys-detail-dl {
   display: grid;
   grid-template-columns: 1fr;
@@ -1026,8 +994,6 @@ ref="configHitColSettingsPopRef"
   border-color: var(--spd-p-warning-border);
   color: var(--spd-p-warning-strong);
 }
-
-/* ---------- 规则列表 ---------- */
 .sys-rule-list {
   margin: 0;
   padding: 0;
@@ -1065,8 +1031,6 @@ ref="configHitColSettingsPopRef"
   font-weight: 700;
   flex-shrink: 0;
 }
-
-/* ---------- 表格 ---------- */
 .sys-table-card {
   background: var(--spd-p-bg);
   border: 1px solid var(--spd-p-border);
@@ -1141,8 +1105,6 @@ ref="configHitColSettingsPopRef"
 
 .sys-table tbody tr:hover td { background: var(--spd-p-bg-muted); }
 .sys-table tbody tr:last-child td { border-bottom: none; }
-
-/* 命中行 / 被覆盖行 */
 .sys-table tbody tr.is-hit td {
   background: color-mix(in srgb, var(--spd-p-success) 7%, transparent) !important;
   border-bottom-color: color-mix(in srgb, var(--spd-p-success) 15%, transparent);
@@ -1166,6 +1128,78 @@ ref="configHitColSettingsPopRef"
   color: var(--spd-p-text-secondary);
 }
 
+.sys-tag.is-type {
+  color: var(--spd-p-success-strong);
+  background: var(--spd-p-success-bg);
+  border-color: var(--spd-p-success);
+  font-size: var(--spd-font-size-base);
+}
+
+.sys-tag.is-level {
+  color: var(--spd-p-primary);
+  background: var(--spd-p-info-bg);
+  border-color: var(--spd-p-info-border);
+}
+
+.sys-badge.is-approved {
+  color: var(--spd-p-primary-strong);
+  background: var(--spd-p-success-bg);
+  border: 1px solid var(--spd-p-success);
+}
+@media (max-width: 1200px) {
+  .sys-kpi-card { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sys-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+</style>
+
+<style scoped>
+/* =====================================================================
+   系统管理 · 配置命中说明
+   ---------------------------------------------------------------------
+   【标准化】页面结构：筛选区（SpdFilterBar）→ 列表（MdDataTableCard）。
+   - 顶部标题、命中结果 KPI 卡、左右双面板（最终配置 / 优先级规则）已移除；
+   - 筛选区与列表之间**不留嵌套边框**，只靠背景色区分；
+   - 列表卡片吃掉页面剩余高度，表格独立滚动。
+   ===================================================================== */
+.sys-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+  padding: 16px 20px 24px;
+  box-sizing: border-box;
+}
+
+/* ---------- 筛选区与列表之间的间距（按标准页：略大） ---------- */
+.sys-page > .spd-filter-bar {
+  margin-bottom: 6px;
+}
+
+/* ---------- 列表卡片占满剩余高度 ---------- */
+.sys-page > .md-table-card {
+  flex: 1 1 auto;
+  min-height: 320px;
+}
+
+/* ---------- 行内提示（无可查询配置项 / 加载失败） ---------- */
+.sys-inline-message {
+  margin: 0;
+  padding: 10px 14px;
+  background: var(--spd-p-bg-muted);
+  border: 1px solid var(--spd-p-border);
+  border-radius: 8px;
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+
+.sys-inline-message.is-error {
+  background: var(--spd-p-danger-bg);
+  border-color: var(--spd-p-danger-border);
+  color: var(--spd-p-danger-strong);
+}
+
 /* ---------- 通用 tag / chip / badge ---------- */
 .sys-tag {
   display: inline-flex;
@@ -1187,33 +1221,20 @@ ref="configHitColSettingsPopRef"
 
 .sys-tag.is-code {
   color: var(--spd-p-text-secondary);
-  /* 浅底深字（此前误用近黑底配深灰字，几乎不可见） */
+  /* 浅底深字 */
   background: var(--spd-p-bg-muted);
   border-color: var(--spd-p-border);
-  font-family: var(--spd-font-family-mono);
+  font-family: var(--spd-p-family-mono, var(--spd-p-font-family-mono));
   font-size: var(--spd-font-size-sm);
   /* 配置键是长英文标识，需要在断点处折行 */
   word-break: break-word;
-}
-
-.sys-tag.is-type {
-  color: var(--spd-p-success-strong);
-  background: var(--spd-p-success-bg);
-  border-color: var(--spd-p-success);
-  font-size: var(--spd-font-size-base);
 }
 
 .sys-tag.is-priority {
   color: var(--spd-p-info-strong);
   background: var(--spd-p-border);
   border-color: var(--spd-p-info-border);
-  font-family: var(--spd-font-family-mono);
-}
-
-.sys-tag.is-level {
-  color: var(--spd-p-primary);
-  background: var(--spd-p-info-bg);
-  border-color: var(--spd-p-info-border);
+  font-family: var(--spd-p-font-family-mono);
 }
 
 .sys-tag.is-scope {
@@ -1263,7 +1284,7 @@ ref="configHitColSettingsPopRef"
 }
 
 .sys-badge.is-overridden {
-  /* 浅底深字（此前误用近黑底配深灰字，几乎不可见） */
+  /* 浅底深字 */
   color: var(--spd-p-text-secondary);
   background: var(--spd-p-bg-muted);
   border: 1px solid var(--spd-p-border);
@@ -1275,12 +1296,6 @@ ref="configHitColSettingsPopRef"
   border: 1px solid var(--spd-p-border);
 }
 
-.sys-badge.is-approved {
-  color: var(--spd-p-primary-strong);
-  background: var(--spd-p-success-bg);
-  border: 1px solid var(--spd-p-success);
-}
-
 .sys-badge.is-pending {
   color: var(--spd-p-warning-text);
   background: var(--spd-p-warning-bg);
@@ -1288,13 +1303,7 @@ ref="configHitColSettingsPopRef"
 }
 
 /* ---------- 响应式 ---------- */
-@media (max-width: 1200px) {
-  .sys-kpi-card { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .sys-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
 @media (max-width: 640px) {
-  .sys-kpi-card { grid-template-columns: 1fr; }
-  .sys-form-grid { grid-template-columns: 1fr; }
   .sys-page { padding: 12px; }
 }
 </style>

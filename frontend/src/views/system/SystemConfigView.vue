@@ -646,65 +646,6 @@ ref="systemConfigColSettingsPopRef"
 </template>
 
 <style scoped>
-/* =====================================================================
-   系统管理 · 系统配置
-   ---------------------------------------------------------------------
-   设计目标：
-   1. 类型 Tab：图标 + 文字 underline 激活态。
-   2. 工具栏：搜索框 + 动作按钮组（使用全局 md-btn 主题按钮）。
-   3. 表格：统一由 unified-list.css 的 .ulc-table 提供外观，
-      配置类型彩色 tag、状态 badge 等本页特有样式在此补充。
-   4. 弹窗：统一表单控件。
-   ===================================================================== */
-.sys-page {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  width: 100%;
-  min-width: 0;
-  padding: 16px 20px 24px;
-  box-sizing: border-box;
-}
-
-/* ---------- Tab ---------- */
-.sys-tabs {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  overflow-x: auto;
-  padding: 0 4px;
-}
-
-.sys-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 14px;
-  border: none;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--spd-text-secondary);
-  font-size: var(--spd-font-size-base);
-  font-weight: 500;
-  cursor: pointer;
-  transition: color 0.15s, border-color 0.15s;
-  border-radius: 6px 6px 0 0;
-  white-space: nowrap;
-}
-
-.sys-tab:hover {
-  color: var(--spd-primary);
-  background: var(--spd-p-primary-bg);
-}
-
-.sys-tab.active {
-  color: var(--spd-primary);
-  border-bottom-color: var(--spd-primary);
-  background: var(--spd-p-primary-bg);
-  font-weight: 600;
-}
-
-/* ---------- 工具栏 ---------- */
 .sys-toolbar-panel {
   display: flex;
   align-items: center;
@@ -781,6 +722,138 @@ ref="systemConfigColSettingsPopRef"
   font: inherit;
   font-size: var(--spd-font-size-base);
   font-weight: 500;
+}
+.sys-dialog-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--spd-p-text-strong) 50%, transparent);
+  backdrop-filter: blur(2px);
+}
+
+.sys-dialog {
+  background: var(--spd-p-bg);
+  border-radius: var(--spd-radius-lg, 14px);
+  box-shadow: var(--spd-p-shadow-dialog);
+  width: 100%;
+  max-width: 560px;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: dialog-in 0.2s ease;
+}
+
+@keyframes dialog-in {
+  from { opacity: 0; transform: scale(0.95) translateY(-8px); }
+  to   { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.sys-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--spd-p-border);
+}
+
+.sys-dialog-header h3 {
+  margin: 0;
+  font-size: var(--spd-font-size-lg);
+  font-weight: 700;
+  color: var(--spd-text-heading);
+}
+
+.sys-dialog-body {
+  padding: 18px 20px;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+.sys-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--spd-p-border);
+  background: var(--spd-p-bg);
+}
+
+</style>
+
+<style scoped>
+/* =====================================================================
+   系统管理 · 系统配置
+   ---------------------------------------------------------------------
+   设计目标：
+   1. 类型 Tab：图标 + 文字 underline 激活态。
+   2. 工具栏：搜索框 + 动作按钮组（使用全局 md-btn 主题按钮）。
+   3. 表格：统一由 unified-list.css 的 .ulc-table 提供外观，
+      配置类型彩色 tag、状态 badge 等本页特有样式在此补充。
+   4. 弹窗：统一表单控件。
+   ===================================================================== */
+.sys-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+  padding: 16px 20px 24px;
+  box-sizing: border-box;
+}
+
+/* ---------- Tab ---------- */
+.sys-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 0 4px;
+}
+
+.sys-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--spd-text-secondary);
+  font-size: var(--spd-font-size-base);
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+  border-radius: 6px 6px 0 0;
+  white-space: nowrap;
+}
+
+.sys-tab:hover {
+  color: var(--spd-primary);
+  background: var(--spd-p-primary-bg);
+}
+
+.sys-tab.active {
+  color: var(--spd-primary);
+  border-bottom-color: var(--spd-primary);
+  background: var(--spd-p-primary-bg);
+  font-weight: 600;
+}
+
+/* ---------- 筛选区与列表之间的间距（按标准页：略大） ---------- */
+.sys-page > .spd-filter-bar {
+  margin-bottom: 6px;
+}
+
+/* ---------- 列表卡片占满剩余高度 ---------- */
+.sys-page > .md-table-card {
+  flex: 1 1 auto;
+  min-height: 320px;
 }
 
 /* 操作列统一使用 .ulc-actions / .ulc-action（见 unified-list.css），
@@ -909,66 +982,9 @@ ref="systemConfigColSettingsPopRef"
 }
 
 /* ---------- 弹窗 ---------- */
-.sys-dialog-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: color-mix(in srgb, var(--spd-p-text-strong) 50%, transparent);
-  backdrop-filter: blur(2px);
-}
-
-.sys-dialog {
-  background: var(--spd-p-bg);
-  border-radius: var(--spd-radius-lg, 14px);
-  box-shadow: var(--spd-p-shadow-dialog);
-  width: 100%;
-  max-width: 560px;
-  max-height: 88vh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  animation: dialog-in 0.2s ease;
-}
-
-@keyframes dialog-in {
-  from { opacity: 0; transform: scale(0.95) translateY(-8px); }
-  to   { opacity: 1; transform: scale(1) translateY(0); }
-}
-
-.sys-dialog-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--spd-p-border);
-}
-
-.sys-dialog-header h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-lg);
-  font-weight: 700;
-  color: var(--spd-text-heading);
-}
-
-.sys-dialog-body {
-  padding: 18px 20px;
-  overflow-y: auto;
-  flex: 1;
-  min-height: 0;
-}
-
-.sys-dialog-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 14px 20px;
-  border-top: 1px solid var(--spd-p-border);
-  background: var(--spd-p-bg);
-}
+/* 弹窗外壳（遮罩 / 头部 / 内容区 / 底部操作条）已统一由
+   frontend/src/components/common/BaseModal.vue 提供，
+   本页不再手写遮罩与外壳样式，避免出现近黑遮罩与双层边框。 */
 
 /* ---------- 表单 ---------- */
 .sys-form-grid {
@@ -1026,8 +1042,6 @@ ref="systemConfigColSettingsPopRef"
 
 /* ---------- 响应式 ---------- */
 @media (max-width: 900px) {
-  .sys-toolbar-panel { gap: 10px; }
-  .sys-toolbar-search { flex: 1; min-width: 0; }
   .sys-form-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {

@@ -292,8 +292,6 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
   from { transform: translateY(-12px) scale(0.985); }
   to { transform: translateY(0) scale(1); }
 }
-
-/* ===== 头部 ===== */
 .hpd-head {
   display: flex;
   align-items: center;
@@ -359,8 +357,6 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
   gap: 10px;
   flex-shrink: 0;
 }
-
-/* ===== 主体（可滚动） ===== */
 .hpd-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -371,6 +367,45 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
   flex-direction: column;
   gap: 16px;
   background: var(--spd-p-bg-subtle);
+}
+.hpd-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px;
+  background: var(--spd-p-bg);
+  border-top: 1px solid var(--spd-p-border-subtle);
+  flex-shrink: 0;
+}
+
+.hpd-foot-hint {
+  color: var(--spd-p-text-muted);
+  font-size: var(--spd-font-size-xs);
+}
+
+.hpd-foot-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+</style>
+
+<style scoped>
+/* ================================================================
+   HospitalProductDetailDialog · 内容区样式
+   ------------------------------------------------------------
+   弹窗外壳（遮罩 / 头部 / 底部操作条）已全部迁移到
+   frontend/src/components/common/BaseModal.vue，
+   本文件只保留**内容**（分区卡片 + 字段栅格 + 属性标签）的样式。
+   ================================================================ */
+
+/* 内容容器：纵向排列分区卡片，卡片之间留白（不是「框套框」） */
+.hpd-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .hpd-section {
@@ -451,39 +486,9 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
   gap: 8px;
 }
 
-/* ===== 底部 ===== */
-.hpd-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 20px;
-  background: var(--spd-p-bg);
-  border-top: 1px solid var(--spd-p-border-subtle);
-  flex-shrink: 0;
-}
-
-.hpd-foot-hint {
-  color: var(--spd-p-text-muted);
-  font-size: var(--spd-font-size-xs);
-}
-
-.hpd-foot-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
 @media (max-width: 900px) {
   .hpd-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .hpd-foot {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .hpd-foot-actions {
-    justify-content: flex-end;
   }
 }
 </style>

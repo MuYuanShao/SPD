@@ -245,9 +245,6 @@ function selectWarehouse(warehouse: { name: string; dept: string; deptCode: stri
 </template>
 
 <style scoped>
-/* ============================================================
-   Dialog container
-   ============================================================ */
 .qs-dialog {
   width: min(1280px, calc(100vw - 32px)) !important;
   max-height: 96vh !important;
@@ -294,19 +291,6 @@ function selectWarehouse(warehouse: { name: string; dept: string; deptCode: stri
   font-weight: 600;
   color: var(--spd-p-bg);
 }
-
-.qs-dialog-tag {
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--spd-p-success) 30%, transparent);
-  color: var(--spd-p-primary-bg);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 600;
-}
-
-/* ============================================================
-   Body: left form + right catalog
-   ============================================================ */
 .qs-dialog-body {
   display: grid;
   grid-template-columns: 320px 1fr;
@@ -321,10 +305,6 @@ function selectWarehouse(warehouse: { name: string; dept: string; deptCode: stri
     overflow-y: auto;
   }
 }
-
-/* ============================================================
-   Left: form section
-   ============================================================ */
 .qs-form-section {
   display: flex;
   flex-direction: column;
@@ -391,8 +371,6 @@ function selectWarehouse(warehouse: { name: string; dept: string; deptCode: stri
   color: var(--spd-p-text-secondary);
   cursor: not-allowed;
 }
-
-/* Warehouse search */
 .qs-warehouse-field {
   position: relative;
 }
@@ -455,18 +433,6 @@ function selectWarehouse(warehouse: { name: string; dept: string; deptCode: stri
   padding: 8px 10px;
   font-size: var(--spd-font-size-sm);
 }
-
-.qs-warehouse-hint {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--spd-p-primary-hover);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 600;
-  padding-top: 2px;
-}
-
-/* Form actions */
 .qs-form-actions {
   display: flex;
   justify-content: flex-end;
@@ -476,10 +442,6 @@ function selectWarehouse(warehouse: { name: string; dept: string; deptCode: stri
   background: var(--spd-p-bg-subtle);
   flex-shrink: 0;
 }
-
-/* ============================================================
-   Right: catalog table
-   ============================================================ */
 .qs-catalog-section {
   display: flex;
   flex-direction: column;
@@ -522,15 +484,6 @@ function selectWarehouse(warehouse: { name: string; dept: string; deptCode: stri
   overflow: auto;
 }
 
-.qs-catalog-table {
-  width: 100%;
-  min-width: 1180px;
-  border-collapse: collapse;
-  table-layout: fixed;
-  font-size: var(--spd-font-size-base);
-  color: var(--spd-p-text);
-}
-
 .qs-catalog-table thead th {
   position: sticky;
   top: 0;
@@ -563,21 +516,8 @@ function selectWarehouse(warehouse: { name: string; dept: string; deptCode: stri
   background: var(--spd-p-bg-muted);
 }
 
-.qs-catalog-row {
-  cursor: pointer;
-  transition: background 0.15s;
-}
-
 .qs-catalog-row:hover td {
   background: var(--spd-p-primary-bg);
-}
-
-.qs-catalog-row.selected td {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--spd-p-info) 8%, transparent), color-mix(in srgb, var(--spd-p-primary-strong) 8%, transparent));
-}
-
-.qs-catalog-row.selected td:first-child {
-  border-left: 3px solid var(--spd-p-primary);
 }
 
 .qs-catalog-table tbody td.col-action {
@@ -595,17 +535,6 @@ function selectWarehouse(warehouse: { name: string; dept: string; deptCode: stri
   text-align: center;
   color: var(--spd-p-text-secondary);
 }
-
-.qs-catalog-pagination {
-  padding: 10px 14px;
-  background: var(--spd-p-bg-subtle);
-  border-top: 1px solid var(--spd-p-border);
-  flex-shrink: 0;
-}
-
-/* ============================================================
-   Shared cells
-   ============================================================ */
 .cell-code {
   color: var(--spd-p-primary);
   font-weight: 700;
@@ -621,10 +550,6 @@ function selectWarehouse(warehouse: { name: string; dept: string; deptCode: stri
   font-weight: 700;
   font-size: var(--spd-font-size-base);
 }
-
-/* ============================================================
-   Buttons
-   ============================================================ */
 .qs-btn {
   display: inline-flex;
   align-items: center;
@@ -695,4 +620,93 @@ function selectWarehouse(warehouse: { name: string; dept: string; deptCode: stri
 }
 
 .qs-btn-ghost:hover { background: color-mix(in srgb, var(--spd-p-bg) 30%, transparent); }
+
+</style>
+
+<style scoped>
+/* ============================================================
+   Dialog content layer
+   ------------------------------------------------------------
+   弹窗外壳（遮罩 / 头部 / 底部操作条 / 滚动区）已统一由
+   frontend/src/components/common/BaseModal.vue 提供；
+   表单控件 / 列表 / 两段式布局 / 必填星号的规格全部来自
+   全局 styles/components/spd-modal-template.css。
+   本文件只描述本弹窗**特有**的补充样式。
+   ============================================================ */
+.qs-dialog-tag {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--spd-p-success) 30%, transparent);
+  color: var(--spd-p-primary-bg);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+}
+
+/* ---------- 表单区补充 ---------- */
+/* el-input-number 撑满字段宽度（否则 Element 默认只有 150px） */
+.spd-modal-form-grid :deep(.el-input-number) {
+  width: 100%;
+}
+
+/* ---------- 库房下拉项：库房名 + 科室 两列 ---------- */
+.qs-warehouse-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.qs-warehouse-option__name {
+  color: var(--spd-p-text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.qs-warehouse-option__dept {
+  color: var(--spd-p-text-muted);
+  font-size: var(--spd-font-size-sm);
+  white-space: nowrap;
+}
+
+/* 已选库房提示 */
+.qs-warehouse-hint {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--spd-p-primary-hover);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+}
+
+/* ---------- 目录筛选栏 ----------
+   弹窗内的标准筛选栏：与页面级筛选栏同一套规格（白底 + 12px 圆角），
+   但去掉外层多余留白，让它与下方表格贴得更紧。 */
+.qs-catalog-filter {
+  margin-bottom: 12px;
+}
+
+/* ---------- 定数包目录表 ---------- */
+.qs-catalog-table {
+  min-width: 720px;
+}
+
+/* 已选中行：左侧 3px 主色竖条 + 主色浅底 */
+.qs-catalog-row {
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.qs-catalog-row.selected td {
+  background: color-mix(in srgb, var(--spd-p-primary) 8%, var(--spd-p-bg));
+}
+
+.qs-catalog-row.selected td:first-child {
+  border-left: 3px solid var(--spd-p-primary);
+}
+
+/* ---------- 分页 ---------- */
+.qs-catalog-pagination {
+  padding-top: 10px;
+}
 </style>

@@ -1,0 +1,317 @@
+/* =====================================================================
+ * 定数包模块 · UI 标准化（唯一出处）
+ * ---------------------------------------------------------------------
+ * 目标：以「待审批目录 / 医院目录」为标准页，把定数包模块的 6 个菜单
+ *       （定数包模板维护 / 打包任务确认 / 定数包标签与解包 /
+ *        定数包事件记录 / 可打包散货快照 / 定数包安全库存）
+ *       对齐到标准页的工具条、状态条与表格规格。
+ *
+ * 【与全局规则的关系】
+ *   全局规则见 styles/global-standards.override.css（表头主色实底白字、
+ *   单元格换行、列设置 warning+ghost、弹窗浅色头……）。
+ *   本文件只补**定数包模块特有**的部分：
+ *     1. 工具条：按钮组整体靠左，「列设置」排在**最后**
+ *        （justify-content: flex-start; align-items: center;
+ *          gap: 8px; flex-wrap: nowrap）
+ *     2. 状态条：模块内自绘的 .tpl-status / .lbl-status / .saf-status
+ *        改用全站通用 SpdStatusChip 的设计令牌
+ *        （--spd-p-chip-*），与其它模块的列表状态条完全一致。
+ *
+ * 【作用域】
+ *   全部选择器都锚定在 .quota-package-page（本模块页面根类），
+ *   不会影响基础数据模块（master-data）等其它页面。
+ *
+ * 引入位置：styles/main.css 中排在 global-standards.override.css 之后，
+ *           才能压过 quota-package.override.css（import 顺序在它前面）。
+ * ===================================================================== */
+
+/* =====================================================================
+ * 1. 工具条：按钮组整体靠左，「列设置」排在**最后**
+ * ---------------------------------------------------------------------
+ * 标准页的 MdDataTableCard 结构：
+ *   .md-table-toolbar
+ *     ├─ .md-table-toolbar-main   ← 主操作按钮 + 「列设置」（整体靠左）
+ *     └─ .md-table-toolbar-info   ← 「共 N 条」计数 chip（最右）
+ *
+ * 【T1】定数包模块的按钮顺序（用户明确要求，与标准页「医院目录 / 待审批目录」
+ * 的「列设置在最前」**不同**）：
+ *   - 「列设置」是工具条按钮组的**最后一个**元素（最右）；
+ *   - 主操作按钮（新增 / 修改 / 停用 / 启用 / 导入 / 导出 / 分配 /
+ *     全部打包分配 …）排在它前面，全部**靠左成一组**；
+ *   - **任何功能按钮都不得被推到右边缘** ——
+ *     工具条只有一个左侧按钮组，右边只留「共 N 条」计数 chip
+ *     （标准页 .md-table-toolbar-info 的行为）。
+ *
+ * DOM 顺序已同步调整：各 section 的 #toolbar 插槽里
+ * .ulc-col-settings 均为最后一个子节点。
+ *
+ * ⚠️ 只有「列设置」一个按钮的工具条（散货批次 / 已分配记录 / 标签列表 /
+ *    事件记录 / 可打包散货快照）保持原样不动 ——
+ *    它本身就是唯一一项，「排在最后」对它没有意义。
+ *
+ * 用 flex-wrap: nowrap 保证按钮不会折行，
+ * 窄屏时改为横向滚动，而不是把「列设置」挤成孤零零的第二行。
+ * ===================================================================== */
+.quota-package-page .md-table-card .md-table-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.quota-package-page .md-table-card .md-table-toolbar-main {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  /* 按钮较多（模板维护 7 个）时不折行，改为横向滚动，
+     避免按钮组被拆成两行。 */
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: visible;
+  scrollbar-width: thin;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* 【T1】「列设置」是按钮组的最后一个元素（最右），前面是主操作按钮。
+   DOM 顺序已在 QuotaPackageView 各 section 调整为 .ulc-col-settings 在后，
+   因此这里不再需要 order / margin-right 技巧；
+   工具条按钮组整体靠左（justify-content: flex-start），
+   没有任何功能按钮被推到右边缘。 */
+
+/* 主操作按钮之间保持与标准页一致的紧凑间距（gap: 8px） */
+.quota-package-page .md-table-toolbar-main > .spd-btn,
+.quota-package-page .md-table-toolbar-main > .btn,
+.quota-package-page .md-table-toolbar-main > details,
+.quota-package-page .md-table-toolbar-main > .ulc-col-settings {
+  flex: 0 0 auto;
+}
+
+/* 导入下拉（<details>）里的按钮不参与主行布局 */
+.quota-package-page .md-table-toolbar-main > details > summary {
+  list-style: none;
+}
+
+/* ---------------------------------------------------------------------
+ * 导入下拉按钮（<summary>）与标准页 SpdButton 同高同基线、同款外观
+ * ---------------------------------------------------------------------
+ * 标准页（待审批目录 / 医院目录）的工具条按钮统一是 SpdButton：
+ * 高度 34px、align-items: center，整行基线一致。
+ * 定数包模块的 .tpl-btn / .saf-btn 是 <summary>，自绘高度 30px，
+ * 在工具条里比相邻按钮矮 4px、基线偏下 2px，
+ * 视觉上不像同一行按钮。
+ * 这里在**工具条上下文内**把它们的 min-height 对齐到 SpdButton 的 34px，
+ * 使整组按钮等高、同一基线（不改动页面其它位置的 .tpl-btn / .saf-btn）。
+ *
+ * 【T2】外观对齐：导入是**写入类**主操作，标准页（待审批目录）的
+ * 「导入」下拉用的是 md-btn md-btn-primary
+ * （主色浅底 --spd-c-chip-bg-primary + 深青玉字 --spd-c-primary-strong
+ *   + 1px 主色描边 + 4px 圆角 + 600 字重）。
+ * 本模块原先的 .tpl-btn / .saf-btn 只有中性灰描边 + 白底，
+ * 与标准页不同族 —— 这里把工具条上下文内的几何与字重一并对齐，
+ * 使导入下拉与相邻的 SpdButton 视觉完全一致。
+ *
+ * 【选择器特异度说明（踩过的坑，别再改短）】
+ *   竞争规则来自 .md-partner-page .md-table-card .md-table-toolbar .md-btn
+ *   （4 个 class = 特异度 0,4,0）。
+ *   若这里只写
+ *     .quota-package-page .md-table-toolbar-main > details > summary.tpl-btn
+ *   （3 个 class + 2 个 type = 0,3,2），**特异度更低，会被竞争规则压掉**，
+ *   实测表现为导入按钮变成 6px 圆角 / 500 字重 / 32px 高的中性灰按钮。
+ *   所以必须带上 .md-table-card .md-table-toolbar 两个 class
+ *   （5 个 class + 2 个 type = 0,5,2），才能稳定压过竞争规则。
+ * --------------------------------------------------------------------- */
+.quota-package-page .md-table-card .md-table-toolbar .md-table-toolbar-main > details > summary.tpl-btn,
+.quota-package-page .md-table-card .md-table-toolbar .md-table-toolbar-main > details > summary.saf-btn {
+  min-height: 34px;
+  height: auto;
+  border-radius: var(--ulc-radius, 4px);
+  font-weight: 600;
+  font-size: var(--spd-button-font-size, var(--spd-font-size-base));
+}
+
+/* 悬停态同样对齐标准页的主色按钮（主色加深底 + 深青玉字） */
+.quota-package-page .md-table-card .md-table-toolbar .md-table-toolbar-main > details > summary.tpl-btn:hover:not(:disabled),
+.quota-package-page .md-table-card .md-table-toolbar .md-table-toolbar-main > details > summary.saf-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--spd-c-primary) 26%, var(--spd-p-bg));
+  border-color: var(--spd-c-primary-strong);
+  color: var(--spd-c-primary-strong);
+}
+
+/* ---------------------------------------------------------------------
+ * 导入下拉面板（<details> 内的菜单）默认收起
+ * ---------------------------------------------------------------------
+ * 为什么必须显式写 display: none：
+ *   浏览器对 <details> 的默认样式是
+ *     details:not([open]) > *:not(summary) { display: none }
+ *   而 .tpl-import-menu / .saf-import-menu 为了做浮层，
+ *   在组件样式里写了 `display: grid` + `position: absolute`。
+ *   `display: grid` 的优先级高于浏览器默认样式表里的
+ *   `display: none`（作者样式 > UA 样式），于是**面板始终可见**：
+ *   收起状态下两块面板直接压在表格上方，
+ *   既占了工具条下方两行（视觉上像按钮折行），
+ *   又挡住了列表首行。
+ *
+ * 修法：在本文件（定数包模块样式的最终出口）里
+ *   对未展开的 details 显式隐藏面板，
+ *   展开时恢复 display: grid。
+ */
+.quota-package-page details.tpl-import:not([open]) > .tpl-import-menu,
+.quota-package-page details.saf-import:not([open]) > .saf-import-menu {
+  display: none;
+}
+
+.quota-package-page details.tpl-import[open] > .tpl-import-menu,
+.quota-package-page details.saf-import[open] > .saf-import-menu {
+  display: grid;
+}
+
+/* =====================================================================
+ * 2. 状态条：模块自绘徽标改用全站通用 SpdStatusChip 令牌
+ * ---------------------------------------------------------------------
+ * 规范（见 styles/components/spd-status-chip.css）：
+ *   - 浅色染色底 + 同色系深色文字 + 1px 细边框
+ *   - 圆角 --spd-p-chip-radius、内边距 --spd-p-chip-padding-*
+ *   - 字号 --spd-p-chip-font-size / 字重 --spd-p-chip-font-weight
+ *   - 前导圆点 --spd-p-chip-dot-size
+ *   - 高度用 min-height（只锁下限，不锁死），文字换行时状态条自然增高
+ *
+ * 之前 .tpl-status / .lbl-status / .saf-status / .pt-badge 各写一套
+ * （固定 height: 22px、border-radius: 11px 或 999px、color-mix 拼色），
+ * 与标准页的 .spd-status-chip 观感不一致，这里统一收口。
+ * ===================================================================== */
+.quota-package-page .tpl-status,
+.quota-package-page .lbl-status,
+.quota-package-page .saf-status,
+.quota-package-page .pt-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spd-p-chip-gap);
+  box-sizing: border-box;
+  /* 紧凑档（等同 SpdStatusChip size="sm"）：
+     这些徽标只承载「启用 / 禁用 / 可用 / 作废 / 待确认」等 2~4 字短词，
+     在「状态」这类窄列里用标准档（24px 高 + 10px 左右内边距）会被挤到换行、
+     状态条高度变成两倍，与全站其它列表的状态条对不齐。
+     统一改用紧凑档（22px 高 + 较小字号），与散货快照「有效期」状态条一致。 */
+  min-height: var(--spd-p-chip-height-sm);
+  padding: var(--spd-p-chip-padding-y) 8px;
+  border: var(--spd-p-chip-border-width) solid transparent;
+  border-radius: var(--spd-p-chip-radius);
+  font-family: inherit;
+  font-size: var(--spd-p-chip-font-size-sm);
+  font-weight: var(--spd-p-chip-font-weight);
+  line-height: var(--spd-p-chip-line-height-sm);
+  text-align: center;
+  vertical-align: middle;
+  max-width: 100%;
+  min-width: 0;
+  /* 短状态词保持单行：不让状态词本身换行导致状态条变成两倍高 */
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: keep-all;
+}
+
+/* 前导圆点：与通用状态条同尺寸 */
+.quota-package-page .tpl-status-dot,
+.quota-package-page .lbl-status-dot,
+.quota-package-page .saf-status-dot {
+  width: var(--spd-p-chip-dot-size);
+  height: var(--spd-p-chip-dot-size);
+  flex: 0 0 var(--spd-p-chip-dot-size);
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* ---- 语义色调：启用 / 成功 / 已确认 ---- */
+.quota-package-page .tpl-status.is-enabled,
+.quota-package-page .saf-status.is-enabled,
+.quota-package-page .lbl-status.is-available,
+.quota-package-page .pt-badge-green {
+  border-color: var(--spd-p-chip-success-border);
+  background: var(--spd-p-chip-success-bg);
+  color: var(--spd-p-chip-success-text);
+}
+
+/* ---- 语义色调：禁用 / 作废 / 已取消（中性） ---- */
+.quota-package-page .tpl-status.is-disabled,
+.quota-package-page .saf-status.is-disabled,
+.quota-package-page .lbl-status.is-void,
+.quota-package-page .pt-badge-gray {
+  border-color: var(--spd-p-chip-neutral-border);
+  background: var(--spd-p-chip-neutral-bg);
+  color: var(--spd-p-chip-neutral-text);
+}
+
+/* ---- 语义色调：待处理 / 需重算（警告） ---- */
+.quota-package-page .lbl-status.is-pending,
+.quota-package-page .pt-badge-orange {
+  border-color: var(--spd-p-chip-warning-border);
+  background: var(--spd-p-chip-warning-bg);
+  color: var(--spd-p-chip-warning-text);
+}
+
+/* ---- 语义色调：处理中 / 待确认（信息） ---- */
+.quota-package-page .pt-badge-blue {
+  border-color: var(--spd-p-chip-info-border);
+  background: var(--spd-p-chip-info-bg);
+  color: var(--spd-p-chip-info-text);
+}
+
+/* =====================================================================
+ * 3. 事件页的状态流转节点 / 数量变化：几何规格收口到状态条令牌
+ * ---------------------------------------------------------------------
+ * 这两个元素不是「状态条」（没有前导圆点、语义是流转与增减），
+ * 但配色与几何规格必须与全站状态条同源，
+ * 否则同一页里会出现三种圆角、三种内边距。
+ * 这里只统一几何（圆角 / 内边距 / 边框 / 字号 / 行高），
+ * 配色仍走各自的语义色（主色 / 成功 / 警告 / 中性）。
+ * ===================================================================== */
+.quota-package-page .evt-flow-node,
+.quota-package-page .evt-qty {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: var(--spd-p-chip-height-sm);
+  padding: var(--spd-p-chip-padding-y) 8px;
+  border: var(--spd-p-chip-border-width) solid transparent;
+  border-radius: var(--spd-p-chip-radius);
+  font-family: inherit;
+  font-size: var(--spd-p-chip-font-size-sm);
+  font-weight: var(--spd-p-chip-font-weight);
+  line-height: var(--spd-p-chip-line-height-sm);
+  text-align: center;
+  vertical-align: middle;
+  max-width: 100%;
+  min-width: 0;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: keep-all;
+}
+
+/* 数量变化用等宽数字 + 700 字重（比状态条更强调数值） */
+.quota-package-page .evt-qty {
+  min-width: 62px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* =====================================================================
+ * 4. 「有效期」列：内容居中
+ * ---------------------------------------------------------------------
+ * 可打包散货快照的「有效期」列用 align="center"，
+ * 单元格里换行后仍保持居中（el-table 的 .cell 默认左对齐，
+ * 这里显式居中，避免长日期贴左）。
+ *
+ * 用 .snp-expire-cell 类定位而不是 nth-child(6)：
+ * 列可被「列设置」隐藏，序号会变，类名定位才稳定。
+ * ===================================================================== */
+.quota-package-page .snp-expire-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  text-align: center;
+}

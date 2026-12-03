@@ -1128,6 +1128,167 @@ ref="receivingListColSettingsPopRef"
 </template>
 
 <style scoped>
+/* ============================================================
+ * 【新增收货弹窗 · 明细列表】标准 el-table 适配
+ * ------------------------------------------------------------
+ * 改造前：自绘 <table class="spd-modal-table">，
+ *   被全局 styles/supply-chain/receiving-acceptance.css 强制
+ *   `min-width: 1320px` + `table-layout: fixed`，
+ *   列宽与内容不匹配时整表被撑到 1320px，弹窗内出现横向滚动条、
+ *   文字被截断 —— 用户报的「列表样式乱 / 数据乱」。
+ *
+ * 改造后：标准 <el-table class="ulc-table is-sticky spd-modal-el-table">。
+ *   下面这些规则只做**本页内的适配**，不重新定义表格观感：
+ *   观感（浅灰表头 / 纯白行 / Hover 高亮）由全局
+ *   styles/components/spd-modal-template.css 的
+ *   `.base-modal .spd-modal-el-table` 提供，本页不重复画。
+ * ============================================================ */
+
+/* 明细区不再需要自绘表格的强制最小宽度：
+   el-table 自身按 min-width 分配列宽，容器多宽就铺多宽，
+   不会再出现 1320px 的横向滚动条。 */
+.receiving-detail-sheet .sheet-scroll {
+  overflow: auto;
+  /* el-table 宿主不加边框，避免与表格自身的行分隔线叠成「双层边框」 */
+  border: 0;
+  background: var(--spd-p-bg);
+}
+
+/* el-table 外层容器：去掉任何额外描边 / 阴影，
+   只有表格自身的分隔线（单一来源，避免框套框）。 */
+.receiving-detail-sheet .sheet-scroll .el-table {
+  border: 0;
+  box-shadow: none;
+  background: var(--spd-p-bg);
+}
+
+/* 单元格内的多行合并内容（.cell-stack）宽度自适应，
+   避免长商品名把列撑破（列宽由 min-width 控制，
+   内容溢出时统一走 show-overflow-tooltip）。 */
+.receiving-detail-sheet .cell-stack {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* 数字列：右对齐 + 等宽数字，便于纵向比对 */
+.receiving-detail-sheet .cell-stack--num {
+  align-items: flex-end;
+  text-align: right;
+}
+
+/* 行内多选框：与弹窗内其它勾选框同尺寸，不撑高行 */
+.receiving-detail-sheet .el-checkbox,
+.receiving-detail-sheet input[type='checkbox'] {
+  width: 14px;
+  height: 14px;
+  min-width: 14px;
+  max-width: 14px;
+  margin: 0;
+  cursor: pointer;
+}
+
+/* 空态：占满整行、居中 */
+.receiving-detail-sheet .empty-detail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 32px 16px;
+}
+
+/* 行内操作按钮：编辑 / 删除（与旧自绘表格同一套语义样式） */
+.receiving-detail-sheet .row-op-group {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.receiving-detail-sheet .op-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--spd-p-primary);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.receiving-detail-sheet .op-link:hover {
+  background: color-mix(in srgb, var(--spd-p-primary) 12%, transparent);
+}
+
+.receiving-detail-sheet .op-link.danger {
+  color: var(--spd-p-danger-strong);
+}
+
+.receiving-detail-sheet .op-link.danger:hover {
+  background: color-mix(in srgb, var(--spd-p-danger-strong) 12%, transparent);
+}
+
+.receiving-detail-sheet .text-muted {
+  color: var(--spd-p-text-muted);
+}
+
+/* ============================================================
+ * 【下拉浮层不被弹窗盖住】层级兜底
+ * ------------------------------------------------------------
+ * 全局 tokens 已经把浮层抬到 --spd-popper-z（100200），
+ * 弹窗遮罩档位上限 --spd-modal-z-max（100099），理论上一层高于一层。
+ *
+ * 但本页是**父子两层弹窗叠加**（新增收货单 → 新增收货明细），
+ * 子弹窗的遮罩也是 BaseModal（同样落在 99999~100099 档位内）。
+ * 为了让「子弹窗里的商品下拉」稳定浮在**子弹窗自身遮罩**之上，
+ * 这里给本页的 select popper 再加一条**同值兜底**（用 :global 逃出 scoped，
+ * 因为 popper 被 teleport 到 body，不带本页的 data-v 标记）：
+ *   - 层级与全局令牌一致（100200），不改变体系，只是显式声明本页也遵守；
+ *   - 显式 position: fixed 不改（Element 的 absolute 定位依赖 body 作为
+ *     包含块，改成 fixed 会让定位偏移）。
+ * ============================================================ */
+:global(body > .el-select-dropdown.spd-select-popper),
+:global(body > .el-popper.spd-select-popper) {
+  z-index: var(--spd-popper-z, 100200) !important;
+}
+
+/* 子弹窗（新增/编辑/复制收货明细）里的表单控件：
+   .item-form-grid 是本页 scoped 元素，其内部是 Element 控件，
+   补上「单层描边 + 34px 字段高度」的收口，
+   消除与原生 input 并排时的高度 / 边框不一致。 */
+.item-form-grid .el-select {
+  width: 100%;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.item-form-grid .el-select__wrapper {
+  width: 100%;
+  height: var(--spd-p-field-height, 34px) !important;
+  min-height: var(--spd-p-field-height, 34px) !important;
+  max-height: var(--spd-p-field-height, 34px) !important;
+}
+
+.item-form-grid .el-select__input {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* 必填星号：统一红色加粗（与全站弹窗标准一致） */
+.item-form-grid label.required > span::before {
+  content: "*";
+  color: var(--spd-p-danger-strong);
+  font-weight: 700;
+  margin-right: 2px;
+}
+
 /* ---------- 数字列：居中 + 等宽数字 ----------
    与统一列表标准一致：金额 / 数量类单元格与普通列一样**居中**，
    数字使用等宽字体便于纵向比对。
@@ -1210,5 +1371,135 @@ ref="receivingListColSettingsPopRef"
 .item-dialog-footer {
   background: var(--spd-p-bg) !important;
   border-top: 1px solid var(--spd-p-border) !important;
+}
+
+/* ============================================================
+ * 标准弹窗（查看详情 / 审核入库）
+ * -----------------------------------------------------------------
+ * 【标准化·修复】这两个弹窗改用标准 <el-dialog> 后，
+ * 头部 / 主体 / 底部三条带的视觉规格统一交给
+ * styles/global-standards.override.css 处理：
+ *   - 头部：浅色渐变底 + 深色字 + 3px 主色竖条（::after 装饰）；
+ *   - 主体：纯白底；
+ *   - 底部：白底 + 1px 上边框 + 按钮右对齐。
+ *
+ * ============================================================ */
+
+/* ⚠️ 弹窗本体（宽度 / 高度 / 居中）与 Element Plus 内部结构
+   （.el-dialog__body / .el-dialog__header / .el-dialog__footer）的样式
+   **不能**写在这个 scoped 块里：
+   <el-dialog> 默认 append-to-body，弹窗根节点被 teleport 到 body，
+   Vue 的 scoped 标记（data-v-xxx）不会加到子组件根节点上，
+   形如 `.receiving-approve-dialog.el-dialog[data-v-xxx]` 的选择器
+   永远匹配不到弹窗本体（写进样式表也不生效）。
+   这些规则已移到全局样式表
+   styles/supply-chain/receiving-acceptance.css（按本页专有类名限定作用域）。
+
+   本 scoped 块只保留**插槽内容**上的规则：
+   #header 插槽里的自有头部容器、主体容器、表格宿主与审核意见输入框
+   —— 这些元素由本组件模板直接书写，带有作用域标记，scoped 规则有效。 */
+.receiving-dialog-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--spd-p-bg);
+}
+
+/* 弹窗头：标准规格（浅底 + 深色字 + 3px 主色竖条）。
+   3px 主色竖条的唯一来源是**全局样式表**
+   styles/supply-chain/receiving-acceptance.css 的
+   `.receiving-standard-dialog .receiving-dialog-head::after`
+   （与标准页 .approval-create-head::after 同规格：
+    left:-1px / top:10px / bottom:10px / width:3px /
+    linear-gradient(rgb(31,111,109), rgb(23,90,88))）。
+   ⚠️ 这里**不再**重复画竖条 —— <el-dialog> 默认 append-to-body，
+   弹窗根节点被 teleport 到 body，dialog 本体的样式必须走全局表；
+   重复画两遍会出现两条竖条 / 位置漂移。
+   背景渐变仍需自带：插槽外层 .el-dialog__header 虽有渐变，
+   但本页给 .receiving-dialog-head 加了 padding 之外还需要自身底色，
+   否则「浅色渐变」会与插槽容器的 padding 区域叠出两层底色。 */
+.receiving-dialog-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  padding: 14px 18px 14px 22px;
+  background-image: linear-gradient(var(--spd-p-bg-page, #f7fafb) 0%, var(--spd-p-bg, #fff) 100%);
+  background-color: var(--spd-p-bg, #fff);
+  color: var(--spd-p-text-strong, #101820);
+}
+
+.receiving-dialog-head p {
+  margin: 0;
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-xs);
+  font-weight: 600;
+}
+
+.receiving-dialog-head h3 {
+  margin: 2px 0 0;
+  color: var(--spd-p-text-strong);
+  font-size: var(--spd-font-size-2xl);
+  font-weight: 700;
+  font-family: var(--spd-font-family-mono);
+}
+
+/* 明细表宿主：吃满剩余高度，表体成为唯一滚动区，
+   不在表格内部再套一层滚动条。 */
+.receiving-dialog-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  border-top: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* 审核意见输入框：与标准弹窗内的其它输入框同高（字段令牌） */
+.receiving-approve-opinion {
+  display: inline-flex;
+  align-items: center;
+  flex: 1 1 auto;
+  gap: 8px;
+  min-width: 0;
+  margin-right: auto;
+}
+
+.receiving-approve-opinion > span {
+  flex-shrink: 0;
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+
+.receiving-approve-opinion .el-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.receiving-approve-opinion .el-input__wrapper {
+  height: var(--spd-p-field-height);
+  min-height: var(--spd-p-field-height);
+  max-height: var(--spd-p-field-height);
+  border-radius: var(--spd-p-field-radius);
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border) inset;
+}
+
+/* 详情弹窗里的搜索框：与「查询」按钮同高（字段令牌） */
+.receiving-detail-search-input {
+  flex: 1 1 320px;
+  max-width: 520px;
+  min-width: 0;
+}
+
+.receiving-detail-search-input .el-input__wrapper {
+  height: var(--spd-p-field-height);
+  min-height: var(--spd-p-field-height);
+  max-height: var(--spd-p-field-height);
+  border-radius: var(--spd-p-field-radius);
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border) inset;
 }
 </style>

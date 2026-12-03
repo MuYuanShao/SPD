@@ -492,25 +492,6 @@ ref="invoiceDetailColSettingsPopRef"
 </template>
 
 <style scoped>
-/* =====================================================================
-   发票管理 InvoiceManagementView 样式（沿用结算对账 finance 主题）
-   ===================================================================== */
-
-.invoice-page {
-  display: grid;
-  gap: 14px;
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  max-width: none;
-  padding: 16px 20px 24px;
-}
-
-.invoice-page > .md-header {
-  border-radius: var(--spd-radius-md, 10px);
-}
-
-/* ---------- 顶部 4 项 KPI 摘要（4 张不同主题色卡） ---------- */
 .invoice-kpi-card {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -533,26 +514,18 @@ ref="invoiceDetailColSettingsPopRef"
   transform: translateY(-1px);
   box-shadow: var(--spd-p-shadow-2);
 }
-
-/* ① 蓝色：发票总数 */
 .invoice-kpi-item.is-total {
   background: linear-gradient(180deg, var(--spd-p-border) 0%, var(--spd-p-info-border) 100%);
   border-color: var(--spd-p-info-border);
 }
-
-/* ② 金色：待核验 */
 .invoice-kpi-item.is-pending {
   background: linear-gradient(180deg, var(--spd-p-warning-bg) 0%, var(--spd-p-warning-border) 100%);
   border-color: var(--spd-p-warning-border);
 }
-
-/* ③ 绿色：已核验 */
 .invoice-kpi-item.is-verified {
   background: linear-gradient(180deg, var(--spd-p-success-bg) 0%, var(--spd-p-success-border) 100%);
   border-color: var(--spd-p-success);
 }
-
-/* ④ 紫色：含税金额 */
 .invoice-kpi-item.is-amount {
   background: linear-gradient(180deg, var(--spd-p-info-bg) 0%, var(--spd-p-info-bg) 100%);
   border-color: var(--spd-p-info-border);
@@ -569,8 +542,6 @@ ref="invoiceDetailColSettingsPopRef"
   flex-shrink: 0;
   border: 1px solid color-mix(in srgb, var(--spd-p-bg) 90%, transparent);
 }
-
-/* 图标颜色对应主题 */
 .invoice-kpi-item.is-total .invoice-kpi-icon {
   color: var(--spd-p-info-strong);
 }
@@ -622,8 +593,6 @@ ref="invoiceDetailColSettingsPopRef"
   line-height: var(--spd-lh-base);
   opacity: 0.75;
 }
-
-/* 文字颜色对应主题（深色） */
 .invoice-kpi-item.is-total .invoice-kpi-label,
 .invoice-kpi-item.is-total .invoice-kpi-value,
 .invoice-kpi-item.is-total .invoice-kpi-hint {
@@ -647,8 +616,6 @@ ref="invoiceDetailColSettingsPopRef"
 .invoice-kpi-item.is-amount .invoice-kpi-hint {
   color: var(--spd-p-primary-strong);
 }
-
-/* ---------- 通用面板：finance 绿色主题 ---------- */
 .invoice-panel {
   border: 1px solid var(--spd-p-border);
   border-radius: var(--spd-radius-md, 10px);
@@ -736,10 +703,53 @@ ref="invoiceDetailColSettingsPopRef"
   cursor: pointer;
 }
 
-/* ---------- 登记表单 ---------- */
+.invoice-form-actions {
+  grid-column: span 4;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+</style>
+
+<style scoped>
+/* =====================================================================
+   发票管理 InvoiceManagementView 样式（沿用结算对账 finance 主题）
+   ===================================================================== */
+
+.invoice-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  padding: 16px 20px 24px;
+}
+
+/* ---------- 筛选区与列表之间的间距（按标准页：略大） ---------- */
+.invoice-page > .spd-filter-bar {
+  margin-bottom: 6px;
+}
+
+/* 列表卡片占满剩余高度 */
+.invoice-page > .md-table-card {
+  flex: 1 1 auto;
+  min-height: 320px;
+}
+
+.invoice-page > .md-header {
+  border-radius: var(--spd-radius-md, 10px);
+}
+
+/* ---------- 登记表单（位于标准弹窗 BaseModal 内） ----------
+   弹窗外壳（遮罩 / 头部 / 内容区 / 底部操作条）统一由 BaseModal 提供，
+   本页只描述表单内容排版，不再自绘任何弹窗样式。 */
 .invoice-form {
   display: grid;
-  grid-template-columns: repeat(4, minmax(150px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
   align-items: end;
 }
@@ -752,10 +762,12 @@ ref="invoiceDetailColSettingsPopRef"
   font-weight: 600;
 }
 
+/* 控件高度统一走 --spd-p-field-height（34px），与筛选栏 / 表格控件同高。 */
 .invoice-form input,
 .invoice-form select {
-  min-height: 32px;
-  height: 32px;
+  box-sizing: border-box;
+  min-height: var(--spd-p-field-height, 34px);
+  height: var(--spd-p-field-height, 34px);
   border: 1px solid var(--spd-p-border-strong);
   border-radius: 6px;
   padding: 0 11px;
@@ -772,16 +784,37 @@ ref="invoiceDetailColSettingsPopRef"
   box-shadow: none;
 }
 
-.invoice-form .wide {
-  grid-column: span 2;
+/* 【标准化】el-select 单层边框：
+   外层 .el-select 不画边框，只有 .el-select__wrapper 画 1px inset 描边，
+   杜绝「框中框」的双层框线。 */
+.invoice-form :deep(.el-select) {
+  width: 100%;
 }
 
-.invoice-form-actions {
-  grid-column: span 4;
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 4px;
+.invoice-form :deep(.el-select__wrapper) {
+  box-sizing: border-box;
+  height: var(--spd-p-field-height, 34px);
+  min-height: var(--spd-p-field-height, 34px);
+  max-height: var(--spd-p-field-height, 34px);
+  border-radius: 6px;
+  background: var(--spd-p-bg);
+  box-shadow: 0 0 0 1px var(--spd-p-border-strong) inset;
+}
+
+/* el-date-picker 与 el-select 同高、同单层描边 */
+.invoice-form :deep(.el-date-editor.el-input__wrapper),
+.invoice-form :deep(.el-date-editor .el-input__wrapper) {
+  box-sizing: border-box;
+  height: var(--spd-p-field-height, 34px);
+  min-height: var(--spd-p-field-height, 34px);
+  max-height: var(--spd-p-field-height, 34px);
+  border-radius: 6px;
+  background: var(--spd-p-bg);
+  box-shadow: 0 0 0 1px var(--spd-p-border-strong) inset;
+}
+
+.invoice-form .wide {
+  grid-column: span 3;
 }
 
 /* ---------- 表格：financial 绿色主题 ---------- */
@@ -989,17 +1022,10 @@ ref="invoiceDetailColSettingsPopRef"
 /* 响应式 */
 @media (max-width: 1100px) {
   .invoice-form {
-    grid-template-columns: repeat(2, minmax(150px, 1fr));
-  }
-  .invoice-form .wide,
-  .invoice-form-actions {
-    grid-column: span 2;
-  }
-  .invoice-kpi-card {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .section-title-tools input {
-    min-width: 200px;
+  .invoice-form .wide {
+    grid-column: span 2;
   }
 }
 
@@ -1007,19 +1033,11 @@ ref="invoiceDetailColSettingsPopRef"
   .invoice-page {
     padding: 12px;
   }
-  .invoice-kpi-card {
-    grid-template-columns: 1fr;
+  .invoice-form {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .section-title {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-  .section-title-tools {
-    width: 100%;
-  }
-  .section-title-tools input {
-    min-width: 0;
-    flex: 1;
+  .invoice-form .wide {
+    grid-column: span 1;
   }
 }
 </style>

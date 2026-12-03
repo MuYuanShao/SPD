@@ -1,0 +1,243 @@
+/* =============================================================================
+ * 系统操作记录（审计日志）· 页面专属样式
+ * -----------------------------------------------------------------------------
+ * 【归属说明】
+ *   本文件只服务于 frontend/src/views/system/AuditLogView.vue。
+ *   页面其它视觉（筛选栏 / 按钮 / 状态条 / 表格）一律走全站标准：
+ *     - 筛选栏：components/spd-filter-bar.css + components/common/SpdFilterBar.vue
+ *     - 按钮  ：components/spd-button.css   + components/common/SpdButton.vue
+ *     - 状态条：components/spd-status-chip.css + components/common/SpdStatusChip.vue
+ *     - 表格  ：list/unified-list.css
+ *   本文件只补足「标准件覆盖不到」的部分：
+ *     1. 详情弹窗（标准弹窗头 + 单层边框 + 右对齐底部按钮）；
+ *     2. 变更前 / 变更后 JSON 视图与变更对比表；
+ *     3. 页面外壳的高度链（让列表卡片吃掉剩余高度）。
+ *
+ * 【设计约束】
+ *   - 不写任何 hex 色值与 px 字号，颜色 / 字号一律取自 tokens；
+ *   - 不新增第二套按钮 / 状态条样式；
+ *   - 输入类控件保持单层边框（依赖 styles/components/spd-input.css）。
+ * ============================================================================= */
+
+/* =============================================================================
+ * 1. 页面外壳（高度链：筛选栏 + 动作条 + 列表卡片）
+ * ============================================================================= */
+.audit-log-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+  padding: 16px 20px 24px;
+  box-sizing: border-box;
+  /* 吃掉内容区剩余高度，使列表卡片的表格能拿到确定高度 */
+  flex: 1 1 0%;
+  min-height: 0;
+}
+
+/* 列表卡片：吃掉筛选栏与动作条之外的全部高度 */
+.audit-log-page > .md-table-card {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 表格宿主必须有确定高度，useFillHeightTable 才能算出 max-height */
+.audit-log-page > .md-table-card > .md-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.audit-log-page > .md-table-card > .md-table-wrap > .ulc-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* =============================================================================
+ * 2. 详情弹窗内容层
+ * -----------------------------------------------------------------------------
+ * 弹窗外壳（遮罩 / 头部 / 内容区 / 底部操作条）已统一由
+ * frontend/src/components/common/BaseModal.vue 提供，
+ * 本文件只描述弹窗**内容**的排版规则。
+ * ============================================================================= */
+.audit-detail-body {
+  color: var(--spd-p-text-strong);
+  font-size: var(--spd-font-size-base);
+  line-height: var(--spd-lh-base);
+}
+
+/* =============================================================================
+ * 3. 详情信息网格（字段小卡）
+ * ============================================================================= */
+.audit-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.audit-detail-grid > article {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--spd-p-border);
+  border-radius: 8px;
+  background: var(--spd-p-bg);
+}
+
+.audit-detail-grid > article.wide {
+  grid-column: 1 / -1;
+}
+
+.audit-detail-grid > article > span {
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+  line-height: var(--spd-lh-base);
+}
+
+.audit-detail-grid > article > strong {
+  color: var(--spd-p-text-strong);
+  font-size: var(--spd-font-size-base);
+  font-weight: 600;
+  line-height: var(--spd-lh-base);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* =============================================================================
+ * 4. 变更对比 / 变更前 / 变更后（页签切换，同一个页面区域，不并排）
+ * ============================================================================= */
+.audit-diff-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 16px 0 0;
+  border-bottom: 1px solid var(--spd-p-border);
+}
+
+.audit-diff-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--spd-p-text-secondary);
+  font-family: inherit;
+  font-size: var(--spd-font-size-base);
+  font-weight: 500;
+  line-height: var(--spd-lh-base);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.audit-diff-tabs button:hover {
+  color: var(--spd-p-primary);
+  background: var(--spd-p-primary-bg);
+}
+
+.audit-diff-tabs button.is-active {
+  color: var(--spd-p-primary);
+  border-bottom-color: var(--spd-p-primary);
+  background: var(--spd-p-primary-bg);
+  font-weight: 700;
+}
+
+/* 变更对比表 */
+.audit-diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 12px;
+  font-size: var(--spd-font-size-base);
+}
+
+.audit-diff-table th {
+  padding: 8px 10px;
+  border: 1px solid var(--spd-p-border);
+  background: var(--spd-p-bg-subtle);
+  color: var(--spd-p-text-strong);
+  font-weight: 700;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.audit-diff-table td {
+  padding: 8px 10px;
+  border: 1px solid var(--spd-p-border);
+  color: var(--spd-p-text);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.audit-diff-table tbody tr.is-changed td {
+  background: var(--spd-p-warning-bg);
+}
+
+.audit-diff-table code {
+  font-family: var(--spd-font-family-mono);
+  font-size: var(--spd-font-size-base);
+}
+
+/* JSON 视图 */
+.audit-json {
+  margin-top: 12px;
+  padding: 14px;
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--spd-p-border);
+  border-radius: 8px;
+  background: var(--spd-p-bg-subtle);
+}
+
+.audit-json pre {
+  margin: 0;
+  font-family: var(--spd-font-family-mono);
+  font-size: var(--spd-font-size-base);
+  line-height: var(--spd-lh-base);
+  color: var(--spd-p-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* 空态 / 错误提示 */
+.audit-detail-message {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--spd-p-text-muted);
+  font-size: var(--spd-font-size-base);
+}
+
+.audit-detail-message.is-error {
+  color: var(--spd-p-danger-strong);
+}
+
+/* =============================================================================
+ * 5. 响应式
+ * ============================================================================= */
+@media (max-width: 1200px) {
+  .audit-detail-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .audit-log-page {
+    padding: 12px;
+  }
+
+  .audit-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .audit-detail-dialog {
+    width: calc(100vw - 24px);
+  }
+}

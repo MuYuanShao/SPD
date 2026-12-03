@@ -454,7 +454,7 @@
 .approval-info-fields .field .fvalue {
   color: var(--spd-p-text);
   font-size: var(--spd-font-size-base);
-  font-weight: 700;
+  font-weight: 400;
   overflow-wrap: anywhere;
 }
 
@@ -462,7 +462,8 @@
 
 .approval-info-fields .field.highlight .fvalue {
   color: var(--primary-strong);
-  font-size: var(--spd-font-size-lg);
+  font-size: var(--spd-font-size-base);
+  font-weight: 400;
 }
 
 .tag-cloud {
@@ -526,7 +527,7 @@
 .qual-item .q-icon { flex-shrink: 0; margin-top: 1px; font-size: 18px; line-height: 1; }
 .qual-item .q-body { display: grid; gap: 2px; }
 .qual-item .q-body .qlabel { color: var(--spd-p-text-secondary); font-size: var(--spd-font-size-xs); font-weight: 600; }
-.qual-item .q-body .qvalue { color: var(--spd-p-primary-strong); font-size: var(--spd-font-size-base); font-weight: 700; overflow-wrap: anywhere; }
+.qual-item .q-body .qvalue { color: var(--spd-p-primary-strong); font-size: var(--spd-font-size-base); font-weight: 400; overflow-wrap: anywhere; }
 .qual-item .q-body .qextra { color: var(--spd-p-success); font-size: var(--spd-font-size-sm); font-weight: 600; }
 
 .qual-attachments {
@@ -729,7 +730,7 @@
   margin-top: 2px;
   color: var(--spd-p-text);
   font-size: var(--spd-font-size-sm);
-  font-weight: 700;
+  font-weight: 400;
 }
 
 .attachment-preview-mask {

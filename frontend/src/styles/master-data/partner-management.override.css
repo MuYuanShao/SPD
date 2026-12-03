@@ -1,0 +1,133 @@
+/* =============================================================================
+ * 供应商厂家管理 · 样式标准化
+ * =============================================================================
+ * 标准页参照：
+ *   - 「待审批目录」(.approval-page / .approval-list-card)
+ *   - 「医院目录」  (.master-page / .master-table-card)
+ *
+ * 本文件解决两个问题：
+ * ----------------------------------------------------------------------
+ * 1. 列表占满剩余高度
+ *    ----------------------------------------------------------------------
+ *    现象：供应商/厂家列表只按内容高度撑开，表格下方留下一大片空白，
+ *          数据量少时尤其明显（实测表格 273px，页面底部空 277px）。
+ *    根因：`.master-page` 是 `display: grid` 但没有定义 `grid-template-rows`，
+ *          各行按内容高度排布，最后一行（表格卡片）拿不到剩余空间。
+ *    对比：标准页「待审批目录」的 `.approval-page` 同样用 grid，
+ *          但它只有「工作区」一个子元素，且工作区内部再分栏，
+ *          所以表格能拿到整行高度。
+ *
+ *    做法：页面壳用 `flex: 1 1 0%` 拿到**确定高度**，
+ *          内部改用 **flex 纵向列**，由列表卡片（flex:1）吃掉全部剩余高度；
+ *          表格卡片内部再用 flex column 把高度分给
+ *          「工具条 / 表格 / 分页条」。
+ *          （不用 grid：本页 DOM 里还有 inline 的弹窗宿主与条件渲染的
+ *            状态提示，grid 会把它们当成额外的网格行、挤走列表卡片。）
+ *
+ * 2. 修改弹窗：顶部浅色底 + 深色文字
+ *    ----------------------------------------------------------------------
+ *    现象：`.supplier-dialog-header` 之前用 `--spd-p-header-gradient`
+ *          （深青绿渐变），但 kicker / subtitle 的文字色被写成了
+ *          `--spd-p-text-secondary`（深灰 #4a5a66），
+ *          深底 + 深字 → 几乎看不清。
+ *    做法：改成「浅色底 + 深色文字」，与标准页弹窗头部一致：
+ *          - 头部底色：`--spd-p-bg-page` → `--spd-p-bg` 浅色渐变
+ *          - 主标题：`--spd-p-text-strong`（深色 #101820）
+ *          - 副标题/kicker：`--spd-p-text-secondary`（深灰，可读）
+ *          - 保留主色竖条（accent bar）作为层级标识
+ *
+ * ⚠️ 加载顺序：本文件在 main.css 中引入，但 supplier-management.css /
+ *    manufacturer-management.css 是被 MasterDataListView.vue 直接 import 的，
+ *    构建后**排在 main.css 之后**，同样的选择器会覆盖本文件。
+ *    因此本文件的弹窗规则一律使用 `body` 前缀 + `!important`，
+ *    特异度与优先级都高于旧规则，确保覆盖生效。
+ * ============================================================================= */
+
+/* ---------------------------------------------------------------------------
+ * 1. 列表占满剩余高度
+ * ---------------------------------------------------------------------------
+ * 【高度链已上收到统一出处】
+ *   列表铺满剩余高度的完整实现（高度链 + 表格宿主 + 操作列）见
+ *   styles/master-data/master-data-standard.override.css 第 1~4 节。
+ *
+ * 【为什么不再在这里用 :has() 补高度】
+ *   旧写法是：
+ *     .spd-content-inner:has(> .master-page.master-page--partner) { height: 100% }
+ *   它有三个问题：
+ *     1) 只在「特定直接子元素」存在时生效 —— 页面结构一变就失效；
+ *     2) 强制 height:100% 会让内容高于视口时被裁切（.spd-content 滚不动）；
+ *     3) 与 .master-page 上已有的 grid-template-rows 规则相互覆盖，
+ *        高度最终由谁决定取决于源顺序，很难排查。
+ *   现在的做法是结构性的：页面壳用 `flex: 1 1 0%` 拿到**确定高度**，
+ *   内部用 flex 纵向列把剩余空间分给列表卡片（见统一出处文件）。
+ *
+ *   本文件因此不再声明任何高度规则，避免与统一出处打架。
+ * -------------------------------------------------------------------------- */
+
+/* ---------------------------------------------------------------------------
+ * 2. 供应商/厂家弹窗头部：浅色底 + 深色文字
+ *    （body 前缀提升特异度，压过 supplier-management.css 的旧写法）
+ * ------------------------------------------------------------------------ */
+
+body .supplier-dialog .supplier-dialog-header,
+body .supplier-dialog .manufacturer-dialog-header {
+  /* 浅色渐变底：与标准页弹窗头部同一套令牌 */
+  background: linear-gradient(180deg, var(--spd-p-bg-page) 0%, var(--spd-p-bg) 100%) !important;
+  /* 深色文字：浅底必须配深字 */
+  color: var(--spd-p-text-strong) !important;
+  border-bottom: 1px solid var(--spd-p-border) !important;
+  box-shadow: none !important;
+  position: relative;
+}
+
+/* 头部左侧主色竖条：与标准页 .approval-create-head / .info-card-header 同构 */
+body .supplier-dialog .supplier-dialog-header::after,
+body .supplier-dialog .manufacturer-dialog-header::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--spd-p-accent-bar-gradient);
+}
+
+/* kicker（档案类型徽标）：改为浅底深字 */
+body .supplier-dialog .supplier-dialog-kicker,
+body .supplier-dialog .manufacturer-dialog-kicker {
+  color: var(--spd-p-text-secondary) !important;
+  background: var(--spd-p-primary-bg) !important;
+  border: 1px solid var(--spd-p-primary-border) !important;
+  backdrop-filter: none !important;
+}
+
+/* 主标题：深色 */
+body .supplier-dialog .supplier-dialog-title,
+body .supplier-dialog .manufacturer-dialog-title {
+  color: var(--spd-p-text-strong) !important;
+}
+
+/* 副标题：次级深灰（浅底上可读） */
+body .supplier-dialog .supplier-dialog-subtitle,
+body .supplier-dialog .manufacturer-dialog-subtitle {
+  color: var(--spd-p-text-secondary) !important;
+}
+
+/* 关闭按钮：浅底上的中性样式，hover 才转危险色 */
+body .supplier-dialog .supplier-dialog-close,
+body .supplier-dialog .manufacturer-dialog-close {
+  background: var(--spd-p-bg) !important;
+  border: 1px solid var(--spd-p-border) !important;
+  color: var(--spd-p-text-secondary) !important;
+  box-shadow: none !important;
+}
+
+body .supplier-dialog .supplier-dialog-close:hover,
+body .supplier-dialog .manufacturer-dialog-close:hover {
+  border-color: var(--spd-p-danger) !important;
+  background: var(--spd-p-danger-bg) !important;
+  color: var(--spd-p-danger) !important;
+  transform: rotate(90deg);
+  box-shadow: none !important;
+}

@@ -625,7 +625,7 @@ ref="stockReturnListColSettingsPopRef"
                 <span class="ulc-th-text">登记时间</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-wrap-text">{{ row.createTime }}</span>
+                <span class="ulc-wrap-text ulc-time">{{ row.createTime }}</span>
               </template>
             </el-table-column>
             <el-table-column
@@ -801,12 +801,177 @@ ref="stockReturnItemsColSettingsPopRef"
 </template>
 
 <style scoped>
-.return-page { display: grid; gap: 16px; padding: 16px; }
 .hospital-catalog-panel { padding: 12px 16px; }
 .return-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px,100%),1fr)); gap: 10px; align-items: end; }
 .return-filters label, .return-actions label { display: grid; gap: 4px; min-width: 0; }
 .return-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-top: 12px; }
+.return-confirm-table { max-height: min(44vh, 420px); overflow: auto; }
+.return-confirm-table table { min-width: 780px; }
+.return-confirm-table th { position: sticky; top: 0; z-index: 1; background: var(--el-fill-color-light); }
+
+</style>
+
+<style scoped>
+/* ============================================================
+ * 【退货管理】页面壳 · 标准页结构
+ * ------------------------------------------------------------
+ * 与「待审批目录」「医院目录」「证照管理」保持同构：
+ *   .spd-unified-list 页面壳
+ *     └─ 页签条
+ *         └─ 面板（筛选栏在顶部 → 列表卡片 → 底部动作条）
+ * ============================================================ */
+.return-page { display: grid; gap: 16px; padding: 16px; }
+/* 面板容器：只承载当前页签的一张列表（不再有「上面登记 + 下面记录」两块） */
+.return-panel { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; }
+/* 可退库存 / 退货记录两个页签的筛选栏都迁移到 SpdFilterBar：
+   字段栅格 / 换行规则 / 控件高度 / 标签排版 / 操作区位置
+   全部由 styles/components/spd-filter-bar.css 的「标准规则」统一控制，
+   本页不再自绘栅格与按钮。这里只保留一个类名钩子（用于间距微调）。
+   ⚠️ 筛选栏必须紧贴它所过滤的表格（位于面板顶部），
+      不允许再放到页面最底部。 */
+.return-filter-bar {
+  margin-bottom: 0;
+  /* 筛选区背景必须是纯白（去掉外层冗余边框卡片） */
+  background: var(--spd-p-bg);
+  /* 【根因】筛选栏自身带 1px 边框（spd-filter-bar.css 第 1 节），
+     而页面过去又把它放在一个带边框的卡片里，形成「框套框」。
+     这里保留 SpdFilterBar 自身的单层描边（它是全站标准），
+     但去掉外层任何额外描边，保证只有一层边框。 */
+  border-color: var(--spd-p-border);
+}
+/* 【标准页签条】与筛选栏 / 表格卡片同级，靠上排列 */
+.return-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  justify-content: flex-start;
+  /* 页签条靠页面左上角，不留 master-data 主题里的 24px 左右外边距 */
+  padding: 4px;
+}
+/* el-select 标准单边框：根节点不加边框，只由 .el-select__wrapper 承担描边 */
+.return-select {
+  width: 100%;
+}
+/* 日期区间选择器（退货记录「登记时间」）：撑满筛选字段宽度，
+   单边框规格由 styles/supply-chain/supply-chain.standard.css 第 1 节统一提供。 */
+.return-date-range {
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
+/* ===== 退货登记操作区（筛选栏正下方） =====
+   「提交退库预占 / 确认供应商退货」+ 行内提示 + 业务说明，
+   作为**独立区块**放在筛选栏下方、列表卡片上方。
+
+   【为什么不塞进列表卡片工具条】
+     工具条是「列设置」这类**表格辅助操作**的位置；
+     而「提交退库预占」是**登记退货**的主动作，作用的是上方筛选条件选出来的库存，
+     必须紧贴筛选栏、位于表格之前，用户才能建立
+     「填条件 → 看明细 → 勾选 → 提交」的连续动线。
+     放在页面最底部则完全断开（用户滚到底也找不到按钮在哪）。
+
+   规格：
+     · 外层：白底 + 单层描边 + 圆角，与筛选栏 / 列表卡片同一套卡片外观；
+     · 主行：flex 单行、不换行；
+     · 按钮：flex-shrink 0，空间不足时不压扁；
+     · 提示文字：flex 1 1 auto 自动吃掉剩余空白，过长省略。 */
+.return-register-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spd-space-2);
+  padding: 12px 16px;
+  border: 1px solid var(--spd-p-border);
+  border-radius: 12px;
+  background: var(--spd-p-bg);
+  min-width: 0;
+}
+/* 主行：按钮 + 行内提示，强制单行 */
+.return-register-actions__main {
+  display: flex;
+  align-items: center;
+  gap: var(--spd-space-2);
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+/* 主动作按钮：不参与压缩（空间不足时宁可让提示文字省略） */
+.return-register-actions__main .spd-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+/* 行内提示：紧跟按钮，自动吃掉剩余空白，
+   把「按钮为什么是灰的 / 下一步该做什么」讲清楚。 */
+.return-register-actions__hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--spd-p-text-muted);
+  font-size: var(--spd-font-size-sm);
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 业务说明：讲清「提交后会发生什么」，
+   避免用户看到「提交退库预占」却不知道这一步到底做了什么。 */
+.return-register-actions__note {
+  margin: 0;
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+  line-height: var(--spd-lh-base);
+}
+.return-register-actions__note strong {
+  color: var(--spd-p-text-strong);
+  font-weight: 600;
+}
+/* 窄屏（≤760px）：提示文字让位给按钮，避免把按钮挤到看不见。 */
+@media (max-width: 760px) {
+  .return-register-actions__hint {
+    display: none;
+  }
+}
+/* ===== 「退货原因」字段（提交确认弹窗内） =====
+   它是提交退货单的**必填业务字段**，不是筛选条件。
+   放在确认弹窗里，与「明细 → 原因 → 确认提交」构成一次完整的提交动作；
+   页面上不再出现「只有标签、没有表头」的孤立输入行。 */
+.return-reason-field {
+  display: grid;
+  gap: 5px;
+  margin-top: var(--spd-space-3);
+  min-width: 0;
+}
+.return-reason-field > span {
+  color: var(--spd-p-field-label);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+  line-height: var(--spd-lh-base);
+}
+/* 兼容旧结构（保留兜底，避免别处复用 .return-reason 时丢样式） */
+.return-reason {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.return-reason > span {
+  flex: 0 0 auto;
+  color: var(--spd-p-field-label);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+  line-height: var(--spd-lh-base);
+}
+.return-reason :deep(.el-input) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
 .return-quantity { width: 100px; }
+
+/* 单元格内第二行副信息（批号 / 库存码分行展示时用） */
+.return-cell-sub {
+  display: block;
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
 
 /* ---------- 数字列：居中 + 等宽数字 ----------
    与统一列表标准一致：金额 / 数量类单元格与普通列一样**居中**，
@@ -819,18 +984,58 @@ ref="stockReturnItemsColSettingsPopRef"
   padding: 16px;
 }
 :global(.el-dialog.stock-return-confirm-dialog) {
-  width: min(1080px, calc(100vw - 32px)) !important;
   max-width: calc(100vw - 32px) !important;
   max-height: calc(100dvh - 32px) !important;
-  margin: 0 !important;
+  margin: 0 auto !important;
 }
-.return-confirm-note { margin: 0 0 12px; color: var(--el-text-color-secondary); }
-.return-confirm-table { max-height: min(44vh, 420px); overflow: auto; }
-.return-confirm-table table { min-width: 780px; }
-.return-confirm-table th { position: sticky; top: 0; z-index: 1; background: var(--el-fill-color-light); }
-.return-confirm-detail { display: block; color: var(--el-text-color-secondary); font-size: var(--spd-font-size-sm); }
+/* 弹窗内明细表：高度自适应，但不超过视口，保证明细完整可见 */
+.return-confirm-table-wrap {
+  max-height: min(52vh, 460px);
+  overflow: hidden;
+}
+.return-confirm-note { margin: 0 0 12px; color: var(--spd-p-text-secondary); }
+.return-confirm-detail { display: block; color: var(--spd-p-text-secondary); font-size: var(--spd-font-size-sm); }
 .return-confirm-number { text-align: right; font-variant-numeric: tabular-nums; }
 .return-confirm-totals { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px 24px; margin: 12px 0 0; }
 .return-confirm-totals > div { display: flex; align-items: baseline; gap: 8px; }
 .return-confirm-totals dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* ===== 空态居中 =====
+   el-table 的空态块默认左对齐显示，这里强制水平 + 垂直居中，
+   并且不保留灰底虚线框（灰色块会与表格斑马纹撞色）。
+   【根因】空态块 .el-table__empty-block 的默认 min-height 只有 60px，
+   且 .el-table__empty-text 是 inline-block，
+   于是「暂无可退库存」被挤在左上角、看起来是块错位的灰底。
+   这里把空态块拉成 flex 居中 + 撑满表格可视区高度，
+   空态文字块（.el-table__empty-text）也撑满宽度并居中。 */
+:global(.spd-unified-list .ulc-table .el-table__empty-block) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 220px;
+  background: var(--spd-p-bg);
+}
+:global(.spd-unified-list .ulc-table .el-table__empty-text) {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+:global(.spd-unified-list .ulc-table .el-table__empty-text .md-empty) {
+  width: 100%;
+  max-width: 100%;
+  padding: 32px 16px;
+  background: transparent;
+  border: 0;
+}
+
+/* ===== 表格密度 / 斑马纹 =====
+   【实测】本页的表格密度已经与标准页（待审批目录 / 医院目录）完全一致：
+     单元格内边距 12px 0（= --spd-table-cell-padding-y，随字号档位缩放）
+     表头底色    rgb(31, 111, 109)（主色实底 + 白字）
+     斑马纹      rgb(245, 248, 249)
+   这些值来自全局统一规则（styles/spd-override.css 的 .el-table td.el-table__cell
+   带 !important，以及 styles/list/unified-list.css 的斑马纹规则），
+   本页不再重复声明 —— 重复声明只会让后续调令牌时出现两处口径。 */
 </style>

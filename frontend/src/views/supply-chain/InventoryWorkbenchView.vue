@@ -2314,364 +2314,6 @@ ref="invPriceAdjustColSettingsPopRef"
 </template>
 
 <style scoped>
-/* ---------- 数字列：居中 + 等宽数字 ----------
-   与统一列表标准一致：金额 / 数量类单元格与普通列一样**居中**，
-   数字使用等宽字体便于纵向比对。
-   具体样式统一由 styles/list/unified-list.css 的 .ulc-number 提供，
-   这里不再重复定义，避免各页面出现不同的对齐口径。 */
-
-:global(.el-dialog.quota-stock-codes-dialog) {
-  width: min(560px, calc(100vw - 32px)) !important;
-}
-
-.quota-stock-code-list {
-  max-height: min(45vh, 400px);
-  overflow: auto;
-  overflow-wrap: anywhere;
-}
-
-.quota-stock-code-list ul {
-  display: grid;
-  gap: 8px;
-  margin: 0;
-  padding-inline-start: 24px;
-}
-
-/* =====================================================================
-   库存管理 样式优化
-   ---------------------------------------------------------------------
-   范围：仅 inventory-management（库存汇总 / 定数包 / 唯一码 三个查询页签）。
-   盘点管理、批次调价、库存交易流水沿用各自原有结构与样式，未做改动。
-
-   与采购管理、收货验收保持同一套 md 设计语言：
-   1. 页头改用 MdPageHeader（由 breadcrumb-line + detail-heading 替换）
-   2. 工作区单卡片：页签 / 查询区 / 表格 三段式
-   3. 表格 md 密度：表头 12px、表体 13px、sticky 表头、斑马纹
-   4. 编码/数量/金额列统一等宽数字与右对齐，便于纵向比对
-
-   注意优先级：.master-table 的 padding / font-size / color 由
-   spd-override.css 以 !important 统一设定；本页规则统一加
-   .inventory-page 前缀提高特指度，确保覆盖生效。
-   ===================================================================== */
-
-/* ---------- 工作区卡片 ---------- */
-.inventory-page {
-  padding: 20px 20px 24px;
-}
-
-.inventory-page .inventory-workspace {
-  display: flex !important;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-  padding: 14px 20px 16px;
-  background: var(--md-bg-card, var(--spd-p-bg));
-  border: 1px solid var(--md-border, var(--spd-border-subtle)) !important;
-  border-radius: var(--md-radius-md, 10px) !important;
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-/* ---------- 页签 ---------- */
-.inventory-page .inventory-query-tabs {
-  gap: 6px;
-  padding: 0 0 10px;
-  border-bottom: 1px solid var(--md-border-soft, var(--spd-border-subtle));
-}
-
-.inventory-page .inventory-query-tabs button {
-  min-height: 30px;
-  padding: 0 14px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-  border-radius: var(--md-radius, 6px);
-}
-
-/* ---------- 查询区 ----------
-   筛选区已统一改用 SpdFilterBar 组件，
-   栅格列数 / 换行规则 / 控件高度 / 操作区位置全部由
-   styles/components/spd-filter-bar.css 的「标准规则」统一控制，
-   因此本页不再另写一套查询区样式。 */
-
-/* ---------- 列表滚动容器 ---------- */
-.inventory-page .inventory-list-scroll {
-  max-height: max(300px, calc(100dvh - 420px));
-  overflow: auto;
-  border: 1px solid var(--md-border-soft, var(--spd-border-subtle));
-  border-radius: var(--md-radius, 6px);
-  background: var(--md-bg-card, var(--spd-p-bg));
-  scrollbar-width: thin;
-  scrollbar-color: var(--md-border, var(--spd-border-default)) transparent;
-}
-
-.inventory-page .inventory-list-scroll::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-.inventory-page .inventory-list-scroll::-webkit-scrollbar-thumb {
-  background: var(--md-border, var(--spd-border-default));
-  border-radius: 4px;
-}
-
-/* ---------- 表格：md 密度 ---------- */
-.inventory-page .inventory-table {
-  min-width: 100%;
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: var(--spd-font-size-base) !important;
-}
-
-.inventory-page .inventory-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  padding: 9px 12px !important;
-  font-size: var(--spd-font-size-table-head) !important;
-  font-weight: 700 !important;
-  letter-spacing: 0.2px;
-  white-space: nowrap;
-  color: var(--md-text-heading) !important;
-  background: var(--inventory-table-heading-bg) !important;
-  border-bottom: 1px solid var(--md-border, var(--spd-border-default)) !important;
-}
-
-.inventory-page .inventory-table tbody td {
-  padding: 8px 12px !important;
-  font-size: var(--spd-font-size-base) !important;
-  color: var(--md-text) !important;
-  border-bottom: 1px solid var(--md-border-soft, var(--spd-border-subtle)) !important;
-  vertical-align: middle;
-}
-
-.inventory-page .inventory-table tbody tr:nth-child(even) td {
-  background: var(--md-bg-muted, var(--spd-p-row-stripe)) !important;
-}
-
-.inventory-page .inventory-table tbody tr:hover td {
-  background: var(--md-primary-soft, var(--spd-p-primary-bg)) !important;
-}
-
-/* ---------- 盘点管理 ---------- */
-.inventory-page .stocktaking-workspace {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.inventory-page .stocktaking-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0;
-}
-
-.inventory-page .stocktaking-title h3 {
-  margin: 0;
-  color: var(--md-text-heading);
-  font-size: var(--spd-font-size-lg);
-  font-weight: 600;
-}
-
-/* 「新增盘点表」按钮：完全服从 SpdButton 统一几何，仅保留靠右布局。 */
-.inventory-page .stocktaking-create-btn {
-  margin-left: auto;
-}
-
-.inventory-page .stocktaking-hint {
-  margin: 0;
-  padding: 9px 12px;
-  color: var(--md-text-secondary);
-  background: var(--md-bg-muted, var(--spd-p-row-stripe));
-  border: 1px solid var(--md-border-soft, var(--spd-border-subtle));
-  border-radius: var(--md-radius, 6px);
-  font-size: var(--spd-font-size-sm);
-  line-height: var(--spd-lh-base);
-}
-
-.inventory-page .stocktaking-list-scroll {
-  max-height: max(300px, calc(100dvh - 400px));
-  overflow: auto;
-  background: var(--md-bg-card, var(--spd-p-bg));
-  border: 1px solid var(--md-border-soft, var(--spd-border-subtle));
-  border-radius: var(--md-radius, 6px);
-  scrollbar-width: thin;
-  scrollbar-color: var(--md-border, var(--spd-border-default)) transparent;
-}
-
-.inventory-page .stocktaking-table {
-  width: 100%;
-  min-width: 980px;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: var(--spd-font-size-base) !important;
-}
-
-.inventory-page .stocktaking-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  padding: 9px 12px !important;
-  color: var(--md-text-heading) !important;
-  background: var(--inventory-table-heading-bg) !important;
-  border-bottom: 1px solid var(--md-border, var(--spd-border-default)) !important;
-  font-size: var(--spd-font-size-table-head) !important;
-  font-weight: 700 !important;
-  letter-spacing: 0.2px;
-  white-space: nowrap;
-}
-
-.inventory-page .stocktaking-table tbody td {
-  padding: 8px 12px !important;
-  color: var(--md-text) !important;
-  background: var(--md-bg-card, var(--spd-p-bg));
-  border-bottom: 1px solid var(--md-border-soft, var(--spd-border-subtle)) !important;
-  font-size: var(--spd-font-size-base) !important;
-  vertical-align: middle;
-}
-
-.inventory-page .stocktaking-table tbody tr:nth-child(even) td {
-  background: var(--md-bg-muted, var(--spd-p-row-stripe)) !important;
-}
-
-.inventory-page .stocktaking-table tbody tr:hover td {
-  background: var(--md-primary-soft, var(--spd-p-primary-bg)) !important;
-}
-
-.inventory-page .stocktaking-no-cell {
-  color: var(--md-primary) !important;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.inventory-page .stocktaking-diff-cell {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.inventory-page .stocktaking-state-cell {
-  height: 140px;
-  color: var(--md-text-muted) !important;
-  text-align: center;
-}
-
-.inventory-page .stocktaking-approve-btn {
-  color: var(--md-primary) !important;
-}
-
-:deep(.hospital-pagination) {
-  margin: 0;
-  padding: 12px 4px 0;
-  border-top: 1px solid var(--md-border-soft, var(--spd-border-subtle));
-}
-
-/* ---------- 编码列 ---------- */
-.inventory-page .inventory-table .inventory-code-cell {
-  font-family: var(--spd-font-family-mono);
-  font-size: var(--spd-font-size-base) !important;
-  color: var(--md-text-secondary, var(--spd-text-secondary)) !important;
-  white-space: nowrap;
-}
-
-/* 商品名称：过长时省略，避免单行撑爆列宽 */
-.inventory-page .inventory-table .inventory-product-cell {
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--md-text-heading) !important;
-  font-weight: 500;
-}
-
-/* ---------- 库存查询长文本 ---------- */
-.inventory-page .inventory-table .inventory-wrap-cell {
-  min-width: 140px;
-  max-width: 220px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-overflow: clip;
-}
-
-/* ---------- 数量 / 金额列 ---------- */
-.inventory-page .inventory-table .inventory-qty-cell {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  color: var(--md-text-heading) !important;
-  white-space: nowrap;
-}
-
-.inventory-page .inventory-table .inventory-money-cell {
-  text-align: right;
-  font-family: var(--spd-font-family-mono);
-  font-variant-numeric: tabular-nums;
-  color: var(--md-text) !important;
-  white-space: nowrap;
-}
-
-/* ---------- 加载 / 空状态 ---------- */
-.inventory-page .inventory-table .inventory-state-cell {
-  padding: 48px 16px !important;
-  text-align: center;
-  color: var(--md-text-muted, var(--spd-text-tertiary));
-  font-size: var(--spd-font-size-base);
-}
-
-/* ---------- 提示条 ---------- */
-.inventory-page .inline-message {
-  margin: 0;
-  padding: 10px 14px;
-  border: 1px solid var(--spd-primary-border);
-  border-radius: var(--md-radius, 6px);
-  color: var(--spd-primary-text);
-  background: var(--spd-primary-bg);
-  font-size: var(--spd-font-size-sm);
-}
-
-/* ---------- 响应式 ---------- */
-@media (max-width: 900px) {
-  .inventory-page .inventory-workspace {
-    padding: 12px 12px 14px;
-  }
-
-  .inventory-page .inventory-list-scroll {
-    max-height: max(240px, calc(100dvh - 380px));
-  }
-}
-
-/* =====================================================================
-   批量调价 price-adjust-page
-   ---------------------------------------------------------------------
-   与结算对账 / 红冲管理同处"结算与财务"模块，统一使用渐变 md-header
-   （与 UDI / 唯一码追溯 / 高值耗材页面一致），页面外壳对齐到
-   其他 financial 页面的 padding / gap。
-   ===================================================================== */
-.price-adjust-page {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  max-width: none;
-  gap: 14px !important;
-  padding: 16px 20px 24px;
-}
-
-.price-adjust-page > .md-header {
-  border-radius: var(--spd-radius-md, 10px);
-}
-
-.price-adjust-page > .hospital-catalog-panel {
-  border-radius: var(--spd-radius-md, 10px);
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-/* 批次调价表单区已统一改用 SpdFilterBar，
-   控件高度 / 圆角 / 边框走 --spd-p-field-* 令牌，不再单独写死 32px。 */
-
-/* =====================================================================
-   新增盘点表弹窗
-   ---------------------------------------------------------------------
-   把 dialog 改成宽屏 + 高度撑满视口、内部 flex 列布局，
-   让「选择商品范围 + 库存明细表」能同时显示更多行。 */
 .stocktaking-sheet-dialog {
   width: min(1380px, 98vw) !important;
   max-width: 1380px;
@@ -2977,13 +2619,731 @@ ref="invPriceAdjustColSettingsPopRef"
   }
 }
 
+</style>
+
+<style scoped>
+/* ---------- 数字列：居中 + 等宽数字 ----------
+   与统一列表标准一致：金额 / 数量类单元格与普通列一样**居中**，
+   数字使用等宽字体便于纵向比对。
+   具体样式统一由 styles/list/unified-list.css 的 .ulc-number 提供，
+   这里不再重复定义，避免各页面出现不同的对齐口径。 */
+
+:global(.el-dialog.quota-stock-codes-dialog) {
+  width: min(560px, calc(100vw - 32px)) !important;
+}
+
+/* =====================================================================
+   「新增盘点表」弹窗（BaseModal + 标准内容层）
+   ---------------------------------------------------------------------
+   外壳（遮罩 / 浅色渐变头部 + 3px 主色竖条 / 纯白主体 / 标准底栏右对齐）
+   全部由 components/common/BaseModal.vue 提供；
+   内容层使用全局 styles/components/spd-modal-template.css 的标准类：
+     · .spd-modal-split / .spd-modal-split__form / .spd-modal-split__table
+     · .spd-modal-form-grid--2   基本信息两个筛选条件同排一行
+     · .spd-modal-form            表单区（控件单层描边、34px 等高）
+     · .spd-modal-table           待盘点商品预览（浅灰表头 + 纯白行 + Hover）
+     · .spd-modal-section-title   小节标题
+
+   ⚠️ 【消除嵌套边框】
+     本文件**不再**给表单区 / 勾选组 / 列表容器加任何 border / box-shadow：
+       · 基本信息栅格直接用全局 .spd-modal-form-grid--2（自带无外框 + 2 列）；
+       · 勾选项自身只有一圈描边（Element el-checkbox[border] 自带），
+         外层 .stocktaking-scope-field 保持透明，不画框；
+       · 预览列表用 .spd-modal-table（表格线本身就是唯一那一圈）。
+     因此弹窗内不存在「框套框」。
+
+   这里只补页面级的三处排版：
+     1) 表单区内的栅格与标准栅格的微调（标签字重、行距）；
+     2) 盘点商品范围的多选框排布（横向可勾选项 + 单层描边 + 已选摘要）；
+     3) 盘点明细弹窗的表格宿主与差异色。
+   ===================================================================== */
+
+/* 表单区：与全局标准栅格对齐（标签在上、控件在下、间距统一） */
+.stocktaking-sheet-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* 标准栅格内的标签：字重与行距对齐全站字段口径 */
+.stocktaking-sheet-form .spd-modal-form-grid--2 > label {
+  gap: 5px;
+}
+
+/* 标准栅格内的下拉：与全站字段同高（34px）+ 单层描边。
+   ⚠️ 全局 styles/components/spd-input.css 已经给 .el-select__wrapper
+   写了 height: var(--spd-p-field-height) 与单层 inset 描边，
+   这里再显式写一遍是为了**在弹窗内锁定口径**：
+     · 高度严格等于 --spd-p-field-height；
+     · 描边只有 wrapper 那一圈（去掉可能残留的实体 border）；
+     · hover / focus 同样只有一圈。
+   ⚠️ el-select 是子组件，内部的 .el-select / .el-select__wrapper
+      不带本组件的 scoped 标记，必须用 :deep() 才能命中。 */
+.stocktaking-sheet-form .spd-modal-form-grid--2 :deep(.el-select) {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.stocktaking-sheet-form .spd-modal-form-grid--2 :deep(.el-select__wrapper) {
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--spd-p-field-height);
+  min-height: var(--spd-p-field-height);
+  max-height: var(--spd-p-field-height);
+  border: 0;
+  border-radius: var(--spd-p-field-radius);
+  background: var(--spd-p-field-bg);
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border) inset;
+}
+
+.stocktaking-sheet-form .spd-modal-form-grid--2 :deep(.el-select__wrapper:hover) {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border-hover) inset;
+}
+
+.stocktaking-sheet-form .spd-modal-form-grid--2 :deep(.el-select__wrapper.is-focused) {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-focus-border) inset,
+    0 0 0 var(--spd-p-focus-width) var(--spd-p-field-focus-ring);
+}
+
+/* 必填星号：红色（与基准弹窗同一口径）。
+   ⚠️ 这里只在 .is-required 上补星号前缀，
+      而基本信息里的「盘点库房」用的是标准的
+      <b class="required-mark">*</b> 写法（见模板），
+      两者都是红色，不会出现黑色星号。 */
+.stocktaking-sheet-form label.is-required > span::before {
+  content: "*";
+  color: var(--spd-p-danger-strong, #c0392b);
+  font-weight: 700;
+  margin-right: 2px;
+}
+
+/* 分块分隔线：浅色横线（基本信息 | 盘点商品范围） */
+.stocktaking-divider {
+  margin: 0 !important;
+}
+
+.stocktaking-divider :deep(.el-divider__text) {
+  display: none;
+}
+
+/* 盘点商品范围：可勾选多选框组（横向排列）
+   —— 外层保持**无边框、无背景**，只做布局，不形成第二层描边。 */
+.stocktaking-scope-field {
+  gap: 8px;
+}
+
+.stocktaking-scope-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* 每个可勾选项：单层描边 + 与全站字段同高。
+   ⚠️ el-checkbox[border] 自身就带一圈描边（Element 原生），
+      这里只统一几何（高度 / 圆角 / 内边距 / 底色），
+      **不再额外画第二圈边框**，避免「框套框」。
+   ⚠️ el-checkbox 是子组件：根元素带本组件的 scoped 标记（可直接命中），
+      但内部的 .el-checkbox__label 必须用 :deep()。 */
+.stocktaking-scope-check.el-checkbox {
+  height: var(--spd-p-field-height, 34px);
+  margin-right: 0;
+  padding: 0 14px;
+  border-radius: var(--spd-p-field-radius, 6px);
+  background: var(--spd-p-field-bg, #fff);
+}
+
+.stocktaking-scope-check.el-checkbox :deep(.el-checkbox__label) {
+  padding-left: 8px;
+  color: var(--spd-p-text);
+  font-size: var(--spd-font-size-base);
+}
+
+/* 勾选态：主色浅底 + 主色描边（仍然只有一层边框） */
+.stocktaking-scope-check.el-checkbox.is-checked {
+  border-color: var(--spd-p-primary);
+  background: var(--spd-p-primary-bg);
+}
+
+.stocktaking-scope-check.el-checkbox.is-checked :deep(.el-checkbox__label) {
+  color: var(--spd-p-primary);
+  font-weight: 600;
+}
+
+/* 已选范围摘要：弱化文字，不加边框 / 背景（保持只有一层描边） */
+.stocktaking-scope-summary {
+  margin: 0;
+  color: var(--spd-p-text-muted, #6b7b86);
+  font-size: var(--spd-p-font-size-sm, var(--spd-font-size-sm));
+  line-height: var(--spd-lh-base);
+}
+
+.stocktaking-scope-summary strong {
+  color: var(--spd-p-primary);
+  font-weight: 700;
+}
+
+/* 预览列表：弹窗内列表规格（浅灰表头 + 纯白行 + Hover 高亮） */
+.stocktaking-preview-table {
+  min-width: 620px;
+}
+
+/* =====================================================================
+   「盘点明细」弹窗：弹窗内列表标准规格
+   ---------------------------------------------------------------------
+   表格本体用全局 .spd-modal-el-table（浅灰表头 + 纯白行 + 无斑马纹 + Hover），
+   这里只补表格宿主的排版（吃满剩余高度、表体独立滚动）。
+   ⚠️ 宿主**不画边框**（.ulc-table-wrap 自带 1px 边框 + 圆角 + 阴影，
+      与弹窗内容区叠在一起会变成「框套框」），所以这里 border: 0。 */
+.stocktaking-detail-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+/* 单元格长文本：自动换行不截断（与全站统一列表同一口径）。
+   之前这一段用的是页面级 .ulc-wrap-text，
+   换成弹窗标准表后该类不再命中，这里在弹窗内补齐等价规则。 */
+.stocktaking-detail-table-wrap :deep(.el-table__cell .cell) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* 数值：等宽数字 + 居中（与全站统一列表同一口径） */
+.stocktaking-detail-table-wrap :deep(.cell-stack--num .cell-stack__main) {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 商品编码（次级说明行）：等宽字体弱化显示 */
+.stocktaking-detail-table-wrap :deep(.cell-stack__sub) {
+  font-family: var(--spd-p-field-font-family, var(--spd-font-family-mono, ui-monospace, monospace));
+  font-variant-numeric: tabular-nums;
+}
+
+/* 差异数值：正数盘盈 / 负数盘亏（口径 = 实盘 - 库存，与后端 diff_qty 一致） */
+.stocktaking-diff-value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.stocktaking-diff-profit {
+  color: var(--spd-p-success, #1f6f6d);
+}
+
+.stocktaking-diff-loss {
+  color: var(--spd-p-danger, #c0392b);
+}
+
+/* 差异数值后面的「盘盈 / 盘亏」小标签 */
+.stocktaking-diff-tag {
+  margin-left: 4px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--spd-p-bg-page, #f7fafb);
+  color: var(--spd-p-text-muted, #6b7b86);
+  font-size: var(--spd-font-size-xs, 13px);
+  font-style: normal;
+  font-weight: 500;
+  vertical-align: 1px;
+}
+
+.quota-stock-code-list {
+  max-height: min(45vh, 400px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.quota-stock-code-list ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-inline-start: 24px;
+}
+
+/* =====================================================================
+   库存管理 样式优化
+   ---------------------------------------------------------------------
+   范围：仅 inventory-management（库存汇总 / 定数包 / 唯一码 三个查询页签）。
+   盘点管理、批次调价、库存交易流水沿用各自原有结构与样式，未做改动。
+
+   与采购管理、收货验收保持同一套 md 设计语言：
+   1. 页头改用 MdPageHeader（由 breadcrumb-line + detail-heading 替换）
+   2. 工作区单卡片：页签 / 查询区 / 表格 三段式
+   3. 表格 md 密度：表头 12px、表体 13px、sticky 表头、斑马纹
+   4. 编码/数量/金额列统一等宽数字与右对齐，便于纵向比对
+
+   注意优先级：.master-table 的 padding / font-size / color 由
+   spd-override.css 以 !important 统一设定；本页规则统一加
+   .inventory-page 前缀提高特指度，确保覆盖生效。
+   ===================================================================== */
+
+/* ---------- 工作区卡片 ---------- */
+.inventory-page {
+  padding: 20px 20px 24px;
+}
+
+.inventory-page .inventory-workspace {
+  display: flex !important;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 20px 16px;
+  background: var(--md-bg-card, var(--spd-p-bg));
+  border: 1px solid var(--md-border, var(--spd-border-subtle)) !important;
+  border-radius: var(--md-radius-md, 10px) !important;
+  box-shadow: var(--spd-p-shadow-1);
+}
+
+/* ---------- 页签 ---------- */
+.inventory-page .inventory-query-tabs {
+  gap: 6px;
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--md-border-soft, var(--spd-border-subtle));
+}
+
+.inventory-page .inventory-query-tabs button {
+  min-height: 30px;
+  padding: 0 14px;
+  font-size: var(--spd-font-size-base);
+  font-weight: 600;
+  border-radius: var(--md-radius, 6px);
+}
+
+/* ---------- 查询区 ----------
+   筛选区已统一改用 SpdFilterBar 组件，
+   栅格列数 / 换行规则 / 控件高度 / 操作区位置全部由
+   styles/components/spd-filter-bar.css 的「标准规则」统一控制，
+   因此本页不再另写一套查询区样式。 */
+
+/* ---------- 列表滚动容器 ---------- */
+.inventory-page .inventory-list-scroll {
+  max-height: max(300px, calc(100dvh - 420px));
+  overflow: auto;
+  border: 1px solid var(--md-border-soft, var(--spd-border-subtle));
+  border-radius: var(--md-radius, 6px);
+  background: var(--md-bg-card, var(--spd-p-bg));
+  scrollbar-width: thin;
+  scrollbar-color: var(--md-border, var(--spd-border-default)) transparent;
+}
+
+.inventory-page .inventory-list-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.inventory-page .inventory-list-scroll::-webkit-scrollbar-thumb {
+  background: var(--md-border, var(--spd-border-default));
+  border-radius: 4px;
+}
+
+/* ---------- 表格：md 密度 ---------- */
+.inventory-page .inventory-table {
+  min-width: 100%;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--spd-font-size-base) !important;
+}
+
+.inventory-page .inventory-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding: 9px 12px !important;
+  font-size: var(--spd-font-size-table-head) !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  color: var(--md-text-heading) !important;
+  background: var(--inventory-table-heading-bg) !important;
+  border-bottom: 1px solid var(--md-border, var(--spd-border-default)) !important;
+}
+
+.inventory-page .inventory-table tbody td {
+  padding: 8px 12px !important;
+  font-size: var(--spd-font-size-base) !important;
+  color: var(--md-text) !important;
+  border-bottom: 1px solid var(--md-border-soft, var(--spd-border-subtle)) !important;
+  vertical-align: middle;
+}
+
+.inventory-page .inventory-table tbody tr:nth-child(even) td {
+  background: var(--md-bg-muted, var(--spd-p-row-stripe)) !important;
+}
+
+.inventory-page .inventory-table tbody tr:hover td {
+  background: var(--md-primary-soft, var(--spd-p-primary-bg)) !important;
+}
+
+/* ---------- 盘点管理 ---------- */
+.inventory-page .stocktaking-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* 【单边框】去掉盘点管理的外层面板边框。
+   ---------------------------------------------------------------
+   .hospital-catalog-panel 在全局样式里带有 1px 边框 + 阴影 + 内边距
+   （styles/main.css、styles/master-data/master-data-all.override.css、
+   styles/master-data/master-data-list.override.css、styles/theme.css 等），
+   而盘点管理的列表本身已经是一张自带 1px 边框的
+   .md-table-card（标准列表卡片），两者叠加就会出现「套了两个边框」。
+
+   这里把盘点管理的外壳改成**扁平透明容器** —— 与标准页「医院目录 /
+   待审批目录」的 .master-table-card-flat 同一套写法：
+     · border: 0        → 去掉外圈边框，只剩列表卡片那一圈
+     · background       → 透明，不再出现「卡片里的卡片」底色差
+     · padding: 0       → 内边距交给 .md-table-card 自己
+     · box-shadow: none → 去掉外壳阴影
+   列表卡片（.md-table-card）保持标准外观：白底 + 1px 边框 + 圆角 + 浅阴影，
+   因此盘点管理最终只看得见**一圈**边框。
+
+   ⚠️ 【为什么要写两遍选择器】
+     全局 .hospital-catalog-panel 的边框 / 底色 / 阴影都带 !important，
+     单靠本页这一条 (0,2,0)+[data-v] 的规则能压住它，但那是**靠特指度
+     险胜**，一旦全局那边再叠一条更高特指度的规则就会回退成「框套框」。
+     这里额外补一条 `.inventory-page .stocktaking-workspace-flat`
+     ——它与页面壳 .inventory-page 组合后特指度更高，
+     两条规则作用完全相同，互为兜底。
+   --------------------------------------------------------------- */
+.inventory-page .stocktaking-workspace.stocktaking-workspace-flat,
+.inventory-page .stocktaking-workspace-flat {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  margin-bottom: 0 !important;
+  gap: 0;
+  overflow: visible !important;
+}
+
+/* 【单边框】去掉列表外层（.ulc-table-wrap）多余的边框。
+   ---------------------------------------------------------------
+   统一列表的表格外壳 .ulc-table-wrap 自带
+   `border: 1px solid var(--ulc-border)` + `border-radius: 12px`
+   + `box-shadow`（styles/list/unified-list.css 第 64 行）。
+   它被放在 .md-table-card（本身已有 1px 边框 + 圆角 + 浅阴影）内部，
+   于是盘点管理出现「卡片边框 + 表格外壳边框」两圈嵌套描边。
+
+   这里只去掉**外层描边**，不动表格自身的网格线：
+     · border: 0        → 外壳不再画框，表格的单元格网格线保留
+     · border-radius: 0 → 与卡片的圆角对齐，避免双圆角错位
+     · box-shadow: none → 去掉外壳阴影，只留卡片那一层
+   ⚠️ 只改边框，不改 flex / min-height / display：
+   高度链（.md-table-card > .md-table-wrap > .ulc-table-wrap 的
+   flex: 1 1 auto，以及 useFillHeightTable 读取宿主的 clientHeight）
+   完全不受影响，表格仍按可用高度撑满。 */
+.inventory-page .stocktaking-workspace.stocktaking-workspace-flat .ulc-table-wrap,
+.inventory-page .stocktaking-workspace-flat .ulc-table-wrap {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+
+/* 【无外框】去掉盘点管理列表的**最外层卡片边框**
+   ---------------------------------------------------------------
+   用户诉求：「盘点管理的列表外面不要再有一个边框」。
+
+   现状：.stocktaking-workspace（外壳）已经拍平（border:0 / 透明 / 无阴影），
+   .ulc-table-wrap（表格外壳）也已经拍平，
+   但两者中间还夹着一张 **.md-table-card** —— 标准列表卡片，
+   它自带 `border: 1px solid var(--md-border)` + `border-radius: 12px`
+   + `box-shadow`（styles/master-data.theme.css 第 1029 行）。
+   正是这一圈让列表外面仍然「套着一个边框卡片」。
+
+   这里把 .md-table-card 也拍平，列表就**直接坐在页面底色上**：
+     · border: 0        → 去掉外圈描边
+     · border-radius: 0 → 去掉圆角，避免与表格自身圆角错位
+     · box-shadow: none → 去掉卡片阴影
+     · background       → 保持白底（表格区仍需可读的白底）
+
+   ⚠️ 只去掉**外圈**描边，不动表格自身的网格线：
+   .el-table 的 border 属性与单元格边框线保持原样，
+   表格依旧有完整的行 / 列分隔线，可读性不受影响。
+
+   ⚠️ 高度链不受影响：.md-table-card 的 display:flex / flex-direction:column
+   / flex: 1 1 auto 保持原样，useFillHeightTable 读取宿主的 clientHeight
+   依然正常，表格仍按可用高度撑满。
+
+   写法与本页 .stocktaking-workspace-flat / .ulc-table-wrap 的兜底思路一致：
+   两条选择器作用完全相同，靠「.inventory-page + 更深层级」提高特指度，
+   防止全局再叠规则时回退成「框套框」。 */
+.inventory-page .stocktaking-workspace.stocktaking-workspace-flat .md-table-card,
+.inventory-page .stocktaking-workspace-flat .md-table-card {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.inventory-page .stocktaking-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+}
+
+.inventory-page .stocktaking-title h3 {
+  margin: 0;
+  color: var(--md-text-heading);
+  font-size: var(--spd-font-size-lg);
+  font-weight: 600;
+}
+
+/* 「新增盘点表」按钮：完全服从 SpdButton 统一几何，仅保留靠右布局。
+   ⚠️ 【T6】该按钮已移入列表工具条的第一位（与「列设置」同一行、靠左），
+      这里必须去掉 margin-left:auto，否则它会被推到工具条最右、
+      跑到「列设置」后面，与标准页顺序相反。 */
+.inventory-page .stocktaking-create-btn {
+  margin-left: auto;
+}
+
+/* 工具条里的「新增盘点表」：靠左，与其它主操作按钮一致 */
+.md-table-toolbar-main > .stocktaking-create-btn {
+  margin-left: 0;
+}
+
+.inventory-page .stocktaking-hint {
+  margin: 0;
+  padding: 9px 12px;
+  color: var(--md-text-secondary);
+  background: var(--md-bg-muted, var(--spd-p-row-stripe));
+  border: 1px solid var(--md-border-soft, var(--spd-border-subtle));
+  border-radius: var(--md-radius, 6px);
+  font-size: var(--spd-font-size-sm);
+  line-height: var(--spd-lh-base);
+}
+
+.inventory-page .stocktaking-list-scroll {
+  max-height: max(300px, calc(100dvh - 400px));
+  overflow: auto;
+  background: var(--md-bg-card, var(--spd-p-bg));
+  border: 1px solid var(--md-border-soft, var(--spd-border-subtle));
+  border-radius: var(--md-radius, 6px);
+  scrollbar-width: thin;
+  scrollbar-color: var(--md-border, var(--spd-border-default)) transparent;
+}
+
+.inventory-page .stocktaking-table {
+  width: 100%;
+  min-width: 980px;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--spd-font-size-base) !important;
+}
+
+.inventory-page .stocktaking-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding: 9px 12px !important;
+  color: var(--md-text-heading) !important;
+  background: var(--inventory-table-heading-bg) !important;
+  border-bottom: 1px solid var(--md-border, var(--spd-border-default)) !important;
+  font-size: var(--spd-font-size-table-head) !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+}
+
+.inventory-page .stocktaking-table tbody td {
+  padding: 8px 12px !important;
+  color: var(--md-text) !important;
+  background: var(--md-bg-card, var(--spd-p-bg));
+  border-bottom: 1px solid var(--md-border-soft, var(--spd-border-subtle)) !important;
+  font-size: var(--spd-font-size-base) !important;
+  vertical-align: middle;
+}
+
+.inventory-page .stocktaking-table tbody tr:nth-child(even) td {
+  background: var(--md-bg-muted, var(--spd-p-row-stripe)) !important;
+}
+
+.inventory-page .stocktaking-table tbody tr:hover td {
+  background: var(--md-primary-soft, var(--spd-p-primary-bg)) !important;
+}
+
+.inventory-page .stocktaking-no-cell {
+  color: var(--md-primary) !important;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.inventory-page .stocktaking-diff-cell {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.inventory-page .stocktaking-state-cell {
+  height: 140px;
+  color: var(--md-text-muted) !important;
+  text-align: center;
+}
+
+.inventory-page .stocktaking-approve-btn {
+  color: var(--md-primary) !important;
+}
+
+:deep(.hospital-pagination) {
+  margin: 0;
+  padding: 12px 4px 0;
+  border-top: 1px solid var(--md-border-soft, var(--spd-border-subtle));
+}
+
+/* ---------- 编码列 ---------- */
+.inventory-page .inventory-table .inventory-code-cell {
+  font-family: var(--spd-font-family-mono);
+  font-size: var(--spd-font-size-base) !important;
+  color: var(--md-text-secondary, var(--spd-text-secondary)) !important;
+  white-space: nowrap;
+}
+
+/* 商品名称：过长时省略，避免单行撑爆列宽 */
+.inventory-page .inventory-table .inventory-product-cell {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--md-text-heading) !important;
+  font-weight: 500;
+}
+
+/* ---------- 库存查询长文本 ---------- */
+.inventory-page .inventory-table .inventory-wrap-cell {
+  min-width: 140px;
+  max-width: 220px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
+
+/* ---------- 数量 / 金额列 ---------- */
+.inventory-page .inventory-table .inventory-qty-cell {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--md-text-heading) !important;
+  white-space: nowrap;
+}
+
+.inventory-page .inventory-table .inventory-money-cell {
+  text-align: right;
+  font-family: var(--spd-font-family-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--md-text) !important;
+  white-space: nowrap;
+}
+
+/* ---------- 加载 / 空状态 ---------- */
+.inventory-page .inventory-table .inventory-state-cell {
+  padding: 48px 16px !important;
+  text-align: center;
+  color: var(--md-text-muted, var(--spd-text-tertiary));
+  font-size: var(--spd-font-size-base);
+}
+
+/* ---------- 提示条 ---------- */
+.inventory-page .inline-message {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--spd-primary-border);
+  border-radius: var(--md-radius, 6px);
+  color: var(--spd-primary-text);
+  background: var(--spd-primary-bg);
+  font-size: var(--spd-font-size-sm);
+}
+
+/* ---------- 响应式 ---------- */
 @media (max-width: 900px) {
-  .stocktaking-sheet-dialog {
-    width: 96vw !important;
-    max-height: 92vh;
+  .inventory-page .inventory-workspace {
+    padding: 12px 12px 14px;
   }
-  .stocktaking-detail-scroll {
-    min-height: 260px;
+
+  .inventory-page .inventory-list-scroll {
+    max-height: max(240px, calc(100dvh - 380px));
   }
+}
+
+/* =====================================================================
+   批量调价 price-adjust-page
+   ---------------------------------------------------------------------
+   与结算对账 / 红冲管理同处"结算与财务"模块，统一使用渐变 md-header
+   （与 UDI / 唯一码追溯 / 高值耗材页面一致），页面外壳对齐到
+   其他 financial 页面的 padding / gap。
+   ===================================================================== */
+.price-adjust-page {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  gap: 14px !important;
+  padding: 16px 20px 24px;
+}
+
+.price-adjust-page > .md-header {
+  border-radius: var(--spd-radius-md, 10px);
+}
+
+.price-adjust-page > .hospital-catalog-panel {
+  border-radius: var(--spd-radius-md, 10px);
+  box-shadow: var(--spd-p-shadow-1);
+}
+
+/* 批次调价表单区已统一改用 SpdFilterBar，
+   控件高度 / 圆角 / 边框走 --spd-p-field-* 令牌，不再单独写死 32px。 */
+
+/* =====================================================================
+   盘点弹窗（新增盘点表 / 盘点明细）
+   ---------------------------------------------------------------------
+   两个弹窗均已迁移到全站唯一外壳 components/common/BaseModal.vue
+   （居中 / 浅色渐变头 + 3px 主色竖条 / 纯白主体 / 1px 上边框底栏右对齐），
+   内容层用全局 styles/components/spd-modal-template.css 的标准类。
+
+   ⚠️ BaseModal 通过 <Teleport to="body"> 渲染，
+   但**调用方模板里的内容节点**（.spd-modal-split / 表格 / 表单）
+   仍然带本组件的 scoped 标记（data-v-xxx），
+   因此本文件 scoped 样式可以直接命中这些内容节点 —— 不必再写 :global()。
+
+   这里只保留**页面内**的少量补充规则（数量输入框、差异色）。
+   ===================================================================== */
+
+/* 盘点数量输入框：与弹窗内其它控件同高（字段令牌），单边框。 */
+.stocktaking-qty-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: var(--spd-p-field-height);
+  min-height: var(--spd-p-field-height);
+  max-height: var(--spd-p-field-height);
+  padding: 0 8px;
+  border: 1px solid var(--spd-p-field-border, #d5e0e5);
+  border-radius: var(--spd-p-field-radius, 6px);
+  background: var(--spd-p-field-bg, #fff);
+  color: var(--spd-p-text-strong, #101820);
+  font-family: var(--spd-font-family-mono, ui-monospace, monospace);
+  font-size: var(--spd-font-size-base);
+  line-height: var(--spd-lh-base);
+  text-align: center;
+}
+
+.stocktaking-qty-input:focus {
+  outline: none;
+  border-color: var(--spd-p-field-focus-border, var(--spd-p-primary));
+  box-shadow: 0 0 0 var(--spd-focus-width, 2px) var(--spd-p-field-focus-ring, rgba(31, 111, 109, 0.16));
+}
+
+.stocktaking-qty-input::placeholder {
+  color: var(--spd-p-field-placeholder, var(--spd-text-muted));
 }
 </style>

@@ -150,6 +150,9 @@
   --spd-p-bg-subtle: var(--spd-c-bg-subtle);
   --spd-p-bg-muted: var(--spd-c-bg-muted);
   --spd-p-bg-page: var(--spd-c-bg-page);
+  /* 表格表头底色：标准弹窗内嵌列表要求「浅灰表头 + 加粗」，
+     三套配色方案下都可读，因此走令牌而不是写死 hex。 */
+  --spd-p-table-head-bg: var(--spd-c-table-head-bg);
 
   /* =====================================================================
    * 4. 边框角色（Border Roles）

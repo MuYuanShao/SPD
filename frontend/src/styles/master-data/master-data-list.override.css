@@ -275,6 +275,14 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  /* 【静态布局 —— 不再跟随悬浮球位移】
+     旧写法是 `padding: 16px calc(20px + var(--spd-ai-fab-reserved-space)) 16px 20px`，
+     而 --spd-ai-fab-reserved-space 由 AiMedicalAssistant 实时写入 :root，
+     它跟着悬浮球的实时位置变化 → 用户拖动悬浮球时分页条会整体重排，
+     「上一页 / 下一页 / 跳至」整组控件在页面上左右滑动（用户报的分页条乱动）。
+     分页条的布局必须是**静态**的：控件位置只由列表本身决定。
+     悬浮球与分页条的重叠改由 AiMedicalAssistant 侧的「避让」处理
+     （悬浮球主动躲开分页控件），不再让分页条为悬浮球让位。 */
   padding: 16px 20px !important;
   color: var(--spd-text-secondary) !important;
   /* N-01 分页汇总文案：--spd-font-size-sm / 400 / 1.5 */
@@ -938,7 +946,11 @@
   font-weight: 500;
 }
 
-.supplier-form-grid input,
+/* 注意：必须排除 Element Plus 的**内层** input
+   （.el-select__input / .el-input__inner / .el-range-input）。
+   它们的外观由外层 .el-select__wrapper 负责（1px inset box-shadow 描边），
+   这里若再给它们画一层实体边框，就会出现「选择框里面还有一个框」。 */
+.supplier-form-grid input:not(.el-select__input):not(.el-input__inner):not(.el-range-input),
 .supplier-form-grid select,
 .supplier-form-grid textarea {
   min-height: 36px;
@@ -953,7 +965,7 @@
   width: 100%;
 }
 
-.supplier-form-grid input:focus,
+.supplier-form-grid input:not(.el-select__input):not(.el-input__inner):not(.el-range-input):focus,
 .supplier-form-grid select:focus,
 .supplier-form-grid textarea:focus {
   border-color: var(--primary) !important;
@@ -961,7 +973,7 @@
   outline: none;
 }
 
-.supplier-form-grid input[readonly] {
+.supplier-form-grid input:not(.el-select__input):not(.el-input__inner):not(.el-range-input)[readonly] {
   background: var(--spd-bg-page) !important;
   color: var(--spd-text-tertiary) !important;
   cursor: not-allowed;

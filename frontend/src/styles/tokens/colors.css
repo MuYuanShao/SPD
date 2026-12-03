@@ -31,6 +31,9 @@
   --spd-c-bg-subtle: #f5f8f9;     /* 表头 / 次级区块 */
   --spd-c-bg-muted: #eef3f5;      /* 三级区块 */
   --spd-c-bg-page: #f7fafb;       /* 页面底 */
+  /* 表头底色：标准弹窗内嵌列表要求「浅灰表头 + 加粗」，
+     规格为 #F5F7FA（中性浅灰，与上面的冷色调背景 token 刻意区分）。 */
+  --spd-c-table-head-bg: #f5f7fa;
 
   /* ============== 边框：低对比浅灰 ============== */
   --spd-c-border: #d5e0e5;        /* 常规边框 */

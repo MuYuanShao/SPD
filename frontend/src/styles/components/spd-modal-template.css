@@ -1,0 +1,673 @@
+/* ================================================================
+ * 全站标准弹窗内容模板（BaseModal 内容区规范）
+ * ================================================================
+ * 配套组件：frontend/src/components/common/BaseModal.vue
+ *
+ * 【定位】
+ *   BaseModal 负责弹窗**外壳**（遮罩 / 头部 / 内容区 / 底部操作条）。
+ *   本文件负责弹窗**内容**的统一规格，作为全系统
+ *   「新增 / 编辑 / 详情」弹窗的唯一样式来源。
+ *
+ * 【为什么单独成文件，而不是写在 BaseModal.vue 的 scoped 样式里】
+ *   scoped 样式只能命中 BaseModal 自己渲染的节点，
+ *   命中不了调用方通过 #body 插槽塞进来的表单与表格。
+ *   因此内容层规格必须是**全局**样式（此处用 .spd-modal-* 类名做作用域）。
+ *
+ * 【三类标准内容块】
+ *   1. .spd-modal-form   —— 表单区（标签在上、控件在下）
+ *   2. .spd-modal-table  —— 内嵌列表区（浅灰表头 + 纯白行 + Hover 高亮）
+ *   3. .spd-modal-split  —— 「表单在上、列表在下」的纵向两段式布局
+ *
+ * 【硬约束（用户诉求）】
+ *   - 必填星号强制红色；
+ *   - 所有控件只有单层边框（控件自身描边，祖先容器不再描边）；
+ *   - 控件高度严格等于 --spd-p-field-height（与全局筛选栏一致）；
+ *   - 列表浅灰表头 + 加粗、纯白行底、取消斑马纹、保留 Hover 高亮。
+ * ===================================================================== */
+
+/* ---------------------------------------------------------------------
+ * 1. 必填星号：强制红色
+ * ---------------------------------------------------------------------
+ * 【原根因】必填星号此前分散在各弹窗自己的样式文件里，
+ * 凡是没命中那些选择器的弹窗，星号就继承标签默认文字色 → 渲染成黑色/灰色。
+ * 这里用一条**全局兜底**规则统一收口，颜色只认危险色令牌，
+ * 不写死 hex，保证三套配色方案（标准白 / 静墨宣纸 / 暗夜黑）下都可读。 */
+.spd-modal-form .required-mark,
+.spd-modal-form .req-mark,
+.base-modal .required-mark,
+.base-modal .req-mark {
+  color: var(--spd-p-danger-strong) !important;
+  font-weight: 700;
+  font-style: normal;
+  line-height: 1;
+  /* 星号略微上提，避免与中文基线错位 */
+  vertical-align: 2px;
+  margin-left: 2px;
+}
+
+/* ---------------------------------------------------------------------
+ * 2. 表单区
+ * --------------------------------------------------------------------- */
+.spd-modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  /* 表单区本身**不画外框**：否则会把每个输入框（本来就有一层边框）
+   * 套进第二层边框里，形成用户说的「框套框」。 */
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  min-width: 0;
+}
+
+.spd-modal-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  color: var(--spd-p-field-label);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 500;
+}
+
+/* 原生 input / select：与全局筛选栏同一套字段令牌
+ * （--spd-p-field-height / border / radius / focus ring），
+ * 保证弹窗内控件与页面筛选栏**像素级同高**。 */
+.spd-modal-form input:not([type='checkbox']):not([type='radio']):not([type='hidden']),
+.spd-modal-form select {
+  box-sizing: border-box;
+  height: var(--spd-p-field-height);
+  min-height: var(--spd-p-field-height);
+  max-height: var(--spd-p-field-height);
+  width: 100%;
+  padding: 0 var(--spd-p-field-padding-x);
+  border: var(--spd-p-field-border-width) solid var(--spd-p-field-border);
+  border-radius: var(--spd-p-field-radius);
+  background: var(--spd-p-field-bg);
+  color: var(--spd-p-field-text);
+  font-size: var(--spd-font-size-base);
+  font-weight: 400;
+  line-height: var(--spd-lh-base);
+  appearance: none;
+  transition: border-color 0.18s, box-shadow 0.18s;
+}
+
+.spd-modal-form input:not([type='checkbox']):not([type='radio']):not([type='hidden']):focus,
+.spd-modal-form select:focus {
+  outline: none;
+  border-color: var(--spd-p-field-focus-border);
+  box-shadow: 0 0 0 var(--spd-p-focus-width) var(--spd-p-field-focus-ring);
+}
+
+.spd-modal-form input:disabled,
+.spd-modal-form select:disabled {
+  background: var(--spd-p-field-disabled-bg);
+  border-color: var(--spd-p-field-disabled-border);
+  color: var(--spd-p-field-disabled-text);
+  cursor: not-allowed;
+}
+
+/* Element Plus 控件：只保留**一层**边框环（inset 阴影），
+ * 内层 input 不再另画实体边框 —— 这是消除「框套框」的关键。 */
+.spd-modal-form .el-input__wrapper,
+.spd-modal-form .el-select__wrapper,
+.spd-modal-form .el-date-editor.el-input__wrapper,
+.spd-modal-form .el-date-editor .el-input__wrapper {
+  box-sizing: border-box;
+  height: var(--spd-p-field-height);
+  min-height: var(--spd-p-field-height);
+  max-height: var(--spd-p-field-height);
+  border-radius: var(--spd-p-field-radius);
+  background: var(--spd-p-field-bg);
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border) inset;
+}
+
+.spd-modal-form .el-input__wrapper:hover,
+.spd-modal-form .el-select__wrapper:hover {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border-hover) inset;
+}
+
+.spd-modal-form .el-input__wrapper.is-focus,
+.spd-modal-form .el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-focus-border) inset,
+    0 0 0 var(--spd-p-focus-width) var(--spd-p-field-focus-ring);
+}
+
+/* 内层输入元素：清掉实体边框，避免与 wrapper 的阴影环叠加成两层 */
+.spd-modal-form .el-input__inner,
+.spd-modal-form .el-select__input,
+.spd-modal-form .el-range-input {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--spd-font-size-base);
+  line-height: var(--spd-lh-base);
+}
+
+/* 日期选择器的输入框：Element 默认有独立宽度，这里锁死高度 */
+.spd-modal-form .el-date-editor {
+  width: 100%;
+}
+
+/* ---------------------------------------------------------------------
+ * 3. 内嵌列表区
+ * ---------------------------------------------------------------------
+ * 规格：浅灰表头 + 加粗、**纯白**行底、**取消斑马纹**、保留 Hover 高亮。 */
+.spd-modal-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--spd-font-size-base);
+  color: var(--spd-p-text);
+}
+
+/* 表头：浅灰底 + 加粗深色字 */
+.spd-modal-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 10px 12px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  font-size: var(--spd-font-size-table-head);
+  font-weight: 700;
+  color: var(--spd-p-text-strong);
+  background: var(--spd-p-table-head-bg, #f5f7fa);
+  border-bottom: 1px solid var(--spd-p-border);
+}
+
+/* 行底：强制纯白，**不做斑马纹** */
+.spd-modal-table tbody td {
+  padding: 10px 12px;
+  vertical-align: middle;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  background: var(--spd-p-bg);
+  border-bottom: 1px solid var(--spd-p-border-subtle);
+}
+
+/* 兜底：即使某处残留了 stripe class 或 :nth-child 规则，
+ * 也强制所有行保持纯白，彻底杜绝斑马纹。 */
+.spd-modal-table tbody tr:nth-child(even) td,
+.spd-modal-table tbody tr:nth-child(odd) td {
+  background: var(--spd-p-bg);
+}
+
+/* Hover：鼠标悬浮哪一行，哪一行背景高亮 */
+.spd-modal-table tbody tr:hover td {
+  background: var(--spd-p-primary-bg);
+}
+
+/* ---------------------------------------------------------------------
+ * 3b. 弹窗内列表的辅助类
+ * ---------------------------------------------------------------------
+ * 这些是全站弹窗列表共用的语义类，写在全局样式里，
+ * 避免每个页面各写一套（导致同一个系统里出现多种表格观感）。 */
+
+/* 数值列：右对齐 + 等宽数字，方便纵向比对 */
+.spd-modal-table th.is-num,
+.spd-modal-table td.is-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 空态：占满整行、居中、弱化文字 */
+.spd-modal-table td.is-empty {
+  text-align: center;
+  color: var(--spd-p-text-muted);
+  padding: 28px 12px;
+}
+
+/* 操作列：固定在右侧、不换行 */
+.spd-modal-table th.col-action,
+.spd-modal-table td.col-action {
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* 注：「一格多行」的 .cell-stack / .cell-stack__main / .cell-stack__sub
+   在下方第 6 节已有全局定义，此处不再重复，避免两套规则互相覆盖。 */
+
+/* ---------------------------------------------------------------------
+ * 3.1 弹窗内的 <el-table> 变体（.spd-modal-el-table）
+ * ---------------------------------------------------------------------
+ * 【为什么要单独一条】
+ *   页面级列表（.spd-unified-list .ulc-table）的表头是**主色实底 + 白字**
+ *   —— 那是「页面列表」的规格，由 styles/list/unified-list.css 定义。
+ *   但弹窗内的列表必须遵循**弹窗标准模板**的规格：
+ *     · 浅灰表头（--spd-p-table-head-bg = #F5F7FA）+ 加粗深色字；
+ *     · 纯白行底、取消斑马纹；
+ *     · 保留 Hover 行高亮。
+ *   两者是两条**并行**轨道，不能互相覆盖：
+ *     页面级列表  -> 主色实底白字表头（保持现状，用户明确要求）
+ *     弹窗内列表  -> 浅灰表头加粗（标准弹窗模板）
+ *
+ * 【实现】
+ *   规则用 .base-modal 限定作用域，确保只影响弹窗、不影响页面级列表；
+ *   并用 !important 压过 unified-list.css / spd-override.css 的
+ *   同等特指度规则（那些规则带 !important，且源顺序更靠后）。 */
+.base-modal .spd-modal-el-table.el-table {
+  /* 表头：浅灰底 + 加粗深色字（覆盖主色实底白字） */
+  --el-table-header-bg-color: var(--spd-p-table-head-bg, #f5f7fa);
+  --el-table-header-text-color: var(--spd-p-text-strong);
+  --el-table-tr-bg-color: var(--spd-p-bg);
+  --el-table-row-hover-bg-color: var(--spd-p-primary-bg);
+  --el-table-border-color: var(--spd-p-border-subtle);
+  background: var(--spd-p-bg);
+}
+
+/* 表头单元格：浅灰底 + 加粗深色字 */
+.base-modal .spd-modal-el-table.el-table .el-table__header th.el-table__cell {
+  background: var(--spd-p-table-head-bg, #f5f7fa) !important;
+  color: var(--spd-p-text-strong) !important;
+  font-weight: 700;
+  border-bottom: 1px solid var(--spd-p-border) !important;
+  border-right-color: var(--spd-p-border-subtle) !important;
+}
+
+/* 表头内的 .cell 也要压掉主色白字 */
+.base-modal .spd-modal-el-table.el-table .el-table__header th.el-table__cell .cell {
+  color: var(--spd-p-text-strong) !important;
+  font-weight: 700;
+}
+
+/* 行底：强制纯白，**取消斑马纹**（striped 行同样是纯白） */
+.base-modal .spd-modal-el-table.el-table .el-table__body tr.el-table__row td.el-table__cell,
+.base-modal .spd-modal-el-table.el-table .el-table__body tr.el-table__row--striped td.el-table__cell {
+  background-color: var(--spd-p-bg) !important;
+}
+
+/* Hover：鼠标悬浮哪一行，哪一行背景高亮 */
+.base-modal .spd-modal-el-table.el-table .el-table__body tr.el-table__row:hover > td.el-table__cell {
+  background-color: var(--spd-p-primary-bg) !important;
+}
+
+/* ---------------------------------------------------------------------
+ * 3.2 弹窗内列表工具条（.spd-modal-table-toolbar）
+ * ---------------------------------------------------------------------
+ * 列表区顶部的一条：左侧标题 / 计数，右侧操作按钮。
+ * 工具条**不画边框**（只有表格自己的表头下边框），
+ * 避免与表格容器叠成「框套框」。 */
+.spd-modal-table-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 0 0 10px;
+  border: 0;
+  background: transparent;
+}
+
+.spd-modal-table-toolbar__title {
+  font-size: var(--spd-font-size-base);
+  font-weight: 600;
+  color: var(--spd-p-text);
+}
+
+.spd-modal-table-toolbar__count {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--spd-p-info) 12%, transparent);
+  color: var(--spd-p-primary);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.spd-modal-table-toolbar__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* ---------------------------------------------------------------------
+ * 3.3 弹窗内多列表单栅格（.spd-modal-form-grid）
+ * ---------------------------------------------------------------------
+ * 与 .spd-modal-filter-grid 同源，但支持 2 / 3 列，
+ * 供「字段较多的新增 / 编辑弹窗」使用（收货单、库房等）。
+ * 表单区本身不画外框 —— 控件单层描边，祖先容器不再描边。 */
+.spd-modal-form-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 16px;
+  border: 0;
+  background: transparent;
+  min-width: 0;
+}
+
+.spd-modal-form-grid--2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.spd-modal-form-grid > label,
+.spd-modal-form-grid > .spd-modal-form-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.spd-modal-form-grid > label > span,
+.spd-modal-form-grid > .spd-modal-form-item > span {
+  color: var(--spd-p-field-label);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 500;
+}
+
+/* 必填星号：红色（与 .spd-modal-filter-grid 同一规格） */
+.spd-modal-form-grid label.required > span::before {
+  content: "*";
+  color: var(--spd-p-danger-strong);
+  font-weight: 700;
+  margin-right: 2px;
+}
+
+/* 网格内的原生控件：单层描边 + 与全站筛选栏同高 */
+.spd-modal-form-grid input:not([type='checkbox']):not([type='radio']):not([type='hidden']),
+.spd-modal-form-grid select {
+  box-sizing: border-box;
+  height: var(--spd-p-field-height);
+  min-height: var(--spd-p-field-height);
+  max-height: var(--spd-p-field-height);
+  width: 100%;
+  padding: 0 var(--spd-p-field-padding-x);
+  border: var(--spd-p-field-border-width) solid var(--spd-p-field-border);
+  border-radius: var(--spd-p-field-radius);
+  background: var(--spd-p-field-bg);
+  color: var(--spd-p-field-text);
+  font-size: var(--spd-font-size-base);
+  line-height: var(--spd-lh-base);
+  font-family: inherit;
+}
+
+/* 整行宽度的表单项（长文本、日期区间、宽下拉） */
+.spd-modal-form-grid__full {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 1100px) {
+  .spd-modal-form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .spd-modal-form-grid,
+  .spd-modal-form-grid--2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---------------------------------------------------------------------
+ * 4. 「表单在上、列表在下」的两段式布局
+ * --------------------------------------------------------------------- */
+.spd-modal-split {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.spd-modal-split__form {
+  flex: 0 0 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.spd-modal-split__table {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* 表单区标题（小节标题） */
+.spd-modal-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
+  font-size: var(--spd-font-size-base);
+  font-weight: 600;
+  color: var(--spd-p-text);
+}
+
+/* ---------------------------------------------------------------------
+ * 5. 弹窗筛选区网格
+ * ---------------------------------------------------------------------
+ * 需求：「多个筛选框根据情况两个以上为一行，
+ *        如果为了美观才允许一个一行」。
+ * 默认一行 2 列；只有单项、或该项是日期区间 / 长文本时才允许整行。
+ * 窄屏（≤720px）降为 1 列，保证窄窗口下仍然可用。 */
+.spd-modal-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+
+/* 网格内的筛选项：标签在上、控件在下（与 .spd-modal-form 一致的纵向排布） */
+.spd-modal-filter-grid > label,
+.spd-modal-filter-grid > .spd-modal-filter-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.spd-modal-filter-grid > label > span,
+.spd-modal-filter-grid > .spd-modal-filter-item > span {
+  color: var(--spd-p-field-label);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 500;
+}
+
+/* 必填星号：与 .spd-modal-form 同一规格（红色加粗） */
+.spd-modal-filter-grid label.required > span::before {
+  content: "*";
+  color: var(--spd-p-danger-strong);
+  font-weight: 700;
+  margin-right: 2px;
+}
+
+/* 网格内的原生控件：单层描边 + 与全站筛选栏同高 */
+.spd-modal-filter-grid input:not([type='checkbox']):not([type='radio']):not([type='hidden']),
+.spd-modal-filter-grid select {
+  box-sizing: border-box;
+  height: var(--spd-p-field-height);
+  min-height: var(--spd-p-field-height);
+  max-height: var(--spd-p-field-height);
+  width: 100%;
+  padding: 0 var(--spd-p-field-padding-x);
+  border: var(--spd-p-field-border-width) solid var(--spd-p-field-border);
+  border-radius: var(--spd-p-field-radius);
+  background: var(--spd-p-field-bg);
+  color: var(--spd-p-field-text);
+  font-size: var(--spd-font-size-base);
+  line-height: var(--spd-lh-base);
+  font-family: inherit;
+}
+
+.spd-modal-filter-grid .el-input,
+.spd-modal-filter-grid .el-select,
+.spd-modal-filter-grid .el-date-editor {
+  width: 100%;
+}
+
+/* 需要整行宽度的筛选项（日期区间、长文本、宽下拉） */
+.spd-modal-filter-grid__full {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 720px) {
+  .spd-modal-filter-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---------------------------------------------------------------------
+ * 5.1 弹窗内「带放大镜的搜索框」：只保留一层边框 + 图标在输入框内部
+ * ---------------------------------------------------------------------
+ * 【症状】
+ *   「科室管理 -> 关联库房」弹窗里的「搜索库房名称」输入框出现
+ *   **两层嵌套边框**（框中框），放大镜图标还落在输入框**外面**。
+ *
+ * 【根因】
+ *   DOM 结构是「包裹容器 + 内层 input」两层：
+ *     .department-warehouse-search   <- 包裹容器（foundation.css 给了实体边框）
+ *        +- input[type=search]       <- 内层（spd-input.css 又画了一层边框）
+ *   两层各画一圈 -> 用户看到的「双层边框」。
+ *
+ *   历史上 styles/master-data/master-dialog-standard.override.css
+ *   已经写过修复，但那条规则限定在
+ *     body .department-warehouse-dialog .department-warehouse-search
+ *   上 —— 而这些弹窗早已全部迁移到 BaseModal，
+ *   实际渲染出来的类名是 .base-modal，**旧选择器彻底失配**，
+ *   于是修复失效、旧样式（双层边框 + 图标在外）又回来了。
+ *
+ * 【修法 —— 在这里按「标准弹窗内容层」收口】
+ *   统一用 .spd-search-field 标记「原生 input[type=search] + 包裹容器」
+ *   这一种结构，规则写成一组，弹窗外壳换了也不会失配：
+ *     1) 包裹容器：去掉实体边框 / 背景 / 高度约束，退化为**定位上下文**；
+ *     2) 内层 input：承担唯一那一圈边框（字段令牌）；
+ *     3) 放大镜图标：绝对定位到输入框内部右侧，input 右侧留出内边距。
+ *
+ *   ⚠️ 只作用于 .spd-search-field（= 原生 input[type=search] 结构）。
+ *      用 Element Plus <el-input> 的场景（如「新增库房」的商品搜索）
+ *      由 el-input 自己的 prefix / clear 机制处理，
+ *      绝不能套用本节规则，否则会把 el-input 的边框环剥掉。
+ * --------------------------------------------------------------------- */
+.spd-search-field {
+  /* 外层：只做布局与定位，不画任何描边 */
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* 内层 input：唯一那一圈描边 + 字段令牌高度 */
+.spd-search-field > input[type='search'] {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: var(--spd-p-field-height);
+  min-height: var(--spd-p-field-height);
+  max-height: var(--spd-p-field-height);
+  padding: 0 var(--spd-p-field-padding-x);
+  border: var(--spd-p-field-border-width) solid var(--spd-p-field-border);
+  border-radius: var(--spd-p-field-radius);
+  background: var(--spd-p-field-bg);
+  color: var(--spd-p-field-text);
+  font-size: var(--spd-font-size-base);
+  line-height: var(--spd-lh-base);
+  font-family: inherit;
+}
+
+/* 右侧为「清除 + 放大镜」两个图标让位。
+   用 !important 压过 .spd-modal-filter-grid 的原生 input 规则
+   （那条规则特异度更高，会把 padding 重置成 var(--spd-p-field-padding-x)）。 */
+.spd-search-field > input[type='search'] {
+  padding-right: 52px !important;
+}
+
+/* 聚焦：只描边，不叠灰底 */
+.spd-search-field > input[type='search']:focus {
+  outline: none;
+  border-color: var(--spd-p-field-focus-border);
+  box-shadow: 0 0 0 var(--spd-p-focus-width) var(--spd-p-field-focus-ring);
+}
+
+/* 放大镜：绝对定位到输入框内部右侧 */
+.spd-search-field > svg {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  flex-shrink: 0;
+  pointer-events: none;
+  color: var(--spd-p-text-secondary);
+}
+
+/* 隐藏浏览器自带的「清除（×）」按钮：
+   它固定画在输入框右侧内缘，会与放大镜完全重合。
+   需要清除能力时用组件自绘的 .spd-search-clear。 */
+.spd-search-field > input[type='search']::-webkit-search-cancel-button,
+.spd-search-field > input[type='search']::-webkit-search-decoration {
+  appearance: none;
+  display: none;
+}
+
+/* 组件自绘的清除按钮：绝对定位在放大镜左侧，两个图标各占一侧 */
+.spd-search-field > .spd-search-clear {
+  position: absolute;
+  right: 32px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--spd-p-text-muted);
+  cursor: pointer;
+}
+
+.spd-search-field > .spd-search-clear:hover {
+  background: var(--spd-p-bg-subtle);
+  color: var(--spd-p-text);
+}
+
+/* ---------------------------------------------------------------------
+ * 6. 弹窗内列表的「一格多行」合并单元
+ * ---------------------------------------------------------------------
+ * 弹窗内列表最多 6 列。被合并掉的字段（规格、UDI、有效期、数量明细……）
+ * 不再平铺成宽表列，而是合并进同一格的上下两行，
+ * 既保留全部信息，又不撑破 6 列上限。 */
+.cell-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cell-stack__main {
+  color: var(--spd-p-text-strong);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.cell-stack__sub {
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* 数值型合并格：右对齐 + 等宽数字，便于纵向比对 */
+.cell-stack--num {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.cell-stack--num .cell-stack__main {
+  font-variant-numeric: tabular-nums;
+}

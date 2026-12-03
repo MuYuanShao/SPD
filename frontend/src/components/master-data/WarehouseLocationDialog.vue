@@ -233,9 +233,6 @@ const emit = defineEmits<{
 </template>
 
 <style scoped>
-/* ============================================================
-   Dialog 容器
-   ============================================================ */
 .warehouse-location-dialog {
   width: min(1280px, calc(100vw - 32px)) !important;
   max-height: 92vh !important;
@@ -369,10 +366,6 @@ const emit = defineEmits<{
   flex: 1;
   justify-content: center;
 }
-
-/* ============================================================
-   Buttons
-   ============================================================ */
 .wld-btn {
   display: inline-flex;
   align-items: center;
@@ -451,10 +444,6 @@ const emit = defineEmits<{
   background: color-mix(in srgb, var(--spd-p-bg) 30%, transparent);
   box-shadow: none;
 }
-
-/* ============================================================
-   Product search dropdown
-   ============================================================ */
 .location-product-field {
   position: relative;
 }
@@ -534,10 +523,6 @@ const emit = defineEmits<{
   font-size: var(--spd-font-size-base);
   text-align: center;
 }
-
-/* ============================================================
-   Table panel
-   ============================================================ */
 .warehouse-location-table-panel {
   display: flex;
   flex-direction: column;
@@ -547,45 +532,11 @@ const emit = defineEmits<{
   overflow: hidden;
 }
 
-.warehouse-location-tools {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 20px;
-  background: linear-gradient(135deg, var(--spd-p-bg-muted), var(--spd-p-bg-muted));
-  border-bottom: 1px solid var(--spd-p-border);
-}
-
-.warehouse-location-tools strong {
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-  color: var(--spd-p-text);
-}
-
-.warehouse-location-count {
-  padding: 2px 10px;
-  border-radius: 999px;
-  background: linear-gradient(135deg, color-mix(in srgb, var(--spd-p-info) 12%, transparent), color-mix(in srgb, var(--spd-p-primary-strong) 12%, transparent));
-  color: var(--spd-p-primary);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 600;
-  margin-right: auto;
-}
-
 .warehouse-location-table-wrap {
   flex: 1;
   min-height: 0;
   overflow: auto;
   padding: 0 20px 20px;
-}
-
-.warehouse-location-table {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  table-layout: auto;
-  font-size: var(--spd-font-size-base);
-  color: var(--spd-p-text);
 }
 
 .warehouse-location-table thead th {
@@ -649,10 +600,6 @@ const emit = defineEmits<{
 .warehouse-location-table tbody td.col-actions {
   text-align: center;
 }
-
-/* ============================================================
-   Type chip / status badge
-   ============================================================ */
 .type-chip {
   display: inline-flex;
   align-items: center;
@@ -681,14 +628,120 @@ const emit = defineEmits<{
   border-color: color-mix(in srgb, var(--spd-p-primary-strong) 30%, transparent);
 }
 
+</style>
+
+<style scoped>
+/* ============================================================
+   本文件只描述**内容层**的补充样式。
+   表单控件 / 列表 / 两段式布局 / 必填星号的规格
+   全部来自全局 styles/components/spd-modal-template.css
+   （.spd-modal-form / .spd-modal-table / .spd-modal-split），
+   弹窗外壳来自 components/common/BaseModal.vue。
+   ============================================================ */
+
+/* ---------- 商品检索下拉项：编码 / 名称 / 规格 三列 ---------- */
+.product-option {
+  display: grid;
+  grid-template-columns: minmax(96px, 0.8fr) minmax(140px, 1.2fr) minmax(96px, 1fr);
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.product-option > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.product-option .product-code {
+  color: var(--spd-p-primary);
+  font-weight: 700;
+}
+
+.product-option .product-name {
+  color: var(--spd-p-text);
+}
+
+.product-option .product-spec {
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+
+/* ---------- 列表工具条 ---------- */
+.warehouse-location-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 0 10px;
+}
+
+.warehouse-location-tools strong {
+  font-size: var(--spd-font-size-base);
+  font-weight: 600;
+  color: var(--spd-p-text);
+}
+
+.warehouse-location-count {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--spd-p-info) 12%, transparent);
+  color: var(--spd-p-primary);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+  margin-right: auto;
+}
+
+/* ---------- 表格补充列样式 ---------- */
+.warehouse-location-table {
+  min-width: 640px;
+}
+
+.warehouse-location-table .col-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.warehouse-location-table .col-actions {
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* 「固定商品」列：编码 + 名称 两行显示（列数精简后仍要能看出商品） */
+.cell-product-code {
+  display: block;
+  color: var(--spd-p-primary);
+  font-weight: 600;
+}
+
+.cell-product-name {
+  display: block;
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+
 /* ============================================================
    Row action buttons (in table)
-   ============================================================ */
+   ============================================================
+   【关键】td 必须保持默认的 table-cell 布局（不能改成 inline-flex）：
+   td 一旦脱离表格行的匿名单元格布局，行高就不再由它参与计算，
+   兄弟列文字换行变高时，操作列的高度不会跟着变高，
+   按钮会被挤到上一行 / 下一行之间。
+   这里用内部 flex 容器把按钮排成一行并垂直居中。 */
 .warehouse-action-cell {
-  display: inline-flex;
+  display: table-cell;
+  vertical-align: middle !important;
+}
+
+.warehouse-action-cell .warehouse-action-inner {
+  display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
+  flex-wrap: nowrap;
+  min-height: 28px;
 }
 
 .warehouse-table-btn {
@@ -711,7 +764,7 @@ const emit = defineEmits<{
 }
 
 .warehouse-table-btn-edit {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--spd-p-info) 12%, transparent), color-mix(in srgb, var(--spd-p-primary-strong) 12%, transparent));
+  background: color-mix(in srgb, var(--spd-p-info) 12%, transparent);
   color: var(--spd-p-primary);
   border-color: color-mix(in srgb, var(--spd-p-info) 20%, transparent);
 }
@@ -723,7 +776,7 @@ const emit = defineEmits<{
 }
 
 .warehouse-table-btn-danger {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--spd-p-danger) 12%, transparent), color-mix(in srgb, var(--spd-p-danger) 12%, transparent));
+  background: color-mix(in srgb, var(--spd-p-danger) 12%, transparent);
   color: var(--spd-p-danger);
   border-color: color-mix(in srgb, var(--spd-p-danger) 20%, transparent);
 }

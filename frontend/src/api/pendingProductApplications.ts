@@ -73,6 +73,7 @@ export interface PendingProductApplicationPage {
 export interface ApprovalTimelineNode {
   title: string
   operator: string
+  opinion?: string | null
   time: string
   status: string
 }
@@ -98,7 +99,7 @@ export interface PendingProductApplicationDetail {
   supplierName: string
   unit: string
   purchasePrice: number
-  retailPrice: number
+  retailPrice: number | null
   minPurchaseQty: number
   purchaseUnit: string
   conversionRate: number

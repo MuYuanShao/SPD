@@ -4,6 +4,10 @@ public record ApprovalTimelineNode(
         String title,
         String operator,
         String time,
-        String status
+        String status,
+        String opinion
 ) {
+    public ApprovalTimelineNode(String title, String operator, String time, String status) {
+        this(title, operator, time, status, null);
+    }
 }

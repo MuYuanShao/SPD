@@ -116,7 +116,7 @@ watch(() => props.open, (open) => {
 
         <section class="pc-section">
           <h4><KeyRound :size="14" /> 修改登录密码</h4>
-          <div class="pc-form">
+          <div class="spd-modal-form pc-form">
             <label>
               <span>原密码</span>
               <input v-model="oldPassword" class="pc-input" type="password" autocomplete="current-password" placeholder="请输入当前使用的密码" />
@@ -218,14 +218,69 @@ watch(() => props.open, (open) => {
   line-height: 1;
   cursor: pointer;
 }
-/* 浅底深字（此前误用近黑底配深灰字，几乎不可见） */
 .pc-close:hover { background: var(--spd-p-bg-muted); color: var(--spd-p-text-strong); }
+.pc-form label { display: grid; gap: 5px; font-size: var(--spd-font-size-sm); font-weight: 600; color: var(--spd-p-text-secondary); }
 
+.pc-input {
+  width: 100%;
+  min-height: 34px;
+  height: 34px;
+  border: 1px solid var(--spd-p-border-strong);
+  border-radius: 6px;
+  background: var(--spd-p-bg);
+  color: var(--spd-p-text);
+  padding: 0 10px;
+  font-size: var(--spd-font-size-base);
+  font-weight: 500;
+}
+.pc-input:focus { outline: none; border-color: var(--spd-p-success); }
+
+.pc-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--spd-p-border);
+  background: var(--spd-p-bg);
+}
+
+.pc-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 16px;
+  border: 1px solid var(--spd-p-border-strong);
+  border-radius: 6px;
+  background: var(--spd-p-bg);
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-base);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.pc-btn:hover:not(:disabled) { background: var(--spd-p-bg-muted); border-color: var(--spd-p-text-muted); }
+.pc-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.pc-btn.is-primary {
+  background: linear-gradient(180deg, var(--spd-p-success) 0%, var(--spd-p-success) 100%);
+  border-color: var(--spd-p-success-strong);
+  color: var(--spd-p-bg);
+}
+.pc-btn.is-primary:hover:not(:disabled) { background: linear-gradient(180deg, var(--spd-p-success) 0%, var(--spd-p-success-strong) 100%); }
+
+</style>
+
+<style scoped>
+/* ============================================================
+   个人中心弹窗（内容层）
+   ------------------------------------------------------------
+   外壳（遮罩 / 头部 / 底部操作条）由 BaseModal 统一提供，
+   这里只描述**内容层**的补充样式。
+   ============================================================ */
 .pc-body {
-  padding: 16px 20px;
-  overflow-y: auto;
-  flex: 1;
-  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -273,21 +328,6 @@ watch(() => props.open, (open) => {
 }
 
 .pc-form { display: grid; gap: 10px; }
-.pc-form label { display: grid; gap: 5px; font-size: var(--spd-font-size-sm); font-weight: 600; color: var(--spd-p-text-secondary); }
-
-.pc-input {
-  width: 100%;
-  min-height: 34px;
-  height: 34px;
-  border: 1px solid var(--spd-p-border-strong);
-  border-radius: 6px;
-  background: var(--spd-p-bg);
-  color: var(--spd-p-text);
-  padding: 0 10px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 500;
-}
-.pc-input:focus { outline: none; border-color: var(--spd-p-success); }
 
 .pc-checks { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .pc-checks li {
@@ -304,40 +344,4 @@ watch(() => props.open, (open) => {
 .pc-checks li.is-passed { color: var(--spd-p-success-strong); border-color: var(--spd-p-success); background: var(--spd-p-primary-bg); }
 
 .pc-error { margin: 0; color: var(--spd-p-danger-strong); font-size: var(--spd-font-size-sm); font-weight: 500; }
-
-.pc-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 12px 20px;
-  border-top: 1px solid var(--spd-p-border);
-  background: var(--spd-p-bg);
-}
-
-.pc-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 32px;
-  height: 32px;
-  padding: 0 16px;
-  border: 1px solid var(--spd-p-border-strong);
-  border-radius: 6px;
-  background: var(--spd-p-bg);
-  color: var(--spd-p-text-secondary);
-  font-size: var(--spd-font-size-base);
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
-}
-.pc-btn:hover:not(:disabled) { background: var(--spd-p-bg-muted); border-color: var(--spd-p-text-muted); }
-.pc-btn:disabled { opacity: 0.55; cursor: not-allowed; }
-
-.pc-btn.is-primary {
-  background: linear-gradient(180deg, var(--spd-p-success) 0%, var(--spd-p-success) 100%);
-  border-color: var(--spd-p-success-strong);
-  color: var(--spd-p-bg);
-}
-.pc-btn.is-primary:hover:not(:disabled) { background: linear-gradient(180deg, var(--spd-p-success) 0%, var(--spd-p-success-strong) 100%); }
 </style>

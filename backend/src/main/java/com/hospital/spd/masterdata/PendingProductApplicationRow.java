@@ -30,7 +30,8 @@ public record PendingProductApplicationRow(
         Boolean quotaManaged,
         Boolean keyMonitored,
         String createTime,
-        String updateTime
+        String updateTime,
+        String specModel
 ) {
     public PendingProductApplicationRow(
             String no, String type, String product, String supplier, String applicant, String time,
@@ -44,7 +45,7 @@ public record PendingProductApplicationRow(
         this(no, type, product, supplier, applicant, time, status, statusTone, warning, productCode,
                 changeSummary, manufacturerName, registrationNo, contractCode, firstCategory,
                 secondCategory, thirdCategory, volumeBased, centralizedProcurement, domestic,
-                chargeable, purchasePrice, purchaseUnit, udiCode, quotaManaged, false, null, null);
+                chargeable, purchasePrice, purchaseUnit, udiCode, quotaManaged, false, null, null, null);
     }
 
     public PendingProductApplicationRow(
@@ -61,6 +62,6 @@ public record PendingProductApplicationRow(
             String changeSummary
     ) {
         this(no, type, product, supplier, applicant, time, status, statusTone, warning, productCode, changeSummary,
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 }

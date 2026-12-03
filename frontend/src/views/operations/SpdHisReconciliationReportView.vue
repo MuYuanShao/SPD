@@ -604,34 +604,9 @@ ref="reconciliationColSettingsPopRef"
 </template>
 
 <style scoped>
-/* =====================================================================
-   报表中心 / 医保合规与 DRG · SPD-HIS 收费核对对账报表
-   ---------------------------------------------------------------------
-   设计目标：
-   1. 顶部 4 张主题色 KPI 卡（共 N / 异常 / 漏计费 / 差异金额）。
-   2. 工具区：section-title 风格，左侧筛选，右侧动作。
-   3. 风险汇总条：浅色背景 + 4 种风险 pill。
-   4. 表格：el-table 主题色表头，差异列红字加粗。
-   5. 内容区 padding：16px 20px 24px，与全平台一致。
-   ===================================================================== */
-.report-page {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  width: 100%;
-  min-width: 0;
-  padding: 16px 20px 24px;
-  box-sizing: border-box;
-}
 .report-page > .md-header {
   border-radius: var(--spd-radius-md, 10px);
 }
-
-/* ---------- 顶部 4 项 KPI 摘要 ----------
-   顶部 KPI 卡已按产品方向移除；核对记录数 / 异常记录数 / 漏计费 / 差异金额
-   已合并到「风险汇总」条中，避免同一指标在页面上重复出现。 */
-
-/* ---------- 通用面板 ---------- */
 .report-panel {
   border: 1px solid var(--spd-p-border);
   border-radius: var(--spd-radius-md, 10px);
@@ -688,8 +663,6 @@ ref="reconciliationColSettingsPopRef"
   gap: 8px;
   flex-wrap: wrap;
 }
-
-/* ---------- 工具区：section-title 风格，左筛选 + 右动作 ---------- */
 .report-toolbar-panel {
   display: flex;
   flex-direction: column;
@@ -738,35 +711,6 @@ ref="reconciliationColSettingsPopRef"
   box-shadow: none;
 }
 
-.date-range {
-  display: grid;
-  grid-template-columns: minmax(112px, 1fr) auto minmax(112px, 1fr);
-  align-items: center;
-  gap: 6px;
-}
-
-.date-range i {
-  color: var(--spd-p-text-muted);
-  font-style: normal;
-}
-
-/* ---------- Element Plus 中文日期选择器 ----------
-   el-date-picker 外壳是 .el-input__wrapper，共享样式表
-   styles/components/spd-input.css 已把高度 / 圆角 / 边框 / 字号
-   统一到字段令牌（34px / --spd-p-field-radius / 1px 内阴影环 / 基础字号）。
-   这里只补两件事：
-     1) 选择器撑满 .date-range 的两列（EP 默认是 inline-block，不会撑开栅格）；
-     2) 兜住共享样式表里「原生 input 统一规格」那条通用规则，
-        避免内层 input 被画成第二层小框（框中框）。
-   三套配色方案都走同一批令牌，无需额外适配。 */
-.report-date-picker {
-  width: 100%;
-}
-
-.report-date-picker .el-input__wrapper {
-  width: 100%;
-}
-
 .report-filters label.switch {
   align-self: end;
   display: flex;
@@ -794,8 +738,6 @@ ref="reconciliationColSettingsPopRef"
   padding-top: 12px;
   border-top: 1px solid var(--spd-p-border);
 }
-
-/* ---------- 汇总条（风险 pill）---------- */
 .report-summary-panel .section-title {
   margin-bottom: 8px;
 }
@@ -865,8 +807,6 @@ ref="reconciliationColSettingsPopRef"
   background: var(--spd-p-success-bg);
   border-color: var(--spd-p-success);
 }
-
-/* ---------- 按钮 ---------- */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -905,6 +845,107 @@ ref="reconciliationColSettingsPopRef"
   background: linear-gradient(180deg, var(--spd-p-success) 0%, var(--spd-p-success-strong) 100%);
   border-color: var(--spd-p-primary-strong);
   color: var(--spd-p-bg);
+}
+@media (max-width: 1480px) {
+  .report-filters {
+    grid-template-columns: repeat(3, minmax(160px, 1fr));
+  }
+}
+@media (max-width: 1100px) {
+  .report-filters {
+    grid-template-columns: repeat(2, minmax(160px, 1fr));
+  }
+}
+@media (max-width: 720px) {
+  .report-filters {
+    grid-template-columns: 1fr;
+  }
+  .report-actions {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .report-actions .btn {
+    width: 100%;
+  }
+  .report-page {
+    padding: 12px;
+  }
+}
+
+</style>
+
+<style scoped>
+/* =====================================================================
+   报表中心 / 医保合规与 DRG · SPD-HIS 收费核对对账报表
+   ---------------------------------------------------------------------
+   标准化后本页只保留两块内容：
+     1. 筛选区（SpdFilterBar，自带白底 + 单层外框）
+     2. 列表卡片（MdDataTableCard）
+   不再自绘标题卡 / 汇总卡 / 额外外框，避免双层边框。
+   ===================================================================== */
+.report-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  padding: 16px 20px 24px;
+  box-sizing: border-box;
+}
+
+/* ---------- 筛选区 ----------
+   SpdFilterBar 组件自带白底 + 1px 外框与字段规格，
+   这里只做页面级微调，不重画边框（避免「框套框」）。 */
+.reconciliation-filter-bar {
+  background: var(--spd-p-bg);
+}
+
+/* 日期区间：两个日期选择器 + 连接符 */
+.date-range {
+  display: grid;
+  grid-template-columns: minmax(112px, 1fr) auto minmax(112px, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+
+.date-range i {
+  color: var(--spd-p-text-muted);
+  font-style: normal;
+}
+
+/* ---------- Element Plus 日期选择器 ----------
+   el-date-picker 外壳是 .el-input__wrapper，共享样式表
+   styles/components/spd-input.css 已把高度 / 圆角 / 边框 / 字号
+   统一到字段令牌（34px / --spd-p-field-radius / 1px 内阴影环 / 基础字号）。
+   这里只补两件事：
+     1) 选择器撑满 .date-range 的两列（EP 默认是 inline-block，不会撑开栅格）；
+     2) 兜住共享样式表里「原生 input 统一规格」那条通用规则，
+        避免内层 input 被画成第二层小框（框中框）。
+   三套配色方案都走同一批令牌，无需额外适配。 */
+.report-date-picker {
+  width: 100%;
+}
+
+.report-date-picker .el-input__wrapper {
+  width: 100%;
+}
+
+/* 「仅看异常」：复选框与标签同行，垂直方向与其它控件底对齐 */
+.switch-field :deep(.el-checkbox) {
+  height: var(--spd-p-field-height);
+  margin-right: 0;
+}
+
+.switch-field :deep(.el-checkbox__label) {
+  font-size: var(--spd-font-size-base);
+  font-weight: 400;
+  color: var(--spd-p-text);
+}
+
+/* ---------- 列表卡片 ----------
+   卡片外框由 MdDataTableCard 提供，这里不额外加边框。 */
+.reconciliation-table-card {
+  min-height: 0;
 }
 
 /* ---------- 表格 ----------
@@ -962,36 +1003,10 @@ ref="reconciliationColSettingsPopRef"
   background: var(--spd-p-success-bg);
 }
 
-/* 响应式 */
-@media (max-width: 1480px) {
-  .report-filters {
-    grid-template-columns: repeat(3, minmax(160px, 1fr));
-  }
-}
-@media (max-width: 1100px) {
-  .report-filters {
-    grid-template-columns: repeat(2, minmax(160px, 1fr));
-  }
-}
-@media (max-width: 720px) {
-  .report-filters {
-    grid-template-columns: 1fr;
-  }
-  .report-actions {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-  }
-  .report-actions .btn {
-    width: 100%;
-  }
-  .report-page {
-    padding: 12px;
-  }
-}
 @media print {
   .sidebar,
   .topbar,
-  .report-toolbar-panel,
+  .reconciliation-filter-bar,
   .report-page > .md-header,
   .hospital-pagination {
     display: none !important;
@@ -1008,7 +1023,6 @@ ref="reconciliationColSettingsPopRef"
   .report-page {
     padding: 0 !important;
   }
-  .report-summary-panel,
   .md-table-card {
     box-shadow: none;
     border-color: var(--spd-p-text-secondary);

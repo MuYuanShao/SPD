@@ -164,75 +164,6 @@ function handleSupplierChange() {
   overflow: hidden;
 }
 
-.product-dialog-form {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-}
-
-.product-dialog-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 2px 18px 10px;
-  scrollbar-gutter: stable;
-  overscroll-behavior: contain;
-}
-
-.product-dialog-section h4 {
-  margin: 0;
-  padding: 10px 0 8px;
-  border-bottom: 1px solid var(--line);
-  color: var(--spd-p-text);
-  font-size: var(--spd-font-size-base);
-  font-weight: 700;
-}
-
-.product-dialog-section .supplier-form-grid {
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 10px 12px;
-  padding: 10px 0 4px;
-}
-
-.product-dialog-section .dialog-toggle-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 0 4px;
-}
-
-.product-dialog-section .dialog-toggle-row label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 28px;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--spd-border-default, var(--spd-p-border));
-  border-radius: var(--spd-radius, 6px);
-  background: var(--spd-bg-container, var(--spd-p-bg));
-  color: var(--spd-text-primary, var(--spd-p-text-secondary));
-  font-size: var(--spd-font-size-base);
-  font-weight: 500;
-  cursor: pointer;
-  box-sizing: border-box;
-  white-space: nowrap;
-}
-
-.product-dialog-section .dialog-toggle-row label:hover {
-  border-color: var(--primary, var(--spd-p-info));
-  color: var(--primary, var(--spd-p-info));
-  background: var(--spd-primary-bg, var(--spd-p-info-bg));
-}
-
-.product-dialog-section .dialog-toggle-row input[type="checkbox"] {
-  width: 14px;
-  height: 14px;
-  cursor: pointer;
-  accent-color: var(--primary, var(--spd-p-info));
-}
-
 .product-dialog-actions {
   display: flex;
   justify-content: flex-end;
@@ -284,6 +215,114 @@ function handleSupplierChange() {
   border-color: var(--primary-strong, var(--spd-p-info-text)) !important;
   color: var(--spd-p-bg) !important;
 }
+
+</style>
+
+<style scoped>
+/* ================================================================
+   ProductDialog · 内容区样式
+   ------------------------------------------------------------
+   弹窗外壳（遮罩 / 头部 / 底部操作条）已迁移到
+   frontend/src/components/common/BaseModal.vue，
+   与「详情」弹窗（HospitalProductDetailDialog）**完全同一套外壳**，
+   保证「详情」与「修改」内外样式毫无差别。
+   本文件只保留**表单内容**的样式。
+   ================================================================ */
+
+.product-dialog-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+/* 表单内容：白色底，分组之间只用一条细分隔线（不套卡片） */
+.product-dialog-scroll {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  background: var(--spd-p-bg);
+}
+
+/* 分组标题：左侧 3px 主色竖条 + 标题下方细分隔线（与标准弹窗同款） */
+.product-dialog-section h4 {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 12px 0 10px 10px;
+  border-bottom: 1px solid var(--spd-p-border-subtle);
+  color: var(--spd-p-text-strong);
+  font-size: var(--spd-font-size-base);
+  font-weight: 700;
+}
+
+.product-dialog-section h4::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 14px;
+  bottom: 12px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--spd-p-accent-bar-gradient);
+}
+
+/* 分组之间：一条细分隔线，而不是各自的边框框 */
+.product-dialog-section + .product-dialog-section {
+  border-top: 1px solid var(--spd-p-border-subtle);
+}
+
+.product-dialog-section .supplier-form-grid {
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px 12px;
+  padding: 12px 0 14px;
+}
+
+.product-dialog-section .dialog-toggle-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 0 4px;
+}
+
+.product-dialog-section .dialog-toggle-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--spd-border-default, var(--spd-p-border));
+  border-radius: var(--spd-radius, 6px);
+  background: var(--spd-bg-container, var(--spd-p-bg));
+  color: var(--spd-text-primary, var(--spd-p-text-secondary));
+  font-size: var(--spd-font-size-base);
+  font-weight: 500;
+  cursor: pointer;
+  box-sizing: border-box;
+  white-space: nowrap;
+}
+
+.product-dialog-section .dialog-toggle-row label:hover {
+  border-color: var(--primary, var(--spd-p-info));
+  color: var(--primary, var(--spd-p-info));
+  background: var(--spd-primary-bg, var(--spd-p-info-bg));
+}
+
+.product-dialog-section .dialog-toggle-row input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
+  accent-color: var(--primary, var(--spd-p-info));
+}
+
+/* 底部操作条由 BaseModal 提供（纯白底 + 1px 上边框 + 按钮右对齐），
+   这里不再重复定义，避免与公共组件产生两套样式。 */
 
 /* 表单输入 32px 统一 */
 .product-dialog-section .supplier-form-grid label {

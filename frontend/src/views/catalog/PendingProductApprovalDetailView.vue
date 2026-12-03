@@ -190,7 +190,7 @@ function initEditForm() {
   editForm.supplierName = d.supplierName || ''
   editForm.unit = d.unit
   editForm.purchasePrice = Number(d.purchasePrice || 0)
-  editForm.retailPrice = d.retailPrice ? Number(d.retailPrice) : null
+  editForm.retailPrice = d.retailPrice != null ? Number(d.retailPrice) : null
   editForm.minPurchaseQty = Number(d.minPurchaseQty || 1)
   editForm.purchaseUnit = d.purchaseUnit || ''
   editForm.conversionRate = Number(d.conversionRate || 1)
@@ -281,7 +281,7 @@ const approvalInfoGroups = computed(() => {
       iconClass: 'orange',
       fields: [
         { label: '采购价', value: `¥ ${item.purchasePrice}`, key: 'purchasePrice', highlight: true, full: false, inputType: 'number' },
-        { label: '零售价', value: item.retailPrice ? `¥ ${item.retailPrice}` : '-', key: 'retailPrice', highlight: false, full: false, inputType: 'number' },
+        { label: '零售价', value: item.retailPrice != null ? `¥ ${item.retailPrice}` : '-', key: 'retailPrice', highlight: false, full: false, inputType: 'number' },
         { label: '最小采购量', value: item.minPurchaseQty, key: 'minPurchaseQty', highlight: false, full: false },
         { label: '采购单位', value: item.purchaseUnit || '-', key: 'purchaseUnit', highlight: false, full: false },
         { label: '中包装数量', value: item.conversionRate, key: 'conversionRate', highlight: false, full: false },
@@ -305,7 +305,7 @@ const approvalInfoGroups = computed(() => {
         { label: '定数管理', value: item.quotaManaged, field: 'quotaManaged' },
         { label: '重点监控', value: item.keyMonitored, field: 'keyMonitored' },
       ],
-      storage: item.storageCondition || '常温',
+      storage: item.storageCondition || '未填写',
       categories: [item.firstCategory, item.secondCategory, item.thirdCategory].filter(Boolean).join(' > ') || '-'
     }
   ]
@@ -468,7 +468,7 @@ function openResubmitModal() {
     supplierName: detail.value.supplierName || '',
     unit: detail.value.unit,
     purchasePrice: Number(detail.value.purchasePrice || 0),
-    retailPrice: detail.value.retailPrice ? Number(detail.value.retailPrice) : null,
+    retailPrice: detail.value.retailPrice != null ? Number(detail.value.retailPrice) : null,
     minPurchaseQty: Number(detail.value.minPurchaseQty || 1),
     purchaseUnit: detail.value.purchaseUnit || '',
     conversionRate: Number(detail.value.conversionRate || 1),
@@ -663,8 +663,8 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
         <div class="approval-header-divider"></div>
         <div class="timeline-row">
           <div
-            v-for="node in detail.timeline"
-            :key="node.title"
+            v-for="(node, index) in detail.timeline"
+            :key="index"
             class="timeline-node"
             :class="node.status"
           >
@@ -673,6 +673,7 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
             <div class="node-info">
               <div class="node-title">{{ node.title }}</div>
               <div class="node-sub">{{ node.operator }} · {{ node.time }}</div>
+              <div v-if="node.opinion" class="node-sub">{{ node.opinion }}</div>
             </div>
           </div>
         </div>
@@ -685,11 +686,14 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
            不再以 <p> 留在页面上占位、也不再挤压下方信息卡片。
            下面只保留「退回原因 / 驳回原因」——它们是审批流留存的**业务记录**，
            需要长期可见，因此以结构化卡片呈现，而不是一次性提示。 -->
-      <section v-if="detail.returnReason || detail.rejectReason" class="approval-reason-card">
+      <section v-if="detail.initialReviewOpinion || detail.finalReviewOpinion || detail.approveOpinion || detail.returnReason || detail.rejectReason" class="approval-reason-card">
         <div class="approval-section-title">
           <span class="swrap blue"><ElIcon><Document /></ElIcon></span>
           <h3>审批意见记录</h3>
         </div>
+        <div v-if="detail.initialReviewOpinion" class="approval-reason-item"><span class="reason-label">初审意见</span><span class="reason-text">{{ detail.initialReviewOpinion }}</span></div>
+        <div v-if="detail.finalReviewOpinion" class="approval-reason-item"><span class="reason-label">终审意见</span><span class="reason-text">{{ detail.finalReviewOpinion }}</span></div>
+        <div v-if="detail.approveOpinion && ![detail.finalReviewOpinion, detail.returnReason, detail.rejectReason].includes(detail.approveOpinion)" class="approval-reason-item"><span class="reason-label">审批意见</span><span class="reason-text">{{ detail.approveOpinion }}</span></div>
         <div v-if="detail.returnReason" class="approval-reason-item is-warning">
           <span class="reason-label">退回原因</span>
           <span class="reason-text">{{ detail.returnReason }}</span>
@@ -998,15 +1002,26 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
 </template>
 
 <style scoped>
+/* 详情页（查看 / 审批）内联编辑输入
+   ---------------------------------------------------------------------
+   审批模式下值是 .edit-input，查看模式下值是 .fvalue / .qvalue。
+   两者必须看起来一致，否则「查看」和「审批」两个页面切换时字号、字重会跳变。
+
+   【字重统一为不加粗】
+   用户要求：商品基础信息 / 价格与采购 / 资质证照信息 / 业务属性
+   这几块里的**值**一律不要加粗，保持加粗一致。
+   标签（.flabel / .qlabel）保持 600 加粗以区分层级，
+   值（.fvalue / .qvalue / .edit-input）统一 400 常规字重。 */
 .edit-input {
   width: 100%;
   padding: 4px 8px;
   border: 1px solid var(--spd-p-border-strong);
   border-radius: 6px;
   font-size: var(--spd-font-size-base);
+  font-weight: 400;
   line-height: 1.5;
   /* 输入文字：深色（此前误用浅色作文字，几乎不可见） */
-  color: var(--spd-p-text);
+  color: var(--spd-p-text-strong);
   background: var(--spd-p-bg);
   transition: border-color .2s;
   box-sizing: border-box;
@@ -1016,8 +1031,10 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
   border-color: var(--spd-p-info);
   box-shadow: var(--spd-p-shadow-1);
 }
+/* 数字输入（采购价 / 零售价 / 采购量等）一律左对齐，
+   与同区块其它字段（商品编码、采购单位等）的文字起始位置保持一致。 */
 .edit-input[type="number"] {
-  text-align: right;
+  text-align: left;
 }
 
 .edit-checkbox-label {
@@ -1026,6 +1043,7 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
   gap: 4px;
   padding: 2px 8px;
   font-size: var(--spd-font-size-base);
+  font-weight: 400;
   border-radius: 4px;
   border: 1px solid var(--spd-p-border);
   background: var(--spd-p-bg-muted);

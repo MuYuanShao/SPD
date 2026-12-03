@@ -227,8 +227,6 @@ function toggleAllFiltered() {
   border-radius: 10px;
   box-shadow: var(--spd-p-shadow-dialog);
 }
-
-/* ===== 头部：主题色基调 ===== */
 .batch-catalog-header {
   display: flex;
   align-items: flex-start;
@@ -276,8 +274,6 @@ function toggleAllFiltered() {
   color: color-mix(in srgb, var(--spd-p-bg) 88%, transparent);
   font-size: var(--spd-font-size-sm);
 }
-
-/* 关闭按钮在深色头部上保持可见 */
 .batch-catalog-header .btn-icon {
   background: color-mix(in srgb, var(--spd-p-bg) 16%, transparent);
   color: var(--spd-p-bg);
@@ -292,8 +288,6 @@ function toggleAllFiltered() {
 .batch-catalog-form {
   padding: 20px 22px;
 }
-
-/* ===== 申领范围：主题色浅底卡片 ===== */
 .batch-catalog-fields {
   display: grid;
   grid-template-columns: 1.2fr 1.2fr 0.7fr;
@@ -348,8 +342,6 @@ function toggleAllFiltered() {
   color: var(--bcd-text);
   font: inherit;
 }
-
-/* ===== 商品选择区 ===== */
 .product-picker {
   margin-top: 18px;
   border: 1px solid var(--bcd-primary-border);
@@ -376,8 +368,6 @@ function toggleAllFiltered() {
   font-weight: 700;
   white-space: nowrap;
 }
-
-/* 搜索框：放大镜图标紧贴输入框右侧 */
 .product-search {
   display: flex;
   align-items: center;
@@ -409,12 +399,6 @@ function toggleAllFiltered() {
   color: var(--bcd-text);
   font: inherit;
 }
-
-/* 搜索按钮：主题色实心，紧贴输入框右侧。
-   全局 .search-trigger 用 !important 白底，这里同样加 !important 并提高特异性。 */
-/* 搜索触发按钮：与输入框贴合的「组合按钮」形态。
-   宽度统一取调色板控件高度（--spd-p-control-height），
-   左圆角去掉以与输入框贴合，右侧圆角保留。 */
 .product-search .search-trigger {
   flex: 0 0 auto;
   width: var(--spd-p-control-height);
@@ -540,8 +524,6 @@ function toggleAllFiltered() {
   color: var(--bcd-primary);
   font-size: var(--spd-font-size-sm);
 }
-
-/* ===== 商品列表 ===== */
 .product-picker-toolbar strong {
   color: var(--bcd-primary);
   white-space: nowrap;
@@ -631,10 +613,6 @@ function toggleAllFiltered() {
   background: var(--bcd-primary-soft);
   font-size: var(--spd-font-size-sm);
 }
-
-/* ===== 底部按钮背景色由 department-warehouse-catalog.css 的全局规则接管 =====
-   （弹窗挂在 .master-page 内，需与 master-data-list.override.css 的
-   .master-page .btn 白底 !important 规则竞争，必须放在全局样式中） */
 .batch-catalog-actions {
   display: flex;
   justify-content: flex-end;
@@ -642,25 +620,140 @@ function toggleAllFiltered() {
   padding-top: 16px;
 }
 
+</style>
+
+<style scoped>
+/* ===== 分区 ===== */
+.catalog-dialog-section .supplier-form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.catalog-dialog-section .el-select,
+.catalog-dialog-section .el-select__wrapper {
+  width: 100%;
+}
+
+/* ===== 商品选择工具栏 ===== */
+.catalog-picker-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.catalog-picker-toolbar .el-input {
+  flex: 1 1 260px;
+  min-width: 200px;
+}
+
+.catalog-picker-count {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--spd-p-primary-bg);
+  color: var(--spd-p-primary);
+  font-size: var(--spd-font-size-sm);
+  white-space: nowrap;
+}
+
+/* ===== 商品列表 ===== */
+.catalog-product-options {
+  max-height: 320px;
+  overflow: auto;
+  /* 只保留上下分隔线，避免「外框内又套一框」 */
+  border-top: 1px solid var(--spd-p-border-subtle);
+  border-bottom: 1px solid var(--spd-p-border-subtle);
+}
+
+.catalog-product-option {
+  display: grid;
+  grid-template-columns: 24px minmax(110px, 0.8fr) minmax(170px, 1.4fr) minmax(130px, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 4px;
+  color: var(--spd-p-text-secondary);
+  cursor: pointer;
+}
+
+.catalog-product-option + .catalog-product-option {
+  border-top: 1px solid var(--spd-p-border-subtle);
+}
+
+.catalog-product-option:hover {
+  background: var(--spd-p-primary-bg);
+}
+
+.catalog-product-option input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--spd-p-primary);
+}
+
+.catalog-product-code {
+  color: var(--spd-p-primary);
+  font-weight: 700;
+}
+
+.catalog-product-name {
+  color: var(--spd-p-text);
+  font-weight: 600;
+}
+
+.catalog-product-option.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.catalog-product-flag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: var(--spd-font-size-sm);
+  font-style: normal;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.catalog-product-flag.is-muted {
+  background: var(--spd-p-bg-muted);
+  color: var(--spd-p-text-muted);
+}
+
+.catalog-product-flag.is-maintained {
+  background: var(--spd-p-primary-bg);
+  color: var(--spd-p-primary);
+}
+
+.catalog-product-spec {
+  color: var(--spd-p-text-muted);
+}
+
+.catalog-product-empty {
+  margin: 0;
+  padding: 36px 12px;
+  color: var(--spd-p-text-muted);
+  text-align: center;
+}
+
+.catalog-product-hint {
+  margin: 0;
+  color: var(--spd-p-text-muted);
+  font-size: var(--spd-font-size-sm);
+}
+
 @media (max-width: 760px) {
-  .batch-catalog-fields {
-    grid-template-columns: 1fr;
-  }
-
-  .product-picker-toolbar {
-    align-items: stretch;
-    flex-wrap: wrap;
-  }
-
-  .product-search {
-    flex-basis: 100%;
-  }
-
-  .product-option {
+  .catalog-product-option {
     grid-template-columns: 24px 110px 1fr;
   }
 
-  .product-spec {
+  .catalog-product-spec {
     display: none;
   }
 }

@@ -296,9 +296,6 @@ const emit = defineEmits<{
 </template>
 
 <style scoped>
-/* ============================================================
-   Dialog container
-   ============================================================ */
 .warehouse-dialog {
   width: min(1280px, calc(100vw - 32px)) !important;
   max-height: 92vh !important;
@@ -344,45 +341,6 @@ const emit = defineEmits<{
   color: var(--spd-p-bg);
 }
 
-.warehouse-dialog-editing-tag {
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--spd-p-bg) 22%, transparent);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 600;
-  color: var(--spd-p-bg);
-}
-
-.warehouse-dialog-form {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.warehouse-dialog-form-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px 18px;
-  padding: 20px 24px 12px;
-  background: var(--spd-p-bg-subtle);
-  border-bottom: 1px solid var(--spd-p-border);
-  overflow-y: auto;
-}
-
-@media (max-width: 1100px) {
-  .warehouse-dialog-form-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 720px) {
-  .warehouse-dialog-form-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
 .field-cell {
   display: flex;
   flex-direction: column;
@@ -416,10 +374,6 @@ const emit = defineEmits<{
   color: var(--spd-p-text-secondary);
   cursor: not-allowed;
 }
-
-/* ============================================================
-   Buttons
-   ============================================================ */
 .wdb-btn {
   display: inline-flex;
   align-items: center;
@@ -505,10 +459,6 @@ const emit = defineEmits<{
   background: color-mix(in srgb, var(--spd-p-bg) 30%, transparent);
   box-shadow: none;
 }
-
-/* ============================================================
-   Department search
-   ============================================================ */
 .warehouse-dept-field {
   position: relative;
 }
@@ -577,88 +527,6 @@ const emit = defineEmits<{
   text-align: center;
 }
 
-/* ============================================================
-   Product picker
-   ============================================================ */
-.warehouse-product-picker {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  margin: 16px 24px 0;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 12px;
-  background: var(--spd-p-bg);
-  overflow: hidden;
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-.warehouse-product-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 14px 18px;
-  background: linear-gradient(135deg, var(--spd-p-bg-muted), var(--spd-p-bg-muted));
-  border-bottom: 1px solid var(--spd-p-border);
-}
-
-.warehouse-product-toolbar-text {
-  display: grid;
-  gap: 3px;
-}
-
-.warehouse-product-toolbar-text strong {
-  color: var(--spd-p-text);
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-}
-
-.warehouse-product-toolbar-text span {
-  color: var(--spd-p-text-secondary);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-}
-
-.warehouse-product-counter {
-  padding: 4px 12px;
-  border-radius: 999px;
-  background: linear-gradient(135deg, color-mix(in srgb, var(--spd-p-info) 12%, transparent), color-mix(in srgb, var(--spd-p-primary-strong) 12%, transparent));
-  color: var(--spd-p-primary);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.warehouse-product-counter b {
-  font-weight: 700;
-  color: var(--spd-p-primary);
-}
-
-.warehouse-product-controls {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--spd-p-info-bg);
-  background: var(--spd-p-bg);
-}
-
-.warehouse-product-search {
-  display: flex;
-  align-items: center;
-  flex: 1;
-  gap: 8px;
-  min-width: 200px;
-  height: 36px;
-  padding: 0 12px;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 8px;
-  background: var(--spd-p-bg);
-  color: var(--spd-p-text-secondary);
-  transition: border-color 0.18s, box-shadow 0.18s;
-}
-
 .warehouse-product-search:focus-within {
   border-color: var(--spd-p-primary);
   box-shadow: var(--spd-p-shadow-1);
@@ -678,15 +546,6 @@ const emit = defineEmits<{
   min-height: 280px;
   max-height: 100%;
   overflow: auto;
-}
-
-.warehouse-product-table {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  table-layout: auto;
-  font-size: var(--spd-font-size-base);
-  color: var(--spd-p-text);
 }
 
 .warehouse-product-table thead th {
@@ -718,17 +577,6 @@ const emit = defineEmits<{
   text-align: center;
 }
 
-.warehouse-product-table tbody td {
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--spd-p-bg-muted);
-  vertical-align: middle;
-}
-
-.warehouse-product-table tbody tr {
-  cursor: pointer;
-  transition: background 0.15s;
-}
-
 .warehouse-product-table tbody tr:nth-child(even) td {
   background: var(--spd-p-bg-muted);
 }
@@ -737,16 +585,221 @@ const emit = defineEmits<{
   background: var(--spd-p-primary-bg);
 }
 
-.warehouse-product-table tbody tr.selected td {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--spd-p-info) 8%, transparent), color-mix(in srgb, var(--spd-p-primary-strong) 8%, transparent));
-}
-
 .warehouse-product-table tbody td.col-check {
   text-align: center;
 }
 
 .warehouse-product-table tbody td.col-unit {
   text-align: center;
+}
+
+.warehouse-product-table thead th.col-qty {
+  width: 96px;
+  text-align: center;
+}
+
+.warehouse-product-table tbody td.col-qty {
+  text-align: center;
+}
+.warehouse-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 16px 24px 20px;
+  background: var(--spd-p-bg-subtle);
+  border-top: 1px solid var(--spd-p-border);
+}
+
+</style>
+
+<style scoped>
+/* ============================================================
+   本文件只描述**内容层**的补充样式。
+   表单控件 / 列表表头 / 行底色 / 两段式布局 / 必填星号
+   全部来自全局 styles/components/spd-modal-template.css，
+   弹窗外壳来自 components/common/BaseModal.vue。
+   ============================================================ */
+
+.warehouse-dialog-editing-tag {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--spd-p-primary-bg);
+  border: 1px solid var(--spd-p-primary-border);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+  color: var(--spd-p-primary);
+}
+
+.warehouse-dialog-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* 表单区：三列栅格
+   【注意】.spd-modal-form 默认是 flex 列容器（label 纵向排列），
+   这里需要**多列**排布，因此显式覆盖 display 为 grid。
+   显式写出来（而不是靠 scoped 权重碰巧压过），
+   避免以后有人调整 .spd-modal-form 时这里悄悄变形。 */
+.warehouse-dialog-form-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px 18px;
+  align-content: start;
+}
+
+@media (max-width: 1100px) {
+  .warehouse-dialog-form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .warehouse-dialog-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 科室下拉项：名称 + 编码 */
+.dept-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.dept-option > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dept-option .dept-name {
+  color: var(--spd-p-text);
+  font-weight: 600;
+}
+
+.dept-option .dept-code {
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+
+/* ============================================================
+   商品绑定区
+   ============================================================
+   【关键 · 去掉「框套框」】
+   旧写法给 .warehouse-product-picker 加了
+   `1px 边框 + 12px 圆角 + 阴影`，
+   把里面的搜索框（本身也有 1px 边框）再套进一层边框里，
+   形成用户反馈的「输入框双层边框」。
+   现在 picker 本身**不画外框、不加阴影**，
+   只靠工具条底色与分隔线划分区块，控件保持单层描边。 */
+.warehouse-product-picker {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--spd-p-bg);
+  overflow: hidden;
+  box-shadow: none;
+}
+
+.warehouse-product-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 0 12px;
+}
+
+.warehouse-product-toolbar-text {
+  display: grid;
+  gap: 3px;
+}
+
+.warehouse-product-toolbar-text strong {
+  color: var(--spd-p-text);
+  font-size: var(--spd-font-size-base);
+  font-weight: 600;
+}
+
+.warehouse-product-toolbar-text span {
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 500;
+}
+
+.warehouse-product-counter {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--spd-p-info) 12%, transparent);
+  color: var(--spd-p-primary);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.warehouse-product-counter b {
+  font-weight: 700;
+  color: var(--spd-p-primary);
+}
+
+/* 搜索栏：控件本身单层描边（走 .spd-modal-form / el-input 标准令牌） */
+.warehouse-product-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 0 10px;
+}
+
+.warehouse-product-search {
+  flex: 1;
+  min-width: 200px;
+}
+
+/* ============================================================
+   商品表格
+   ============================================================
+   表头 / 行底色 / Hover 全部由 .spd-modal-table 提供：
+     表头 = --spd-p-table-head-bg (#F5F7FA) + 700 字重 + 深色字
+     行底 = 纯白，**取消斑马纹**
+     Hover = 主色浅底高亮 */
+.warehouse-product-table {
+  min-width: 620px;
+}
+
+.warehouse-product-table .col-check {
+  width: 72px;
+  text-align: center;
+}
+
+.warehouse-product-table .col-unit {
+  width: 80px;
+  text-align: center;
+}
+
+.warehouse-product-table .col-qty {
+  width: 96px;
+  text-align: center;
+}
+
+.warehouse-product-table tbody td {
+  padding: 8px 14px;
+  vertical-align: middle;
+}
+
+.warehouse-product-table tbody tr {
+  cursor: pointer;
+}
+
+/* 选中行：与 Hover 高亮区分开（选中态更明确） */
+.warehouse-product-table tbody tr.selected td {
+  background: color-mix(in srgb, var(--spd-p-primary) 10%, var(--spd-p-bg));
 }
 
 .check-box {
@@ -793,15 +846,6 @@ const emit = defineEmits<{
   font-weight: 600;
 }
 
-.warehouse-product-table thead th.col-qty {
-  width: 96px;
-  text-align: center;
-}
-
-.warehouse-product-table tbody td.col-qty {
-  text-align: center;
-}
-
 .product-qty-badge {
   display: inline-flex;
   align-items: center;
@@ -835,23 +879,9 @@ const emit = defineEmits<{
 
 .warehouse-product-hint {
   margin: 0;
-  padding: 8px 14px;
-  border-top: 1px solid var(--spd-p-border-subtle);
-  background: var(--spd-p-bg);
+  padding: 8px 0 0;
   color: var(--spd-p-text-secondary);
   font-size: var(--spd-font-size-sm);
-}
-
-/* ============================================================
-   Bottom actions
-   ============================================================ */
-.warehouse-dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  padding: 16px 24px 20px;
-  background: var(--spd-p-bg-subtle);
-  border-top: 1px solid var(--spd-p-border);
 }
 
 @media (max-width: 720px) {

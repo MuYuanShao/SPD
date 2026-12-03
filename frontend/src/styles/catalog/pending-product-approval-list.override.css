@@ -1011,6 +1011,80 @@
   border-radius: 0 !important;
 }
 
+/* =====================================================================
+   列表占满剩余高度（与「基础数据管理」其余页面同一套高度链）
+   ---------------------------------------------------------------------
+   【问题】待审批目录的表格只占 260px，工作区却有 980px 高，
+          分页条上方留出大片空白 —— 与「医院目录」的列表占满高度不一致。
+   【根因】.approval-page 是 grid（行高按内容），
+            .approval-workspace 也是 grid 且 `align-items: start`，
+            .approval-list-card / .md-table-card / .md-table-wrap
+            全都没有 flex:1，于是整条链路都按内容高度收缩。
+   【修复】与 styles/master-data/master-data-standard.override.css 第 1 节
+          完全同构：页面壳 flex column + 列表卡片 flex:1 + 表格宿主 flex:1。
+          高度链完全交给 CSS，JS 只把宿主高度告诉 el-table（max-height）。
+   ===================================================================== */
+.approval-page {
+  flex: 1 1 0% !important;
+  min-height: min-content;
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+/* 工作区吃掉剩余高度；侧边栏自己按内容高度（sticky），不参与拉伸 */
+.approval-workspace {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  align-items: stretch !important;
+}
+
+.approval-workspace > .approval-list-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0 !important;
+}
+
+/* 筛选栏按内容高度；列表卡片吃掉剩余高度 */
+.approval-list-card > .spd-filter-bar {
+  flex: 0 0 auto;
+}
+
+.approval-list-card > .md-table-card {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 表格外壳（.md-table-wrap / .approval-wide-table-shell）必须撑开，
+   否则 el-table 的宿主拿不到确定高度（历史上这里漏了孙级选择器）。 */
+.approval-list-card .md-table-card > .md-table-wrap,
+.approval-list-card .md-table-card > .approval-wide-table-shell {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.approval-list-card .md-table-card > .md-table-wrap > .approval-wide-table-shell {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.approval-list-card .md-table-card > .md-table-wrap > .approval-wide-table-shell > .ulc-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 分页条固定在卡片底部，不被表格挤走 */
+.approval-list-card .md-pagination {
+  flex: none;
+}
+
 /* 表格容器圆角：配合 overflow auto 生效，滚动条不受影响 */
 .approval-wide-table-shell {
   border-radius: 12px 12px 0 0;
@@ -1406,6 +1480,36 @@ body .approval-create-dialog.approval-create-dialog,
   letter-spacing: -0.2px;
 }
 
+/* =====================================================================
+ * 「新增待审批目录」弹窗的滚动链
+ * ---------------------------------------------------------------------
+ * 【症状】弹窗内容无法用鼠标滚轮滚动。
+ *
+ * 【根因】滚动链断了一层：
+ *   .base-modal__body  →  .approval-create-form  →  .approval-create-scroll
+ *
+ *   BaseModal 的 .base-modal__body 是 **block** 容器（display: block），
+ *   所以子元素 .approval-create-form 上的 `flex: 1` 没有任何 flex 上下文可用，
+ *   它退化成「按内容高度撑开」；于是 .approval-create-scroll（同样是 flex:1）
+ *   也跟着长到内容的完整高度（实测 scrollHeight == clientHeight == 1115）。
+ *
+ *   结果：真正能滚的是外层 .base-modal__body（666 → 1153），
+ *   而内层 .approval-create-scroll 却带着 `overflow-y: scroll`
+ *   却没有任何可滚动空间 —— 鼠标停在内容区时，滚轮事件被这个
+ *   「假滚动容器」吃掉，页面纹丝不动。
+ *
+ * 【修复】把 .base-modal__body 改成 flex 列容器，
+ *   让 .approval-create-form / .approval-create-scroll 的 flex: 1 真正生效：
+ *   内容区被约束在弹窗可用高度内，超出部分由 .approval-create-scroll 滚动。
+ * ===================================================================== */
+.base-modal__body:has(> .approval-create-form) {
+  display: flex;
+  flex-direction: column;
+  /* 高度已由 max-height 限定；这里保证 flex 子项可以收缩 */
+  min-height: 0;
+  overflow: hidden;
+}
+
 .approval-create-form {
   flex: 1;
   min-height: 0;
@@ -1494,42 +1598,18 @@ body .approval-create-dialog.approval-create-dialog,
   font-weight: 500 !important;
 }
 
-.approval-create-section .supplier-form-grid input,
-.approval-create-section .supplier-form-grid select,
-.approval-create-section .supplier-form-grid textarea {
-  min-height: 32px !important;
-  height: 32px !important;
-  border: 1px solid var(--spd-border-default) !important;
-  border-radius: var(--spd-radius, 6px) !important;
-  padding: 0 10px !important;
-  background: var(--spd-bg-container) !important;
-  color: var(--spd-text-primary) !important;
-  font-size: var(--spd-font-size-base) !important;
-  transition: all 0.18s ease;
-  box-sizing: border-box;
-}
+/* 输入控件（原生 input / select / textarea）的统一规格
+   ---------------------------------------------------------------------
+   【已上移到本文件「视觉优化（2026-11）」小节】
+     这里的旧规则（32px 高 / 6px 圆角 / 1px 实体边框）已被后面的
+     「输入控件：统一高度 + 清晰的 hover/focus 态」一节取代：
+       高度 34px（--spd-p-field-height）
+       圆角 4px（--spd-p-field-radius）
+       描边 1px inset box-shadow（与 el-select / el-date-picker 同款）
+     两条规则选择器完全相同，靠源码顺序决定胜负，
+     留着旧副本只会让后续维护改错地方，因此这里直接删掉。 */
 
-.approval-create-section .supplier-form-grid textarea {
-  min-height: 64px !important;
-  height: auto !important;
-  padding: 6px 10px !important;
-  resize: vertical;
-}
-
-.approval-create-section .supplier-form-grid input:focus,
-.approval-create-section .supplier-form-grid select:focus,
-.approval-create-section .supplier-form-grid textarea:focus {
-  border-color: var(--primary) !important;
-  outline: 0 !important;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent) !important;
-}
-
-.approval-create-section .supplier-form-grid input[readonly],
-.approval-create-section .supplier-form-grid select:disabled {
-  background: var(--spd-bg-page) !important;
-  color: var(--spd-text-tertiary) !important;
-  cursor: not-allowed;
-}
+/* ============================================================== */
 
 .approval-source-picker {
   margin-top: 12px;
@@ -1874,13 +1954,32 @@ body .approval-create-dialog.approval-create-dialog,
   overflow: hidden !important;
 }
 
-/* --- 3. 头部：标题 + 副标题 + 关闭按钮 --- */
-.approval-create-head {
+/* --- 3. 头部：标题 + 副标题 + 关闭按钮 ---
+   【与基础数据管理模块的弹窗头完全对齐】
+   浅色渐变底 + 深色文字 + 左侧 3px 主色竖条。
+   基础数据管理模块的弹窗（关联库房 / 新增库房 / 货位 / 证照）走
+   styles/master-data/master-dialog-standard.override.css 的第 6、7 节，
+   头部用的是：
+     background: linear-gradient(180deg, var(--spd-p-bg-page) 0%, var(--spd-p-bg) 100%);
+     color: var(--spd-p-text-strong);
+     border-bottom: 1px solid var(--spd-p-border);
+   这里的写法与之保持一致，避免「标准页自己跟其它弹窗差一个色阶」。 */
+/* 【特异度说明】
+   styles/master-data/master-data-all.override.css 里有一条
+     .product-dialog > header { background: var(--spd-bg-container) !important; }
+   它在 main.css 里的引入顺序**晚于**本文件，且同样带 !important，
+   于是把标准页弹窗头压成了纯白 —— 与基础数据管理模块的弹窗头差一个色阶。
+   这里用 `body .approval-create-dialog .approval-create-head` 提高特异度
+   （0,2,1 > 0,1,1），把标准页拉回统一的浅色渐变底，
+   不依赖「谁先加载」，也不会影响 .product-dialog 的其它弹窗。 */
+body .approval-create-dialog .approval-create-head,
+body .approval-batch-dialog .approval-create-head,
+body .approval-detail-page .approval-create-head {
   position: relative;
   gap: 20px !important;
   padding: 14px 22px !important;
-  background: var(--spd-bg-page, var(--spd-p-bg-muted)) !important;
-  border-bottom: 1px solid var(--spd-border-default) !important;
+  background: linear-gradient(180deg, var(--spd-p-bg-page) 0%, var(--spd-p-bg) 100%) !important;
+  border-bottom: 1px solid var(--spd-p-border) !important;
 }
 
 /* 头部左侧主色竖条，强化「弹窗标题」层级 */
@@ -1987,6 +2086,28 @@ body .approval-create-dialog.approval-create-dialog,
   min-width: 0;
 }
 
+/* 字段分组（分区内部的次级分组，如「商品基础信息」里的「业务属性」）
+   ---------------------------------------------------------------------
+   顶级分区用 .approval-create-section h4（主色竖条 + 大标题），
+   分区内部的次级分组用 .approval-create-subgroup-title：
+   字号降一档、字重 600、次级色，左侧一条细分隔线，
+   与上面的基础字段区分开，但不再占一个顶级标题。 */
+.approval-create-subgroup {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--spd-border-subtle);
+}
+
+.approval-create-subgroup-title {
+  margin: 0 0 2px;
+  padding-left: 8px;
+  border-left: 2px solid var(--spd-p-accent-bar-gradient);
+  color: var(--spd-text-secondary) !important;
+  font-size: var(--spd-font-size-sm) !important;
+  font-weight: 600 !important;
+  line-height: 1.4;
+}
+
 .approval-create-section .supplier-form-grid label > span {
   color: var(--spd-text-secondary) !important;
   font-size: var(--spd-font-size-sm) !important;
@@ -1994,41 +2115,69 @@ body .approval-create-dialog.approval-create-dialog,
   line-height: 1.3;
 }
 
-/* 输入控件：统一高度 + 清晰的 hover/focus 态 */
-.approval-create-section .supplier-form-grid input,
+/* 输入控件：统一高度 + 清晰的 hover/focus 态
+   ---------------------------------------------------------------------
+   注意：必须排除 Element Plus 的**内层** input
+     （.el-select__input / .el-input__inner / .el-range-input）。
+   它们的外观由外层 .el-select__wrapper 负责（1px inset box-shadow 描边），
+   这里若再给它们画一层实体边框，就会出现「选择框里面还有一个框」，
+   且下面的 :disabled 规则还会给它加上虚线边框 + 灰底 —— 正是
+   「弹窗里面的选择框样式乱掉了」的原因。
+
+   【描边 / 圆角统一到全站输入控件规格】
+     描边：1px inset box-shadow（与 .el-select__wrapper 完全同款）
+     圆角：--spd-p-field-radius（4px，与 .el-select__wrapper 完全同款）
+     高度：--spd-p-field-height（34px）
+   这样同一行里的「原生 input / el-select / el-date-picker」
+   三种控件高度、圆角、边框色、描边方式全部一致。 */
+.approval-create-section .supplier-form-grid input:not(.el-select__input):not(.el-input__inner):not(.el-range-input),
 .approval-create-section .supplier-form-grid select,
 .approval-create-section .supplier-form-grid textarea {
-  min-height: 34px !important;
-  height: 34px !important;
-  border: 1px solid var(--spd-border-default) !important;
-  border-radius: var(--spd-radius, 6px) !important;
-  background: var(--spd-bg-container) !important;
-  color: var(--spd-text-primary) !important;
+  min-height: var(--spd-p-field-height) !important;
+  height: var(--spd-p-field-height) !important;
+  border: 0 !important;
+  border-radius: var(--spd-p-field-radius) !important;
+  background: var(--spd-p-field-bg) !important;
+  color: var(--spd-p-field-text) !important;
   font-size: var(--spd-font-size-base) !important;
   padding: 0 10px !important;
-  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border) inset !important;
+  transition: box-shadow 0.16s ease, background-color 0.16s ease;
 }
 
-.approval-create-section .supplier-form-grid input:hover:not([readonly]),
+.approval-create-section .supplier-form-grid input:not(.el-select__input):not(.el-input__inner):not(.el-range-input):hover:not([readonly]),
 .approval-create-section .supplier-form-grid textarea:hover:not([readonly]) {
-  border-color: var(--spd-border-strong) !important;
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border-hover) inset !important;
 }
 
-.approval-create-section .supplier-form-grid input:focus,
+.approval-create-section .supplier-form-grid input:not(.el-select__input):not(.el-input__inner):not(.el-range-input):focus,
 .approval-create-section .supplier-form-grid select:focus,
 .approval-create-section .supplier-form-grid textarea:focus {
   border-color: var(--primary) !important;
   outline: 0 !important;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent) !important;
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-focus-border) inset,
+    0 0 0 var(--spd-p-focus-width) var(--spd-p-field-focus-ring) !important;
 }
 
-/* 只读 / 禁用态：明显区分可编辑字段 */
-.approval-create-section .supplier-form-grid input[readonly],
-.approval-create-section .supplier-form-grid input:disabled,
+/* 只读 / 禁用态：明显区分可编辑字段
+   （同样排除 Element Plus 内层 input —— 禁用态由 .el-select__wrapper.is-disabled 负责）
+   ---------------------------------------------------------------------
+   只读（[readonly]）与禁用（:disabled）分开处理：
+     - 只读：字段仍由系统自动带出（如商品编码、商品名称），
+       保持「白底 + 常规描边」，只是文字转次级色，
+       避免用户误以为这是一个坏掉的空框；
+     - 禁用：真正的不可用控件，用页底色 + 禁用描边。 */
+.approval-create-section .supplier-form-grid input:not(.el-select__input):not(.el-input__inner):not(.el-range-input)[readonly] {
+  background: var(--spd-p-field-bg) !important;
+  color: var(--spd-p-text-secondary) !important;
+  cursor: not-allowed;
+}
+
+.approval-create-section .supplier-form-grid input:not(.el-select__input):not(.el-input__inner):not(.el-range-input):disabled,
 .approval-create-section .supplier-form-grid select:disabled {
-  background: var(--spd-bg-page) !important;
-  color: var(--spd-text-tertiary) !important;
-  border-style: dashed !important;
+  background: var(--spd-p-field-disabled-bg) !important;
+  color: var(--spd-p-field-disabled-text) !important;
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-disabled-border) inset !important;
   cursor: not-allowed;
 }
 
@@ -2191,7 +2340,8 @@ body .approval-create-dialog.approval-create-dialog,
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 12px 0 2px;
+  /* 分隔线由外层 .approval-create-subgroup 提供，这里不再重复留白 */
+  padding: 8px 0 2px;
   border: 0;
   background: transparent;
 }
@@ -2465,13 +2615,77 @@ body .qualification-review-dialog.qualification-review-dialog {
   font-weight: 700;
 }
 
+/* --- 2.5 弹窗内的 el-select：与旁边原生 input 完全同形 ---
+   ---------------------------------------------------------------------
+   【为什么这里要再写一份】
+     全站规格在 styles/components/spd-input.css 第 5 节
+     （34px / 4px 圆角 / 1px inset box-shadow / 统一浮层），
+     本弹窗自己的 .supplier-form-grid 规则又给原生 input 画了一套描边，
+     两边必须落在同一套令牌上，否则并排看就是「两种框」。
+
+   【不要再给 .el-select__wrapper 写 display】
+     Element Plus 的 .el-select__wrapper 是 display: flex 的横向布局
+     （左：.el-select__selection 占位文字；右：.el-select__suffix 箭头）。
+     改成 display: block 会让箭头掉到左上角、占位文字上移出框，
+     表现就是「选择框样式乱掉了」。
+
+   【内层 input 必须透明】
+     .el-select__input 是 EP 的真实输入元素，spd-input.css 已经把它
+     透明化（无边框 / 无背景 / 无圆角）；这里再兜一次底，
+     避免任何页面级 input 规则把它画成「框里还有框」。 */
+.approval-create-section .supplier-form-grid .el-select {
+  display: block;
+  width: 100%;
+}
+
+.approval-create-section .supplier-form-grid .el-select__wrapper {
+  display: flex;
+  width: 100%;
+  height: var(--spd-p-field-height) !important;
+  min-height: var(--spd-p-field-height) !important;
+  max-height: var(--spd-p-field-height) !important;
+  border-radius: var(--spd-p-field-radius) !important;
+  background: var(--spd-p-field-bg) !important;
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border) inset !important;
+  font-size: var(--spd-font-size-base) !important;
+}
+
+.approval-create-section .supplier-form-grid .el-select__wrapper:hover {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border-hover) inset !important;
+}
+
+.approval-create-section .supplier-form-grid .el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-focus-border) inset,
+    0 0 0 var(--spd-p-focus-width) var(--spd-p-field-focus-ring) !important;
+}
+
+.approval-create-section .supplier-form-grid .el-select__wrapper.is-disabled {
+  background: var(--spd-p-field-disabled-bg) !important;
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-disabled-border) inset !important;
+}
+
+/* 内层 input 透明化：杜绝「框里还有框」 */
+.approval-create-section .supplier-form-grid .el-select__input {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+}
+
 /* --- 3. 日期选择器：与弹窗内其它输入框完全一致 ---
    【结构说明】el-date-picker 的 DOM 是两层：
      外层 .el-input.el-date-editor（容器，不该画边框）
      内层 .el-input__wrapper（真正显示输入框与边框环的那一层）
    之前给外层也画了 1px 边框，于是形成「框里还有框」的双边框。
    现在：外层透明无框，全部边框 / 底色 / 高度交给内层 wrapper，
-   视觉上与同区域原生 input 完全一致。 */
+   视觉上与同区域原生 input 完全一致。
+
+   【统一到全站输入控件规格】
+     描边统一用 1px inset box-shadow（与 el-select 的 .el-select__wrapper 一致），
+     圆角统一用 --spd-p-field-radius（4px，与 el-select 一致），
+     不再用「1px 实体 border + 6px 圆角」，
+     否则同一个弹窗里原生 input（6px 圆角）与选择框（4px 圆角）并排会明显不同形。 */
 .approval-create-section .supplier-form-grid .approval-date-picker,
 .approval-create-section .supplier-form-grid .el-date-editor.el-input {
   width: 100%;
@@ -2488,23 +2702,23 @@ body .qualification-review-dialog.qualification-review-dialog {
 .approval-create-section .supplier-form-grid .approval-date-picker .el-input__wrapper,
 .approval-create-section .supplier-form-grid .el-date-editor.el-input__wrapper {
   width: 100%;
-  min-height: 34px !important;
-  height: 34px !important;
-  border: 1px solid var(--spd-border-default) !important;
-  border-radius: var(--spd-radius, 6px) !important;
-  background: var(--spd-bg-container) !important;
-  color: var(--spd-text-primary) !important;
+  min-height: var(--spd-p-field-height) !important;
+  height: var(--spd-p-field-height) !important;
+  border: 0 !important;
+  border-radius: var(--spd-p-field-radius) !important;
+  background: var(--spd-p-field-bg) !important;
+  color: var(--spd-p-field-text) !important;
   font-size: var(--spd-font-size-base) !important;
   padding: 0 10px !important;
-  box-shadow: none !important;
-  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border) inset !important;
+  transition: box-shadow 0.16s ease, background-color 0.16s ease;
 }
 
 /* 焦点环：与同区域原生 input 完全一致 */
 .approval-create-section .supplier-form-grid .approval-date-picker .el-input__wrapper.is-focus,
 .approval-create-section .supplier-form-grid .el-date-editor.el-input__wrapper.is-focus {
-  border-color: var(--primary) !important;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent) !important;
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-focus-border) inset,
+    0 0 0 var(--spd-p-focus-width) var(--spd-p-field-focus-ring) !important;
 }
 
 /* 内层 input 必须透明化，否则会变成「框里还有框」 */
@@ -2529,8 +2743,8 @@ body .qualification-review-dialog.qualification-review-dialog {
 .approval-create-section .supplier-form-grid .approval-date-picker.is-disabled .el-input__wrapper,
 .approval-create-section .supplier-form-grid .el-date-editor.is-disabled .el-input__wrapper,
 .approval-create-section .supplier-form-grid .el-date-editor.is-disabled {
-  background: var(--spd-bg-page) !important;
-  border-style: dashed !important;
+  background: var(--spd-p-field-disabled-bg) !important;
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-disabled-border) inset !important;
   cursor: not-allowed;
 }
 
@@ -2741,26 +2955,66 @@ body .qualification-review-dialog.qualification-review-dialog {
   color: var(--spd-text-heading) !important;
 }
 
-/* --- 7.5 字段区：标签与值之间只用留白，不加底色 --- */
+/* --- 7.5 字段区：标签与值之间只用留白，不加底色 ---
+   ---------------------------------------------------------------------
+   【字号 / 字重 / 颜色统一】
+   「商品基础信息」（.approval-info-fields）与「资质证照信息」（.qual-item）
+   是同一层级的只读信息展示，之前两者的字号、字重、颜色各写一套：
+     商品基础信息：标签 15px/600 #4a5a66，值 18px/700 高亮字段还是主色
+     资质证照信息：标签 13px/600 #4a5a66，值 16px/700 主色
+   同一页里两套规格并排出现，看起来就像「乱掉了」。
+   这里统一成同一套：
+     - 标签：--spd-font-size-sm / 600 / --spd-p-text-secondary
+     - 值  ：--spd-font-size-base / 700 / --spd-p-text-strong（黑色系）
+   同时取消 highlight 字段的主色高亮 —— 展示页不该用主色抢注意力，
+   颜色统一为黑色系（--spd-p-text-strong / --spd-p-text-secondary）。 */
 .approval-detail-page .approval-info-fields {
   gap: 10px 24px !important;
 }
 
-.approval-detail-page .approval-info-fields .field .flabel {
-  color: var(--spd-text-secondary) !important;
+.approval-detail-page .approval-info-fields .field .flabel,
+.approval-detail-page .qual-item .q-body .qlabel {
+  color: var(--spd-p-text-secondary) !important;
+  font-size: var(--spd-font-size-sm) !important;
   font-weight: 600 !important;
 }
 
-.approval-detail-page .approval-info-fields .field .fvalue {
-  color: var(--spd-text-heading) !important;
-  font-weight: 700 !important;
+.approval-detail-page .approval-info-fields .field .fvalue,
+.approval-detail-page .qual-item .q-body .qvalue {
+  color: var(--spd-p-text-strong) !important;
+  font-size: var(--spd-font-size-base) !important;
+  font-weight: 400 !important;
 }
 
 .approval-detail-page .approval-info-fields .field.highlight .fvalue {
-  color: var(--primary) !important;
+  color: var(--spd-p-text-strong) !important;
+  font-size: var(--spd-font-size-base) !important;
+  font-weight: 400 !important;
 }
 
-/* --- 7.6 业务属性胶囊：统一中性底 + 语义色描边，不再大面积彩色填充 --- */
+/* 审批模式下值是 .edit-input（内联编辑框），查看模式下是 .fvalue / .qvalue。
+   两边必须看起来一致，否则切换「查看 / 审批」时字号、字重会跳变。
+   注意：全局的 input:not(...) 通用规则特指度更高，
+   这里用 !important 压住，让审批态与查看态同为 16px / 400 / 黑色系。
+   （值一律不加粗：商品基础信息 / 价格与采购 / 资质证照信息 / 业务属性
+     这几块的值字重保持一致，由标签的 600 加粗来区分层级。） */
+.approval-detail-page .approval-info-fields .field .edit-input,
+.approval-detail-page .qual-item .edit-input,
+.approval-detail-page .edit-checkbox-label.storage-label .edit-input,
+.approval-detail-page .category-edit-row .edit-input {
+  color: var(--spd-p-text-strong) !important;
+  font-size: var(--spd-font-size-base) !important;
+  font-weight: 400 !important;
+  text-align: left !important;
+}
+
+/* --- 7.6 业务属性胶囊：统一中性底 + 语义色描边，不再大面积彩色填充 ---
+   字重与其它分区的值保持一致（不加粗），
+   由标签的 600 加粗来区分层级。 */
+
+/* --- 7.6 业务属性胶囊：统一中性底 + 语义色描边，不再大面积彩色填充 ---
+   字重与其它分区的值保持一致（不加粗），
+   由标签的 600 加粗来区分层级。 */
 .approval-detail-page .tag-pill {
   min-height: 26px;
   border-radius: var(--spd-radius, 6px);
@@ -2769,7 +3023,7 @@ body .qualification-review-dialog.qualification-review-dialog {
   color: var(--spd-text-secondary) !important;
   border: 1px solid var(--spd-border-default);
   font-size: var(--spd-font-size-sm) !important;
-  font-weight: 600 !important;
+  font-weight: 400 !important;
 }
 
 .approval-detail-page .tag-pill.yes {
@@ -3083,12 +3337,9 @@ thead .approval-sticky-product {
   text-align: left !important;
 }
 
-/* ===== 斑马纹 =====
-   与标准列表页（科室库房目录）保持同一套观感与**同一套奇偶方向**：
-   标准页用的是 Element Plus 的 .el-table__row--striped，它落在**偶数行**，
-   所以这里也改成「偶数行浅色、奇数行纯白」，避免两页放在一起时深浅交错。 */
+/* 【全局规范】页面级列表去除斑马纹：隔行也是纯白 */
 .approval-wide-table tbody tr:nth-child(even) td {
-  background: var(--ulc-row-stripe, var(--spd-p-bg-page));
+  background: var(--ulc-row-stripe, var(--spd-p-bg));
 }
 
 .approval-wide-table tbody tr:nth-child(odd) td {

@@ -918,34 +918,6 @@ ref="udiTraceColSettingsPopRef"
 </template>
 
 <style scoped>
-/* =====================================================================
-   UDI / 唯一码追溯（重制版）
-   - 三段式工作台：扫码查询 / 筛选 / 事件 tab
-   - 快捷作业卡片（橙色签收 + 绿色消耗）
-   - 时间线节点按事件类型着色
-   - 单件详情按字段分组
-   - 唯一码记录表带行点击 + 状态彩色 pill
-   ===================================================================== */
-.udi-page {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  width: 100%;
-  min-width: 0;
-  margin: 0 !important;
-  padding: 16px 20px 24px;
-  border: 0 !important;
-  background: transparent;
-  overflow: visible;
-}
-
-.udi-page h3,
-.udi-page p {
-  margin: 0;
-}
-
-/* ---------- 工作台：扫描 + 筛选双卡 ---------- */
 .udi-workbench {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(280px, 1fr);
@@ -1063,9 +1035,6 @@ ref="udiTraceColSettingsPopRef"
   color: var(--spd-p-danger);
   background: var(--spd-p-danger-bg);
 }
-
-/* 扫描条按钮：完全服从 SpdButton 统一几何与配色，
-   不再覆盖高度（此前 40px，高于全站 34px）/ 内边距 / 字号 / 颜色。 */
 .scan-submit,
 .scan-reset {
   white-space: nowrap;
@@ -1138,8 +1107,6 @@ ref="udiTraceColSettingsPopRef"
   border-color: var(--spd-p-info);
   box-shadow: var(--spd-p-shadow-1);
 }
-
-/* ---------- 事件类型彩色 tab ---------- */
 .event-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -1241,8 +1208,6 @@ ref="udiTraceColSettingsPopRef"
   background: linear-gradient(135deg, var(--spd-p-text-strong) 0%, var(--spd-p-text-secondary) 100%);
   box-shadow: var(--spd-p-shadow-1);
 }
-
-/* ---------- 定数包快捷作业卡 ---------- */
 .quota-card {
   display: flex;
   flex-direction: column;
@@ -1354,17 +1319,12 @@ ref="udiTraceColSettingsPopRef"
   display: flex;
   gap: 8px;
 }
-
-/* 定数包操作按钮：完全服从 SpdButton 统一几何与配色，
-   仅保留最小宽度与图标间距，不再覆盖高度 / 内边距 / 字号 / 颜色。 */
 .quota-action-sign,
 .quota-action-consume {
   gap: 5px;
   min-width: 130px;
   white-space: nowrap;
 }
-
-/* ---------- 消息提示 ---------- */
 .form-message {
   padding: 9px 12px;
   border: 1px solid;
@@ -1397,8 +1357,6 @@ ref="udiTraceColSettingsPopRef"
   background: var(--spd-p-danger-bg);
   color: var(--spd-p-danger-strong);
 }
-
-/* ---------- 汇总 chips ---------- */
 .udi-summary {
   display: flex;
   flex-wrap: wrap;
@@ -1514,8 +1472,6 @@ ref="udiTraceColSettingsPopRef"
 .udi-summary-item.tone-red .udi-summary-value {
   color: var(--spd-p-danger-strong);
 }
-
-/* ---------- 面板通用 ---------- */
 .udi-panel-header {
   display: flex;
   justify-content: space-between;
@@ -1582,9 +1538,6 @@ ref="udiTraceColSettingsPopRef"
   align-items: center;
   gap: 6px;
 }
-
-/* 工具条按钮：完全服从 SpdButton 统一几何与配色，
-   不再覆盖高度（此前 30px）/ 内边距 / 字号。 */
 .tool-btn {
   gap: 4px;
 }
@@ -1622,8 +1575,6 @@ ref="udiTraceColSettingsPopRef"
   background: var(--spd-p-info-bg);
   border-color: var(--spd-p-primary-strong);
 }
-
-/* ---------- 时间线 ---------- */
 .trace-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;
@@ -1634,214 +1585,9 @@ ref="udiTraceColSettingsPopRef"
 .trace-main {
   padding: 16px;
 }
-
-.timeline {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: 4px 0 0;
-  list-style: none;
-  transition: opacity 0.15s ease;
-}
-
-.timeline.loading {
-  opacity: 0.55;
-}
-
-.timeline li {
-  display: grid;
-  grid-template-columns: 32px minmax(0, 1fr);
-  position: relative;
-  padding-bottom: 16px;
-}
-
-.timeline li:not(.last)::before {
-  content: '';
-  position: absolute;
-  top: 28px;
-  bottom: 0;
-  left: 15px;
-  width: 2px;
-  background: var(--spd-p-border);
-}
-
-.timeline-dot {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border: 2px solid var(--spd-p-bg);
-  border-radius: 50%;
-  background: var(--spd-p-border);
-  color: var(--spd-p-info);
-  z-index: 1;
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-.timeline li.tone-blue .timeline-dot {
-  background: var(--spd-p-border);
-  color: var(--spd-p-info-strong);
-  box-shadow: var(--spd-p-shadow-1);
-}
-.timeline li.tone-blue:not(.last)::before {
-  background: linear-gradient(180deg, var(--spd-p-info-border) 0%, var(--spd-p-border) 100%);
-}
-
-.timeline li.tone-green .timeline-dot {
-  background: var(--spd-p-success-bg);
-  color: var(--spd-p-success-strong);
-  box-shadow: var(--spd-p-shadow-1);
-}
-.timeline li.tone-green:not(.last)::before {
-  background: linear-gradient(180deg, var(--spd-p-success-border) 0%, var(--spd-p-border) 100%);
-}
-
-.timeline li.tone-amber .timeline-dot {
-  background: var(--spd-p-warning-bg);
-  color: var(--spd-p-warning-text);
-  box-shadow: var(--spd-p-shadow-1);
-}
-.timeline li.tone-amber:not(.last)::before {
-  background: linear-gradient(180deg, var(--spd-p-warning-border) 0%, var(--spd-p-border) 100%);
-}
-
-.timeline li.tone-red .timeline-dot {
-  background: var(--spd-p-danger-bg);
-  color: var(--spd-p-danger-strong);
-  box-shadow: var(--spd-p-shadow-1);
-}
-.timeline li.tone-red:not(.last)::before {
-  background: linear-gradient(180deg, var(--spd-p-danger-border) 0%, var(--spd-p-border) 100%);
-}
-
-.timeline-content {
-  min-width: 0;
-  padding: 0 0 0 4px;
-}
-
-.timeline-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.timeline-head strong {
-  color: var(--spd-text-heading);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 600;
-}
-
-.timeline-head small {
-  color: var(--spd-text-tertiary);
-  font-size: var(--spd-font-size-xs);
-  font-variant-numeric: tabular-nums;
-}
-
-.timeline-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin: 4px 0 0;
-  color: var(--spd-text-secondary);
-  font-size: var(--spd-font-size-sm);
-}
-
-.timeline-meta span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.timeline em {
-  display: block;
-  margin-top: 4px;
-  padding: 4px 8px;
-  color: var(--spd-text-tertiary);
-  font-size: var(--spd-font-size-sm);
-  font-style: normal;
-  background: var(--spd-p-bg-muted);
-  border-left: 2px solid var(--spd-p-border-strong);
-  border-radius: 0 4px 4px 0;
-}
-
-.timeline li.tone-red em {
-  background: var(--spd-p-danger-bg);
-  border-left-color: var(--spd-p-danger-border);
-  color: var(--spd-p-danger-strong);
-}
-
-/* ---------- 单件详情 ---------- */
 .trace-detail {
   padding: 16px;
 }
-
-.detail-list {
-  display: grid;
-  grid-template-columns: 88px minmax(0, 1fr);
-  gap: 8px 10px;
-  margin: 0;
-}
-
-.detail-list dt {
-  display: flex;
-  align-items: center;
-  min-height: 28px;
-  padding: 4px 0;
-  color: var(--spd-text-secondary);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-}
-
-.detail-list dd {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  min-height: 28px;
-  margin: 0;
-  padding: 4px 0;
-  color: var(--spd-text-primary);
-  font-size: var(--spd-font-size-base);
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-
-.detail-list dd > svg {
-  color: var(--spd-p-text-muted);
-  flex-shrink: 0;
-}
-
-.detail-list dd small {
-  color: var(--spd-text-tertiary);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 400;
-}
-
-.detail-list dd strong {
-  display: block;
-  width: 100%;
-  color: var(--spd-text-heading);
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-}
-
-.detail-mono {
-  font-family: var(--spd-font-family-mono) !important;
-  font-size: var(--spd-font-size-sm) !important;
-  color: var(--spd-p-text-secondary) !important;
-}
-
-.detail-strong {
-  color: var(--spd-p-info-strong) !important;
-  font-weight: 600 !important;
-}
-
-/* ---------- 状态 / 范围 pill ----------
-   列表状态条统一走通用组件 <SpdStatusChip>（浅色底 + 深色字），
-   本页不再写局部的 .status-pill 配色覆盖。 */
 .scope-pill {
   display: inline-flex;
   align-items: center;
@@ -1865,8 +1611,6 @@ ref="udiTraceColSettingsPopRef"
   background: var(--spd-p-success-bg);
   border-color: var(--spd-p-success-border);
 }
-
-/* ---------- 记录表 ---------- */
 .record-panel {
   padding: 16px;
 }
@@ -1997,8 +1741,6 @@ td small {
   background: var(--spd-p-info);
   border-color: var(--spd-p-info);
 }
-
-/* ---------- 响应式 ---------- */
 @media (max-width: 1280px) {
   .udi-workbench,
   .quota-card-grid,
@@ -2007,28 +1749,348 @@ td small {
   }
 }
 
+</style>
+
+<style scoped>
+/* =====================================================================
+   UDI / 唯一码追溯（标准化版）
+   - 单一标准筛选栏（白底、无框套框）
+   - 唯一一条动作条（业务动作左、次要动作右）
+   - 统一列表表格（主色表头、状态条、等高行）
+   - 居中标准弹窗（主色竖条头 + 右对齐底部）
+   ===================================================================== */
+.udi-page {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  margin: 0 !important;
+  padding: 16px 20px 24px;
+  border: 0 !important;
+  background: transparent;
+  overflow: visible;
+}
+
+.udi-page h3,
+.udi-page p {
+  margin: 0;
+}
+
+/* ---------- 筛选区 ----------
+   SpdFilterBar 组件自带白底 + 1px 外框；这里只做页面级微调，
+   不重画边框，避免出现「框套框」。 */
+.udi-filter-bar {
+  background: var(--spd-p-bg);
+}
+
+/* ---------- 操作栏 ----------
+   所有动作（业务动作 / 刷新 / 打印 / 列设置）统一排在左侧同一行，
+   与标准页的动作条一致；右侧留空。 */
+
+/* ---------- 记录表卡片 ---------- */
+.udi-records-card {
+  min-height: 0;
+}
+
+/* ---------- 弹窗 ----------
+   弹窗外壳（遮罩 / 头部 / 内容区 / 底部操作条）已统一由
+   frontend/src/components/common/BaseModal.vue 提供，
+   本页只描述弹窗**内容**的排版规则。 */
+
+/* 弹窗表单网格：等宽两列，控件单层边框、等高 */
+.udi-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px 14px;
+}
+
+.udi-form-grid label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.udi-form-grid label > span {
+  color: var(--spd-p-field-label);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+}
+
+.udi-form-grid input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: var(--spd-p-field-height);
+  min-height: var(--spd-p-field-height);
+  max-height: var(--spd-p-field-height);
+  padding: 0 var(--spd-p-field-padding-x);
+  border: var(--spd-p-field-border-width) solid var(--spd-p-field-border);
+  border-radius: var(--spd-p-field-radius);
+  background: var(--spd-p-field-bg);
+  color: var(--spd-p-field-text);
+  font-family: inherit;
+  font-size: var(--spd-font-size-base);
+  line-height: var(--spd-lh-base);
+}
+
+.udi-form-grid input:focus {
+  outline: none;
+  border-color: var(--spd-p-field-focus-border);
+  box-shadow: 0 0 0 var(--spd-p-focus-width) var(--spd-p-field-focus-ring);
+}
+
+.udi-req {
+  color: var(--spd-p-danger);
+  font-style: normal;
+}
+
+.udi-dialog-note {
+  margin: 0 0 12px;
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+
+/* ---------- 追溯详情弹窗 ---------- */
+.udi-trace-head-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.udi-trace-code {
+  color: var(--spd-p-text-secondary);
+  font-family: var(--spd-font-family-mono);
+  font-size: var(--spd-font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.udi-trace-tabs {
+  --el-color-primary: var(--spd-p-primary);
+}
+
+:deep(.udi-trace-tabs .el-tabs__header) {
+  margin-bottom: 12px;
+}
+
+:deep(.udi-trace-tabs .el-tabs__item) {
+  font-size: var(--spd-font-size-base);
+  font-weight: 600;
+}
+
+:deep(.udi-trace-tabs .el-tabs__content) {
+  max-height: 52vh;
+  overflow-y: auto;
+}
+
+/* ---------- 时间线 ---------- */
+.timeline {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 4px 0 0;
+  list-style: none;
+  transition: opacity 0.15s ease;
+}
+
+.timeline.loading {
+  opacity: 0.55;
+}
+
+.timeline li {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  position: relative;
+  padding-bottom: 16px;
+}
+
+.timeline li:not(.last)::before {
+  content: '';
+  position: absolute;
+  top: 28px;
+  bottom: 0;
+  left: 15px;
+  width: 2px;
+  background: var(--spd-p-border);
+}
+
+.timeline-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 2px solid var(--spd-p-bg);
+  border-radius: 50%;
+  background: var(--spd-p-border);
+  color: var(--spd-p-info);
+  z-index: 1;
+  box-shadow: var(--spd-p-shadow-1);
+}
+
+.timeline li.tone-blue .timeline-dot {
+  background: var(--spd-p-border);
+  color: var(--spd-p-info-strong);
+  box-shadow: var(--spd-p-shadow-1);
+}
+.timeline li.tone-blue:not(.last)::before {
+  background: linear-gradient(180deg, var(--spd-p-info-border) 0%, var(--spd-p-border) 100%);
+}
+
+.timeline li.tone-green .timeline-dot {
+  background: var(--spd-p-success-bg);
+  color: var(--spd-p-success-strong);
+  box-shadow: var(--spd-p-shadow-1);
+}
+.timeline li.tone-green:not(.last)::before {
+  background: linear-gradient(180deg, var(--spd-p-success-border) 0%, var(--spd-p-border) 100%);
+}
+
+.timeline li.tone-amber .timeline-dot {
+  background: var(--spd-p-warning-bg);
+  color: var(--spd-p-warning-text);
+  box-shadow: var(--spd-p-shadow-1);
+}
+.timeline li.tone-amber:not(.last)::before {
+  background: linear-gradient(180deg, var(--spd-p-warning-border) 0%, var(--spd-p-border) 100%);
+}
+
+.timeline li.tone-red .timeline-dot {
+  background: var(--spd-p-danger-bg);
+  color: var(--spd-p-danger-strong);
+  box-shadow: var(--spd-p-shadow-1);
+}
+.timeline li.tone-red:not(.last)::before {
+  background: linear-gradient(180deg, var(--spd-p-danger-border) 0%, var(--spd-p-border) 100%);
+}
+
+.timeline-content {
+  min-width: 0;
+  padding: 0 0 0 4px;
+}
+
+.timeline-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.timeline-head strong {
+  color: var(--spd-p-text-strong);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+}
+
+.timeline-head small {
+  color: var(--spd-p-text-tertiary);
+  font-size: var(--spd-font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 4px 0 0;
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+
+.timeline-meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.timeline em {
+  display: block;
+  margin-top: 4px;
+  padding: 4px 8px;
+  color: var(--spd-p-text-tertiary);
+  font-size: var(--spd-font-size-sm);
+  font-style: normal;
+  background: var(--spd-p-bg-muted);
+  border-left: 2px solid var(--spd-p-border-strong);
+  border-radius: 0 4px 4px 0;
+}
+
+.timeline li.tone-red em {
+  background: var(--spd-p-danger-bg);
+  border-left-color: var(--spd-p-danger-border);
+  color: var(--spd-p-danger-strong);
+}
+
+/* ---------- 单件详情 ---------- */
+.detail-list {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 8px 10px;
+  margin: 0;
+}
+
+.detail-list dt {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 4px 0;
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 500;
+}
+
+.detail-list dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 28px;
+  margin: 0;
+  padding: 4px 0;
+  color: var(--spd-p-text-primary);
+  font-size: var(--spd-font-size-base);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.detail-list dd > svg {
+  color: var(--spd-p-text-muted);
+  flex-shrink: 0;
+}
+
+.detail-list dd small {
+  color: var(--spd-p-text-tertiary);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 400;
+}
+
+.detail-list dd strong {
+  display: block;
+  width: 100%;
+  color: var(--spd-p-text-strong);
+  font-size: var(--spd-font-size-base);
+  font-weight: 600;
+}
+
+.detail-mono {
+  font-family: var(--spd-font-family-mono) !important;
+  font-size: var(--spd-font-size-sm) !important;
+  color: var(--spd-p-text-secondary) !important;
+}
+
+.detail-strong {
+  color: var(--spd-p-info-strong) !important;
+  font-weight: 600 !important;
+}
+
+/* ---------- 响应式 ---------- */
 @media (max-width: 900px) {
   .udi-page {
     padding: 12px 12px 20px;
-  }
-  .scan-form,
-  .filter-card-grid,
-  .quota-card-grid {
-    grid-template-columns: 1fr;
-  }
-  .quota-card-actions {
-    width: 100%;
-  }
-  .quota-action-sign,
-  .quota-action-consume {
-    flex: 1;
-  }
-  .udi-summary-item {
-    min-width: 0;
-    flex: 1 1 45%;
-  }
-  .record-tools {
-    flex-wrap: wrap;
   }
 }
 </style>

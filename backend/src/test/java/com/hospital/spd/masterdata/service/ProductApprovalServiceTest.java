@@ -218,6 +218,35 @@ class ProductApprovalServiceTest {
     @DisplayName("申请单详情 getDetail()")
     class GetDetailTest {
 
+        @Test
+        void mapsRecordedActorOpinionTimeAndPreservesOptionalPrice() throws Exception {
+            var row = mock(java.sql.ResultSet.class);
+            when(row.getString("approval_status")).thenReturn("approved");
+            when(row.getString("spec_model")).thenReturn("10 ml");
+            when(row.getInt("approval_round")).thenReturn(1);
+            when(row.getTimestamp("submit_time")).thenReturn(java.sql.Timestamp.valueOf("2026-11-01 10:00:00"));
+            var action = mock(java.sql.ResultSet.class);
+            when(action.getInt("approval_round")).thenReturn(1);
+            when(action.getInt("step_order")).thenReturn(1);
+            when(action.getString("step_name")).thenReturn("采购审批");
+            when(action.getString("action")).thenReturn("approve");
+            when(action.getString("actor")).thenReturn("张敏");
+            when(action.getString("opinion")).thenReturn("资料齐全");
+            when(action.getTimestamp("action_time")).thenReturn(java.sql.Timestamp.valueOf("2026-11-01 11:23:45"));
+            when(jdbcTemplate.query(contains("FROM pending_product_approval_action h"), any(RowMapper.class), eq(0L)))
+                    .thenAnswer(call -> List.of(((RowMapper<?>) call.getArgument(1)).mapRow(action, 0)));
+            when(jdbcTemplate.queryForObject(contains("a.application_id"), any(RowMapper.class), eq("APP001")))
+                    .thenAnswer(call -> ((RowMapper<?>) call.getArgument(1)).mapRow(row, 0));
+
+            assertThat(ProductApprovalMapper.mapRow(row).specModel()).isEqualTo("10 ml");
+            var detail = service.getDetail("APP001");
+            assertThat(detail.retailPrice()).isNull();
+            assertThat(detail.timeline()).contains(new ApprovalTimelineNode("第1轮 · 采购审批 · 通过",
+                    "张敏", "2026-11-01 11:23:45", "done", "资料齐全"));
+            when(row.getBigDecimal("retail_price")).thenReturn(BigDecimal.ZERO);
+            assertThat(service.getDetail("APP001").retailPrice()).isEqualByComparingTo(BigDecimal.ZERO);
+        }
+
         @ParameterizedTest
         @CsvSource({
                 "returned,9,ROLE_OPERATOR,true",

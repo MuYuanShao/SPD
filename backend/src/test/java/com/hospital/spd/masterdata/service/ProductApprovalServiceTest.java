@@ -265,6 +265,11 @@ class ProductApprovalServiceTest {
             when(jdbcTemplate.queryForObject(contains("a.application_id"), any(RowMapper.class), eq("APP001")))
                     .thenAnswer(call -> ((RowMapper<PendingProductApplicationDetail>) call.getArgument(1)).mapRow(rs, 0));
 
+            if (status.equals("returned") && operatorId != 9L && !"ROLE_ADMIN".equals(role)) {
+                assertThatThrownBy(() -> service.getDetail("APP001"))
+                        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+                return;
+            }
             assertThat(service.getDetail("APP001").canResubmit()).isEqualTo(expected);
         }
 

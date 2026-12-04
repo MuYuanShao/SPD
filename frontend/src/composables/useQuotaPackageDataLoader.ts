@@ -86,7 +86,7 @@ export function useQuotaPackageDataLoader(options: {
           }),
           fetchQuotaTemplates({
             page: '1',
-            size: '500',
+            size: '200',
             templateCode: '',
             templateName: '',
             productCode: '',

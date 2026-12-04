@@ -87,14 +87,20 @@ public class SafetyStockService {
         permissionGuard.require("quota-safety-stock:write");
 
         if ((isBlank(request.deptCode()) && isBlank(request.deptName())) || isBlank(request.productCode())) {
-            throw new IllegalArgumentException("department name and product code are required; deptCode is preferred");
+            throw new IllegalArgumentException("科室和商品编码不能为空，优先使用科室编码");
         }
         BigDecimal minQty = com.hospital.spd.common.QuantityRules.nonNegative(nonNegative(request.minQty()), "安全下限");
         BigDecimal maxQty = com.hospital.spd.common.QuantityRules.nonNegative(nonNegative(request.maxQty()), "安全上限");
         if (maxQty.compareTo(minQty) < 0) {
-            throw new IllegalArgumentException("max quantity must be greater than or equal to min quantity");
+            throw new IllegalArgumentException("安全上限不能小于安全下限");
         }
         Long deptId = ensureDept(request);
+        String deptName = !isBlank(request.deptCode())
+                ? jdbcTemplate.queryForObject("SELECT dept_name FROM sys_dept WHERE dept_id = ?", String.class, deptId)
+                : request.deptName().trim();
+        if (!isBlank(request.deptName()) && !request.deptName().trim().equals(deptName)) {
+            throw new IllegalArgumentException("科室编码与科室名称不一致");
+        }
         Map<String, Object> product = findEligibleProduct(request.productCode());
         Long templateId = null;
         if (request.templateId() != null || !isBlank(request.templateCode())) {
@@ -111,7 +117,7 @@ public class SafetyStockService {
                         WHERE qpt.template_code = ? AND qpt.is_current = 1 AND qpt.status = 1 AND qpt.deleted = 0
                           AND qpti.product_id = ?
                         """, Long.class, request.templateCode().trim(), product.get("productId"));
-            if (ids.size() != 1) throw new IllegalArgumentException("template is disabled or does not match product");
+            if (ids.size() != 1) throw new IllegalArgumentException("定数包模板已停用或与商品不匹配");
             templateId = ids.get(0);
         }
         jdbcTemplate.update("""
@@ -124,12 +130,6 @@ public class SafetyStockService {
                 "SELECT safety_id FROM quota_safety_stock WHERE dept_id = ? AND product_id = ? AND deleted = 0",
                 Long.class, deptId, ((Number) product.get("productId")).longValue());
         support.writeAudit("quota_package", "save_quota_safety", safetyId, request.productCode(), "save quota safety stock");
-        String deptName = !isBlank(request.deptCode())
-                ? jdbcTemplate.queryForObject("SELECT dept_name FROM sys_dept WHERE dept_id = ?", String.class, deptId)
-                : request.deptName().trim();
-        if (!isBlank(request.deptName()) && !request.deptName().trim().equals(deptName)) {
-            throw new IllegalArgumentException("deptCode and deptName do not refer to the same department");
-        }
         return Map.of("productCode", request.productCode().trim(), "deptName", deptName);
     }
 
@@ -144,10 +144,10 @@ public class SafetyStockService {
                  WHERE product_code = ? AND deleted = 0 AND status = 1
                 """, productCode.trim());
         if (((Number) product.get("quotaManaged")).intValue() != 1) {
-            throw new IllegalArgumentException("product is not quota managed");
+            throw new IllegalArgumentException("商品未启用定数管理");
         }
         if (((Number) product.get("highValue")).intValue() == 1 || ((Number) product.get("coldChain")).intValue() == 1) {
-            throw new IllegalArgumentException("high value and cold chain product are not allowed for quota package template");
+            throw new IllegalArgumentException("高值耗材和冷链商品不允许维护定数包安全量");
         }
         return product;
     }
@@ -168,8 +168,8 @@ public class SafetyStockService {
             return ids.get(0);
         }
         throw new IllegalArgumentException(ids.isEmpty()
-                ? "department does not exist, is disabled, or is outside current data scope"
-                : "department name is ambiguous; use deptCode");
+                ? "科室不存在、已停用或不在当前数据范围内"
+                : "科室名称不唯一，请使用科室编码");
     }
 
     private static void appendLike(StringBuilder sql, List<Object> args, String column, String value) {

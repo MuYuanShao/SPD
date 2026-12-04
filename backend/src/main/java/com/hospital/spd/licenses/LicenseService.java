@@ -36,6 +36,9 @@ import java.util.UUID;
 public class LicenseService {
 
     private static final List<String> LICENSE_TYPES = List.of("product", "supplier", "manufacturer", "contract");
+    private static final java.util.Set<String> ALLOWED_ATTACHMENT_EXTENSIONS =
+            java.util.Set.of(".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp");
+    private static final long MAX_ATTACHMENT_BYTES = 20L * 1024 * 1024;
 
     private final JdbcTemplate jdbcTemplate;
     private final OperatorContextProvider operatorContextProvider;
@@ -61,6 +64,8 @@ public class LicenseService {
     }
 
     public Map<String, Object> list(String type, String keyword, int page, int size) {
+        com.hospital.spd.common.PageRequest pageReq = com.hospital.spd.common.PageRequest.from(
+                Map.of("page", String.valueOf(page), "size", String.valueOf(size)));
         StringBuilder where = new StringBuilder(" WHERE deleted = 0");
         List<Object> args = new java.util.ArrayList<>();
         if (!isBlank(type) && LICENSE_TYPES.contains(type)) {
@@ -79,8 +84,8 @@ public class LicenseService {
                 "SELECT COUNT(*) FROM license_document" + where, Long.class, args.toArray());
 
         List<Object> queryArgs = new java.util.ArrayList<>(args);
-        queryArgs.add(size);
-        queryArgs.add((page - 1) * size);
+        queryArgs.add(pageReq.size());
+        queryArgs.add(pageReq.offset());
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
                 SELECT l.license_id AS id, l.license_type AS licenseType, l.license_name AS licenseName,
                        l.license_no AS licenseNo, l.owner_type AS ownerType, l.owner_code AS ownerCode,
@@ -103,8 +108,7 @@ public class LicenseService {
                     "SELECT COUNT(*) FROM license_document WHERE deleted = 0 AND license_type = ?",
                     Long.class, licenseType));
         }
-        return com.hospital.spd.common.PageResponse.of(rows, total == null ? 0 : total,
-                new com.hospital.spd.common.PageRequest(page, size, (page - 1) * size), summary);
+        return com.hospital.spd.common.PageResponse.of(rows, total == null ? 0 : total, pageReq, summary);
     }
 
     public Map<String, Object> detail(Long licenseId) {
@@ -257,6 +261,12 @@ public class LicenseService {
         history.capture(licenseId, "baseline");
         String originalName = file.getOriginalFilename() == null ? "attachment" : file.getOriginalFilename();
         String ext = extensionOf(originalName);
+        if (!ALLOWED_ATTACHMENT_EXTENSIONS.contains(ext)) {
+            throw new IllegalArgumentException("证照附件仅支持 PDF、PNG、JPG、JPEG、GIF、WEBP 格式");
+        }
+        if (file.getSize() > MAX_ATTACHMENT_BYTES) {
+            throw new IllegalArgumentException("证照附件不能超过 20MB");
+        }
         String storedName = "license-" + licenseId + "-" + UUID.randomUUID() + ext;
         Path target = uploadRoot.resolve(storedName);
         try {

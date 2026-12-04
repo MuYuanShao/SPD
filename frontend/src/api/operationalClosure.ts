@@ -63,11 +63,16 @@ export async function fetchDepartmentRequisitionWarehouses(deptCode: string) {
  * @returns 业务数据列表
  */
 export async function fetchClosureList(type: string, params: Record<string, string> = {}) {
-  if (type === 'shortage') return fetchServerPagedClosureList(type, params)
+  if (type === 'shortage' || type === 'cold-chain' || type === 'high-value' || type === 'recall' || type === 'risk') {
+    return fetchServerPagedClosureList(type, params)
+  }
   return getData<PageResult<Record<string, unknown>>>(`/operational-closure/lists/${type}`, { params })
 }
 
-export async function fetchServerPagedClosureList(type: 'requisition' | 'settlement' | 'red-flush' | 'recall' | 'shortage', params: Record<string, string>) {
+export async function fetchServerPagedClosureList(
+  type: 'requisition' | 'settlement' | 'red-flush' | 'recall' | 'shortage' | 'cold-chain' | 'high-value' | 'risk',
+  params: Record<string, string>
+) {
   // These lists apply ordering and pagination together on the server.
   return getServerPage<PageResult<Record<string, unknown>>>(
     `/operational-closure/lists/${type}`, { params }

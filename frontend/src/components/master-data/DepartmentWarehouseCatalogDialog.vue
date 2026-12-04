@@ -175,7 +175,7 @@ function selectProduct(productCode: string) {
             <ul v-if="productDropdownOpen" class="catalog-search-results" role="listbox">
               <li v-for="product in filteredProducts" :key="product.productCode">
                 <button type="button" role="option" :disabled="product.selectable === 0" @click="selectProduct(product.productCode)">
-                  {{ product.productCode }} - {{ product.productName }}（{{ product.specModel || '-' }}）{{ product.selectable === 0 ? ' · 未绑定库房或已维护' : '' }}
+                  {{ product.productCode }} - {{ product.productName }}（{{ product.specModel || '-' }}）{{ product.selectable === 0 ? ' · 未绑定库房' : product.maintained === 1 ? ' · 已维护' : '' }}
                 </button>
               </li>
               <li v-if="!filteredProducts.length" class="catalog-search-empty">没有匹配的可用商品</li>

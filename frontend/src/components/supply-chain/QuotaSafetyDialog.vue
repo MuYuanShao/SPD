@@ -247,8 +247,7 @@ function selectWarehouse(warehouse: { name: string; dept: string; deptCode: stri
 <style scoped>
 .qs-dialog {
   width: min(1280px, calc(100vw - 32px)) !important;
-  max-height: 96vh !important;
-  min-height: 760px !important;
+  max-height: 92vh !important;
   display: flex !important;
   flex-direction: column;
   background: var(--spd-p-bg);

@@ -12,7 +12,6 @@
 @import "./spd-dashboard.css";
 @import "./system/approval-flow-settings.css";
 @import "./system/system-config.css";
-@import "./supply-chain/quota-package.css";
 @import "./supply-chain/quota-package.override.css";
 @import "./supply-chain/receiving-acceptance.css";
 @import "./supply-chain/department-requisition.css";
@@ -64,6 +63,8 @@
    必须排在 master-data/*.css 与 master-dialog-standard.override.css 之后，
    才能压过组件内 import 的旧样式。 */
 @import "./master-data/master-data-standard.override.css";
+/* 基础数据/定数包键盘焦点可见性（低特异性，仅补 :focus-visible） */
+@import "./master-data/accessibility.css";
 /* 统一列表样式（斑马纹带边框表格 / 列设置 / 状态条 / 4px 圆角按钮）
    全局引入，保证所有采用 .spd-unified-list 的页面样式一致 */
 @import "./list/unified-list.css";

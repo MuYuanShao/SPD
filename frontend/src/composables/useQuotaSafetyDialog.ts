@@ -65,14 +65,25 @@ export function useQuotaSafetyDialog(options: {
   }
 
   async function submitSafety() {
-    const result = await saveQuotaSafety(options.safetyForm)
-    options.message.value = {
-      text: `安全量${editingSafetyId.value ? '已修改' : '已保存'}：${result.deptName} / ${result.productCode}`,
-      tone: 'success'
+    if (Number(options.safetyForm.minQty) > Number(options.safetyForm.maxQty)) {
+      options.message.value = { text: '安全下限不能大于安全上限', tone: 'error' }
+      return
     }
-    editingSafetyId.value = null
-    safetyDialogOpen.value = false
-    await options.reload()
+    try {
+      const result = await saveQuotaSafety(options.safetyForm)
+      options.message.value = {
+        text: `安全量${editingSafetyId.value ? '已修改' : '已保存'}：${result.deptName} / ${result.productCode}`,
+        tone: 'success'
+      }
+      editingSafetyId.value = null
+      safetyDialogOpen.value = false
+      await options.reload()
+    } catch (error: any) {
+      options.message.value = {
+        text: error?.response?.data?.message || error?.message || '安全量保存失败，请重试',
+        tone: 'error'
+      }
+    }
   }
 
   return {

@@ -15,6 +15,20 @@ public class MasterDataReferenceGuard {
         this.jdbcTemplate = jdbcTemplate;
     }
 
+    public void requireCampusesDeletable(List<String> codes) {
+        String in = placeholders(codes.size());
+        List<Map<String, Object>> blocked = jdbcTemplate.queryForList(("""
+                SELECT c.campus_code AS objectCode, c.campus_name AS objectName,
+                       CASE
+                         WHEN EXISTS (SELECT 1 FROM sys_dept d WHERE d.campus_name=c.campus_name AND d.deleted=0) THEN '存在科室引用'
+                         WHEN EXISTS (SELECT 1 FROM warehouse w WHERE w.campus_name=c.campus_name AND w.deleted=0) THEN '存在库房引用'
+                       END AS reason
+                  FROM campus c WHERE c.deleted=0 AND c.campus_code IN (%s)
+                HAVING reason IS NOT NULL
+                """).formatted(in), codes.toArray());
+        reject(blocked, "院区");
+    }
+
     public void requireDepartmentsDeletable(List<String> codes) {
         String in = placeholders(codes.size());
         List<Map<String, Object>> blocked = jdbcTemplate.queryForList(("""
@@ -23,7 +37,8 @@ public class MasterDataReferenceGuard {
                          WHEN EXISTS (SELECT 1 FROM sys_dept c WHERE c.parent_id=d.dept_id AND c.deleted=0 AND c.status=1) THEN '存在活动子科室'
                          WHEN EXISTS (SELECT 1 FROM sys_user u WHERE u.dept_id=d.dept_id AND u.deleted=0 AND u.status=1) THEN '存在启用用户'
                          WHEN EXISTS (SELECT 1 FROM warehouse w WHERE w.dept_id=d.dept_id AND w.deleted=0 AND w.status=1) THEN '存在活动库房'
-                         WHEN EXISTS (SELECT 1 FROM department_requisition r WHERE r.dept_id=d.dept_id AND r.status NOT IN ('completed','cancelled','rejected')) THEN '存在未完结科室业务'
+                         WHEN EXISTS (SELECT 1 FROM department_requisition r WHERE r.dept_id=d.dept_id
+                           AND r.status IN ('pending_approval','approved','partial_picked')) THEN '存在未完结科室业务'
                        END AS reason
                   FROM sys_dept d WHERE d.deleted=0 AND d.dept_code IN (%s)
                 HAVING reason IS NOT NULL
@@ -39,13 +54,13 @@ public class MasterDataReferenceGuard {
                          WHEN EXISTS (SELECT 1 FROM inventory_balance b WHERE b.warehouse_id=w.warehouse_id
                            AND (b.available_qty<>0 OR b.locked_qty<>0 OR b.in_transit_qty<>0 OR b.isolated_qty<>0)) THEN '存在非零库存或锁定/在途/隔离数量'
                          WHEN EXISTS (SELECT 1 FROM receiving_order r WHERE r.warehouse_id=w.warehouse_id
-                           AND r.receiving_status NOT IN ('completed','cancelled','rejected')) THEN '存在未完结收货单'
+                           AND r.receiving_status = 'draft') THEN '存在未完结收货单'
                          WHEN EXISTS (SELECT 1 FROM inventory_stocktaking s WHERE s.warehouse_id=w.warehouse_id
-                           AND s.status NOT IN ('completed','cancelled','rejected')) THEN '存在未完结盘点单'
+                           AND s.status = 'draft') THEN '存在未完结盘点单'
                          WHEN EXISTS (SELECT 1 FROM quota_packing_task q WHERE q.warehouse_id=w.warehouse_id
-                           AND q.status NOT IN ('completed','cancelled','rejected')) THEN '存在未完结打包任务'
+                           AND q.status IN ('pending_confirm','need_recalculate')) THEN '存在未完结打包任务'
                          WHEN EXISTS (SELECT 1 FROM quota_package_label l WHERE l.warehouse_id=w.warehouse_id
-                           AND l.status NOT IN ('used','cancelled','scrapped')) THEN '存在在用定数包'
+                           AND l.status IN ('pending_print','available','delivered','signed')) THEN '存在在用定数包'
                        END AS reason
                   FROM warehouse w WHERE w.deleted=0 AND w.warehouse_code IN (%s)
                 HAVING reason IS NOT NULL

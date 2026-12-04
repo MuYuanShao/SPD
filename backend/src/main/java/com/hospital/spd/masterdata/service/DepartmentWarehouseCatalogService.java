@@ -87,6 +87,18 @@ public class DepartmentWarehouseCatalogService {
     @Transactional
     public Map<String, Object> createCatalog(DepartmentWarehouseCatalogUpsertRequest request) {
         ResolvedCatalog resolved = resolveCatalog(request);
+        int status = normalizeStatus(request.status());
+        List<Long> existingIds = jdbcTemplate.queryForList("""
+                SELECT catalog_id FROM department_warehouse_catalog
+                 WHERE dept_id = ? AND warehouse_id = ? AND product_id = ? AND deleted = 0
+                 LIMIT 1
+                """, Long.class, resolved.deptId(), resolved.warehouseId(), resolved.productId());
+        if (!existingIds.isEmpty()) {
+            Long existingId = existingIds.get(0);
+            jdbcTemplate.update("UPDATE department_warehouse_catalog SET status = ? WHERE catalog_id = ?",
+                    status, existingId);
+            return Map.of("catalogId", existingId, "updatedRows", 1);
+        }
         try {
             jdbcTemplate.update("""
                     INSERT INTO department_warehouse_catalog (
@@ -96,12 +108,12 @@ public class DepartmentWarehouseCatalogService {
                     resolved.deptId(),
                     resolved.warehouseId(),
                     resolved.productId(),
-                    normalizeStatus(request.status())
+                    status
             );
         } catch (DuplicateKeyException ex) {
-            throw new IllegalArgumentException("科室库房目录已存在");
+            throw new IllegalArgumentException("科室库房目录已存在，请刷新后重试");
         }
-        return Map.of("catalogId", jdbcTemplate.queryForObject("SELECT LAST_INSERT_ID()", Long.class));
+        return Map.of("catalogId", jdbcTemplate.queryForObject("SELECT LAST_INSERT_ID()", Long.class), "updatedRows", 0);
     }
 
     /**
@@ -274,18 +286,18 @@ public class DepartmentWarehouseCatalogService {
                        COALESCE(p.spec_model, '-') AS specModel,
                        COALESCE(m.manufacturer_name, '-') AS manufacturerName,
                        p.unit,
-                       CASE WHEN b.binding_id IS NOT NULL AND NOT EXISTS (
-                         SELECT 1 FROM department_warehouse_catalog dwc
-                          WHERE dwc.dept_id = ? AND dwc.warehouse_id = ? AND dwc.product_id = p.product_id AND dwc.deleted = 0
-                       ) THEN 1 ELSE 0 END AS selectable
+                       CASE WHEN b.binding_id IS NOT NULL THEN 1 ELSE 0 END AS selectable,
+                       CASE WHEN dwc.catalog_id IS NOT NULL THEN 1 ELSE 0 END AS maintained
                   FROM product p
                   LEFT JOIN warehouse_product_binding b ON b.product_id = p.product_id
                      AND b.warehouse_id = ? AND b.deleted = 0 AND b.status = 1
+                  LEFT JOIN department_warehouse_catalog dwc ON dwc.dept_id = ? AND dwc.warehouse_id = ?
+                     AND dwc.product_id = p.product_id AND dwc.deleted = 0
                   LEFT JOIN manufacturer m ON m.manufacturer_id = p.manufacturer_id AND m.deleted = 0
                  WHERE p.deleted = 0 AND p.status = 1
 
                 """);
-        List<Object> args = new ArrayList<>(List.of(deptId, warehouseId, warehouseId));
+        List<Object> args = new ArrayList<>(List.of(warehouseId, deptId, warehouseId));
         if (!isBlank(keyword)) {
             sql.append("""
                      AND (p.product_code LIKE ? OR p.product_name LIKE ? OR p.spec_model LIKE ?

@@ -1,4 +1,4 @@
-import { getData, getPage } from './http'
+import { getData, getServerPage } from './http'
 
 /**
  * Front-end client for /api/audit-logs.
@@ -53,7 +53,7 @@ export function fetchAuditLogs(params: Record<string, string | number | undefine
     if (v === undefined || v === null || v === '') continue
     filtered[k] = String(v)
   }
-  return getPage<AuditLogRow>('/audit-logs', { params: filtered })
+  return getServerPage<AuditLogListResult>('/audit-logs', { params: filtered })
 }
 
 export function fetchAuditLogDetail(auditId: number) {

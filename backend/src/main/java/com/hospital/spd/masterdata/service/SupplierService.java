@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -79,23 +80,27 @@ public class SupplierService {
     public Map<String, Object> createSupplier(SupplierUpsertRequest request) {
         validateSupplier(request);
         String supplierCode = documentNumberService.next(DocumentKind.SUPPLIER);
-        jdbcTemplate.update("""
-                INSERT INTO supplier (
-                  supplier_code, supplier_name, credit_code, business_license_no, supplier_type, grade,
-                  contact_name, contact_phone, email, address, approval_status, status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', 1)
-                """,
-                supplierCode,
-                request.supplierName().trim(),
-                request.creditCode().trim(),
-                nullIfBlank(request.businessLicenseNo()),
-                request.supplierType().trim(),
-                nullIfBlank(request.grade()),
-                request.contactName().trim(),
-                request.contactPhone().trim(),
-                nullIfBlank(request.email()),
-                nullIfBlank(request.address())
-        );
+        try {
+            jdbcTemplate.update("""
+                    INSERT INTO supplier (
+                      supplier_code, supplier_name, credit_code, business_license_no, supplier_type, grade,
+                      contact_name, contact_phone, email, address, approval_status, status
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', 1)
+                    """,
+                    supplierCode,
+                    request.supplierName().trim(),
+                    request.creditCode().trim().toUpperCase(Locale.ROOT),
+                    nullIfBlank(request.businessLicenseNo()),
+                    request.supplierType().trim(),
+                    nullIfBlank(request.grade()),
+                    request.contactName().trim(),
+                    request.contactPhone().trim(),
+                    nullIfBlank(request.email()),
+                    nullIfBlank(request.address())
+            );
+        } catch (org.springframework.dao.DuplicateKeyException ex) {
+            throw new IllegalArgumentException("统一社会信用代码已存在，请检查后重试");
+        }
         return Map.of("supplierCode", supplierCode);
     }
 
@@ -103,23 +108,28 @@ public class SupplierService {
     @Transactional
     public Map<String, Object> updateSupplier(String supplierCode, SupplierUpsertRequest request) {
         validateSupplier(request);
-        int updatedRows = jdbcTemplate.update("""
-                UPDATE supplier
-                SET supplier_name = ?, credit_code = ?, business_license_no = ?, supplier_type = ?, grade = ?,
-                    contact_name = ?, contact_phone = ?, email = ?, address = ?
-                WHERE supplier_code = ? AND deleted = 0
-                """,
-                request.supplierName().trim(),
-                request.creditCode().trim(),
-                nullIfBlank(request.businessLicenseNo()),
-                request.supplierType().trim(),
-                nullIfBlank(request.grade()),
-                request.contactName().trim(),
-                request.contactPhone().trim(),
-                nullIfBlank(request.email()),
-                nullIfBlank(request.address()),
-                supplierCode.trim()
-        );
+        int updatedRows;
+        try {
+            updatedRows = jdbcTemplate.update("""
+                    UPDATE supplier
+                    SET supplier_name = ?, credit_code = ?, business_license_no = ?, supplier_type = ?, grade = ?,
+                        contact_name = ?, contact_phone = ?, email = ?, address = ?
+                    WHERE supplier_code = ? AND deleted = 0
+                    """,
+                    request.supplierName().trim(),
+                    request.creditCode().trim().toUpperCase(Locale.ROOT),
+                    nullIfBlank(request.businessLicenseNo()),
+                    request.supplierType().trim(),
+                    nullIfBlank(request.grade()),
+                    request.contactName().trim(),
+                    request.contactPhone().trim(),
+                    nullIfBlank(request.email()),
+                    nullIfBlank(request.address()),
+                    supplierCode.trim()
+            );
+        } catch (org.springframework.dao.DuplicateKeyException ex) {
+            throw new IllegalArgumentException("统一社会信用代码已被其他供应商使用");
+        }
         return Map.of("updatedRows", updatedRows, "supplierCode", supplierCode.trim());
     }
 
@@ -144,43 +154,66 @@ public class SupplierService {
 
     /** 导出供应商 */
     public List<Map<String, Object>> exportSuppliers(Map<String, String> params) {
-        return suppliers(params).rows();
+        return com.hospital.spd.common.PagedExport.collect(this::suppliers, params);
     }
 
     /** 导入供应商 */
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> importSuppliers(java.io.BufferedReader reader) throws Exception {
+        String headerLine = reader.readLine();
+        if (headerLine == null || headerLine.isBlank()) {
+            return Map.of("importedRows", 0);
+        }
+        Map<String, Integer> headers = com.hospital.spd.common.CsvSupport.headerIndexes(headerLine);
         int importedRows = 0;
+        int rowNumber = 1;
         String line;
-        boolean header = true;
         while ((line = reader.readLine()) != null) {
-            if (header) {
-                header = false;
-                continue;
-            }
+            rowNumber++;
             if (line.isBlank()) {
                 continue;
             }
             com.hospital.spd.common.WriteFieldWhitespace.requireCsvRecord(line);
-            String[] cells = line.split(",", -1);
-            if (cells.length < 7 || isBlank(cells[0]) || isBlank(cells[1])) {
-                continue;
+            List<String> cells = com.hospital.spd.common.CsvSupport.parseLine(line);
+            String code = com.hospital.spd.common.CsvSupport.value(cells, headers, "code", "supplierCode", "供应商编码");
+            String name = com.hospital.spd.common.CsvSupport.value(cells, headers, "name", "supplierName", "供应商名称");
+            String creditCode = com.hospital.spd.common.CsvSupport.value(cells, headers, "creditCode", "统一社会信用代码")
+                    .toUpperCase(Locale.ROOT);
+            String supplierType = com.hospital.spd.common.CsvSupport.value(cells, headers, "type", "supplierType", "类型");
+            String contactName = com.hospital.spd.common.CsvSupport.value(cells, headers, "contactName", "联系人");
+            String contactPhone = com.hospital.spd.common.CsvSupport.value(cells, headers, "contactPhone", "联系电话");
+            if (isBlank(code) || isBlank(name)) {
+                throw new IllegalArgumentException("第" + rowNumber + "行：供应商编码和名称为必填项");
             }
-            jdbcTemplate.update("""
-                    INSERT INTO supplier (
-                      supplier_code, supplier_name, credit_code, supplier_type, grade,
-                      contact_name, contact_phone, email, address, approval_status, status
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', 1)
-                    ON DUPLICATE KEY UPDATE supplier_name = VALUES(supplier_name),
-                      supplier_type = VALUES(supplier_type), grade = VALUES(grade),
-                      contact_name = VALUES(contact_name), contact_phone = VALUES(contact_phone),
-                      email = VALUES(email), address = VALUES(address), deleted = 0
-                    """,
-                    cells[0].trim(), cells[1].trim(), defaultText(cells, 2, "TEMP" + System.nanoTime()),
-                    defaultText(cells, 3, "配送商"), nullIfBlank(defaultText(cells, 4, "")),
-                    defaultText(cells, 5, "未维护"), defaultText(cells, 6, "未维护"),
-                    nullIfBlank(defaultText(cells, 7, "")), nullIfBlank(defaultText(cells, 8, ""))
-            );
+            if (isBlank(creditCode)) {
+                throw new IllegalArgumentException("第" + rowNumber + "行：统一社会信用代码为必填项");
+            }
+            if (!UNIFIED_SOCIAL_CREDIT_CODE.matcher(creditCode).matches()) {
+                throw new IllegalArgumentException("第" + rowNumber + "行：统一社会信用代码必须为18位标准代码");
+            }
+            try {
+                jdbcTemplate.update("""
+                        INSERT INTO supplier (
+                          supplier_code, supplier_name, credit_code, supplier_type, grade,
+                          contact_name, contact_phone, email, address, approval_status, status
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', 1)
+                        ON DUPLICATE KEY UPDATE supplier_name = VALUES(supplier_name),
+                          credit_code = VALUES(credit_code), supplier_type = VALUES(supplier_type),
+                          grade = VALUES(grade), contact_name = VALUES(contact_name),
+                          contact_phone = VALUES(contact_phone), email = VALUES(email),
+                          address = VALUES(address), deleted = 0
+                        """,
+                        code, name, creditCode,
+                        isBlank(supplierType) ? "配送商" : supplierType,
+                        nullIfBlank(com.hospital.spd.common.CsvSupport.value(cells, headers, "grade", "等级")),
+                        isBlank(contactName) ? "未维护" : contactName,
+                        isBlank(contactPhone) ? "未维护" : contactPhone,
+                        nullIfBlank(com.hospital.spd.common.CsvSupport.value(cells, headers, "email", "邮箱")),
+                        nullIfBlank(com.hospital.spd.common.CsvSupport.value(cells, headers, "address", "地址"))
+                );
+            } catch (org.springframework.dao.DuplicateKeyException ex) {
+                throw new IllegalArgumentException("第" + rowNumber + "行：供应商编码或统一社会信用代码已存在");
+            }
             importedRows++;
         }
         return Map.of("importedRows", importedRows);
@@ -194,7 +227,7 @@ public class SupplierService {
                 isBlank(request.contactName()) || isBlank(request.contactPhone())) {
             throw new IllegalArgumentException("供应商名称、统一社会信用代码、类型、联系人、联系电话为必填项");
         }
-        String creditCode = request.creditCode().trim();
+        String creditCode = request.creditCode().trim().toUpperCase(Locale.ROOT);
         if (!UNIFIED_SOCIAL_CREDIT_CODE.matcher(creditCode).matches()) {
             throw new IllegalArgumentException("统一社会信用代码必须为18位标准代码（大写字母或数字）");
         }

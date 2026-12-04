@@ -43,11 +43,13 @@ import {
   type UdiTraceSummary
 } from '../../api/udiTraceability'
 import { formatRemarkText, formatStatusText } from '../../utils/chineseDisplay'
+import { useAuthStore } from '../../stores/auth'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
 import { useActionColumnFix } from '../../composables/useActionColumnFix'
 import { useColSettingsPopover } from '../../composables/useColSettingsPopover'
 import MdDataTableCard from '../../components/master-data/MdDataTableCard.vue'
 import MdEmptyState from '../../components/master-data/MdEmptyState.vue'
+const auth = useAuthStore()
 
 import {
   Columns3,
@@ -537,11 +539,11 @@ const udiTraceColSettingsPop = useColSettingsPopover({
           <input v-model.trim="packageAction.deptName" placeholder="可自动识别，留空将按规则推导" />
         </label>
         <div class="quota-card-actions">
-          <SpdButton label="签收入库" tone="primary" class="quota-action-sign" :disabled="packageActionLoading"
+          <SpdButton v-if="auth.hasPermission('udi-traceability:write')" label="签收入库" tone="primary" class="quota-action-sign" :disabled="packageActionLoading"
             @click="signQuotaPackage">
           <template #icon><Truck :size="16" /></template>
         </SpdButton>
-          <SpdButton label="扫码消耗" tone="primary" class="quota-action-consume" :disabled="packageActionLoading"
+          <SpdButton v-if="auth.hasPermission('udi-traceability:write')" label="扫码消耗" tone="primary" class="quota-action-consume" :disabled="packageActionLoading"
             @click="consumeQuotaPackage">
           <template #icon><PackageCheck :size="16" /></template>
         </SpdButton>

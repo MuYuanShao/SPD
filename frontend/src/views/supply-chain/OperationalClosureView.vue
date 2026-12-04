@@ -1212,6 +1212,12 @@ async function performAction(action: string, row?: Record<string, unknown>) {
     return
   }
   if (action === 'consumption') {
+    if (!consumptionResolved.value) {
+      throw new Error('请先通过扫码或唯一码定位商品，再登记消耗')
+    }
+    if (!String(form.productCode || '').trim()) {
+      throw new Error('请先通过扫码或唯一码定位商品，再登记消耗')
+    }
     if (!Number.isInteger(Number(form.quantity)) || Number(form.quantity) <= 0) throw new Error('消耗数量必须为正整数，不支持小数')
     if (consumptionQueryCode.value.trim() && !consumptionResolved.value) throw new Error('请先查询扫码结果，再登记消耗')
     if (consumptionResolved.value?.sourceType === 'package') {
@@ -1975,7 +1981,7 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
           <SpdButton label="离线补传" tone="primary" v-if="type === 'pda'" @click="runAction('pda')">
           <template #icon><Smartphone :size="16" /></template>
         </SpdButton>
-          <SpdButton label="召回隔离" tone="primary" v-else @click="openRecallDialog">
+          <SpdButton label="召回隔离" tone="primary" v-else-if="auth.hasPermission('recall-isolation:write')" @click="openRecallDialog">
           <template #icon><RotateCcw :size="16" /></template>
         </SpdButton>
         </template>

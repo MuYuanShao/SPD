@@ -20,7 +20,7 @@ const pageSize = ref(20)
 const action = reactive<{ busy: 'bind' | 'charge' | '' }>({ busy: '' })
 
 const form = reactive({
-  patientNo: 'MZ-0001',
+  patientNo: '',
   patientNameMasked: '',
   uniqueCodes: '',
   externalChargeNo: ''
@@ -53,12 +53,13 @@ async function bindPatient() {
   }
   action.busy = 'bind'
   try {
+    const uniqueCode = form.uniqueCodes.split(/[,，\s]+/).find(Boolean) || ''
     const result = await bindHighValuePatient({
       patientNo: form.patientNo.trim(),
       patientNameMasked: form.patientNameMasked.trim(),
-      uniqueCodes: form.uniqueCodes.trim()
+      uniqueCode
     })
-    const code = (result as Record<string, unknown>)?.uniqueCode || form.uniqueCodes.split(/[,，\s]+/).find(Boolean) || ''
+    const code = (result as Record<string, unknown>)?.uniqueCode || uniqueCode || ''
     notifyOk(`唯一码 ${code} 已绑定患者 ${form.patientNo}`)
     await loadData()
   } catch (error) {
@@ -196,8 +197,8 @@ onMounted(loadData)
                 <span class="muted-cell">{{ row.productCode || '' }}</span>
               </td>
               <td>
-                <strong>{{ row.quantity ?? 1 }}</strong>
-                <span class="muted-cell">{{ row.amount ? `¥ ${Number(row.amount).toFixed(2)}` : '' }}</span>
+                <strong>{{ row.chargeQuantity ?? row.quantity ?? 1 }}</strong>
+                <span class="muted-cell">{{ row.chargeAmount !== undefined && row.chargeAmount !== null ? `¥ ${Number(row.chargeAmount).toFixed(2)}` : row.amount ? `¥ ${Number(row.amount).toFixed(2)}` : '' }}</span>
               </td>
               <td>
                 <SpdStatusChip

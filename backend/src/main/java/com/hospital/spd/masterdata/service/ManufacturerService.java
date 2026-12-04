@@ -135,27 +135,31 @@ public class ManufacturerService {
 
     /** 导出厂家 */
     public List<Map<String, Object>> exportManufacturers(Map<String, String> params) {
-        return manufacturers(params).rows();
+        return com.hospital.spd.common.PagedExport.collect(this::manufacturers, params);
     }
 
     /** 导入厂家 */
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> importManufacturers(java.io.BufferedReader reader) throws Exception {
+        String headerLine = reader.readLine();
+        if (headerLine == null || headerLine.isBlank()) {
+            return Map.of("importedRows", 0);
+        }
+        Map<String, Integer> headers = com.hospital.spd.common.CsvSupport.headerIndexes(headerLine);
         int importedRows = 0;
+        int rowNumber = 1;
         String line;
-        boolean header = true;
         while ((line = reader.readLine()) != null) {
-            if (header) {
-                header = false;
-                continue;
-            }
+            rowNumber++;
             if (line.isBlank()) {
                 continue;
             }
             com.hospital.spd.common.WriteFieldWhitespace.requireCsvRecord(line);
-            String[] cells = line.split(",", -1);
-            if (cells.length < 2 || isBlank(cells[0]) || isBlank(cells[1])) {
-                continue;
+            List<String> cells = com.hospital.spd.common.CsvSupport.parseLine(line);
+            String code = com.hospital.spd.common.CsvSupport.value(cells, headers, "code", "manufacturerCode", "厂家编码");
+            String name = com.hospital.spd.common.CsvSupport.value(cells, headers, "name", "manufacturerName", "厂家名称");
+            if (isBlank(code) || isBlank(name)) {
+                throw new IllegalArgumentException("第" + rowNumber + "行：厂家编码和名称为必填项");
             }
             jdbcTemplate.update("""
                     INSERT INTO manufacturer (
@@ -167,9 +171,12 @@ public class ManufacturerService {
                       contact_name = VALUES(contact_name), contact_phone = VALUES(contact_phone),
                       address = VALUES(address), deleted = 0
                     """,
-                    cells[0].trim(), cells[1].trim(), nullIfBlank(defaultText(cells, 2, "")),
-                    nullIfBlank(defaultText(cells, 3, "")), nullIfBlank(defaultText(cells, 4, "")),
-                    nullIfBlank(defaultText(cells, 5, "")), nullIfBlank(defaultText(cells, 6, ""))
+                    code, name,
+                    nullIfBlank(com.hospital.spd.common.CsvSupport.value(cells, headers, "creditCode", "统一社会信用代码")),
+                    nullIfBlank(com.hospital.spd.common.CsvSupport.value(cells, headers, "licenseNo", "生产许可证号")),
+                    nullIfBlank(com.hospital.spd.common.CsvSupport.value(cells, headers, "contactName", "联系人")),
+                    nullIfBlank(com.hospital.spd.common.CsvSupport.value(cells, headers, "contactPhone", "联系电话")),
+                    nullIfBlank(com.hospital.spd.common.CsvSupport.value(cells, headers, "address", "地址"))
             );
             importedRows++;
         }

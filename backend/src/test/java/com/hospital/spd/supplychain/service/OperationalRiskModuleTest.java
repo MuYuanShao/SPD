@@ -41,6 +41,13 @@ class OperationalRiskModuleTest {
     }
 
     @Test
+    void recallBatchesWithoutProductReturnsEmptyRows() {
+        assertThat(module.recallBatches("", ""))
+                .containsEntry("rows", java.util.List.of());
+        verify(jdbcTemplate, never()).queryForList(contains("inventory_balance"), any(Object[].class));
+    }
+
+    @Test
     void isolationKeepsStockInOriginalWarehouse() {
         when(jdbcTemplate.queryForMap(contains("FROM product WHERE product_code = ?"), anyString()))
                 .thenReturn(Map.of("productId", 100L, "productCode", "PC001", "productName", "耗材"));

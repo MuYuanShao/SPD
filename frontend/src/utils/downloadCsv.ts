@@ -10,17 +10,29 @@ const defaultHeaders = {
   address: '地址'
 }
 
+export interface CsvColumn {
+  key: string
+  label: string
+}
+
 export function downloadCsv(
   fileName: string,
   rows: Record<string, unknown>[],
-  emptyHeaderSource: Record<string, unknown> = defaultHeaders
+  emptyHeaderSource: Record<string, unknown> = defaultHeaders,
+  columns?: CsvColumn[]
 ) {
-  const headers = Object.keys(rows[0] ?? emptyHeaderSource)
+  const headers = columns?.length
+    ? columns.map((column) => column.key)
+    : Object.keys(rows[0] ?? emptyHeaderSource)
+  const labels = columns?.length
+    ? columns.map((column) => column.label)
+    : headers
   const escape = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`
   const content = [
-    headers.join(','),
+    labels.map((label) => escape(label)).join(','),
     ...rows.map((row) => headers.map((header) => escape(row[header])).join(','))
   ].join('\n')
+
   const blob = new Blob(['\ufeff' + content], { type: 'text/csv;charset=utf-8;' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')

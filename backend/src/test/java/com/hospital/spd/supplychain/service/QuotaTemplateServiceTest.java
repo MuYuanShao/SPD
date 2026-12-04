@@ -187,6 +187,13 @@ class QuotaTemplateServiceTest {
                 .thenReturn(List.of(42L));
         when(jdbcTemplate.queryForObject(contains("SELECT version_no"), eq(Integer.class), eq(42L)))
                 .thenReturn(1);
+        Map<String, Object> existingVersion = new java.util.HashMap<>();
+        existingVersion.put("version_no", 1);
+        existingVersion.put("status", 1);
+        existingVersion.put("dept_id", null);
+        existingVersion.put("product_id", 200L);
+        when(jdbcTemplate.queryForMap(contains("SELECT version_no, status"), eq(42L)))
+                .thenReturn(existingVersion);
         doAnswer(invocation -> {
             populateKeyHolder(invocation.getArgument(1), 43L);
             return 1;

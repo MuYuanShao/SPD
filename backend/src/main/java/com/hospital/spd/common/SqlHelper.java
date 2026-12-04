@@ -48,10 +48,17 @@ public final class SqlHelper {
      * 追加供应商/厂家状态条件（中文"启用/停用"转 1/0）
      */
     public static void appendStatus(StringBuilder sql, List<Object> args, String value) {
+        appendStatus(sql, args, "status", value);
+    }
+
+    /**
+     * 追加带列名的状态条件，避免多表 JOIN 时 status 列歧义。
+     */
+    public static void appendStatus(StringBuilder sql, List<Object> args, String column, String value) {
         if (value == null || value.isBlank()) {
             return;
         }
-        sql.append(" AND status = ?");
+        sql.append(" AND ").append(column).append(" = ?");
         args.add("启用".equals(value.trim()) ? 1 : 0);
     }
 

@@ -194,6 +194,14 @@ public class ProductApprovalService {
                                 currentStepOrder(status, approvalSteps), nullableLong(rs, "submit_dept_id"), rs.getLong("submit_by"));
                     }
                     List<ApprovalTimelineNode> timeline = buildTimeline(rs, status, applicant, submitTime, approvalSteps);
+                    OperatorContext currentOperator = operatorContextProvider.current();
+                    boolean canRead = currentOperator == null || isGlobalAdmin(currentOperator)
+                            || java.util.Objects.equals(rs.getLong("submit_by"), currentOperator.userId())
+                            || canApprove
+                            || ("returned".equals(status) && hasResubmitAccess(nullableLong(rs, "submit_by"), currentOperator));
+                    if (!canRead) {
+                        throw new org.springframework.security.access.AccessDeniedException("无权查看该审批单");
+                    }
                     return ProductApprovalMapper.mapDetail(
                             rs,
                             status,

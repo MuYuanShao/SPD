@@ -1,4 +1,4 @@
-import { getData, postData, type PageResult } from './http'
+import { getData, getServerPage, postData, type PageResult } from './http'
 
 export interface UdiTraceRecord {
   createTime?: string
@@ -72,7 +72,7 @@ export async function fetchUdiTraceSummary(params: Record<string, string> = {}) 
 }
 
 export async function fetchUdiTraceRecords(params: Record<string, string> = {}) {
-  return getData<PageResult<UdiTraceRecord>>('/udi-traceability/records', { params })
+  return getServerPage<PageResult<UdiTraceRecord>>('/udi-traceability/records', { params })
 }
 
 export async function fetchUdiTraceDetail(code: string) {

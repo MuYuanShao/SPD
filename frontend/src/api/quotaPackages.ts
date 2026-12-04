@@ -1,4 +1,4 @@
-import { getServerPage, getData, getPage, postData, putData, type PageResult } from './http'
+import { getServerPage, getData, postData, putData, type PageResult } from './http'
 import { collectSortedRows } from '../utils/businessListSort'
 
 export interface QuotaTemplateRow {
@@ -179,7 +179,7 @@ export async function enableQuotaTemplate(templateCode: string) {
  * @returns 安全库存列表
  */
 export async function fetchQuotaSafety(params: Record<string, string>) {
-  return getPage<QuotaSafetyRow>('/quota-packages/safety', { params })
+  return getServerPage<PageResult<QuotaSafetyRow>>('/quota-packages/safety', { params })
 }
 
 /**
@@ -245,7 +245,7 @@ export async function fetchPackingOptions() {
  * @returns 科室申领目录列表
  */
 export async function fetchDepartmentRequisitionCatalog(params: Record<string, string>) {
-  return getPage<DepartmentRequisitionCatalogRow>('/quota-packages/requisition-catalog', { params })
+  return getServerPage<PageResult<DepartmentRequisitionCatalogRow>>('/quota-packages/requisition-catalog', { params })
 }
 
 /**
@@ -357,7 +357,7 @@ export async function fetchPackingTaskReservations(taskNo: string) {
  * @returns 标签列表
  */
 export async function fetchPackageLabels(params: Record<string, string>) {
-  return getPage<PackageLabelRow>('/quota-packages/labels', { params })
+  return getServerPage<PageResult<PackageLabelRow>>('/quota-packages/labels', { params })
 }
 
 /**
@@ -396,6 +396,5 @@ export async function fetchPackageEvents(params: Record<string, string> = {}) {
 }
 
 export async function fetchPackableLooseStock(params: Record<string, string>) {
-  return getData<{ rows: Record<string, unknown>[]; total: number; page: number; size: number }>(
-    '/quota-packages/packable-loose-stock', { params })
+  return getServerPage<PageResult<Record<string, unknown>>>('/quota-packages/packable-loose-stock', { params })
 }

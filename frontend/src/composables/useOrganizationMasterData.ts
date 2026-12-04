@@ -118,6 +118,7 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
   const warehouseLocationSaving = ref(false)
   const warehouseLocationRows = ref<WarehouseLocation[]>([])
   const warehouseLocationForm = ref<WarehouseLocationPayload>(emptyWarehouseLocationForm())
+  const warehouseProductBindingsLoaded = ref(false)
   const warehouseLocationEditingId = ref<number | null>(null)
   const activeWarehouseForLocations = ref<Record<string, unknown> | null>(null)
 
@@ -235,7 +236,7 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
       address: String(row.address === '-' ? '' : row.address ?? ''),
       managerName: String(row.manager === '-' ? '' : row.manager ?? ''),
       phone: String(row.phone === '-' ? '' : row.phone ?? ''),
-      sortOrder: 0,
+      sortOrder: Number(row.sortOrder ?? 0),
       status: String(row.status ?? '') === '停用' ? 0 : 1
     }
     deps.departmentDialogOpen.value = true
@@ -695,6 +696,7 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     deps.clearActionState()
     deps.warehouseDialogMode.value = 'create'
     warehouseForm.value = emptyWarehouseForm()
+    warehouseProductBindingsLoaded.value = true
     deps.warehouseDialogOpen.value = true
     await Promise.all([loadCampusOptions(), loadWarehouseProductOptions(), loadDepartmentOptions()])
   }
@@ -707,6 +709,7 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     }
 
     deps.warehouseDialogMode.value = 'edit'
+    warehouseProductBindingsLoaded.value = false
     const warehouseCode = String(row.code ?? '')
     warehouseForm.value = {
       warehouseCode,
@@ -728,13 +731,19 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
         fetchWarehouseProducts(warehouseCode)
       ])
       warehouseForm.value.productCodes = products.map((product) => product.productCode)
+      warehouseProductBindingsLoaded.value = true
     } catch (err) {
-      deps.actionError.value = err instanceof Error ? err.message : '已绑定商品加载失败'
+      warehouseProductBindingsLoaded.value = false
+      deps.actionError.value = err instanceof Error ? err.message : '已绑定商品加载失败，请关闭弹窗后重试'
     }
   }
 
   async function saveWarehouse() {
     deps.clearActionState()
+    if (deps.warehouseDialogMode.value === 'edit' && !warehouseProductBindingsLoaded.value) {
+      deps.actionError.value = '已绑定商品尚未加载成功，请关闭弹窗后重试，避免清空库房商品绑定'
+      return
+    }
     warehouseForm.value.productCodes = [...new Set(
       warehouseForm.value.productCodes.map((code) => String(code).trim()).filter(Boolean)
     )]

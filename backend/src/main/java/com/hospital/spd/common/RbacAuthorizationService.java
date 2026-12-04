@@ -78,7 +78,7 @@ public class RbacAuthorizationService {
                   FROM sys_user_role ur
                   JOIN sys_role r ON r.role_id = ur.role_id AND r.deleted = 0 AND r.status = 1
                   JOIN sys_role_perm rp ON rp.role_id = r.role_id
-                  JOIN sys_permission p ON p.perm_id = rp.perm_id AND p.deleted = 0
+                  JOIN sys_permission p ON p.perm_id = rp.perm_id AND p.deleted = 0 AND p.status = 1
                  WHERE ur.user_id = ?
                  ORDER BY p.perm_code
                 """, String.class, userId);
@@ -86,6 +86,9 @@ public class RbacAuthorizationService {
 
     private static String requiredPermission(String method, String path) {
         String verb = method == null ? "GET" : method.toUpperCase(Locale.ROOT);
+        if (path.equals("/quota-packages/requisition-catalog") && "GET".equals(verb)) {
+            return "department-requisition:read";
+        }
         if (("/print-templates/label-print".equals(path) && "GET".equals(verb))
                 || ("PUT".equals(verb) && path.matches("/quota-packages/labels/[^/]+/print"))) {
             return "quota-package-label:print";

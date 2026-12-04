@@ -63,6 +63,7 @@ import { useColSettingsPopover } from '../../composables/useColSettingsPopover'
 import MdDataTableCard from '../../components/master-data/MdDataTableCard.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
 import MdEmptyState from '../../components/master-data/MdEmptyState.vue'
+import StatusMessage from '../../components/common/StatusMessage.vue'
 
 import {
   ChevronDown
@@ -2585,7 +2586,7 @@ ref="quotaLabelColSettingsPopRef"
                 <template #default="{ row }">
                 <div class="ulc-actions">
                   <button v-if="(row.status === 'pending_print' || row.status === 'available') && authStore.hasPermission('quota-package-label:print')"
-                      @click="printLabel(row)" class="ulc-action lbl-act" type="button"><Printer :size="14" />
+                      @click="printLabelWithTemplate(row)" class="ulc-action lbl-act" type="button"><Printer :size="14" />
                       {{ row.status === 'pending_print' ? '打印' : '重打' }}</button>
                   <button v-if="row.status === 'available' && authStore.hasPermission('quota-label-unpack:write')"
                       @click="unpackLabel(row)" class="ulc-action lbl-act lbl-act-danger" type="button"><ArchiveRestore :size="14" />

@@ -21,9 +21,11 @@ public class CampusService {
 
     private static final int MAX_CODE_ATTEMPTS = 5;
     private final JdbcTemplate jdbcTemplate;
+    private final MasterDataReferenceGuard referenceGuard;
 
     public CampusService(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
+        this.referenceGuard = new MasterDataReferenceGuard(jdbcTemplate);
     }
 
     public MasterDataPage campuses(Map<String, String> params) {
@@ -122,28 +124,44 @@ public class CampusService {
         return "XQ" + String.format("%03d", (maxSeq == null ? 0 : maxSeq) + 1);
     }
 
+    @org.springframework.transaction.annotation.Transactional
     public Map<String, Object> updateCampus(String campusCode, CampusUpsertRequest request) {
         validate(request);
+        String code = campusCode.trim();
+        List<String> previousNames = jdbcTemplate.queryForList(
+                "SELECT campus_name FROM campus WHERE campus_code = ? AND deleted = 0", String.class, code);
+        if (previousNames.isEmpty()) {
+            throw new IllegalArgumentException("院区不存在或已删除");
+        }
+        String previousName = previousNames.get(0);
+        String nextName = request.campusName().trim();
+        if (previousName != null && !previousName.equals(nextName)) {
+            jdbcTemplate.update("UPDATE sys_dept SET campus_name = ? WHERE campus_name = ? AND deleted = 0", nextName, previousName);
+            jdbcTemplate.update("UPDATE warehouse SET campus_name = ? WHERE campus_name = ? AND deleted = 0", nextName, previousName);
+        }
         int updatedRows = jdbcTemplate.update("""
                 UPDATE campus
                    SET campus_name = ?, address = ?, manager_name = ?, phone = ?, sort_order = ?, status = ?
                  WHERE campus_code = ? AND deleted = 0
                 """,
-                request.campusName().trim(),
+                nextName,
                 nullIfBlank(request.address()),
                 nullIfBlank(request.managerName()),
                 nullIfBlank(request.phone()),
                 request.sortOrder() == null ? 0 : request.sortOrder(),
                 request.status() == null ? 1 : request.status(),
-                campusCode.trim()
+                code
         );
-        return Map.of("updatedRows", updatedRows, "campusCode", campusCode.trim());
+        return Map.of("updatedRows", updatedRows, "campusCode", code);
     }
 
+    @org.springframework.transaction.annotation.Transactional
     public Map<String, Object> deleteCampuses(CampusCodesRequest request) {
         if (request.campusCodes() == null || request.campusCodes().isEmpty()) {
             throw new IllegalArgumentException("请选择需要删除的院区");
         }
+        List<String> normalizedCodes = request.campusCodes().stream().map(String::trim).distinct().toList();
+        referenceGuard.requireCampusesDeletable(normalizedCodes);
         String placeholders = String.join(",", request.campusCodes().stream().map(code -> "?").toList());
         int deletedRows = jdbcTemplate.update("""
                 UPDATE campus

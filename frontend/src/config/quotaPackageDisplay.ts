@@ -15,8 +15,8 @@ export const labelStatusText: Record<string, string> = {
 
 export const quotaPackageSections = {
   'quota-template-maintenance': {
-    title: '定数包模版维护',
-    subtitle: '维护科室、商品、包内数量和启用状态，是后续打包任务的基础。'
+    title: '定数包模板维护',
+    subtitle: '维护商品、包内数量和启用状态，是后续打包任务的基础。'
   },
   'packing-task-confirmation': {
     title: '打包任务确定',

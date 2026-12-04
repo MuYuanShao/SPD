@@ -241,13 +241,25 @@ public class OperationalClosureReadModel {
                            payload, status, DATE_FORMAT(upload_time, '%Y-%m-%d %H:%i') AS createTime
                       FROM pda_offline_record ORDER BY upload_time DESC LIMIT ? OFFSET ?
                     """, pageReq.size(), pageReq.offset()), countLong("pda_offline_record", "1 = 1"), pageReq);
-            case "cold-chain" -> PageResponse.of(jdbcTemplate.queryForList("""
-                    SELECT event_no AS bizNo, warehouse_name AS warehouseName, product_code AS productCode,
-                           product_name AS productName, temperature, severity, status,
-                           DATE_FORMAT(event_time, '%Y-%m-%d %H:%i') AS createTime
-                      FROM cold_chain_exception
-                     ORDER BY event_time DESC LIMIT ? OFFSET ?
-                    """, pageReq.size(), pageReq.offset()), countLong("cold_chain_exception", "1 = 1"), pageReq);
+            case "cold-chain" -> {
+                StringBuilder where = new StringBuilder(" WHERE 1 = 1");
+                List<Object> args = new ArrayList<>();
+                appendLike(where, args, "warehouse_name", params.get("warehouseName"));
+                appendEquals(where, args, "severity", params.get("severity"));
+                appendEquals(where, args, "status", params.get("status"));
+                List<Object> pageArgs = new ArrayList<>(args);
+                pageArgs.add(pageReq.size());
+                pageArgs.add(pageReq.offset());
+                Long total = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM cold_chain_exception" + where, Long.class, args.toArray());
+                yield PageResponse.of(jdbcTemplate.queryForList("""
+                        SELECT event_no AS bizNo, warehouse_name AS warehouseName, product_code AS productCode,
+                               product_name AS productName, temperature, severity, status,
+                               DATE_FORMAT(event_time, '%Y-%m-%d %H:%i') AS createTime
+                          FROM cold_chain_exception
+                        """ + where + " ORDER BY event_time DESC LIMIT ? OFFSET ?",
+                        pageArgs.toArray()), total == null ? 0 : total, pageReq);
+            }
             case "risk" -> PageResponse.of(jdbcTemplate.queryForList("""
                     SELECT event_no AS bizNo, '冷链异常' AS eventType, product_code AS productCode, product_name AS productName,
                            warehouse_name AS warehouseName, severity AS status, temperature AS quantity,

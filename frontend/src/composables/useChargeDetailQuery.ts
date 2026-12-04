@@ -25,6 +25,7 @@ export function useChargeDetailQuery() {
   const currentPage = ref(1)
   const pageSize = ref(20)
   const totalItems = ref(0)
+  const summary = ref({ totalQuantity: 0, totalAmount: 0 })
   let sequence = 0
   let request: AbortController | undefined
 
@@ -36,6 +37,7 @@ export function useChargeDetailQuery() {
     // A pending/failed query must not expose rows from a different query as current data.
     rows.value = []
     totalItems.value = 0
+    summary.value = { totalQuantity: 0, totalAmount: 0 }
     try {
       const result = await fetchHighValueCharges({ ...appliedFilters, page: currentPage.value, size: pageSize.value }, controller.signal)
       if (ownSequence !== sequence) return
@@ -47,6 +49,10 @@ export function useChargeDetailQuery() {
       }
       rows.value = result.rows
       totalItems.value = result.total
+      summary.value = {
+        totalQuantity: Number(result.summary?.totalQuantity ?? 0),
+        totalAmount: Number(result.summary?.totalAmount ?? 0)
+      }
     } catch (error) {
       if (ownSequence === sequence && !controller.signal.aborted) {
         const text = isAxiosError(error)
@@ -110,6 +116,6 @@ export function useChargeDetailQuery() {
 
   onMounted(loadData)
   onBeforeUnmount(() => { ++sequence; request?.abort() })
-  return { filters, rows, loading, currentPage, pageSize, totalItems,
+  return { filters, rows, loading, currentPage, pageSize, totalItems, summary,
     loadData, search, reset, changePage, changePageSize, notify, confirm }
 }

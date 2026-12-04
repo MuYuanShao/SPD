@@ -160,7 +160,7 @@ class SafetyStockServiceTest {
                     .thenReturn(List.of());
             assertThatThrownBy(() -> service.saveSafety(request))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("department does not exist");
+                    .hasMessageContaining("科室不存在");
         }
 
         @Test
@@ -198,7 +198,7 @@ class SafetyStockServiceTest {
             );
             assertThatThrownBy(() -> service.saveSafety(request))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("department name and product code are required");
+                    .hasMessageContaining("科室和商品编码不能为空");
         }
 
         @Test
@@ -210,7 +210,7 @@ class SafetyStockServiceTest {
             );
             assertThatThrownBy(() -> service.saveSafety(request))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("department name and product code are required");
+                    .hasMessageContaining("科室和商品编码不能为空");
         }
 
         @Test
@@ -222,7 +222,7 @@ class SafetyStockServiceTest {
             );
             assertThatThrownBy(() -> service.saveSafety(request))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("max quantity must be greater than or equal to min quantity");
+                    .hasMessageContaining("安全上限不能小于安全下限");
         }
 
         @Test
@@ -264,7 +264,7 @@ class SafetyStockServiceTest {
 
             assertThatThrownBy(() -> service.saveSafety(request))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("product is not quota managed");
+                    .hasMessageContaining("商品未启用定数管理");
         }
 
         @Test
@@ -283,7 +283,7 @@ class SafetyStockServiceTest {
 
             assertThatThrownBy(() -> service.saveSafety(request))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("high value and cold chain product are not allowed");
+                    .hasMessageContaining("高值耗材和冷链商品");
         }
     }
     @SuppressWarnings("unchecked")

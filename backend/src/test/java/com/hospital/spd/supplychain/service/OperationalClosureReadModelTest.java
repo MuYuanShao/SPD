@@ -17,6 +17,7 @@ import java.util.stream.IntStream;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -155,9 +156,10 @@ class OperationalClosureReadModelTest {
     @Test
     @DisplayName("cold-chain list returns exception rows from the cold chain table")
     void shouldReturnColdChainExceptionRows() {
-        when(jdbcTemplate.queryForList(contains("FROM cold_chain_exception"), eq(20), eq(0)))
+        when(jdbcTemplate.queryForList(contains("FROM cold_chain_exception"), any(Object[].class)))
                 .thenReturn(List.of(Map.of("bizNo", "CC001")));
-        when(jdbcTemplate.queryForObject(contains("cold_chain_exception"), eq(Long.class))).thenReturn(1L);
+        when(jdbcTemplate.queryForObject(contains("cold_chain_exception"), eq(Long.class), any(Object[].class)))
+                .thenReturn(1L);
 
         Map<String, Object> page = readModel.list("cold-chain", Map.of("page", "1", "size", "20"));
 

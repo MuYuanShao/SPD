@@ -74,6 +74,7 @@ public class DepartmentService {
                        DATE_FORMAT(d.update_time, '%Y-%m-%d %H:%i') AS updateTime,
                        COALESCE(d.manager_name, '-') AS manager,
                        COALESCE(d.phone, '-') AS phone,
+                       d.sort_order AS sortOrder,
                        d.dept_code AS sourceFlag,
                        COALESCE((
                          SELECT GROUP_CONCAT(w.warehouse_name ORDER BY w.warehouse_name SEPARATOR '、')
@@ -131,7 +132,7 @@ public class DepartmentService {
         int updatedRows = jdbcTemplate.update("""
                 UPDATE sys_dept
                 SET dept_name = ?, finance_dept_code = ?, finance_dept_name = ?, campus_name = ?,
-                    address = ?, manager_name = ?, phone = ?, sort_order = ?, status = ?
+                    address = ?, manager_name = ?, phone = ?, sort_order = COALESCE(?, sort_order), status = ?
                 WHERE dept_code = ? AND deleted = 0
                 """,
                 request.deptName().trim(),
@@ -141,7 +142,7 @@ public class DepartmentService {
                 nullIfBlank(request.address()),
                 nullIfBlank(request.managerName()),
                 nullIfBlank(request.phone()),
-                request.sortOrder() == null ? 0 : request.sortOrder(),
+                request.sortOrder(),
                 request.status() == null ? 1 : request.status(),
                 deptCode.trim()
         );
@@ -168,7 +169,7 @@ public class DepartmentService {
 
     /** 导出科室 */
     public List<Map<String, Object>> exportDepartments(Map<String, String> params) {
-        return departments(params).rows();
+        return com.hospital.spd.common.PagedExport.collect(this::departments, params);
     }
 
     public List<Map<String, Object>> departmentWarehouses(String deptCode) {
@@ -197,24 +198,28 @@ public class DepartmentService {
     /** 导入科室 */
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> importDepartments(java.io.BufferedReader reader) throws Exception {
+        String headerLine = reader.readLine();
+        if (headerLine == null || headerLine.isBlank()) {
+            return Map.of("importedRows", 0);
+        }
+        Map<String, Integer> headers = com.hospital.spd.common.CsvSupport.headerIndexes(headerLine);
         int importedRows = 0;
+        int rowNumber = 1;
         String line;
-        boolean header = true;
         while ((line = reader.readLine()) != null) {
-            if (header) {
-                header = false;
-                continue;
-            }
+            rowNumber++;
             if (line.isBlank()) {
                 continue;
             }
             com.hospital.spd.common.WriteFieldWhitespace.requireCsvRecord(line);
-            String[] cells = line.split(",", -1);
-            if (cells.length < 2 || isBlank(cells[0]) || isBlank(cells[1])) {
-                continue;
+            List<String> cells = com.hospital.spd.common.CsvSupport.parseLine(line);
+            String code = com.hospital.spd.common.CsvSupport.value(cells, headers, "code", "deptCode", "科室编码");
+            String name = com.hospital.spd.common.CsvSupport.value(cells, headers, "name", "deptName", "科室名称");
+            String campusName = com.hospital.spd.common.CsvSupport.value(cells, headers, "campus", "campusName", "所属院区");
+            if (isBlank(code) || isBlank(name)) {
+                throw new IllegalArgumentException("第" + rowNumber + "行：科室编码和名称为必填项");
             }
-            String campusName = defaultText(cells, 4, "");
-            validateDepartmentCampus(cells[0].trim(), campusName);
+            validateDepartmentCampus(code.trim(), campusName);
             jdbcTemplate.update("""
                     INSERT INTO sys_dept (
                       parent_id, dept_code, dept_name, finance_dept_code, finance_dept_name,
@@ -226,10 +231,13 @@ public class DepartmentService {
                       campus_name = VALUES(campus_name), address = VALUES(address),
                       manager_name = VALUES(manager_name), phone = VALUES(phone), deleted = 0
                     """,
-                    cells[0].trim(), cells[1].trim(), nullIfBlank(defaultText(cells, 2, "")),
-                    nullIfBlank(defaultText(cells, 3, "")), campusName.trim(),
-                    nullIfBlank(defaultText(cells, 5, "")), nullIfBlank(defaultText(cells, 6, "")),
-                    nullIfBlank(defaultText(cells, 7, ""))
+                    code, name,
+                    nullIfBlank(com.hospital.spd.common.CsvSupport.value(cells, headers, "financeDeptCode", "财务科室编码")),
+                    nullIfBlank(com.hospital.spd.common.CsvSupport.value(cells, headers, "financeDept", "financeDeptName", "财务科室名称")),
+                    campusName.trim(),
+                    nullIfBlank(com.hospital.spd.common.CsvSupport.value(cells, headers, "address", "科室地址", "地址")),
+                    nullIfBlank(com.hospital.spd.common.CsvSupport.value(cells, headers, "manager", "managerName", "负责人")),
+                    nullIfBlank(com.hospital.spd.common.CsvSupport.value(cells, headers, "phone", "联系电话"))
             );
             importedRows++;
         }

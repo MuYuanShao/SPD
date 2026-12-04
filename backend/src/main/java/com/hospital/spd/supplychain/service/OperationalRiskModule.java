@@ -59,6 +59,9 @@ public class OperationalRiskModule {
 
     /** 召回隔离批次选项：所选商品在该库房仍有可用库存的批次。 */
     public Map<String, Object> recallBatches(String productCode, String warehouseName) {
+        if (productCode == null || productCode.isBlank() || warehouseName == null || warehouseName.isBlank()) {
+            return Map.of("rows", List.of());
+        }
         Long productId = ((Number) findProduct(productCode).get("productId")).longValue();
         Long warehouseId = findWarehouseId(warehouseName);
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""

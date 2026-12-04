@@ -85,7 +85,9 @@ export function uploadLicenseAttachment(licenseId: number, file: File, category 
   form.append('file', file)
   form.append('category', category)
   return postData<{ attachmentId: number }>(`/licenses/${licenseId}/attachments`, form, {
-    headers: { 'Content-Type': 'multipart/form-data' }
+    headers: { 'Content-Type': 'multipart/form-data' },
+    multipart: true,
+    uploadTimeout: 60000
   })
 }
 

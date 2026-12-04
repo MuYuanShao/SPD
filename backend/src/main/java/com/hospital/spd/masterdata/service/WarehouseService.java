@@ -187,12 +187,16 @@ public class WarehouseService {
                 request.status() == null ? 1 : request.status(),
                 warehouseCode.trim()
         );
-        List<String> productCodes = normalizeProductCodes(request.productCodes());
-        syncWarehouseProducts(warehouseId, deptId, productCodes);
+        List<String> productCodes = request.productCodes() == null
+                ? null
+                : normalizeProductCodes(request.productCodes());
+        if (productCodes != null) {
+            syncWarehouseProducts(warehouseId, deptId, productCodes);
+        }
         return Map.of(
                 "updatedRows", updatedRows,
                 "warehouseCode", warehouseCode.trim(),
-                "productCount", productCodes.size()
+                "productCount", productCodes == null ? currentProductCount(warehouseId) : productCodes.size()
         );
     }
 
@@ -207,17 +211,33 @@ public class WarehouseService {
         referenceGuard.requireWarehousesDeletable(normalizedCodes);
 
         String placeholders = String.join(",", request.warehouseCodes().stream().map(code -> "?").toList());
+        Object[] args = request.warehouseCodes().stream().map(String::trim).toArray();
+        jdbcTemplate.update("""
+                UPDATE warehouse_location
+                   SET deleted = 1
+                 WHERE warehouse_id IN (SELECT warehouse_id FROM warehouse WHERE warehouse_code IN (%s))
+                """.formatted(placeholders), args);
+        jdbcTemplate.update("""
+                UPDATE warehouse_product_binding
+                   SET deleted = 1
+                 WHERE warehouse_id IN (SELECT warehouse_id FROM warehouse WHERE warehouse_code IN (%s))
+                """.formatted(placeholders), args);
+        jdbcTemplate.update("""
+                UPDATE department_warehouse_catalog
+                   SET deleted = 1
+                 WHERE warehouse_id IN (SELECT warehouse_id FROM warehouse WHERE warehouse_code IN (%s))
+                """.formatted(placeholders), args);
         int deletedRows = jdbcTemplate.update("""
                 UPDATE warehouse
                 SET deleted = 1
                 WHERE warehouse_code IN (%s)
-                """.formatted(placeholders), request.warehouseCodes().stream().map(String::trim).toArray());
+                """.formatted(placeholders), args);
         return Map.of("deletedRows", deletedRows);
     }
 
     /** 导出库房 */
     public List<Map<String, Object>> exportWarehouses(Map<String, String> params) {
-        return warehouses(params).rows();
+        return com.hospital.spd.common.PagedExport.collect(this::warehouses, params);
     }
 
     /** 导入库房 */
@@ -383,6 +403,14 @@ public class WarehouseService {
     }
 
     // ==================== 私有辅助方法 ====================
+
+    private long currentProductCount(Long warehouseId) {
+        Long count = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM warehouse_product_binding
+                 WHERE warehouse_id = ? AND deleted = 0 AND status = 1
+                """, Long.class, warehouseId);
+        return count == null ? 0 : count;
+    }
 
     private void syncWarehouseProducts(Long warehouseId, Long deptId, List<String> productCodes) {
         jdbcTemplate.update("""

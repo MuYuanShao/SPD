@@ -10,7 +10,7 @@ import {
   importWarehouses,
   type MasterDataQuery
 } from '../api/masterData'
-import { downloadCsv } from '../utils/downloadCsv'
+import { downloadCsv, type CsvColumn } from '../utils/downloadCsv'
 
 type ExchangeKind = 'supplier' | 'manufacturer' | 'department' | 'warehouse'
 
@@ -99,6 +99,64 @@ const exportFileNames: Record<ExchangeKind, string> = {
   warehouse: '库房货位管理导出.csv'
 }
 
+const templateColumns: Record<ExchangeKind, CsvColumn[]> = {
+  supplier: [
+    { key: 'code', label: '供应商编码' }, { key: 'name', label: '供应商名称' },
+    { key: 'creditCode', label: '统一社会信用代码' }, { key: 'type', label: '类型' },
+    { key: 'grade', label: '等级' }, { key: 'contactName', label: '联系人' },
+    { key: 'contactPhone', label: '联系电话' }, { key: 'email', label: '邮箱' }, { key: 'address', label: '地址' }
+  ],
+  manufacturer: [
+    { key: 'code', label: '厂家编码' }, { key: 'name', label: '厂家名称' },
+    { key: 'creditCode', label: '统一社会信用代码' }, { key: 'licenseNo', label: '生产许可证号' },
+    { key: 'contactName', label: '联系人' }, { key: 'contactPhone', label: '联系电话' }, { key: 'address', label: '地址' }
+  ],
+  department: [
+    { key: 'code', label: '科室编码' }, { key: 'name', label: '科室名称' },
+    { key: 'financeDeptCode', label: '财务科室编码' }, { key: 'financeDept', label: '财务科室名称' },
+    { key: 'campus', label: '所属院区' }, { key: 'address', label: '科室地址' },
+    { key: 'manager', label: '负责人' }, { key: 'phone', label: '联系电话' }
+  ],
+  warehouse: [
+    { key: 'code', label: '库房编码' }, { key: 'name', label: '库房名称' }, { key: 'type', label: '库房类型' },
+    { key: 'campus', label: '所属院区' }, { key: 'dept', label: '关联科室' },
+    { key: 'participateStats', label: '是否参与统计' }, { key: 'statsCategories', label: '统计分类' },
+    { key: 'locationCode', label: '货位编码' }, { key: 'locationType', label: '货位类型' },
+    { key: 'capacityLimit', label: '容量上限' }, { key: 'productCode', label: '固定商品编码' },
+    { key: 'locationStatus', label: '货位状态' }
+  ]
+}
+
+const exportColumns: Record<ExchangeKind, CsvColumn[]> = {
+  supplier: [
+    { key: 'code', label: '供应商编码' }, { key: 'name', label: '供应商名称' },
+    { key: 'creditCode', label: '统一社会信用代码' }, { key: 'businessLicenseNo', label: '经营许可证号' },
+    { key: 'type', label: '类型' }, { key: 'grade', label: '等级' },
+    { key: 'contactName', label: '联系人' }, { key: 'contactPhone', label: '联系电话' },
+    { key: 'email', label: '邮箱' }, { key: 'address', label: '地址' }, { key: 'status', label: '状态' }
+  ],
+  manufacturer: [
+    { key: 'code', label: '厂家编码' }, { key: 'name', label: '厂家名称' },
+    { key: 'creditCode', label: '统一社会信用代码' }, { key: 'licenseNo', label: '生产许可证号' },
+    { key: 'contactName', label: '联系人' }, { key: 'contactPhone', label: '联系电话' },
+    { key: 'address', label: '地址' }, { key: 'status', label: '状态' }
+  ],
+  department: [
+    { key: 'code', label: '科室编码' }, { key: 'name', label: '科室名称' },
+    { key: 'financeDeptCode', label: '财务科室编码' }, { key: 'financeDept', label: '财务科室名称' },
+    { key: 'status', label: '科室状态' }, { key: 'address', label: '科室地址' },
+    { key: 'campus', label: '所属院区' }, { key: 'manager', label: '负责人' },
+    { key: 'phone', label: '联系电话' }, { key: 'relatedWarehouse', label: '关联库房' }
+  ],
+  warehouse: [
+    { key: 'code', label: '库房编码' }, { key: 'name', label: '库房名称' }, { key: 'type', label: '库房类型' },
+    { key: 'campus', label: '所属院区' }, { key: 'dept', label: '关联科室' },
+    { key: 'participateStats', label: '统计' }, { key: 'receivingEnabled', label: '允许收货' },
+    { key: 'statsCategories', label: '统计分类' }, { key: 'status', label: '状态' },
+    { key: 'locationCount', label: '货位数量' }, { key: 'updateTime', label: '修改时间' }
+  ]
+}
+
 export function useMasterDataExchange(deps: ExchangeDeps) {
   const importInputs: Record<ExchangeKind, Ref<HTMLInputElement | null>> = {
     supplier: deps.importInput,
@@ -126,14 +184,14 @@ export function useMasterDataExchange(deps: ExchangeDeps) {
 
   function downloadTemplate(kind: ExchangeKind) {
     const template = templates[kind]
-    downloadCsv(template.fileName, template.rows)
+    downloadCsv(template.fileName, template.rows, template.rows[0], templateColumns[kind])
   }
 
   async function exportRows(kind: ExchangeKind) {
     deps.clearActionState()
     try {
       const rows = await exporters[kind](deps.queryParams.value)
-      downloadCsv(exportFileNames[kind], rows)
+      downloadCsv(exportFileNames[kind], rows, templates[kind].rows[0], exportColumns[kind])
       deps.actionMessage.value = `已导出 ${rows.length} 条${labels[kind]}`
     } catch (err) {
       deps.actionError.value = err instanceof Error ? err.message : `${labels[kind]}导出失败`

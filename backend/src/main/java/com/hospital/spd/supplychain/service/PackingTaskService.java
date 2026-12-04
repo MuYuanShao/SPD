@@ -437,13 +437,18 @@ public class PackingTaskService {
     @Transactional
     public Map<String, Object> printLabel(String labelNo) {
         permissionGuard.require("quota-package-label:print");
-        Map<String, Object> label = jdbcTemplate.queryForMap("""
-                SELECT label_id AS labelId, label_no AS labelNo, status, package_quantity AS packageQuantity,
-                       print_count AS printCount
-                  FROM quota_package_label
-                 WHERE label_no = ?
-                   FOR UPDATE
-                """, labelNo);
+        Map<String, Object> label;
+        try {
+            label = jdbcTemplate.queryForMap("""
+                    SELECT label_id AS labelId, label_no AS labelNo, status, package_quantity AS packageQuantity,
+                           print_count AS printCount
+                      FROM quota_package_label
+                     WHERE label_no = ?
+                       FOR UPDATE
+                    """, labelNo);
+        } catch (org.springframework.dao.EmptyResultDataAccessException ex) {
+            throw new IllegalArgumentException("定数包标签不存在");
+        }
         String statusBefore = String.valueOf(label.get("status"));
         if (!"pending_print".equals(statusBefore) && !"available".equals(statusBefore)) {
             throw new IllegalArgumentException("只有待打印或可用的定数包标签可以打印");
@@ -471,13 +476,18 @@ public class PackingTaskService {
             throw new IllegalArgumentException("备注不能超过 500 字");
         }
 
-        Map<String, Object> label = jdbcTemplate.queryForMap("""
-                SELECT label_id AS labelId, label_no AS labelNo, status, warehouse_id AS warehouseId,
-                       product_id AS productId, package_quantity AS packageQuantity
-                  FROM quota_package_label
-                 WHERE label_no = ?
-                   FOR UPDATE
-                """, labelNo);
+        Map<String, Object> label;
+        try {
+            label = jdbcTemplate.queryForMap("""
+                    SELECT label_id AS labelId, label_no AS labelNo, status, warehouse_id AS warehouseId,
+                           product_id AS productId, package_quantity AS packageQuantity
+                      FROM quota_package_label
+                     WHERE label_no = ?
+                       FOR UPDATE
+                    """, labelNo);
+        } catch (org.springframework.dao.EmptyResultDataAccessException ex) {
+            throw new IllegalArgumentException("定数包标签不存在");
+        }
         if (!"available".equals(String.valueOf(label.get("status")))) {
             throw new IllegalArgumentException("只有可用的定数包标签可以解包");
         }

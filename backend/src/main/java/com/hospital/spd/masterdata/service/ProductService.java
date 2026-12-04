@@ -78,6 +78,8 @@ public class ProductService {
         appendLike(where, args, "m.manufacturer_name", params.get("manufacturerName"));
         appendLike(where, args, "s.supplier_name", params.get("supplierName"));
         appendLike(where, args, "p.purchase_price", params.get("price"));
+        appendStatus(where, args, "p.status", params.get("status"));
+        appendVendorKeyword(where, args, params.get("vendorKeyword"));
         appendBoolean(where, args, "p.is_centralized_procurement", params.get("isCentralized"));
         appendBoolean(where, args, "p.is_domestic", params.get("isDomestic"));
         appendBoolean(where, args, "p.is_quota_managed", params.get("isQuotaManaged"));
@@ -142,6 +144,7 @@ public class ProductService {
                        CASE p.is_key_monitored WHEN 1 THEN '是' ELSE '否' END AS keyMonitored,
                        COALESCE(p.tender_sub_code, '-') AS tenderSubCode,
                        p.unit AS unit, p.purchase_price AS price,
+                       p.conversion_rate AS conversionRate, p.purchase_unit AS purchaseUnit,
                        CASE p.status WHEN 1 THEN '启用' ELSE '停用' END AS status,
                        DATE_FORMAT(p.create_time, '%Y-%m-%d %H:%i:%s') AS createTime,
                        DATE_FORMAT(p.update_time, '%Y-%m-%d %H:%i:%s') AS updateTime
@@ -286,7 +289,7 @@ public class ProductService {
 
     /** 导出医院商品 */
     public List<Map<String, Object>> exportHospitalProducts(Map<String, String> params) {
-        return hospitalProducts(params).rows();
+        return com.hospital.spd.common.PagedExport.collect(this::hospitalProducts, params);
     }
 
     /** 查询商品详情 */
@@ -521,6 +524,16 @@ public class ProductService {
 
     private String nextApplicationNo() {
         return documentNumberService.next(DocumentKind.PENDING_PRODUCT_APPLICATION);
+    }
+
+    private static void appendVendorKeyword(StringBuilder sql, List<Object> args, String value) {
+        if (isBlank(value)) {
+            return;
+        }
+        String like = "%" + value.trim() + "%";
+        sql.append(" AND (m.manufacturer_name LIKE ? OR s.supplier_name LIKE ?)");
+        args.add(like);
+        args.add(like);
     }
 
     private static String normalizeApplicationType(String value) {

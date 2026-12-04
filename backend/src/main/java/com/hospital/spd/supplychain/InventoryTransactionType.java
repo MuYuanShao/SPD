@@ -7,10 +7,11 @@ import java.util.Map;
 /** Defines the stable inventory-ledger transaction taxonomy exposed by the API. */
 public enum InventoryTransactionType {
     RECEIVING_IN("receiving_in", "验收入库", "quantity"),
-    QUOTA_PACK_IN("quota_pack_in", "打包入库", "quantity"),
+    QUOTA_PACK_IN("quota_pack_in", "打包出库", "quantity"),
     QUOTA_UNPACK("quota_unpack", "解包", "quantity"),
     SECONDARY_IN("secondary_in", "二级库入库", "quantity"),
     TERTIARY_IN("tertiary_in", "三级库入库", "quantity"),
+    PRIMARY_OUT("primary_out", "一级库出库", "quantity"),
     SECONDARY_OUT("secondary_out", "二级库出库", "quantity"),
     TERTIARY_OUT("tertiary_out", "三级库出库", "quantity"),
     SUPPLIER_RETURN_OUT("supplier_return_out", "供应商退货出库", "quantity"),
@@ -36,6 +37,11 @@ public enum InventoryTransactionType {
         if ("purchase_receive_in".equals(eventType)) return RECEIVING_IN;
         if ("quota_pack_out".equals(eventType)) return QUOTA_PACK_IN;
         if ("quota_unpack_in".equals(eventType) || "quota_terminate_in".equals(eventType)) return QUOTA_UNPACK;
+        if ("high_value_billing_deduct".equals(eventType) || "department_consumption_out".equals(eventType)
+                || "delivery_loose_out".equals(eventType) || "recall_isolate".equals(eventType)
+                || "stocktaking_loss".equals(eventType)) {
+            return PRIMARY_OUT;
+        }
         if (warehouseType != null && warehouseType.contains("三级")) {
             return direction > 0 ? TERTIARY_IN : TERTIARY_OUT;
         }

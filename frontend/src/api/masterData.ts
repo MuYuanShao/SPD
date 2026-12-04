@@ -240,6 +240,7 @@ export interface WarehousePayload {
 
 export interface WarehouseProductOption {
   selectable?: number
+  maintained?: number
   productCode: string
   productName: string
   specModel: string
@@ -428,27 +429,11 @@ export async function submitHospitalProducts(payload: ProductSubmitPayload) {
 /**
  * 导出医院商品目录的全部匹配数据。
  *
- * `/master-data/hospital-products/export` 与列表接口共用同一个分页查询，
- * 单次请求最多返回 `PageRequest.MAX_SIZE`（200）行。
- * 导出按钮的语义是「导出当前筛选条件下的全部数据」，
- * 因此这里按 200 行一页循环翻页，避免只导出了当前列表页。
- *
- * @param query - 导出筛选条件（不含分页参数）
- * @returns 全部匹配的商品数据列表
+ * 后端 `/master-data/hospital-products/export` 已改为内部循环取全量，
+ * 前端只需透传筛选条件，不再重复翻页。
  */
 export async function exportAllHospitalProducts(query: MasterDataQuery = {}) {
-  const pageSize = 200
-  const rows: Record<string, unknown>[] = []
-  let page = 1
-  for (;;) {
-    const chunk = await getData<Record<string, unknown>[]>('/master-data/hospital-products/export', {
-      params: { ...query, page: String(page), size: String(pageSize) }
-    })
-    rows.push(...chunk)
-    if (chunk.length < pageSize) break
-    page += 1
-  }
-  return rows
+  return getData<Record<string, unknown>[]>('/master-data/hospital-products/export', { params: query })
 }
 
 /**

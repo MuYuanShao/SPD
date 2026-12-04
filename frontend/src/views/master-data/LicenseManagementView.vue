@@ -32,6 +32,10 @@ import {
   type LicenseType
 } from '../../api/licenses'
 import { useFillHeightTable } from '../../composables/useFillHeightTable'
+import { useAuthStore } from '../../stores/auth'
+
+const authStore = useAuthStore()
+const canWrite = computed(() => authStore.canWrite('license-management'))
 
 const tabs: Array<{ type: LicenseType; label: string; ownerLabel: string }> = [
   { type: 'product', label: '商品证照', ownerLabel: '商品' },
@@ -216,13 +220,17 @@ function selectFormAttachments(event: Event) {
       invalid.push(file.name)
       continue
     }
+    if (file.size > 20 * 1024 * 1024) {
+      invalid.push(`${file.name}（超过20MB）`)
+      continue
+    }
     if (!formAttachmentFiles.value.some(existing => existing.name === file.name
         && existing.size === file.size && existing.lastModified === file.lastModified)) {
       formAttachmentFiles.value.push(file)
     }
   }
   input.value = ''
-  if (invalid.length) notify.warning(`以下文件为空或格式不支持：${invalid.join('、')}。请选择 PDF 或图片文件。`)
+  if (invalid.length) notify.warning(`以下文件为空、超过20MB或格式不支持：${invalid.join('、')}。请选择 PDF 或图片文件。`)
 }
 
 function openCreateModal() {
@@ -515,7 +523,7 @@ onUnmounted(closePreview)
         </SpdButton>
       </div>
       <div class="md-table-toolbar-main">
-        <SpdButton tone="primary" @click="openCreateModal">
+        <SpdButton v-if="canWrite" tone="primary" @click="openCreateModal">
           <template #icon><Plus :size="16" /></template>
           新增{{ activeTabInfo.label }}
         </SpdButton>
@@ -697,7 +705,7 @@ ref="licenseColSettingsPopRef"
           <template #default="{ row }">
             <div class="ulc-actions">
               <button
-                v-if="row.sourceSystem !== 'MCP-UI'"
+                v-if="canWrite && row.sourceSystem !== 'MCP-UI'"
                 type="button"
                 class="ulc-action"
                 :disabled="formLoading"
@@ -706,7 +714,7 @@ ref="licenseColSettingsPopRef"
                 <Pencil :size="14" /> 编辑
               </button>
               <button
-                v-if="row.sourceSystem !== 'MCP-UI'"
+                v-if="canWrite && row.sourceSystem !== 'MCP-UI'"
                 type="button"
                 class="ulc-action"
                 :disabled="formLoading"
@@ -721,7 +729,7 @@ ref="licenseColSettingsPopRef"
                 <FileText :size="14" /> 附件
               </button>
               <button
-                v-if="row.sourceSystem !== 'MCP-UI'"
+                v-if="canWrite && row.sourceSystem !== 'MCP-UI'"
                 type="button"
                 class="ulc-action is-danger"
                 @click="confirmRemove(row)"
@@ -1022,7 +1030,7 @@ ref="licenseColSettingsPopRef"
         <div class="la-dialog-body">
           <div class="la-attachment-list">
             <p v-if="attachmentLicense?.sourceSystem === 'MCP-UI'">来源证照由MCP下发并经院内审批生效，变更请在MCP-UI发起。</p>
-            <div v-else class="la-upload-row">
+            <div v-else-if="canWrite" class="la-upload-row">
               <label class="lf-btn lf-btn-secondary">
                 <Upload :size="15" /> 上传附件
                 <input type="file" hidden accept=".pdf,.png,.jpg,.jpeg,.gif,.webp" @change="handleUpload" />

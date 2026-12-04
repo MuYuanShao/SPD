@@ -178,7 +178,10 @@ async function loadData() {
   try {
     const page = await fetchClosureList('cold-chain', {
       page: String(currentPage.value),
-      size: String(pageSize.value)
+      size: String(pageSize.value),
+      warehouseName: filterForm.warehouseName,
+      severity: filterForm.severity,
+      status: filterForm.status
     })
     rows.value = page.rows
     totalItems.value = page.total
@@ -369,7 +372,7 @@ const coldChainColSettingsPop = useColSettingsPopover({
           </div>
         </div>
         <div class="cold-panel-actions">
-          <SpdButton label="登记异常" tone="primary" class="cold-register-btn" @click="openExceptionDialog">
+          <SpdButton v-if="auth.hasPermission('cold-chain-monitoring:write')" label="登记异常" tone="primary" class="cold-register-btn" @click="openExceptionDialog">
           <template #icon><Thermometer :size="16" /></template>
         </SpdButton>
         </div>

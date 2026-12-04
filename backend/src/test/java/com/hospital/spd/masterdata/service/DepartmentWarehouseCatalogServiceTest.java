@@ -158,7 +158,7 @@ class DepartmentWarehouseCatalogServiceTest {
                 sql.contains("JOIN warehouse_product_binding")
                         && sql.contains("b.deleted = 0")
                         && sql.contains("b.status = 1")
-                        && sql.contains("NOT EXISTS")
+                        && sql.contains("maintained")
                         && sql.contains("dwc.deleted = 0"));
     }
 }

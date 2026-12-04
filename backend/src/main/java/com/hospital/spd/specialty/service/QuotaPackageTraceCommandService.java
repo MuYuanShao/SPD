@@ -34,7 +34,7 @@ public class QuotaPackageTraceCommandService {
 
     @Transactional
     public Map<String, Object> sign(Map<String, Object> body) {
-        if (permissionGuard != null) permissionGuard.require("quota-package-label:sign");
+        if (permissionGuard != null) permissionGuard.require("udi-traceability:write");
         String code = required(body, "code");
         Map<String, Object> target = traceFlowService.signTarget(code);
         String status = String.valueOf(target.get("status"));
@@ -51,7 +51,7 @@ public class QuotaPackageTraceCommandService {
 
     @Transactional
     public Map<String, Object> consume(Map<String, Object> body) {
-        if (permissionGuard != null) permissionGuard.require("quota-package-label:consume");
+        if (permissionGuard != null) permissionGuard.require("udi-traceability:write");
         return traceFlowService.consumeByCode(body);
     }
 

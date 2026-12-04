@@ -119,28 +119,40 @@ export function useQuotaPackingTaskActions(options: {
   }
 
   async function approveTask(row: PackingTaskRow) {
-    const result = await confirmPackingTask(row.taskNo)
-    setResult(`${result.taskNo} 已确认，生成待打印标签 ${result.labels.join('、')}`)
-    await options.showGeneratedLabels?.(result.labels)
-    await options.reload()
+    try {
+      const result = await confirmPackingTask(row.taskNo)
+      setResult(`${result.taskNo} 已确认，生成待打印标签 ${result.labels.join('、')}`)
+      await options.showGeneratedLabels?.(result.labels)
+      await options.reload()
+    } catch (error: any) {
+      setResult(error?.response?.data?.message || error?.message || '打包任务确认失败，请重试', 'error')
+    }
   }
 
   async function cancelTask(row: PackingTaskRow) {
     if (!await confirmAction(`确认取消打包任务 ${row.taskNo} 并释放预占散货？`, '取消打包任务', '确认取消')) return
-    const result = await cancelPackingTask(row.taskNo, '页面取消打包任务')
-    setResult(`${result.taskNo} 已取消，预占散货已释放`)
-    options.selectedTaskNo.value = ''
-    options.taskReservations.value = []
-    await options.reload()
+    try {
+      const result = await cancelPackingTask(row.taskNo, '页面取消打包任务')
+      setResult(`${result.taskNo} 已取消，预占散货已释放`)
+      options.selectedTaskNo.value = ''
+      options.taskReservations.value = []
+      await options.reload()
+    } catch (error: any) {
+      setResult(error?.response?.data?.message || error?.message || '打包任务取消失败，请重试', 'error')
+    }
   }
 
   async function terminateTask(row: PackingTaskRow) {
     if (!await confirmAction(`确认终止打包任务 ${row.taskNo}？仅未进入配送、签收、消耗或结算的标签可回退。`, '终止打包任务', '确认终止')) return
-    const result = await terminatePackingTask(row.taskNo, '页面终止打包任务并退回散货库存')
-    setResult(`${result.taskNo} 已终止，退回散货 ${result.restoredLooseQty}`)
-    options.selectedTaskNo.value = ''
-    options.taskReservations.value = []
-    await options.reload()
+    try {
+      const result = await terminatePackingTask(row.taskNo, '页面终止打包任务并退回散货库存')
+      setResult(`${result.taskNo} 已终止，退回散货 ${result.restoredLooseQty}`)
+      options.selectedTaskNo.value = ''
+      options.taskReservations.value = []
+      await options.reload()
+    } catch (error: any) {
+      setResult(error?.response?.data?.message || error?.message || '打包任务终止失败，请重试', 'error')
+    }
   }
 
   async function viewTaskReservations(row: PackingTaskRow) {
@@ -155,10 +167,14 @@ export function useQuotaPackingTaskActions(options: {
   }
 
   async function recalculateTask(row: PackingTaskRow) {
-    const result = await recalculatePackingTask(row.taskNo)
-    setResult(`${result.taskNo} 已重算，预占散货 ${result.reservedLooseQty}`)
-    await viewTaskReservations(row)
-    await options.reload()
+    try {
+      const result = await recalculatePackingTask(row.taskNo)
+      setResult(`${result.taskNo} 已重算，预占散货 ${result.reservedLooseQty}`)
+      await viewTaskReservations(row)
+      await options.reload()
+    } catch (error: any) {
+      setResult(error?.response?.data?.message || error?.message || '打包任务重算失败，请重试', 'error')
+    }
   }
 
   async function unpackLabel(row: PackageLabelRow) {

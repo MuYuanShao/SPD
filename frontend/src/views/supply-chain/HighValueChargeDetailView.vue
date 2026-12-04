@@ -63,7 +63,7 @@ function switchTab(tab: ChargeTab) {
 const showAllFilters = ref(false)
 const errorMessage = ref('')
 
-const { filters, rows, loading, currentPage, pageSize, totalItems,
+const { filters, rows, loading, currentPage, pageSize, totalItems, summary: chargeSummary,
   loadData, search, reset, changePage, changePageSize, notify, confirm } = useChargeDetailQuery()
 
 /* ---------------------------------------------------------------------
@@ -161,8 +161,8 @@ function money(value: number | null, digits = 2) {
 const summary = computed(() => {
   const list = rows.value
   const total = totalItems.value
-  const totalAmount = list.reduce((sum, row) => sum + (row.chargeAmount || 0), 0)
-  const totalQty = list.reduce((sum, row) => sum + (row.chargeQuantity || 0), 0)
+  const totalAmount = chargeSummary.value.totalAmount
+  const totalQty = chargeSummary.value.totalQuantity
   const udiCount = list.filter((row) => !!row.udiCode).length
   const patientSet = new Set<string>()
   for (const row of list) {
@@ -173,8 +173,8 @@ const summary = computed(() => {
     { label: '当前明细', value: total, tone: 'blue', icon: Layers },
     { label: '收费总金额', value: '¥' + money(totalAmount), tone: 'green', icon: Wallet, raw: totalAmount },
     { label: '收费总数量', value: String(totalQty), tone: 'amber', icon: Pill, raw: totalQty },
-    { label: '已绑 UDI', value: `${udiCount} 条`, tone: 'cyan', icon: ShieldCheck, raw: udiCount },
-    { label: '患者数', value: `${patientSet.size} 人`, tone: 'purple', icon: User, raw: patientSet.size },
+    { label: '本页已绑 UDI', value: `${udiCount} 条`, tone: 'cyan', icon: ShieldCheck, raw: udiCount },
+    { label: '本页患者数', value: `${patientSet.size} 人`, tone: 'purple', icon: User, raw: patientSet.size },
     { label: '平均单价', value: '¥' + money(avgPrice, 4), tone: 'red', icon: BarChart3, raw: avgPrice }
   ]
 })

@@ -39,6 +39,21 @@ class CampusServiceTest {
         verify(jdbc).queryForObject(contains("MAX("), eq(Long.class));
     }
 
+    @Test
+    void renameCascadesDepartmentAndWarehouseCampusNames() {
+        when(jdbc.queryForList(contains("SELECT campus_name FROM campus"), eq(String.class), eq("XQ001")))
+                .thenReturn(java.util.List.of("旧院区"));
+        when(jdbc.update(contains("UPDATE sys_dept"), eq("新院区"), eq("旧院区"))).thenReturn(1);
+        when(jdbc.update(contains("UPDATE warehouse"), eq("新院区"), eq("旧院区"))).thenReturn(1);
+        when(jdbc.update(contains("UPDATE campus"), eq("新院区"), isNull(), isNull(), isNull(), eq(0), eq(1), eq("XQ001")))
+                .thenReturn(1);
+
+        assertThat(service.updateCampus("XQ001", new CampusUpsertRequest(
+                "XQ001", "新院区", null, null, null, 0, 1))).containsEntry("updatedRows", 1);
+        verify(jdbc).update(contains("UPDATE sys_dept"), eq("新院区"), eq("旧院区"));
+        verify(jdbc).update(contains("UPDATE warehouse"), eq("新院区"), eq("旧院区"));
+    }
+
     private static DuplicateKeyException duplicate(String index) {
         return new DuplicateKeyException("duplicate", new SQLIntegrityConstraintViolationException(
                 "Duplicate entry 'fixture' for key 'campus." + index + "'", "23000", 1062));

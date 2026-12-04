@@ -194,11 +194,14 @@ body .el-date-editor .el-input__inner::placeholder {
     .udi-page,
     .cold-chain-page,
     .stock-return-page,
+    .return-page,
     .picking-page,
+    .picking-record-page,
     .invoice-page,
     .workbench-page,
     .inventory-page,
     .high-value-page,
+    .charge-detail-page,
     .dept-req-page
   ) :is(.hospital-catalog-panel, .delivery-workspace-card, .picking-workbench) {
   flex: 1 1 auto !important;
@@ -217,11 +220,14 @@ body .el-date-editor .el-input__inner::placeholder {
     .udi-page,
     .cold-chain-page,
     .stock-return-page,
+    .return-page,
     .picking-page,
+    .picking-record-page,
     .invoice-page,
     .workbench-page,
     .inventory-page,
     .high-value-page,
+    .charge-detail-page,
     .dept-req-page
   ):has(> .hospital-catalog-panel + .hospital-catalog-panel) > .hospital-catalog-panel,
 .spd-content-inner > :is(
@@ -232,11 +238,14 @@ body .el-date-editor .el-input__inner::placeholder {
     .udi-page,
     .cold-chain-page,
     .stock-return-page,
+    .return-page,
     .picking-page,
+    .picking-record-page,
     .invoice-page,
     .workbench-page,
     .inventory-page,
     .high-value-page,
+    .charge-detail-page,
     .dept-req-page
   ):has(> .picking-workbench + .picking-workbench) > .picking-workbench {
   min-height: auto !important;
@@ -986,4 +995,3 @@ body .el-date-editor .el-input__inner::placeholder {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-

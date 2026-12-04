@@ -1,0 +1,22 @@
+/* 基础数据管理键盘可达性：统一可见焦点环，避免 :focus { outline:none } 造成键盘用户迷失。 */
+.md-partner-page button:focus-visible,
+.md-partner-page a:focus-visible,
+.md-partner-page input:focus-visible,
+.md-partner-page select:focus-visible,
+.md-partner-page textarea:focus-visible,
+.md-partner-page [tabindex]:focus-visible,
+.master-page button:focus-visible,
+.master-page a:focus-visible,
+.master-page input:focus-visible,
+.master-page select:focus-visible,
+.master-page textarea:focus-visible,
+.master-page [tabindex]:focus-visible,
+.quota-package-page button:focus-visible,
+.quota-package-page a:focus-visible,
+.quota-package-page input:focus-visible,
+.quota-package-page select:focus-visible,
+.quota-package-page textarea:focus-visible,
+.quota-package-page [tabindex]:focus-visible {
+  outline: 2px solid var(--spd-c-primary, #1f6f6d) !important;
+  outline-offset: 2px !important;
+}

@@ -92,7 +92,7 @@ public class AuditLogQueryService {
     public Map<String, Object> detail(long auditId) {
         List<Map<String, Object>> rows = jdbcTemplate.query(DETAIL_SQL, this::mapRow, auditId);
         if (rows.isEmpty()) {
-            return Map.of("audit", null);
+            return java.util.Collections.singletonMap("audit", null);
         }
         return Map.of("audit", rows.get(0));
     }
@@ -111,8 +111,16 @@ public class AuditLogQueryService {
 
     private void applyFilters(Map<String, String> params, StringBuilder where, List<Object> args) {
         appendLike(where, args, "a.operator_name", params.get("operatorName"));
-        appendLike(where, args, "a.operation_type", params.get("operationType"));
-        appendLike(where, args, "a.biz_type", params.get("bizType"));
+        String operationType = params.get("operationType");
+        if (operationType != null && !operationType.isBlank()) {
+            where.append(" AND a.operation_type = ?");
+            args.add(operationType.trim());
+        }
+        String bizType = params.get("bizType");
+        if (bizType != null && !bizType.isBlank()) {
+            where.append(" AND a.biz_type = ?");
+            args.add(bizType.trim());
+        }
         appendLike(where, args, "a.biz_id", params.get("bizId"));
         appendLike(where, args, "a.ip_address", params.get("ipAddress"));
         appendLike(where, args, "a.remark", params.get("remark"));

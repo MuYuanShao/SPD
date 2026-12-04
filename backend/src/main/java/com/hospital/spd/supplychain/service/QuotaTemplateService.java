@@ -129,18 +129,37 @@ public class QuotaTemplateService {
         String baseUnit = String.valueOf(product.get("unit"));
         String templateName = (String) product.get("productName");
         String productCode = String.valueOf(product.get("productCode")).trim();
+        Long deptId = isBlank(request.deptName()) ? null : resolveDeptId(request.deptName());
         String templateCode = isBlank(request.templateCode())
                 ? nextTemplateCode(productCode)
                 : request.templateCode().trim();
-        ensureTemplateNotDuplicate(templateCode, null, ((Number) product.get("productId")).longValue());
+        ensureTemplateNotDuplicate(templateCode, deptId, ((Number) product.get("productId")).longValue());
 
         Long existingTemplateId = findTemplateId(templateCode);
         int versionNo = 1;
+        int templateStatus = 1;
         if (existingTemplateId != null) {
-            Integer currentVersion = jdbcTemplate.queryForObject(
-                    "SELECT version_no FROM quota_package_template WHERE template_id = ? FOR UPDATE",
-                    Integer.class, existingTemplateId);
+            Map<String, Object> existing = jdbcTemplate.queryForMap("""
+                    SELECT version_no, status, dept_id,
+                           (SELECT qpti.product_id
+                              FROM quota_package_template_item qpti
+                             WHERE qpti.template_id = qpt.template_id AND qpti.deleted = 0
+                             ORDER BY qpti.item_id DESC LIMIT 1) AS product_id
+                      FROM quota_package_template qpt
+                     WHERE template_id = ? AND is_current = 1
+                     FOR UPDATE
+                    """, existingTemplateId);
+            long existingProductId = ((Number) existing.get("product_id")).longValue();
+            if (existingProductId != ((Number) product.get("productId")).longValue()) {
+                throw new IllegalArgumentException("模板编码已被其它商品使用，不能跨商品升级版本");
+            }
+            Object existingDeptId = existing.get("dept_id");
+            if (!java.util.Objects.equals(existingDeptId == null ? null : ((Number) existingDeptId).longValue(), deptId)) {
+                throw new IllegalArgumentException("模板编码已属于其它科室，不能跨科室升级版本");
+            }
+            Integer currentVersion = (Integer) existing.get("version_no");
             versionNo = (currentVersion == null ? 1 : currentVersion) + 1;
+            templateStatus = ((Number) existing.get("status")).intValue();
             jdbcTemplate.update("""
                     UPDATE quota_package_template
                        SET is_current = 0, status = 0, effective_to = NOW()
@@ -148,16 +167,20 @@ public class QuotaTemplateService {
                     """, existingTemplateId);
         }
         int insertedVersion = versionNo;
+        int insertedStatus = templateStatus;
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcTemplate.update(connection -> {
             PreparedStatement ps = connection.prepareStatement("""
                     INSERT INTO quota_package_template
                       (template_code, template_name, version_no, is_current, dept_id, status, effective_from)
-                    VALUES (?, ?, ?, 1, NULL, 1, NOW())
+                    VALUES (?, ?, ?, 1, ?, ?, NOW())
                     """, Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, templateCode);
             ps.setString(2, templateName);
             ps.setInt(3, insertedVersion);
+            if (deptId == null) ps.setNull(4, java.sql.Types.BIGINT);
+            else ps.setLong(4, deptId);
+            ps.setInt(5, insertedStatus);
             return ps;
         }, keyHolder);
         Long templateId = Objects.requireNonNull(keyHolder.getKey()).longValue();
@@ -189,10 +212,14 @@ public class QuotaTemplateService {
     public Map<String, Object> disableTemplate(String templateCode) {
         permissionGuard.require("quota-template-maintenance:write");
 
-        Long templateId = jdbcTemplate.queryForObject(
-                "SELECT template_id FROM quota_package_template WHERE template_code = ? AND is_current = 1 AND deleted = 0",
-                Long.class,
-                templateCode.trim());
+        Long templateId;
+        try {
+            templateId = jdbcTemplate.queryForObject(
+                    "SELECT template_id FROM quota_package_template WHERE template_code = ? AND is_current = 1 AND deleted = 0",
+                    Long.class, templateCode.trim());
+        } catch (org.springframework.dao.EmptyResultDataAccessException ex) {
+            throw new IllegalArgumentException("定数包模板不存在、已停用或不是当前版本");
+        }
         jdbcTemplate.update("UPDATE quota_package_template SET status = 0 WHERE template_id = ?", templateId);
         support.writeAudit("quota_package", "disable_quota_template", templateId, templateCode, "disable quota template");
         return Map.of("templateCode", templateCode, "status", "disabled");
@@ -202,10 +229,14 @@ public class QuotaTemplateService {
     public Map<String, Object> enableTemplate(String templateCode) {
         permissionGuard.require("quota-template-maintenance:write");
 
-        Long templateId = jdbcTemplate.queryForObject(
-                "SELECT template_id FROM quota_package_template WHERE template_code = ? AND is_current = 1 AND deleted = 0",
-                Long.class,
-                templateCode.trim());
+        Long templateId;
+        try {
+            templateId = jdbcTemplate.queryForObject(
+                    "SELECT template_id FROM quota_package_template WHERE template_code = ? AND is_current = 1 AND deleted = 0",
+                    Long.class, templateCode.trim());
+        } catch (org.springframework.dao.EmptyResultDataAccessException ex) {
+            throw new IllegalArgumentException("定数包模板不存在、已停用或不是当前版本");
+        }
         jdbcTemplate.update("UPDATE quota_package_template SET status = 1 WHERE template_id = ?", templateId);
         support.writeAudit("quota_package", "enable_quota_template", templateId, templateCode, "enable quota template");
         return Map.of("templateCode", templateCode, "status", "enabled");
@@ -510,6 +541,13 @@ public class QuotaTemplateService {
         throw new IllegalArgumentException("定数包单位必须是商品的基本单位或采购单位");
     }
 
+    private Long resolveDeptId(String deptName) {
+        List<Long> ids = jdbcTemplate.queryForList(
+                "SELECT dept_id FROM sys_dept WHERE dept_name = ? AND deleted = 0 AND status = 1 LIMIT 1",
+                Long.class, deptName.trim());
+        return ids.isEmpty() ? null : ids.get(0);
+    }
+
     private void ensureTemplateNotDuplicate(String templateCode, Long deptId, Long productId) {
         Integer count = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*)
@@ -523,17 +561,6 @@ public class QuotaTemplateService {
         if (count != null && count > 0) {
             throw new IllegalArgumentException("同一商品已存在启用中的定数包模板");
         }
-    }
-
-    private Long ensureDept(String deptName) {
-        List<Long> ids = jdbcTemplate.queryForList(
-                "SELECT dept_id FROM sys_dept WHERE dept_name = ? AND deleted = 0 LIMIT 1",
-                Long.class,
-                deptName.trim());
-        if (!ids.isEmpty()) {
-            return ids.get(0);
-        }
-        throw new IllegalArgumentException("科室不存在或已停用");
     }
 
     private static void appendLike(StringBuilder sql, List<Object> args, String column, String value) {

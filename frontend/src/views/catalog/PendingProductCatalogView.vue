@@ -599,18 +599,11 @@ function approvalStatusChipTone(tone?: string): SpdStatusChipTone {
   return map[tone ?? ''] ?? 'neutral'
 }
 
-/** 审批状态本地过滤：仅保留匹配状态的行 */
-const filteredRows = computed(() => {
-  const status = approvalStatusFilter.value
-  if (!status) return rows.value
-  return rows.value.filter((row) => row.status === status)
-})
+/** 服务端已按 approvalStep 过滤，这里不再重复按行状态过滤。 */
+const filteredRows = computed(() => rows.value)
 
 /** 本地过滤后的总数（状态筛选不改变分页总数口径） */
-const displayTotal = computed(() => {
-  if (!approvalStatusFilter.value) return totalItems.value
-  return filteredRows.value.length
-})
+const displayTotal = computed(() => totalItems.value)
 
 async function loadApplications() {
   if (!active.value || route.name !== 'pending-product-catalog') { needsReload = true; return }
@@ -837,8 +830,7 @@ onUnmounted(() => document.removeEventListener('click', handleOutsideClick))
           <label>
             <span>审批状态</span>
             <el-select v-model="approvalStatusFilter" placeholder="全部状态" clearable popper-class="spd-select-popper" aria-label="审批状态">
-              <el-option label="初审中" value="初审中" />
-              <el-option label="复审中" value="复审中" />
+              <el-option v-for="option in approvalStatusOptions" :key="option" :label="option" :value="option" />
             </el-select>
           </label>
         </SpdFilterBar>

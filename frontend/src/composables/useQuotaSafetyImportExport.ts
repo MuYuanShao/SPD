@@ -33,15 +33,23 @@ export function useQuotaSafetyImportExport(options: {
   }
 
   async function exportSafetyRows() {
-    const exportData = await fetchQuotaSafety({
-      page: '1',
-      size: String(Math.max(options.safetyPagination.total || options.safetyRows.value.length || 20, 20)),
-      deptName: options.query.deptName,
-      productCode: options.query.productCode,
-      productName: options.query.productName
-    })
+    const pageSize = 200
+    const rows: QuotaSafetyRow[] = []
+    let page = 1
+    for (;;) {
+      const exportData = await fetchQuotaSafety({
+        page: String(page),
+        size: String(pageSize),
+        deptName: options.query.deptName,
+        productCode: options.query.productCode,
+        productName: options.query.productName
+      })
+      rows.push(...exportData.rows)
+      if (exportData.rows.length < pageSize || rows.length >= exportData.total) break
+      page += 1
+    }
     const header = ['科室名称', '模板编码', '商品编码', '商品名称', '安全下限', '安全上限', '状态', '更新时间']
-    const lines = exportData.rows.map((item) =>
+    const lines = rows.map((item) =>
       [
         item.deptName,
         item.templateCode,

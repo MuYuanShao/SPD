@@ -2036,7 +2036,7 @@ ref="deptReqSmartColSettingsPopRef"
 .dept-req-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 80;
+  z-index: var(--spd-modal-z-max, 100099);
   display: flex;
   align-items: center;
   justify-content: center;

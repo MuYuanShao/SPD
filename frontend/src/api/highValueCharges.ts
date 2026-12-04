@@ -1,4 +1,4 @@
-import { getData, type PageResult } from './http'
+import { getServerPage, type PageResult } from './http'
 
 /** Fields projected by the charge-detail read model; amounts are never recomputed in the UI. */
 export interface HighValueChargeDetail {
@@ -39,5 +39,5 @@ export interface ChargeDetailFilters {
 }
 
 export function fetchHighValueCharges(params: ChargeDetailFilters & { page: number; size: number }, signal?: AbortSignal) {
-  return getData<PageResult<HighValueChargeDetail>>('/operational-closure/lists/high-value', { params, signal })
+  return getServerPage<PageResult<HighValueChargeDetail>>('/operational-closure/lists/high-value', { params, signal })
 }

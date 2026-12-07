@@ -78,6 +78,7 @@ public class DashboardService {
                 "trend", loadTrend(),
                 "departments", loadDepartmentCosts(),
                 "exceptions", loadExceptions(),
+                "exceptionTotal", loadExceptionTotal(),
                 "notices", List.of()
         );
     }
@@ -145,6 +146,26 @@ public class DashboardService {
         args.addAll(recallScope.args());
         return queryForList("""
                 SELECT * FROM (
+                """ + exceptionUnion(coldScope, recallScope) + ") risks ORDER BY eventTime DESC LIMIT 8", args);
+    }
+
+    /**
+     * 异常总数：与列表同源、同数据权限，仅用于展示「已列 N · 共 M」，
+     * 避免前端把列表的 LIMIT 8 误当成总量。
+     */
+    private long loadExceptionTotal() {
+        Scope coldScope = scope(" WHERE 1 = 1", "coldWarehouse.dept_id", null);
+        Scope recallScope = scope(" WHERE 1 = 1", "recallWarehouse.dept_id", null);
+        List<Object> args = new ArrayList<>(coldScope.args());
+        args.addAll(recallScope.args());
+        Long total = queryForObject("SELECT COUNT(*) FROM (" + exceptionUnion(coldScope, recallScope) + ") risks",
+                Long.class, args);
+        return total == null ? 0L : total;
+    }
+
+    /** 冷链与召回异常的合并查询体，列表与计数共用，保证口径一致。 */
+    private String exceptionUnion(Scope coldScope, Scope recallScope) {
+        return """
                   SELECT cce.event_no AS bizNo, 'cold_chain' AS riskEvents, cce.product_name AS title,
                          CONCAT('temperature ', cce.temperature, ' / ', cce.severity) AS reason,
                          cce.status, cce.event_time AS eventTime
@@ -158,8 +179,7 @@ public class DashboardService {
                     FROM recall_event re
                     LEFT JOIN warehouse recallWarehouse
                       ON recallWarehouse.warehouse_name = re.warehouse_name AND recallWarehouse.deleted = 0
-                """ + recallScope.where()
-                + ") risks ORDER BY eventTime DESC LIMIT 8", args);
+                """ + recallScope.where();
     }
 
     private Scope scope(String initialWhere, String deptColumn, String ownerColumn) {

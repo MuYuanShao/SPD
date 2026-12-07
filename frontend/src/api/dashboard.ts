@@ -23,6 +23,8 @@ export interface DashboardData {
     status: string
     eventTime: string
   }>
+  /** 异常总数（列表受 LIMIT 8 截断，用它展示「已列 N · 共 M」） */
+  exceptionTotal?: number
   notices: Array<{
     title: string
     detail: string
@@ -72,3 +74,4 @@ export async function fetchHomeWorkbench(signal?: AbortSignal) {
   if (!Object.values(data.alerts).every(value => Number.isFinite(value) && value >= 0)) throw new Error('首页预警数据格式异常')
   return data
 }
+

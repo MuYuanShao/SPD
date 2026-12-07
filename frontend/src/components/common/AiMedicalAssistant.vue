@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { chatWithAi } from '../../api/aiAssistant'
+import { useAiAssistantVisibility } from '../../composables/useAiAssistant'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
@@ -7,6 +8,7 @@ import {
   Boxes,
   ChevronRight,
   GripVertical,
+  EyeOff,
   Image,
   Minus,
   Pause,
@@ -405,6 +407,13 @@ function closeAssistant() {
   open.value = false
 }
 
+/* 隐藏悬浮球：关闭面板并从顶部导航的开关同步隐藏（状态持久化在 localStorage） */
+const { hide: hideAssistantBall } = useAiAssistantVisibility()
+function hideBall() {
+  open.value = false
+  hideAssistantBall()
+}
+
 async function submitPrompt(value = prompt.value) {
   const normalized = value.trim() || (selectedImage.value ? '请识别这张图片中的耗材信息。' : '')
   if (!normalized || busy.value) return
@@ -538,6 +547,14 @@ onBeforeUnmount(() => {
             </span>
           </button>
           <div class="ai-medical-window-actions">
+            <button
+              type="button"
+              title="隐藏悬浮球（可从顶部导航重新开启）"
+              aria-label="隐藏AI医护助手悬浮球"
+              @click="hideBall"
+            >
+              <EyeOff :size="19" />
+            </button>
             <button type="button" aria-label="最小化AI医护助手" @click="closeAssistant">
               <Minus :size="19" />
             </button>
@@ -1308,3 +1325,4 @@ onBeforeUnmount(() => {
   }
 }
 </style>
+

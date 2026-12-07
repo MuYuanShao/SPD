@@ -10,11 +10,12 @@ import { computed, ref, watch, onMounted, onUnmounted, reactive } from 'vue'
 import { useRoute, useRouter, RouterLink } from 'vue-router'
 import { X, Minus, Trash2, MoreHorizontal } from '@lucide/vue'
 import { findFeature, featureRouteTarget } from '../config/featureCatalog'
-import { Box, Bell, RefreshCw, ChevronDown, ChevronRight, Home, Key, LogOut } from '@lucide/vue'
+import { Box, Bell, RefreshCw, ChevronDown, ChevronRight, Home, Key, LogOut, Sparkles } from '@lucide/vue'
 import ThemeSwitcher from '../components/common/ThemeSwitcher.vue'
 import ChangePasswordDialog from '../components/common/ChangePasswordDialog.vue'
 import { useNotify } from '../composables/useNotify'
 import { useAuthStore } from '../stores/auth'
+import { useAiAssistantVisibility } from '../composables/useAiAssistant'
 import { menuGroups } from '../config/menu'
 
 interface TabItem {
@@ -45,6 +46,7 @@ interface MenuUIChild {
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
+const { visible: assistantVisible, toggle: toggleAssistant } = useAiAssistantVisibility()
 const notify = useNotify()
 const changePasswordOpen = ref(false)
 
@@ -424,6 +426,18 @@ watch(
 
         <ThemeSwitcher />
 
+        <button
+          class="spd-icon-btn spd-icon-btn--assistant"
+          :class="{ 'is-off': !assistantVisible }"
+          type="button"
+          :title="assistantVisible ? '关闭 AI 医护助手' : '开启 AI 医护助手'"
+          :aria-pressed="assistantVisible"
+          aria-label="AI 医护助手开关"
+          @click="toggleAssistant"
+        >
+          <Sparkles :size="16" />
+        </button>
+
         <button class="spd-icon-btn" title="消息通知">
           <Bell :size="16" />
         </button>
@@ -541,4 +555,14 @@ watch(
   width: 100%;
   min-width: 0;
 }
+
+/* AI 助手开关：关闭态用降透明度表达，避免误认为禁用 */
+.spd-icon-btn--assistant.is-off {
+  opacity: 0.45;
+}
+.spd-icon-btn--assistant.is-off:hover {
+  opacity: 0.85;
+}
 </style>
+
+

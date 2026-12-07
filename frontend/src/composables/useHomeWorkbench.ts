@@ -59,8 +59,8 @@ export function useHomeWorkbench() {
     { name: '出库', color: '#66a8ec', values: data.value?.trend.map(day => day.outboundAmount / 10000) || [] }
   ])
   const usageSeries = computed<TrendSeries[]>(() => [
-    { name: '耗用金额', type: 'line', color: '#009688', values: data.value?.trend.map(day => day.salesAmount / 10000) || [] },
-    { name: '采购金额', type: 'line', color: '#edac60', values: data.value?.trend.map(day => day.purchaseAmount / 10000) || [] }
+    { name: '耗用', type: 'line', color: '#009688', values: data.value?.trend.map(day => day.salesAmount / 10000) || [] },
+    { name: '采购', type: 'line', color: '#edac60', values: data.value?.trend.map(day => day.purchaseAmount / 10000) || [] }
   ])
   const alertDefinitions = [
     { key: 'lowStock', title: '库存下限预警', tone: 'orange' }, { key: 'expiry', title: '批次效期预警', tone: 'purple' },
@@ -83,3 +83,5 @@ export function useHomeWorkbench() {
   return { loading, error, refresh,
     labels, movementSeries, usageSeries, alerts, todos, todoTotal, notices, status, statusDetail, metric }
 }
+
+

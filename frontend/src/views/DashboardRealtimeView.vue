@@ -11,7 +11,7 @@
  *   ⑥ 术语统一为 入库 / 出库 / 耗用 / 采购；
  *   ⑦ 异常展示「已列 N · 共 M」，不再把 LIMIT 当总数。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   AlertCircle, ArrowRight, BarChart3, Bell, Box, ChevronRight, ClipboardCheck,
   ClipboardList, Database, FileCheck2, Grid2X2, Layers, ListChecks, PackageCheck,
@@ -269,6 +269,18 @@ function formatMoney(value: number) {
 const deptTop = computed(() => (data.value.departments ?? []).slice(0, 5))
 const deptMax = computed(() => Math.max(1, ...deptTop.value.map(item => Number(item.amount) || 0)))
 const deptTotal = computed(() => deptTop.value.reduce((sum, item) => sum + (Number(item.amount) || 0), 0))
+
+/* =========================================================
+ * 图表高度跟随视口：canvas 无法用 CSS clamp，只能按窗口宽度换算
+ * ========================================================= */
+const viewportWidth = ref(typeof window === 'undefined' ? 1440 : window.innerWidth)
+const chartHeight = computed(() => Math.min(380, Math.max(220, Math.round(viewportWidth.value * 0.15))))
+
+function syncViewport() {
+  viewportWidth.value = window.innerWidth
+}
+onMounted(() => window.addEventListener('resize', syncViewport))
+onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
 </script>
 
 <template>
@@ -425,7 +437,7 @@ const deptTotal = computed(() => deptTop.value.reduce((sum, item) => sum + (Numb
             <div class="wb-card-body">
               <TrendChart
                 v-if="hasTrend30" :labels="labels" :series="movementSeries"
-                title="近 30 日出入库金额" :height="380"
+                title="近 30 日出入库金额" :height="chartHeight"
               />
               <div v-else class="wb-empty-block">
                 <BarChart3 :size="22" />
@@ -575,10 +587,12 @@ const deptTotal = computed(() => deptTop.value.reduce((sum, item) => sum + (Numb
  * 约束：限宽 1840 居中；间距 8/10/12 三档；卡片统一 44px 头部
  * ========================================================= */
 .wb {
-  width: 100%;
-  max-width: 1840px;
-  margin: 0 auto;
-  padding: 14px clamp(16px, 1.2vw, 28px) 24px;
+  /* 流式：左右留白随视口在 12–34px 间变化，内容始终占 96% 以上 */
+  --wb-gut: clamp(12px, 1.6vw, 34px);
+  width: calc(100% - var(--wb-gut) * 2);
+  max-width: 2320px;
+  margin-inline: auto;
+  padding: 14px 0 24px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -645,7 +659,7 @@ const deptTotal = computed(() => deptTop.value.reduce((sum, item) => sum + (Numb
 /* ---------- 外壳 ---------- */
 .wb-shell {
   display: grid;
-  grid-template-columns: 320px minmax(0, 1fr);
+  grid-template-columns: clamp(272px, 14.5vw, 360px) minmax(0, 1fr);
   gap: 10px;
   align-items: start;
 }
@@ -691,7 +705,7 @@ const deptTotal = computed(() => deptTop.value.reduce((sum, item) => sum + (Numb
 .wb-pill[data-tone='success'] { color: var(--spd-p-success-text); background: var(--spd-p-success-bg); }
 .wb-pill[data-tone='warn'] { color: var(--spd-p-warning-text); background: var(--spd-p-warning-bg); }
 .wb-pill[data-tone='info'] { color: var(--spd-p-info-text); background: var(--spd-p-info-bg); }
-.wb-card-body { flex: 1; min-width: 0; padding: 12px 14px 14px; display: flex; flex-direction: column; }
+.wb-card-body { flex: 1; min-width: 0; padding: clamp(10px, 0.8vw, 16px) clamp(12px, 0.9vw, 18px); display: flex; flex-direction: column; }
 .wb-card-body--flush { padding: 10px 14px 12px; }
 
 .wb-link {
@@ -764,7 +778,7 @@ const deptTotal = computed(() => deptTop.value.reduce((sum, item) => sum + (Numb
 .wb-metric-label { font-size: 12px; line-height: 1.4; color: var(--spd-p-text-muted); }
 .wb-metric-value {
   display: flex; align-items: baseline; gap: 4px;
-  font-size: clamp(23px, 0.65vw + 12px, 30px);
+  font-size: clamp(22px, 1.5vw, 34px);
   font-weight: 700; line-height: 1.15; letter-spacing: -0.6px;
   font-variant-numeric: tabular-nums;
   color: var(--spd-p-text-strong);
@@ -797,7 +811,7 @@ const deptTotal = computed(() => deptTop.value.reduce((sum, item) => sum + (Numb
 .wb-duo--queue { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); }
 
 /* ---------- 图表 ---------- */
-.wb-spark { flex: 1; min-height: 190px; }
+.wb-spark { flex: 1; min-height: clamp(180px, 12vw, 330px); }
 .wb-spark svg { width: 100%; height: 100%; }
 .wb-spark-grid line { stroke: var(--spd-p-border-subtle); stroke-dasharray: 3 4; }
 .wb-spark-line { fill: none; stroke-width: 1.8; vector-effect: non-scaling-stroke; }
@@ -902,17 +916,17 @@ const deptTotal = computed(() => deptTop.value.reduce((sum, item) => sum + (Numb
 
 /* ---------- 响应式 ---------- */
 @media (max-width: 1500px) {
-  .wb-shell { grid-template-columns: 288px minmax(0, 1fr); }
+  .wb-shell { grid-template-columns: minmax(240px, 264px) minmax(0, 1fr); }
   .wb-duo { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .wb-ribbon { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 }
-@media (max-width: 1180px) {
+@media (max-width: 1360px) {
   .wb-shell { grid-template-columns: minmax(0, 1fr); }
-  .wb-rail { position: static; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+  .wb-rail { position: static; display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
   .wb-duo { grid-template-columns: minmax(0, 1fr); }
   .wb-ribbon { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-  .wb-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .wb-metric:nth-child(3) { border-left: none; }
+  .wb-metrics { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .wb-metric-value { font-size: clamp(18px, 1.5vw, 26px); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -920,6 +934,8 @@ const deptTotal = computed(() => deptTop.value.reduce((sum, item) => sum + (Numb
   .wb-shortcut-list a, .wb-btn, .wb-dept-track i { transition: none; }
 }
 </style>
+
+
 
 
 

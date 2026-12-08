@@ -2848,13 +2848,6 @@ body .qualification-review-dialog.qualification-review-dialog {
   letter-spacing: 0.2px;
 }
 
-/* 详情页各区块之间的呼吸间距 */
-.approval-detail-page .approval-info-grid,
-.approval-detail-page .qualification-card,
-.approval-detail-page .change-diff-section,
-.approval-detail-page .approval-opinion-card {
-  margin-top: 14px;
-}
 
 /* =====================================================================
  * 7. 详情页（查看 / 审批）· 区块底色统一标准化（2026-11）
@@ -2939,9 +2932,9 @@ body .qualification-review-dialog.qualification-review-dialog {
   gap: 0 24px !important;
 }
 
-/* --- 7.4 变更对比表：表头与单元格统一浅灰底，不再用青色块 --- */
+/* --- 7.4 变更对比表：表头使用浅青底，突出变更后的值 --- */
 .approval-detail-page .change-diff-table th {
-  background: var(--spd-bg-page, var(--spd-p-bg-muted)) !important;
+  background: var(--spd-p-primary-bg) !important;
   color: var(--spd-text-secondary) !important;
   border-bottom: 1px solid var(--spd-border-default) !important;
 }
@@ -2952,7 +2945,13 @@ body .qualification-review-dialog.qualification-review-dialog {
 }
 
 .approval-detail-page .change-diff-table td:nth-child(3) {
-  color: var(--spd-text-heading) !important;
+  color: var(--spd-p-primary-strong) !important;
+  background: var(--spd-p-primary-bg);
+}
+
+.approval-detail-page .change-diff-table td.change-diff-empty-value {
+  color: var(--spd-text-secondary) !important;
+  font-weight: 400;
 }
 
 /* --- 7.5 字段区：标签与值之间只用留白，不加底色 ---
@@ -3087,27 +3086,6 @@ body .qualification-review-dialog.qualification-review-dialog {
   border-radius: var(--spd-radius, 6px) !important;
 }
 
-/* --- 7.10 只读查看标记 --- */
-.approval-detail-page .approval-view-flag {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 30px;
-  padding: 0 12px;
-  border: 1px solid var(--spd-border-default);
-  border-radius: var(--spd-radius, 6px);
-  background: var(--spd-bg-page, var(--spd-p-bg-muted));
-  color: var(--spd-text-secondary);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.approval-detail-page .approval-view-flag .el-icon {
-  font-size: 14px;
-  color: var(--spd-text-tertiary);
-}
-
 /* --- 7.11 详情页内的附件区（资质证照）也走统一区块语言 --- */
 .approval-detail-page .qualification-attachments {
   padding-top: 10px;
@@ -3133,62 +3111,7 @@ body .qualification-review-dialog.qualification-review-dialog {
 }
 
 /* 详情页返回按钮：图标与文字对齐 */
-.approval-detail-page .back-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
 
-/* --- 8. 返回按钮：统一品牌青色 + 几何规格与列表操作列「查看」按钮一致 ---
-   用户诉求：
-     「返回待审批目录按钮的高度太小了，要和外面的查看按钮的样式一样，需要统一」
-     「统一为青色」
-
-   因此这里把「查看 / 审批」按钮（.ulc-action）的规格拆成两部分复用：
-     · 几何（高度 / 内边距 / 圆角 / 字号 / 字重 / 行高）→ 照抄 .ulc-action；
-     · 配色（底色 / 边框色 / 文字色）→ 统一使用品牌青色 primary 令牌，
-       不再随申请类型变化，保证全站「返回」类按钮颜色一致。
-
-   几何来源：styles/list/unified-list.css 的
-     `.spd-unified-list .ulc-actions .ulc-action`
-     + styles/components/button-typography.css 的 `--spd-button-font-size`。 */
-.approval-detail-page .back-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  /* 高度与 .ulc-action 一致：min-height 30px（不是状态条的 24px） */
-  min-height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--spd-p-chip-primary-border);
-  border-radius: var(--spd-c-control-radius, 4px);
-  background: var(--spd-p-chip-primary-bg);
-  color: var(--spd-p-chip-primary-text);
-  font-size: var(--spd-button-font-size, var(--spd-font-size-base));
-  font-weight: 600;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.05s ease;
-}
-
-.approval-detail-page .back-button:hover:not(:disabled) {
-  filter: brightness(0.97);
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-.approval-detail-page .back-button:active:not(:disabled) {
-  transform: translateY(1px);
-}
-
-.approval-detail-page .back-button:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.approval-detail-page .back-button .el-icon {
-  font-size: 15px;
-}
 
 /* --- 6. 资质证照信息里的图标（Element Plus） --- */
 .approval-detail-page .qual-item .q-icon {

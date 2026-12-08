@@ -128,13 +128,103 @@ function Assert-SpdInstallSource([string]$BundleRoot, [string]$InstallDir) {
     }
 }
 
-function Wait-SpdHealth([int]$Port, [int]$TimeoutSeconds = 90) {
+function Get-SpdListenerIds([int]$Port) {
+    Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object LocalPort -eq $Port |
+        Select-Object -ExpandProperty OwningProcess -Unique
+}
+
+function Test-SpdJavaIdentity($ProcessInfo, [string]$InstallDir) {
+    if (-not $ProcessInfo) { return $false }
+    $java = Join-Path $InstallDir 'runtime\jdk-17\bin\java.exe'
+    $jar = Join-Path $InstallDir 'app\app.jar'
+    $command = '^\s*(?:"[^"]+"|\S+)\s+-Xrs\s+-jar\s+"' + [regex]::Escape($jar) + '"\s*$'
+    return $ProcessInfo.ExecutablePath -ieq $java -and $ProcessInfo.CommandLine -match $command
+}
+
+function Test-SpdManagedListener([int]$Port, [string]$InstallDir) {
+    $owners = @(Get-SpdListenerIds $Port)
+    if ($owners.Count -ne 1) { return $false }
+    $service = Get-CimInstance Win32_Service -Filter "Name='HospitalSPD'"
+    if (-not $service -or $service.State -ne 'Running') { return $false }
+    $listener = Get-CimInstance Win32_Process -Filter "ProcessId=$($owners[0])"
+    if (-not (Test-SpdJavaIdentity $listener $InstallDir) -or $listener.ParentProcessId -ne $service.ProcessId) { return $false }
+    $wrapper = Get-CimInstance Win32_Process -Filter "ProcessId=$($service.ProcessId)"
+    return $wrapper -and $wrapper.ExecutablePath -ieq (Join-Path $InstallDir 'service\HospitalSPD.exe') -and
+        $wrapper.CreationDate -le $listener.CreationDate
+}
+
+function Assert-SpdPortReleased([int]$Port, [string]$InstallDir, [switch]$CleanOrphan) {
+    $deadline = (Get-Date).AddSeconds(10)
+    do {
+        $owners = @(Get-SpdListenerIds $Port)
+        if (-not $owners.Count) { return }
+        Start-Sleep -Milliseconds 400
+    } while ((Get-Date) -lt $deadline)
+    $occupied = "端口 $Port 仍被 PID $($owners -join ',') 占用，已中止操作。"
+    if (-not $CleanOrphan -or $owners.Count -ne 1) { throw $occupied }
+    $service = Get-CimInstance Win32_Service -Filter "Name='HospitalSPD'"
+    $wrapper = Join-Path $InstallDir 'service\HospitalSPD.exe'
+    if (-not $service -or $service.State -ne 'Stopped' -or $service.PathName.Trim('"') -ine $wrapper) { throw $occupied }
+    # Pin the Windows process handle before verifying its identity to prevent PID reuse.
+    $process = Get-Process -Id $owners[0] -ErrorAction Stop
+    try {
+        $null = $process.Handle
+        $info = Get-CimInstance Win32_Process -Filter "ProcessId=$($process.Id)"
+        if (-not (Test-SpdJavaIdentity $info $InstallDir)) { throw $occupied }
+        $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($info.ParentProcessId)"
+        if ($parent -and $parent.CreationDate -le $info.CreationDate) { throw $occupied }
+        if ((Get-Service HospitalSPD).Status -ne 'Stopped' -or $process.HasExited) { throw $occupied }
+        Write-Warning "清理本安装遗留的孤立 Java 进程 PID $($process.Id)，端口 $Port。"
+        $process.Kill()
+        if (-not $process.WaitForExit(10000)) { throw $occupied }
+    } finally { $process.Dispose() }
+    if (@(Get-SpdListenerIds $Port).Count) { throw $occupied }
+}
+
+function Register-SpdFailureAlert {
+    $source = 'HospitalSPD-Recovery'
+    if (-not [Diagnostics.EventLog]::SourceExists($source)) { New-EventLog -LogName Application -Source $source }
+    $display = (Get-Service HospitalSPD).DisplayName
+    $selector = "*[System[Provider[@Name='Service Control Manager'] and (EventID=7031 or EventID=7034)] and EventData[Data[@Name='param1']='$display']]"
+    $query = "<QueryList><Query Id='0' Path='System'><Select Path='System'>$selector</Select></Query></QueryList>"
+    $command = {
+        $ErrorActionPreference = 'Stop'
+        $name = (Get-Service HospitalSPD).DisplayName
+        try {
+            $events = @(Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager';
+                Id=7031,7034; StartTime=(Get-Date).AddMinutes(-5)} | Where-Object { $_.Properties[0].Value -eq $name })
+        } catch {
+            if ($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*') { exit 0 }
+            throw
+        }
+        if ($events.Count -ge 3) {
+            Write-EventLog -LogName Application -Source HospitalSPD-Recovery -EventId 9301 -EntryType Error -Message (
+                "HospitalSPD terminated {0} times in five minutes. Inspect the service port owner and WinSW logs before restarting." -f $events.Count)
+        }
+        exit 0
+    }
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command.ToString()))
+    $triggerQuery = [Security.SecurityElement]::Escape($query)
+    $shell = [Security.SecurityElement]::Escape((Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'))
+    $task = @"
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers><EventTrigger><Enabled>true</Enabled><Subscription>$triggerQuery</Subscription></EventTrigger></Triggers>
+  <Principals><Principal id="watch"><UserId>S-1-5-18</UserId></Principal></Principals>
+  <Settings><MultipleInstancesPolicy>Queue</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT1M</ExecutionTimeLimit></Settings>
+  <Actions Context="watch"><Exec><Command>$shell</Command><Arguments>-NoProfile -NonInteractive -EncodedCommand $encoded</Arguments></Exec></Actions>
+</Task>
+"@
+    Register-ScheduledTask -TaskName 'HospitalSPD-FailureAlert' -Xml $task -Force | Out-Null
+}
+
+function Wait-SpdHealth([int]$Port, [int]$TimeoutSeconds = 90, [string]$InstallDir) {
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     $url = "http://127.0.0.1:$Port/api/health"
     do {
         try {
             $response = Invoke-RestMethod -Uri $url -TimeoutSec 3
-            if ($response.code -eq 0 -and $response.data.status -eq 'UP') { return $true }
+            if ($response.code -eq 0 -and $response.data.status -eq 'UP' -and
+                    (-not $InstallDir -or (Test-SpdManagedListener $Port $InstallDir))) { return $true }
         } catch { }
         Start-Sleep -Seconds 2
     } while ((Get-Date) -lt $deadline)

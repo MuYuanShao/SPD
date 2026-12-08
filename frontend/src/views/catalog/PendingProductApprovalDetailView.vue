@@ -3,7 +3,7 @@ import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted,
 import { Teleport } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
-import { ElIcon } from 'element-plus'
+import { ElIcon, ElMessageBox } from 'element-plus'
 import {
   ArrowLeft as EpArrowLeft,
   Calendar,
@@ -18,8 +18,7 @@ import {
   Refresh,
   Select as SelectIcon,
   Stamp,
-  Tickets,
-  View
+  Tickets
 } from '@element-plus/icons-vue'
 import {
   approvePendingProductApplication,
@@ -421,6 +420,32 @@ function openReturnedEditFromRoute() {
   }
 }
 
+async function promptReturnOpinion() {
+  const applicationNo = detail.value?.applicationNo
+  if (!detail.value?.canApprove || submitting.value || saving.value || loading.value) return
+
+  try {
+    const { value } = await ElMessageBox.prompt('请填写退回意见，申请人将看到这段说明。', '退回修改', {
+      inputType: 'textarea',
+      inputValue: opinion.value,
+      inputPattern: /\S/,
+      inputErrorMessage: '请输入退回意见',
+      confirmButtonText: '确认退回',
+      cancelButtonText: '取消',
+      showClose: false,
+      closeOnClickModal: false
+    })
+    if (detail.value?.applicationNo === applicationNo && !isViewOnly.value) {
+      opinion.value = value.trim()
+      await submitAction('return')
+    }
+  } catch (err) {
+    if (err !== 'cancel' && err !== 'close') {
+      notify.error(err instanceof Error ? err.message : '无法打开退回意见弹窗')
+    }
+  }
+}
+
 async function submitAction(action: 'approve' | 'return' | 'reject') {
   if (!detail.value || submitting.value || saving.value || loading.value) return
   if (!detail.value.canApprove) {
@@ -599,32 +624,22 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
 
 <template>
   <section class="approval-detail-page">
-    <!-- 返回按钮：统一使用品牌青色（primary），不再按申请类型变化配色 -->
-    <button
-      class="back-button"
-      type="button"
-      :disabled="submitting || saving"
-      @click="returnToCatalog"
-    >
-      <ElIcon><EpArrowLeft /></ElIcon>
-      返回待审批目录
-    </button>
-
-    <p v-if="loading" class="approval-empty">正在加载审批明细...</p>
-    <p v-else-if="error" class="approval-empty">{{ error }}</p>
-
-    <template v-else-if="detail">
-      <!-- ═══ Header（合并审批流程） ═══ -->
-      <header class="approval-detail-header">
+    <header class="approval-detail-header">
+      <div class="approval-detail-toolbar">
+        <span>待审批目录 / 审批详情</span>
+        <SpdButton variant="link" tone="primary" :disabled="submitting || saving" @click="returnToCatalog">
+          <template #icon><ElIcon><EpArrowLeft /></ElIcon></template>
+          返回待审批目录
+        </SpdButton>
+      </div>
+      <p v-if="loading" class="approval-empty">正在加载审批明细...</p>
+      <p v-else-if="error" class="approval-empty">{{ error }}</p>
+      <template v-else-if="detail">
         <div class="approval-header-top-row">
-          <div>
-            <span class="approval-type-badge">{{ detail.applicationType }}</span>
+          <div class="approval-heading">
             <h2>{{ detail.productName }}</h2>
-          </div>
-          <!-- 查看模式标记：明确告诉用户「当前为只读查看，不可修改」 -->
-          <div class="approval-view-flag" v-if="isViewOnly">
-            <ElIcon><View /></ElIcon>
-            <span>只读查看</span>
+            <span class="approval-type-badge">{{ detail.applicationType }}</span>
+            <SpdStatusChip :tone="approvalStatusChipTone(detail.approvalStatus)" :label="detail.statusLabel" />
           </div>
           <!-- 审批动作区：图标统一走 Element Plus，与弹窗操作区语言一致。
                查看模式下完全不渲染任何动作按钮（只展示信息，不可修改）。 -->
@@ -633,23 +648,23 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
               <template #icon><ElIcon><Edit /></ElIcon></template>
               {{ detail.enableOnly ? '重新提交启用申请' : '修改后重新提交' }}
             </SpdButton>
-            <SpdButton label="驳回" tone="danger" v-if="isPendingApprovalStatus(detail.approvalStatus)"
+            <SpdButton label="驳回" tone="danger" variant="text" v-if="isPendingApprovalStatus(detail.approvalStatus)"
               @click="submitAction('reject')"
               :disabled="submitting || saving || !detail.canApprove">
               <template #icon><ElIcon><Close /></ElIcon></template>
             </SpdButton>
-            <SpdButton label="退回修改" tone="primary" v-if="isPendingApprovalStatus(detail.approvalStatus)"
-              @click="submitAction('return')"
+            <SpdButton label="退回修改" tone="neutral" variant="ghost" v-if="isPendingApprovalStatus(detail.approvalStatus)"
+              @click="promptReturnOpinion"
               :disabled="submitting || saving || !detail.canApprove">
               <template #icon><ElIcon><Refresh /></ElIcon></template>
             </SpdButton>
-            <SpdButton tone="primary" class="save-btn" v-if="isEditing && isDirty"
+            <SpdButton tone="primary" variant="ghost" class="save-btn" v-if="isEditing && isDirty"
               @click="saveChanges"
               :disabled="saving || submitting">
               <template #icon><ElIcon><Check /></ElIcon></template>
               {{ saving ? '保存中...' : '保存修改' }}
             </SpdButton>
-            <SpdButton tone="primary" v-if="isPendingApprovalStatus(detail.approvalStatus)"
+            <SpdButton tone="primary" variant="solid" v-if="isPendingApprovalStatus(detail.approvalStatus)"
               @click="submitAction('approve')"
               :disabled="submitting || saving || !detail.canApprove">
               <template #icon><ElIcon><CircleCheck /></ElIcon></template>
@@ -658,8 +673,6 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
           </div>
         </div>
         <div class="approval-header-meta">
-          <SpdStatusChip :tone="approvalStatusChipTone(detail.approvalStatus)" :label="detail.statusLabel" />
-          <span class="sep">|</span>
           <span>{{ detail.applicationNo }}</span>
           <span class="sep">·</span>
           <span>{{ detail.applicant }}</span>
@@ -670,104 +683,155 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
           <span class="sep">·</span>
           <span>修改时间 {{ detail.updateTime || '-' }}</span>
         </div>
-        <div class="approval-header-divider"></div>
-        <div class="timeline-row">
-          <div
-            v-for="(node, index) in detail.timeline"
-            :key="index"
-            class="timeline-node"
-            :class="node.status"
-          >
-            <div class="dot">{{ node.status === 'done' ? '✓' : node.status === 'active' ? '●' : '○' }}</div>
-            <div class="connector"></div>
-            <div class="node-info">
-              <div class="node-title">{{ node.title }}</div>
-              <div class="node-sub">{{ node.operator }} · {{ node.time }}</div>
-              <div v-if="node.opinion" class="node-sub">{{ node.opinion }}</div>
+      </template>
+    </header>
+
+    <template v-if="detail && !loading && !error">
+      <div class="approval-detail-workspace">
+        <div class="approval-detail-column">
+          <section v-if="showChangeDiff" class="change-diff-section">
+            <div class="approval-info-title">
+              <ElIcon><Document /></ElIcon>
+              <h4>字段变更对比</h4>
+              <span v-if="changeItems.length" class="change-diff-count">共 {{ changeItems.length }} 项变更</span>
+            </div>
+            <p v-if="detail?.comparisonUnavailable" class="muted">历史申请缺少提交记录，医院目录中也找不到原商品，无法核对变更。</p>
+            <p v-else-if="detail?.currentCatalogComparison" class="muted">历史申请缺少提交时的变更记录，以下按当前医院目录核对。</p>
+            <div v-if="changeItems.length" class="change-diff-table-wrap">
+              <table class="change-diff-table">
+                <thead>
+                  <tr>
+                    <th scope="col">变更字段</th>
+                    <th scope="col">变更前</th>
+                    <th scope="col">变更后</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="item in changeItems" :key="item.fieldName">
+                    <td>{{ item.fieldName }}</td>
+                    <td>{{ item.beforeValue || '（空）' }}</td>
+                    <td :class="{ 'change-diff-empty-value': !item.afterValue || item.afterValue === '（空）' }">{{ item.afterValue || '（空）' }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p v-else-if="!detail?.comparisonUnavailable" class="muted">未检测到字段变更。</p>
+          </section>
+          <div class="approval-info-grid">
+            <div v-for="group in approvalInfoGroups.filter(group => group.type !== 'tags')" :key="group.title" class="approval-info-card">
+              <div class="info-card-header">
+                <span class="icn" :class="group.iconClass">
+                  <ElIcon><component :is="group.icon" /></ElIcon>
+                </span>
+                <h4>{{ group.title }}</h4>
+              </div>
+              <div class="approval-info-fields">
+                <div
+                  v-for="f in group.fields"
+                  :key="f.label"
+                  class="field"
+                  :class="{ highlight: f.highlight, full: f.full }"
+                >
+                  <span class="flabel">{{ f.label }}</span>
+                  <span v-if="!isEditing || !f.key || !canChangeField(f.key)" class="fvalue">{{ f.value }}</span>
+                  <el-select
+                    v-else-if="f.key === 'manufacturerName' || f.key === 'supplierName'"
+                    :disabled="submitting || saving" v-model="(editForm as any)[f.key]"
+                    popper-class="spd-select-popper"
+                    :placeholder="`请选择${f.label}`"
+                    @change="handlePartnerSelectChange('edit', f.key)"
+                  >
+                    <el-option
+                      v-for="item in withRetainedOption(
+                        f.key === 'manufacturerName' ? manufacturerOptions : supplierOptions,
+                        String((editForm as any)[f.key] || '')
+                      )"
+                      :key="item.code + item.name"
+                      :label="`${item.name}（${item.code}）${item.status === 1 ? '' : ' · 已停用'}`"
+                      :value="item.name"
+                      :disabled="item.status !== 1"
+                    />
+                  </el-select>
+                  <input
+                    v-else
+                    v-integer-quantity="['minPurchaseQty', 'conversionRate', 'purchasePackageQty'].includes(f.key)"
+                    :disabled="submitting || saving" v-model="(editForm as any)[f.key]"
+                    class="edit-input"
+                    autocomplete="off"
+                    :type="f.inputType || 'text'"
+                    :step="f.inputType === 'number' ? (['minPurchaseQty', 'conversionRate', 'purchasePackageQty'].includes(f.key) ? '1' : '0.0001') : undefined"
+                  />
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-      </header>
+          <!-- ═══ Qualification / Certificate Hero Card ═══ -->
+          <div v-if="qualificationInfo" class="qualification-card">
+            <div class="info-card-header">
+              <span class="icn green"><ElIcon><FolderOpened /></ElIcon></span>
+              <h4>资质证照信息</h4>
+            </div>
+            <div class="qual-grid">
+              <div v-for="q in qualificationInfo" :key="q.label" class="qual-item">
+                <span class="q-icon"><ElIcon><component :is="q.icon" /></ElIcon></span>
+                <div class="q-body">
+                  <span class="qlabel">{{ q.label }}</span>
+                  <span v-if="!isEditing || !q.key || !canChangeField(q.key)" class="qvalue">{{ q.value }}</span>
+                  <!-- 注册证有效期：编辑态用 Element Plus 日历选择器（值仍是 YYYY-MM-DD 字符串） -->
+                  <el-date-picker
+                    v-else-if="q.key === 'registrationExpireDate'"
+                    :disabled="submitting || saving"
+                    v-model="(editForm as any)[q.key]"
+                    type="date"
+                    value-format="YYYY-MM-DD"
+                    format="YYYY-MM-DD"
+                    placeholder="请选择日期"
+                    :clearable="true"
+                    popper-class="spd-select-popper"
+                    class="approval-date-picker"
+                  />
+                  <input
+                    v-else
+                    :disabled="submitting || saving" v-model="(editForm as any)[q.key]"
+                    class="edit-input"
+                    type="text"
+                  />
+                  <span v-if="q.extra && !isEditing" class="qextra">{{ q.extra }}</span>
+                </div>
+              </div>
+              <PendingProductQualificationAttachments :application-no="applicationNo" />
+            </div>
+          </div>
 
-      <!-- 【说明】原先这里用 <p class="inline-message"> / <p class="inline-message error">
-           内联渲染「保存成功 / 保存失败 / 审批结果 / 审批报错」。
-           这些都是**瞬时反馈**，现已统一改为 Element Plus message 弹层播报
-           （见 composables/useNotify.ts 的 notify.success / notify.error / notify.warning），
-           不再以 <p> 留在页面上占位、也不再挤压下方信息卡片。
-           下面只保留「退回原因 / 驳回原因」——它们是审批流留存的**业务记录**，
-           需要长期可见，因此以结构化卡片呈现，而不是一次性提示。 -->
-      <section v-if="detail.initialReviewOpinion || detail.finalReviewOpinion || detail.approveOpinion || detail.returnReason || detail.rejectReason" class="approval-reason-card">
-        <div class="approval-section-title">
-          <span class="swrap blue"><ElIcon><Document /></ElIcon></span>
-          <h3>审批意见记录</h3>
         </div>
-        <div v-if="detail.initialReviewOpinion" class="approval-reason-item"><span class="reason-label">初审意见</span><span class="reason-text">{{ detail.initialReviewOpinion }}</span></div>
-        <div v-if="detail.finalReviewOpinion" class="approval-reason-item"><span class="reason-label">终审意见</span><span class="reason-text">{{ detail.finalReviewOpinion }}</span></div>
-        <div v-if="detail.approveOpinion && ![detail.finalReviewOpinion, detail.returnReason, detail.rejectReason].includes(detail.approveOpinion)" class="approval-reason-item"><span class="reason-label">审批意见</span><span class="reason-text">{{ detail.approveOpinion }}</span></div>
-        <div v-if="detail.returnReason" class="approval-reason-item is-warning">
-          <span class="reason-label">退回原因</span>
-          <span class="reason-text">{{ detail.returnReason }}</span>
-        </div>
-        <div v-if="detail.rejectReason" class="approval-reason-item is-danger">
-          <span class="reason-label">驳回原因</span>
-          <span class="reason-text">{{ detail.rejectReason }}</span>
-        </div>
-      </section>
-
-      <!-- ═══ 3-Column Info Grid ═══ -->
-      <div class="approval-info-grid">
-        <div v-for="group in approvalInfoGroups" :key="group.title" class="approval-info-card">
+        <div class="approval-detail-column approval-detail-sidebar">
+          <section class="approval-progress-card" aria-label="审批进度">
+            <h3>审批进度</h3>
+            <div class="timeline-row">
+              <div
+                v-for="(node, index) in detail.timeline"
+                :key="index"
+                class="timeline-node"
+                :class="node.status"
+                :aria-current="node.status === 'active' ? 'step' : undefined"
+              >
+                <div class="dot" aria-hidden="true">{{ node.status === 'done' ? '✓' : node.status === 'active' ? '●' : '○' }}</div>
+                <div class="connector"></div>
+                <div class="node-info">
+                  <div class="node-title">{{ node.title }}</div>
+                  <div class="node-sub">{{ node.operator }} · {{ node.time }}</div>
+                  <div v-if="node.opinion" class="node-sub">{{ node.opinion }}</div>
+                </div>
+              </div>
+            </div>
+          </section>
+          <div v-for="group in approvalInfoGroups.filter(group => group.type === 'tags')" :key="group.title" class="approval-info-card">
           <div class="info-card-header">
             <span class="icn" :class="group.iconClass">
               <ElIcon><component :is="group.icon" /></ElIcon>
             </span>
             <h4>{{ group.title }}</h4>
           </div>
-
-          <!-- Regular fields -->
-          <template v-if="group.type !== 'tags'">
-            <div class="approval-info-fields">
-              <div
-                v-for="f in group.fields"
-                :key="f.label"
-                class="field"
-                :class="{ highlight: f.highlight, full: f.full }"
-              >
-                <span class="flabel">{{ f.label }}</span>
-                <span v-if="!isEditing || !f.key || !canChangeField(f.key)" class="fvalue">{{ f.value }}</span>
-                <el-select
-                  v-else-if="f.key === 'manufacturerName' || f.key === 'supplierName'"
-                  :disabled="submitting || saving" v-model="(editForm as any)[f.key]"
-                  popper-class="spd-select-popper"
-                  :placeholder="`请选择${f.label}`"
-                  @change="handlePartnerSelectChange('edit', f.key)"
-                >
-                  <el-option
-                    v-for="item in withRetainedOption(
-                      f.key === 'manufacturerName' ? manufacturerOptions : supplierOptions,
-                      String((editForm as any)[f.key] || '')
-                    )"
-                    :key="item.code + item.name"
-                    :label="`${item.name}（${item.code}）${item.status === 1 ? '' : ' · 已停用'}`"
-                    :value="item.name"
-                    :disabled="item.status !== 1"
-                  />
-                </el-select>
-                <input
-                  v-else
-                  v-integer-quantity="['minPurchaseQty', 'conversionRate', 'purchasePackageQty'].includes(f.key)"
-                  :disabled="submitting || saving" v-model="(editForm as any)[f.key]"
-                  class="edit-input"
-                  autocomplete="off"
-                  :type="f.inputType || 'text'"
-                  :step="f.inputType === 'number' ? (['minPurchaseQty', 'conversionRate', 'purchasePackageQty'].includes(f.key) ? '1' : '0.0001') : undefined"
-                />
-              </div>
-            </div>
-          </template>
-
-          <!-- Tag cloud for business attributes -->
-          <template v-else>
             <div class="tag-cloud">
               <template v-if="!isEditing || !canChangeField('storageCondition')">
                 <span
@@ -800,100 +864,60 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
                 <input :disabled="submitting || saving" v-model="editForm.thirdCategory" placeholder="三级分类" class="edit-input" />
               </div>
             </div>
-          </template>
-        </div>
-      </div>
-
-      <!-- ═══ Qualification / Certificate Hero Card ═══ -->
-      <div v-if="qualificationInfo" class="qualification-card">
-        <div class="info-card-header">
-          <span class="icn green"><ElIcon><FolderOpened /></ElIcon></span>
-          <h4>资质证照信息</h4>
-        </div>
-        <div class="qual-grid">
-          <div v-for="q in qualificationInfo" :key="q.label" class="qual-item">
-            <span class="q-icon"><ElIcon><component :is="q.icon" /></ElIcon></span>
-            <div class="q-body">
-              <span class="qlabel">{{ q.label }}</span>
-              <span v-if="!isEditing || !q.key || !canChangeField(q.key)" class="qvalue">{{ q.value }}</span>
-              <!-- 注册证有效期：编辑态用 Element Plus 日历选择器（值仍是 YYYY-MM-DD 字符串） -->
-              <el-date-picker
-                v-else-if="q.key === 'registrationExpireDate'"
-                :disabled="submitting || saving"
-                v-model="(editForm as any)[q.key]"
-                type="date"
-                value-format="YYYY-MM-DD"
-                format="YYYY-MM-DD"
-                placeholder="请选择日期"
-                :clearable="true"
-                popper-class="spd-select-popper"
-                class="approval-date-picker"
-              />
-              <input
-                v-else
-                :disabled="submitting || saving" v-model="(editForm as any)[q.key]"
-                class="edit-input"
-                type="text"
-              />
-              <span v-if="q.extra && !isEditing" class="qextra">{{ q.extra }}</span>
-            </div>
           </div>
-          <PendingProductQualificationAttachments :application-no="applicationNo" />
+          <!-- ═══ Approval Opinion（查看模式下不显示填写入口） ═══ -->
+          <section v-if="!isViewOnly" class="approval-opinion-card">
+            <div class="approval-section-title">
+              <span class="swrap blue"><ElIcon><Document /></ElIcon></span>
+              <h3>审批意见</h3>
+            </div>
+            <textarea
+              v-model="opinion"
+              aria-label="审批意见"
+              rows="2"
+              :disabled="submitting || saving || !detail.canApprove"
+              placeholder="填写审批意见"
+            ></textarea>
+            <!-- 无权限提示：这是常驻说明（不是一次性报错），用普通 div + 次级文字样式呈现，
+                 不再使用 <p class="inline-message"> 内联提示条。 -->
+            <div v-if="isPendingApprovalStatus(detail.approvalStatus) && !detail.canApprove" class="opinion-tip">
+              当前账号无此节点审批权限，仅可查看审批明细。
+            </div>
+            <!--
+              驳回 / 退回修改 / 审批通过 三个按钮仅在 header 顶部出现一次。
+              意见卡片只承载 textarea，避免重复操作。
+            -->
+            <p v-if="detail.canApprove" class="opinion-tip">
+              退回修改、驳回需要填写意见，审批通过可留空。
+            </p>
+          </section>
         </div>
       </div>
 
 
-      <section v-if="showChangeDiff" class="change-diff-section">
-        <div class="approval-info-title">
-          <ElIcon><Document /></ElIcon>
-          <h4>字段变更对比</h4>
-        </div>
-        <p v-if="detail?.comparisonUnavailable" class="muted">历史申请缺少提交记录，医院目录中也找不到原商品，无法核对变更。</p>
-        <p v-else-if="detail?.currentCatalogComparison" class="muted">历史申请缺少提交时的变更记录，以下按当前医院目录核对。</p>
-        <div v-if="changeItems.length" class="change-diff-table-wrap">
-          <table class="change-diff-table">
-            <thead>
-              <tr>
-                <th>变更字段</th>
-                <th>变更前</th>
-                <th>变更后</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="item in changeItems" :key="item.fieldName">
-                <td>{{ item.fieldName }}</td>
-                <td>{{ item.beforeValue || '（空）' }}</td>
-                <td>{{ item.afterValue || '（空）' }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p v-else-if="!detail?.comparisonUnavailable" class="muted" style="margin:8px 0 0;color:var(--spd-p-text-muted);">未检测到字段变更。</p>
-      </section>
-
-      <!-- ═══ Approval Opinion（查看模式下不显示填写入口） ═══ -->
-      <section v-if="!isViewOnly" class="approval-opinion-card">
+      <!-- 【说明】原先这里用 <p class="inline-message"> / <p class="inline-message error">
+           内联渲染「保存成功 / 保存失败 / 审批结果 / 审批报错」。
+           这些都是**瞬时反馈**，现已统一改为 Element Plus message 弹层播报
+           （见 composables/useNotify.ts 的 notify.success / notify.error / notify.warning），
+           不再以 <p> 留在页面上占位、也不再挤压下方信息卡片。
+           下面只保留「退回原因 / 驳回原因」——它们是审批流留存的**业务记录**，
+           需要长期可见，因此以结构化卡片呈现，而不是一次性提示。 -->
+      <section v-if="detail.initialReviewOpinion || detail.finalReviewOpinion || detail.approveOpinion || detail.returnReason || detail.rejectReason" class="approval-reason-card">
         <div class="approval-section-title">
           <span class="swrap blue"><ElIcon><Document /></ElIcon></span>
-          <h3>审批意见</h3>
+          <h3>审批意见记录</h3>
         </div>
-        <textarea
-          v-model="opinion"
-          :disabled="submitting || saving || !detail.canApprove"
-          placeholder="退回修改/驳回必须填写原因。审批通过可填写意见（选填）。"
-        ></textarea>
-        <!-- 无权限提示：这是常驻说明（不是一次性报错），用普通 div + 次级文字样式呈现，
-             不再使用 <p class="inline-message"> 内联提示条。 -->
-        <div v-if="isPendingApprovalStatus(detail.approvalStatus) && !detail.canApprove" class="opinion-tip">
-          当前账号无此节点审批权限，仅可查看审批明细。
+        <div v-if="detail.initialReviewOpinion" class="approval-reason-item"><span class="reason-label">初审意见</span><span class="reason-text">{{ detail.initialReviewOpinion }}</span></div>
+        <div v-if="detail.finalReviewOpinion" class="approval-reason-item"><span class="reason-label">终审意见</span><span class="reason-text">{{ detail.finalReviewOpinion }}</span></div>
+        <div v-if="detail.approveOpinion && ![detail.finalReviewOpinion, detail.returnReason, detail.rejectReason].includes(detail.approveOpinion)" class="approval-reason-item"><span class="reason-label">审批意见</span><span class="reason-text">{{ detail.approveOpinion }}</span></div>
+        <div v-if="detail.returnReason" class="approval-reason-item is-warning">
+          <span class="reason-label">退回原因</span>
+          <span class="reason-text">{{ detail.returnReason }}</span>
         </div>
-        <!--
-          驳回 / 退回修改 / 审批通过 三个按钮仅在 header 顶部出现一次。
-          意见卡片只承载 textarea，避免重复操作。
-        -->
-        <p v-if="detail.canApprove" class="opinion-tip">
-          退回修改、驳回需要填写意见，审批通过可留空。
-        </p>
+        <div v-if="detail.rejectReason" class="approval-reason-item is-danger">
+          <span class="reason-label">驳回原因</span>
+          <span class="reason-text">{{ detail.rejectReason }}</span>
+        </div>
       </section>
 
       <!-- ═══ Resubmit Modal ═══ -->

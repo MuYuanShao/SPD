@@ -34,14 +34,28 @@ function Invoke-SpdPrivateDatabase([ValidateSet('start', 'stop', 'uninstall')][s
     }
 }
 
+function Start-ManagedSpd {
+    Invoke-SpdPrivateDatabase start
+    if ((Get-Service HospitalSPD).Status -ne 'Running') {
+        Assert-SpdPortReleased $port $installDir -CleanOrphan
+        Invoke-SpdService -Action start -InstallDir $installDir
+    }
+    if (-not (Wait-SpdHealth -Port $port -InstallDir $installDir)) { throw '服务进程归属或健康检查失败。' }
+}
+
+function Stop-ManagedSpd {
+    if ((Get-Service HospitalSPD).Status -ne 'Stopped') { Invoke-SpdService -Action stop -InstallDir $installDir }
+    Assert-SpdPortReleased $port $installDir -CleanOrphan
+}
+
 switch ($Action) {
-    'start' { Assert-SpdAdministrator; Invoke-SpdPrivateDatabase start; Invoke-SpdService -Action start -InstallDir $installDir }
-    'stop' { Assert-SpdAdministrator; Invoke-SpdService -Action stop -InstallDir $installDir; Invoke-SpdPrivateDatabase stop }
-    'restart' { Assert-SpdAdministrator; Invoke-SpdPrivateDatabase start; Invoke-SpdService -Action restart -InstallDir $installDir; if (-not (Wait-SpdHealth $port)) { throw '服务重启后健康检查失败。' } }
+    'start' { Assert-SpdAdministrator; Start-ManagedSpd }
+    'stop' { Assert-SpdAdministrator; Stop-ManagedSpd; Invoke-SpdPrivateDatabase stop }
+    'restart' { Assert-SpdAdministrator; Stop-ManagedSpd; Start-ManagedSpd }
     'open' { Start-Process "http://localhost:$port/api/" }
     'diagnose' {
         $service = Get-Service -Name $script:SpdServiceName -ErrorAction SilentlyContinue
-        $health = 'DOWN'; try { if (Wait-SpdHealth -Port $port -TimeoutSeconds 3) { $health = 'UP' } } catch { }
+        $health = 'DOWN'; try { if (Wait-SpdHealth -Port $port -InstallDir $installDir -TimeoutSeconds 3) { $health = 'UP' } } catch { }
         $release = Get-SpdReleaseMetadata $installDir
         $serviceStatus = if ($service) { [string]$service.Status } else { 'NOT_INSTALLED' }
         $databaseService = if ($embedded) { Get-Service -Name 'HospitalSPDMySQL' -ErrorAction SilentlyContinue } else { $null }
@@ -58,7 +72,10 @@ switch ($Action) {
                 $installPrefix.StartsWith($dataPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw '安装目录安全校验失败，已保留程序文件。' }
         if ($embedded) { $null = Assert-SpdMysqlServiceOwnership (Join-Path $dataDir 'mysql/my.ini') (Join-Path $dataDir 'mysql/server/bin/mysqld.exe') }
         $service = Get-Service -Name $script:SpdServiceName -ErrorAction SilentlyContinue
-        if ($service -and $service.Status -ne 'Stopped') { Invoke-SpdService -Action stop -InstallDir $installDir }
+        if ($service) { Stop-ManagedSpd }
+        if (Get-ScheduledTask -TaskName 'HospitalSPD-FailureAlert' -ErrorAction SilentlyContinue) {
+            Unregister-ScheduledTask -TaskName 'HospitalSPD-FailureAlert' -Confirm:$false
+        }
         if ($service) { Invoke-SpdService -Action uninstall -InstallDir $installDir }
         Invoke-SpdPrivateDatabase uninstall
         Get-NetFirewallRule -DisplayName 'Hospital SPD' -ErrorAction SilentlyContinue | Remove-NetFirewallRule

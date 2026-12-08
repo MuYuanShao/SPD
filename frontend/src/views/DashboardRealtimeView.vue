@@ -11,17 +11,16 @@
  *   ⑥ 术语统一为 入库 / 出库 / 耗用 / 采购；
  *   ⑦ 异常展示「已列 N · 共 M」，不再把 LIMIT 当总数。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onActivated, onDeactivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
-  AlertCircle, ArrowRight, BarChart3, Bell, Box, ChevronRight, ClipboardCheck,
-  ClipboardList, Database, FileCheck2, Grid2X2, Layers, ListChecks, PackageCheck,
+  AlertCircle, ArrowRight, BarChart3, Bell, Box, ChevronLeft, ChevronRight, ClipboardCheck,
+  ClipboardList, Database, FileCheck2, Grid2X2, Layers, ListChecks, PackageCheck, Pause, Play,
   QrCode, RefreshCw, ScanLine, ShieldAlert, ShoppingCart, Truck, UserRound, WalletCards
 } from '@lucide/vue'
 import { fetchDashboard, type DashboardData } from '../api/dashboard'
 import { publishSystemNotice } from '../api/systemNotices'
 import { useAuthStore } from '../stores/auth'
 import { formatBusinessText, formatStatusText } from '../utils/chineseDisplay'
-import NoticeList, { type NoticeItem } from '../components/business/NoticeList.vue'
 import StatusMessage from '../components/common/StatusMessage.vue'
 import type { TodoItem } from '../components/business/TodoList.vue'
 import TrendChart from '../components/business/TrendChart.vue'
@@ -37,7 +36,7 @@ const authStore = useAuthStore()
 const { auth, groups } = useLayoutNavigation()
 const {
   error: homeError, refresh: refreshHome,
-  todos, todoTotal, notices, labels, movementSeries, usageSeries, alerts, statusDetail
+  todos, todoTotal, notices, labels, movementSeries, usageSeries, alerts
 } = useHomeWorkbench()
 
 const loading = ref(false)
@@ -168,7 +167,7 @@ const processRows = [
     { label: '库存余额', icon: Box,             to: '/features/inventory-management' },
     { label: '模板维护', icon: Grid2X2,         to: '/features/quota-template-maintenance' },
     { label: '打包任务', icon: ClipboardList,   to: '/features/packing-task-confirmation' },
-    { label: '定数安全量', icon: PackageCheck,  to: '/features/quota-safety-stock' }
+    { label: '定数安全量', icon: PackageCheck, Pause, Play,  to: '/features/quota-safety-stock' }
   ]},
   { key: 'clinic', label: '临床 · 结算', theme: 'info', steps: [
     { label: '科室申领', icon: ClipboardCheck,  to: '/features/department-requisition' },
@@ -243,9 +242,34 @@ async function submitNotice() {
 /* =========================================================
  * 详情弹窗
  * ========================================================= */
-function showNotice(item: NoticeItem) {
-  detail.value = { title: item.title, content: item.content }
+const noticeOpen = ref(false)
+const noticePaused = ref(false)
+const noticeActive = ref(false)
+const noticeIndex = ref(0)
+const currentNotice = computed(() => notices.value[noticeIndex.value])
+
+function stepNotice(direction: number) {
+  const count = notices.value.length
+  if (count) noticeIndex.value = (noticeIndex.value + direction + count) % count
 }
+
+onMounted(() => { noticeActive.value = true })
+onActivated(() => { noticeActive.value = true })
+onDeactivated(() => { noticeActive.value = false })
+
+watch(() => notices.value.length, count => {
+  if (noticeIndex.value >= count) noticeIndex.value = 0
+})
+
+watch([noticeActive, noticeOpen, noticeEditorOpen, noticePaused, () => notices.value.length], ([active, open, editing, paused, count], _, cleanup) => {
+  if (!active || open || editing || paused || count < 2) return
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const timer = window.setInterval(() => {
+    if (!document.hidden) stepNotice(1)
+  }, 6000)
+  cleanup(() => window.clearInterval(timer))
+})
+
 function showTodo(item: TodoItem) {
   detail.value = { title: item.title, content: '单据编号：' + item.id + '；当前状态：' + item.status + '。请在对应业务模块处理。' }
 }
@@ -296,9 +320,21 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
         </p>
       </div>
       <div class="wb-head-actions">
-        <el-tooltip :content="statusDetail" placement="bottom-end">
-          <button class="wb-btn" type="button">口径说明</button>
-        </el-tooltip>
+        <div class="wb-notice-ticker" aria-label="系统公告轮播">
+          <button class="wb-notice-entry" type="button" @click="noticeOpen = true">
+            <Bell :size="14" aria-hidden="true" />
+            <strong>系统公告</strong>
+            <span class="wb-notice-title">{{ currentNotice?.title || '暂无公告' }}</span>
+          </button>
+          <template v-if="notices.length > 1">
+            <span class="wb-notice-index">{{ noticeIndex + 1 }} / {{ notices.length }}</span>
+            <button type="button" aria-label="上一条公告" @click="stepNotice(-1)"><ChevronLeft :size="14" /></button>
+            <button type="button" aria-label="下一条公告" @click="stepNotice(1)"><ChevronRight :size="14" /></button>
+            <button type="button" :aria-label="noticePaused ? '继续公告轮播' : '暂停公告轮播'" @click="noticePaused = !noticePaused">
+              <Play v-if="noticePaused" :size="14" /><Pause v-else :size="14" />
+            </button>
+          </template>
+        </div>
         <SpdButton label="刷新数据" tone="primary" :loading="loading" @click="refreshAll">
           <template #icon><RefreshCw :size="14" :class="{ 'wb-spin': loading }" /></template>
         </SpdButton>
@@ -376,19 +412,6 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
           </div>
         </section>
 
-        <section class="wb-card">
-          <header class="wb-card-head">
-            <div class="wb-card-title">
-              <span class="wb-pill" data-tone="success"><Bell :size="13" /></span>
-              <h2>系统公告</h2><p>{{ notices.length }} 条</p>
-            </div>
-            <SpdButton v-if="authStore.hasRole('ROLE_ADMIN')" label="新增" tone="neutral" @click="openNoticeEditor" />
-          </header>
-          <div class="wb-card-body">
-            <StatusMessage :message="noticeFeedback" tone="success" role="status" />
-            <NoticeList :items="notices" @select="showNotice" />
-          </div>
-        </section>
       </aside>
 
       <!-- ============ 主区：指标 → 链路 → 趋势 → 队列 → 科室 ============ -->
@@ -541,6 +564,29 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
       <template #footer><SpdButton label="知道了" tone="primary" @click="detail = undefined" /></template>
     </el-dialog>
 
+    <el-dialog v-model="noticeOpen" title="系统公告" width="min(560px, 92vw)">
+      <StatusMessage :message="noticeFeedback" tone="success" role="status" />
+      <article v-if="currentNotice">
+        <h2 class="wb-notice-heading">{{ currentNotice.title }}</h2>
+        <p class="wb-notice-date">{{ currentNotice.date }}</p>
+        <p class="wb-notice-content">{{ currentNotice.content }}</p>
+      </article>
+      <el-empty v-else description="暂无公告" :image-size="48" />
+      <template #footer>
+        <div class="wb-notice-footer">
+          <div v-if="notices.length > 1" class="wb-notice-navigation">
+            <SpdButton label="上一条" tone="neutral" @click="stepNotice(-1)" />
+            <span>{{ noticeIndex + 1 }} / {{ notices.length }}</span>
+            <SpdButton label="下一条" tone="neutral" @click="stepNotice(1)" />
+          </div>
+          <div class="wb-notice-dialog-actions">
+            <SpdButton v-if="authStore.hasRole('ROLE_ADMIN')" label="新增" tone="neutral" @click="openNoticeEditor" />
+            <SpdButton label="关闭" tone="primary" @click="noticeOpen = false" />
+          </div>
+        </div>
+      </template>
+    </el-dialog>
+
     <!-- 公告编辑 -->
     <el-dialog
       v-model="noticeEditorOpen" title="新增系统公告" width="min(560px, 92vw)"
@@ -635,6 +681,53 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
 }
 .wb-loading { color: var(--spd-p-primary-text); }
 .wb-head-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; padding-top: 2px; }
+.wb-notice-ticker, .wb-notice-entry, .wb-notice-navigation, .wb-notice-dialog-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wb-notice-ticker {
+  min-width: 0;
+  border: 1px solid var(--spd-border-default);
+  border-radius: 6px;
+  padding: 0 6px;
+  background: var(--spd-bg-container);
+  color: var(--spd-text-secondary);
+  font-size: var(--spd-font-size-xs);
+}
+.wb-notice-ticker button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.wb-notice-ticker button:hover { color: var(--spd-p-primary-strong); }
+.wb-notice-entry { min-width: 0; white-space: nowrap; }
+.wb-notice-entry > * { flex-shrink: 0; }
+.wb-notice-title {
+  flex-shrink: 1;
+  padding-left: 8px;
+  border-left: 1px solid var(--spd-border-subtle);
+  max-width: 14em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wb-notice-index { white-space: nowrap; }
+.wb-notice-heading { margin: 0 0 4px; font-size: var(--spd-font-size-lg); }
+.wb-notice-date { color: var(--spd-text-secondary); }
+.wb-notice-content { white-space: pre-wrap; overflow-wrap: anywhere; }
+.wb-notice-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.wb-notice-dialog-actions { margin-left: auto; }
+@media (max-width: 900px) {
+  .wb-head { flex-wrap: wrap; }
+  .wb-head .wb-head-actions { flex-wrap: wrap; min-width: 0; max-width: 100%; }
+  .wb-notice-title { max-width: 10em; }
+}
+
 
 .wb-btn {
   height: 32px; padding: 0 12px; border-radius: 7px;

@@ -118,6 +118,13 @@ $dbUrl = "jdbc:mysql://$($config.DbHost):$dbPort/$($config.DbName)?useUnicode=tr
 $existingService = Get-Service -Name $script:SpdServiceName -ErrorAction SilentlyContinue
 if ($existingService -and $existingService.Status -ne 'Stopped') { Stop-Service -Name $script:SpdServiceName -Force; $existingService.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30)) }
 
+if (-not $SkipServiceInstall) {
+    if ($previousInstallation -and [int]$previousInstallation.Port -ne $servicePort) {
+        Assert-SpdPortReleased ([int]$previousInstallation.Port) $installDir -CleanOrphan
+    }
+    Assert-SpdPortReleased $servicePort $installDir -CleanOrphan:([bool]$existingService)
+}
+
 New-Item -ItemType Directory -Force -Path $installDir, $dataDir, $configDir, $logsDir, $uploadsDir, $auditDir, $rollbackDir | Out-Null
 Protect-SpdDataDirectory $dataDir
 $embeddedDb = $null
@@ -201,15 +208,17 @@ if (-not $SkipServiceInstall) {
     Set-ItemProperty -LiteralPath $script:SpdRegistryPath -Name DbPort -Value $dbPort -Type DWord
     Get-NetFirewallRule -DisplayName 'Hospital SPD' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
     New-NetFirewallRule -DisplayName 'Hospital SPD' -Direction Inbound -Action Allow -Protocol TCP -LocalPort $servicePort -Profile Domain,Private | Out-Null
+    Register-SpdFailureAlert
     Invoke-SpdService -Action start -InstallDir $installDir
-    if (-not (Wait-SpdHealth -Port $servicePort)) {
+    if (-not (Wait-SpdHealth -Port $servicePort -InstallDir $installDir)) {
         if ($backupApp) {
             Invoke-SpdService -Action stop -InstallDir $installDir
+            Assert-SpdPortReleased $servicePort $installDir -CleanOrphan
             $currentApp = Join-Path $installDir 'app'
             if (Test-Path -LiteralPath $currentApp) { Remove-Item -LiteralPath $currentApp -Recurse -Force }
             Copy-Item -LiteralPath (Join-Path $backupApp 'app') -Destination $currentApp -Recurse -Force
             Invoke-SpdService -Action start -InstallDir $installDir
-            [void](Wait-SpdHealth -Port $servicePort -TimeoutSeconds 30)
+            if (-not (Wait-SpdHealth -Port $servicePort -InstallDir $installDir -TimeoutSeconds 90)) { throw '回滚后的服务进程或健康检查失败，请检查日志。' }
         }
         throw "服务未在 90 秒内健康启动，请检查 $logsDir。数据库迁移不会自动回滚。"
     }

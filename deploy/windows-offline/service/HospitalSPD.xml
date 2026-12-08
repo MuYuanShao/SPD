@@ -14,6 +14,7 @@
   <delayedAutoStart>true</delayedAutoStart>
   <onfailure action="restart" delay="10 sec" />
   <onfailure action="restart" delay="30 sec" />
+  <onfailure action="none" />
   <resetfailure>1 hour</resetfailure>
   <stoptimeout>30 sec</stoptimeout>
   <logpath>{{LOG_DIR}}</logpath>

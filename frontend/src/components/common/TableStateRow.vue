@@ -11,7 +11,7 @@ withDefaults(defineProps<{
 </script>
 
 <template>
-  <tr class="table-state-row" :data-state="state">
+  <tr v-if="state !== 'empty'" class="table-state-row" :data-state="state">
     <td :colspan="colspan">
       <EmptyState :message="message" />
     </td>

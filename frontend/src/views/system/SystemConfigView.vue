@@ -399,6 +399,7 @@ ref="systemConfigColSettingsPopRef"
           class="ulc-table is-sticky"
           max-height="560"
           style="width: 100%"
+          :data-show-table-notice="loading"
           :empty-text="loading ? '正在加载系统配置…' : '暂无配置'"
           @header-dragend="(width: number, oldWidth: number, column: any) => systemConfigCols.handleHeaderDragEnd(width, oldWidth, column)"
         >

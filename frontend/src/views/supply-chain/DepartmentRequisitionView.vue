@@ -1500,7 +1500,7 @@ ref="deptReqProductsColSettingsPopRef"
                 <!-- 空态优先显示前置条件提示：
                      未选科室 / 未关联收货库房 / 未选供货库房时，
                      说明具体原因，而不是笼统显示「暂无可申领商品」。 -->
-                <MdEmptyState :text="error || warehouseSetupMessage || '暂无可申领商品'" />
+                <MdEmptyState :show-notice="Boolean(error || warehouseSetupMessage)" :text="error || warehouseSetupMessage" />
               </template>
             </el-table>
           </div>

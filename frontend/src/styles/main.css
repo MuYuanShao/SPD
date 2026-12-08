@@ -343,6 +343,11 @@ textarea:focus-visible {
   color: var(--danger);
 }
 
+/* Element Plus 默认空表文案留白，自定义的错误和操作提示仍可显示。 */
+.el-table:not([data-show-table-notice='true']) .el-table__empty-text:not(:has(*)) {
+  display: none;
+}
+
 .standard-empty-state {
   margin: 0;
   color: var(--spd-p-text-muted);

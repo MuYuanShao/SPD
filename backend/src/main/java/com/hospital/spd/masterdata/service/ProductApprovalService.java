@@ -230,6 +230,15 @@ public class ProductApprovalService {
     }
 
     public PendingProductApplicationPage listApplications(String type, String scope, String mineStatus, String keyword, Map<String, String> params) {
+        return queryApplications(type, scope, mineStatus, keyword, params, false);
+    }
+
+    public List<PendingProductApplicationRow> exportApplications(String type, String scope, String mineStatus, String keyword, Map<String, String> params) {
+        return queryApplications(type, scope, mineStatus, keyword, params, true).rows();
+    }
+
+    private PendingProductApplicationPage queryApplications(String type, String scope, String mineStatus, String keyword,
+                                                           Map<String, String> params, boolean export) {
         PageRequest pageReq = PageRequest.from(params);
         String applicationType = TYPE_MAP.getOrDefault(type, "新品准入");
         OperatorContext operator = operatorContextProvider.current();
@@ -260,6 +269,11 @@ public class ProductApprovalService {
                 default -> whereClause.append(" AND (a.approval_status LIKE 'pending_step_%' OR a.approval_status IN ('pending_initial', 'pending_final'))");
             }
         }
+        String applicationTypeFilter = params.get("applicationTypeFilter");
+        if (!isBlank(applicationTypeFilter) && TYPE_MAP.containsKey(applicationTypeFilter)) {
+            whereClause.append(" AND a.application_type = ?");
+            args.add(TYPE_MAP.get(applicationTypeFilter));
+        }
         if (!isBlank(keyword)) {
             whereClause.append(" AND (a.application_no LIKE ? OR a.product_name LIKE ? OR a.manufacturer_name LIKE ? OR COALESCE(s.supplier_name, a.supplier_name, '') LIKE ?)");
             args.add("%" + keyword.trim() + "%");
@@ -268,14 +282,14 @@ public class ProductApprovalService {
             args.add("%" + keyword.trim() + "%");
         }
 
-        List<String> statusOptions = approvalStatusOptions(applicationType, scope, whereClause.toString(), args);
+        List<String> statusOptions = export ? List.of() : approvalStatusOptions(applicationType, scope, whereClause.toString(), args);
         String approvalStep = params.get("approvalStep");
         if (!isBlank(approvalStep)) {
             whereClause.append(" AND ").append(CURRENT_CATALOG_STEP).append(" = ?");
             args.add(approvalStep.trim());
         }
 
-        Long total = jdbcTemplate.queryForObject("""
+        Long total = export ? null : jdbcTemplate.queryForObject("""
                         SELECT COUNT(*)
                         FROM pending_product_application a
                         LEFT JOIN supplier s ON s.supplier_id = a.supplier_id
@@ -286,8 +300,10 @@ public class ProductApprovalService {
         );
 
         List<Object> queryArgs = new ArrayList<>(args);
-        queryArgs.add(pageReq.size());
-        queryArgs.add(pageReq.offset());
+        if (!export) {
+            queryArgs.add(pageReq.size());
+            queryArgs.add(pageReq.offset());
+        }
         List<PendingProductApplicationRow> rows = jdbcTemplate.query("""
                         SELECT a.application_no, a.application_type, a.change_diff, a.product_name, a.product_code,
                                a.spec_model, a.brand, a.registration_no, a.registration_expire_date,
@@ -299,16 +315,21 @@ public class ProductApprovalService {
                                a.conversion_rate, a.purchase_package_qty, a.udi_code, a.tender_sub_code,
                                a.is_quota_managed, a.is_key_monitored, a.is_high_value, a.is_cold_chain,
                                a.storage_condition, a.approval_status, a.submit_by, a.submit_time, a.create_time, a.update_time,
-                               %s AS current_step_name, %s
+                               %s AS current_step_name, %s AS applicant_name, %s
                         FROM pending_product_application a
                         LEFT JOIN supplier s ON s.supplier_id = a.supplier_id
+                        LEFT JOIN sys_user submitter ON submitter.user_id = a.submit_by
                         %s
-                        ORDER BY a.submit_time DESC, a.application_id DESC
-                        LIMIT ? OFFSET ?
-                        """.formatted(CURRENT_CATALOG_STEP, ProductApprovalChangeItems.ORIGINAL_COLUMNS, ProductApprovalChangeItems.ORIGINAL_JOINS + whereClause),
+                        ORDER BY %s
+                        %s
+                        """.formatted(CURRENT_CATALOG_STEP, ProductApprovalSort.APPLICANT, ProductApprovalChangeItems.ORIGINAL_COLUMNS,
+                        ProductApprovalChangeItems.ORIGINAL_JOINS + whereClause,
+                        ProductApprovalSort.orderBy(params.get("sortBy"), params.get("sortDirection")),
+                        export ? "" : "LIMIT ? OFFSET ?"),
                 (rs, rowNum) -> ProductApprovalMapper.mapRow(rs, changeItems.summary(rs)),
                 queryArgs.toArray()
         );
+        if (export) return new PendingProductApplicationPage(List.of(), rows, rows.size(), 1, rows.size());
 
         Map<String, Integer> counts = jdbcTemplate.query("""
                         SELECT application_type, COUNT(*) AS total

@@ -1,5 +1,5 @@
 import { isAxiosError } from 'axios'
-import { deleteData, getData, http, postData, putData } from './http'
+import { deleteData, getData, getServerPage, http, postData, putData } from './http'
 import type { PartnerOption } from './masterData'
 
 export interface PendingProductPartnerOptions {
@@ -196,10 +196,19 @@ export interface PendingProductSourcePage {
   size: number
 }
 
-export async function fetchPendingProductApplications(type: string, scope = 'todo', keyword = '', mineStatus = 'pending', page = 1, size = 25, approvalStep = '') {
-  return getData<PendingProductApplicationPage>('/pending-product-applications', {
-    params: { type, scope, keyword, mineStatus, page, size, approvalStep }
-  })
+export interface PendingProductQuery {
+  type: string
+  scope: string
+  keyword: string
+  mineStatus: string
+  approvalStep: string
+  applicationTypeFilter: string
+  sortBy?: string
+  sortDirection?: 'asc' | 'desc'
+}
+
+export async function fetchPendingProductApplications(params: PendingProductQuery & { page: number; size: number }) {
+  return getServerPage<PendingProductApplicationPage>('/pending-product-applications', { params })
 }
 
 export async function fetchPendingProductApplicationDetail(applicationNo: string) {
@@ -376,9 +385,9 @@ export async function resubmitPendingProductApplication(
   )
 }
 
-export async function exportPendingProductApplications(type: string, scope = 'todo', keyword = '') {
-  return getData<PendingProductApplicationRow[]>('/pending-product-applications/export', {
-    params: { type, scope, keyword }
+export async function exportPendingProductApplications(params: PendingProductQuery) {
+  return getServerPage<PendingProductApplicationRow[]>('/pending-product-applications/export', {
+    params
   })
 }
 

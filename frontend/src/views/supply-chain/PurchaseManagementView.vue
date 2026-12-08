@@ -1305,9 +1305,6 @@ ref="purchaseOrderColSettingsPopRef"
               <tr v-if="smartAnalysisLoading">
                 <td colspan="11" class="approval-empty"><EmptyState message="正在分析一级库实际拣配出库数据..." /></td>
               </tr>
-              <tr v-else-if="smartRows.length === 0">
-                <td colspan="11" class="approval-empty"><EmptyState message="暂无可补货建议" /></td>
-              </tr>
               <tr v-for="row in smartRows" v-else :key="`${row.warehouseCode}-${row.productCode}`">
                 <td>{{ row.warehouseName }}</td>
                 <td>{{ row.supplierName || '-' }}</td>
@@ -1461,9 +1458,6 @@ ref="purchaseOrderColSettingsPopRef"
                   <td>{{ item.tenderSubCode || '-' }}</td>
                   <td>{{ item.contractCode || '-' }}</td>
                   <td>{{ item.udiCode || '-' }}</td>
-                </tr>
-                <tr v-if="detail.items.length === 0">
-                  <td colspan="15" class="approval-empty">该订单暂无商品明细</td>
                 </tr>
               </tbody>
             </table>
@@ -1725,7 +1719,6 @@ ref="purchaseOrderColSettingsPopRef"
                 <td><input type="checkbox" class="picker-checkbox" :aria-label="`选择商品 ${product.productCode}`" :checked="pickerSelected.has(product.productCode) || demandForm.items.some(item => item.productCode === product.productCode)" :disabled="demandForm.items.some(item => item.productCode === product.productCode)" :title="demandForm.items.some(item => item.productCode === product.productCode) ? '该商品已添加至本次需求' : ''" @change="togglePickerProduct(product, ($event.target as HTMLInputElement).checked)" /></td>
                 <td>{{ product.productCode }}</td><td>{{ product.productName }}</td><td>{{ product.specModel || '-' }}</td><td>{{ product.unit }}</td><td>¥ {{ Number(product.purchasePrice || 0).toFixed(2) }}</td>
               </tr>
-              <tr v-if="!pickerLoading && !pickerError && !pickerRows.length"><td colspan="6"><EmptyState :message="pickerScope === 'department' ? '当前发起科室暂无匹配的启用目录商品' : '暂无匹配商品'" /></td></tr>
             </tbody>
           </table>
         </div>

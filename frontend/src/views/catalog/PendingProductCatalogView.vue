@@ -41,6 +41,7 @@ import {
   batchApprovePendingProductApplications,
   toPendingProductPayload,
   type PendingProductApplicationRow,
+  type PendingProductQuery,
   type PendingProductSourceRow,
   type PendingProductTypeCount
 } from '../../api/pendingProductApplications'
@@ -153,6 +154,7 @@ const message = ref('')
 const showCreateModal = ref(false)
 const totalItems = ref(0)
 const selectedNos = ref<string[]>([])
+const appliedApprovalQuery = ref<PendingProductQuery | null>(null)
 const {
   createForm,
   createAttachments,
@@ -317,9 +319,7 @@ const {
   handleImportFile,
   exportRows
 } = usePendingProductImportExport({
-  activeTypeKey,
-  activeScope,
-  keyword,
+  exportParams: () => appliedApprovalQuery.value,
   message,
   error,
   reload: loadApplications
@@ -520,13 +520,81 @@ function batchApprovalCell(row: PendingProductApplicationRow, key: string) {
 }
 
 const isColVisible = (key: string) => approvalCols.isColumnVisible(key)
-const approvalColBinding = (key: string) => approvalCols.columnBinding(key)
+const sortableColumns = new Map(APPROVAL_COL_DEFAULTS
+  .filter(column => column.key !== 'actions')
+  .map(column => [column.key, column.label]))
+type SortOrder = 'ascending' | 'descending'
+const sortOrders: (SortOrder | null)[] = ['ascending', 'descending', null]
+const requestedSortKey = computed(() => {
+  const { sort, order } = catalogQuery.value
+  return typeof sort === 'string' && sortableColumns.has(sort) && (order === 'asc' || order === 'desc') ? sort : ''
+})
+const sortKey = computed(() => isColVisible(requestedSortKey.value) ? requestedSortKey.value : '')
+const sortDirection = computed(() => catalogQuery.value.order === 'asc' ? 'asc' : 'desc')
+const tableSort = computed<{ prop: string; order: SortOrder }>(() => ({
+  prop: sortKey.value || 'time',
+  order: sortKey.value && sortDirection.value === 'asc' ? 'ascending' : 'descending'
+}))
+const sortAnnouncement = ref('')
+const approvalColBinding = (key: string) => ({
+  ...approvalCols.columnBinding(key),
+  ...(sortableColumns.has(key) ? { prop: key, sortable: 'custom' as const, sortOrders } : {})
+})
 
 /** 操作列固定：出现横向滚动条时才固定右侧 */
 const approvalActionFix = useActionColumnFix()
 const approvalActionFixed = computed(() => approvalActionFix.actionFixedBinding.value)
 const approvalTableRef = approvalCols.tableRef
 const fillHeightApproval = useFillHeightTable({ tableRef: approvalTableRef })
+let syncingTableSort = false
+
+function updateSortQuery(key?: string, order?: 'asc' | 'desc') {
+  if (route.name !== 'pending-product-catalog') return
+  const query = { ...route.query }
+  delete query.sort
+  delete query.order
+  if (key && order) {
+    query.sort = key
+    query.order = order
+  }
+  void router.push({ name: 'pending-product-catalog', query })
+}
+
+function clearApprovalSort() {
+  updateSortQuery()
+}
+
+function onApprovalSortChange({ prop, order }: { prop: string; order: SortOrder | null }) {
+  if (syncingTableSort || !sortableColumns.has(prop)) return
+  if (!order && !sortKey.value && prop === 'time') {
+    updateSortQuery(prop, 'asc')
+    return
+  }
+  if (!order) clearApprovalSort()
+  else updateSortQuery(prop, order === 'ascending' ? 'asc' : 'desc')
+}
+
+watch([tableSort, approvalTableRef, () => isColVisible(tableSort.value.prop)], () => {
+  const table = approvalTableRef.value
+  if (!table) return
+  syncingTableSort = true
+  try {
+    const { prop, order } = tableSort.value
+    if (isColVisible(prop)) table.sort(prop, order)
+    else table.clearSort()
+  } finally {
+    syncingTableSort = false
+  }
+}, { flush: 'post' })
+
+watch([requestedSortKey, sortKey], ([requested, visible]) => {
+  if (requested && !visible && route.name === 'pending-product-catalog') {
+    const query = { ...route.query }
+    delete query.sort
+    delete query.order
+    void router.replace({ name: 'pending-product-catalog', query })
+  }
+}, { immediate: true })
 watch(approvalTableRef, (el) => {
   if (el) approvalActionFix.observe(el)
 }, { immediate: true })
@@ -545,20 +613,11 @@ function approvalTimeText(row: PendingProductApplicationRow) {
   return formatDateTime(row.time)
 }
 
-/** 申请类型筛选：与左侧审批队列保持同步 */
-function onApprovalTypeFilterChange(value: string) {
-  if (value && value !== activeTypeKey.value) {
-    selectType(value)
-  } else if (!value && activeScope.value === 'todo') {
-    selectType('new')
-  }
-}
-
 /** 重置筛选条件 */
 function resetApprovalFilter() {
   keyword.value = ''
   approvalStatusFilter.value = ''
-  approvalTypeFilter.value = activeScope.value === 'todo' ? activeTypeKey.value : ''
+  approvalTypeFilter.value = ''
   applyApprovalFilter()
 }
 
@@ -612,15 +671,16 @@ async function loadApplications() {
   error.value = ''
 
   try {
-    const data = await fetchPendingProductApplications(
-      activeTypeKey.value,
-      activeScope.value,
-      keyword.value,
-      activeMineStatus.value,
-      currentPage.value,
-      pageSize.value,
-      approvalStatusFilter.value
-    )
+    const query: PendingProductQuery = {
+      type: activeTypeKey.value,
+      scope: activeScope.value,
+      keyword: keyword.value,
+      mineStatus: activeMineStatus.value,
+      approvalStep: approvalStatusFilter.value,
+      applicationTypeFilter: approvalTypeFilter.value,
+      ...(sortKey.value && { sortBy: sortKey.value, sortDirection: sortDirection.value })
+    }
+    const data = await fetchPendingProductApplications({ ...query, page: currentPage.value, size: pageSize.value })
     if (request !== requestVersion || !active.value) return
     const lastPage = Math.max(1, Math.ceil(data.total / pageSize.value))
     if (currentPage.value > lastPage) {
@@ -629,9 +689,12 @@ async function loadApplications() {
       return
     }
     needsReload = false
+    appliedApprovalQuery.value = query
     rows.value = data.rows
     typeCounts.value = data.summary?.typeCounts ?? data.typeCounts
     totalItems.value = data.total
+    const { prop, order } = tableSort.value
+    sortAnnouncement.value = `已按${sortableColumns.get(prop)}${order === 'ascending' ? '升序' : '降序'}排列，共 ${data.total} 条`
     approvalStatusOptions.value = data.summary?.statusOptions ?? []
   } catch (err) {
     if (request !== requestVersion || !active.value) return
@@ -691,14 +754,11 @@ onMounted(() => {
   void loadApplications()
   document.addEventListener('click', handleOutsideClick)
 })
-watch([activeTypeKey, activeScope, activeMineStatus], () => {
-  selectedNos.value = []
-  approvalStatusFilter.value = ''
+watch([activeTypeKey, activeScope, activeMineStatus, sortKey, sortDirection], (next, previous) => {
   resetPage()
-  // 侧边栏切换类型时，同步顶部申请类型筛选框
-  if (activeScope.value === 'todo') {
-    approvalTypeFilter.value = activeTypeKey.value
-  } else {
+  if (next.slice(0, 3).some((value, index) => value !== previous[index])) {
+    selectedNos.value = []
+    approvalStatusFilter.value = ''
     approvalTypeFilter.value = ''
   }
   void loadApplications()
@@ -817,7 +877,7 @@ onUnmounted(() => document.removeEventListener('click', handleOutsideClick))
               clearable
               popper-class="spd-select-popper"
               aria-label="申请类型"
-              @change="onApprovalTypeFilterChange"
+              @change="applyApprovalFilter"
             >
               <el-option
                 v-for="item in approvalTypes"
@@ -859,7 +919,7 @@ onUnmounted(() => document.removeEventListener('click', handleOutsideClick))
                 </details>
                 <input ref="importInput" type="file" accept=".xlsx" hidden @change="handleImportFile" />
               </template>
-              <SpdButton label="导出" tone="info" @click="exportRows">
+              <SpdButton label="导出" tone="info" :disabled="loading || Boolean(error) || !appliedApprovalQuery" @click="exportRows">
           <template #icon><Download :size="16" /></template>
         </SpdButton>
               <div class="ulc-col-settings">
@@ -885,7 +945,12 @@ ref="approvalColSettingsPopRef"
             </div>
           </template>
           <template #meta-extra>
+            <span v-if="sortKey" class="md-chip approval-sort-chip">
+              排序：{{ sortableColumns.get(sortKey) }} {{ sortDirection === 'asc' ? '↑' : '↓' }}
+              <button type="button" aria-label="清除排序" @click="clearApprovalSort" @keydown.esc.stop.prevent="clearApprovalSort">×</button>
+            </span>
             <span class="md-chip primary">共 {{ totalItems.toLocaleString('zh-CN') }} 条</span>
+            <span class="approval-sort-announcement" aria-live="polite">{{ sortAnnouncement }}</span>
           </template>
           <div class="approval-wide-table-shell">
             <div class="ulc-table-wrap">
@@ -894,6 +959,7 @@ ref="approvalColSettingsPopRef"
                 v-loading="loading"
                 class="ulc-table is-sticky"
                 :data="filteredRows"
+                :default-sort="tableSort"
                 row-key="no"
                 border
                 stripe
@@ -902,6 +968,7 @@ ref="approvalColSettingsPopRef"
                 empty-text="当前分类暂无待审批任务"
                 @select="onApprovalRowSelect"
                 @select-all="onApprovalSelectAll"
+                @sort-change="onApprovalSortChange"
                 @header-dragend="(width: number, oldWidth: number, column: any) => approvalCols.handleHeaderDragEnd(width, oldWidth, column)"
               >
             <el-table-column
@@ -1295,8 +1362,7 @@ ref="approvalColSettingsPopRef"
               </template>
             </el-table-column>
                 <template #empty>
-                  <MdEmptyState v-if="!error" text="当前分类暂无待审批任务" hint="调整左侧审批队列或筛选条件" />
-                  <MdEmptyState v-else text="待审批目录加载失败" hint="请检查网络后点击右上角「刷新数据」重试" />
+                  <MdEmptyState v-if="error" show-notice text="待审批目录加载失败" hint="请检查网络后点击右上角「刷新数据」重试" />
                 </template>
               </el-table>
             </div>

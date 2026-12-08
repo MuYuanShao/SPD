@@ -1,25 +1,21 @@
-import { ref, type ComputedRef, type Ref } from 'vue'
+import { ref, type Ref } from 'vue'
 import {
   downloadPendingProductImportTemplate,
   exportPendingProductApplications,
   importPendingProductApplications
 } from '../api/pendingProductApplications'
-import { downloadCsvContent } from '../utils/downloadCsv'
+import { csvCell, downloadCsvContent } from '../utils/downloadCsv'
 import { notifyError, notifySuccess } from './useNotify'
 
 interface UsePendingProductImportExportOptions {
-  activeTypeKey: Ref<string> | ComputedRef<string>
-  activeScope: Ref<string> | ComputedRef<string>
-  keyword: Ref<string>
+  exportParams: () => Parameters<typeof exportPendingProductApplications>[0] | null
   message: Ref<string>
   error: Ref<string>
   reload: () => Promise<void>
 }
 
 export function usePendingProductImportExport({
-  activeTypeKey,
-  activeScope,
-  keyword,
+  exportParams,
   message,
   error,
   reload
@@ -61,12 +57,18 @@ export function usePendingProductImportExport({
   }
 
   async function exportRows() {
-    const rows = await exportPendingProductApplications(activeTypeKey.value, activeScope.value, keyword.value)
-    const content = [
-      '审批单号,申请类型,商品名称,申请方,申请人,时间,状态',
-      ...rows.map((row) => [row.no, row.type, row.product, row.supplier, row.applicant, row.time, row.status].join(','))
-    ].join('\n')
-    downloadCsvContent('待审批目录.csv', content)
+    const params = exportParams()
+    if (!params) return
+    try {
+      const rows = await exportPendingProductApplications(params)
+      const content = [
+        '审批单号,申请类型,商品名称,申请方,申请人,时间,状态',
+        ...rows.map((row) => [row.no, row.type, row.product, row.supplier, row.applicant, row.time, row.status].map(csvCell).join(','))
+      ].join('\n')
+      downloadCsvContent('待审批目录.csv', content)
+    } catch (err) {
+      notifyError(err instanceof Error ? err.message : '导出失败')
+    }
   }
 
   return {

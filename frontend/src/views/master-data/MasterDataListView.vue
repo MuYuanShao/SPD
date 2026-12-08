@@ -870,25 +870,6 @@ const warehouseColSettingsPop = useColSettingsPopover({
       'master-page--aligned': isHospitalCatalog || isSupplierManagement || isManufacturerManagement || isCampusManagement || isDepartmentManagement || isDepartmentWarehouseCatalog || isWarehouseManagement
     }"
   >
-    <header v-if="isPartnerCombined" class="md-header md-header--partner">
-      <div class="md-header-inner">
-        <div class="md-header-text">
-          <div class="md-header-crumbs">
-            <strong>基础数据管理</strong>
-          </div>
-          <h2 class="md-header-title">供应商厂家管理</h2>
-          <p class="md-header-sub">统一维护供应商与生产厂家档案，切换页签可分别查看供应商、厂家信息。</p>
-        </div>
-        <div class="md-header-actions">
-          <SpdButton label="刷新" tone="neutral" :disabled="loading"
-            aria-label="刷新"
-            @click="loadPage">
-          <template #icon><RefreshCw :size="16" :class="{ 'md-spin': loading }" /></template>
-        </SpdButton>
-        </div>
-      </div>
-    </header>
-
     <nav v-if="isPartnerCombined" class="md-tabs sys-master-tabs" aria-label="供应商厂家页签">
       <button
         type="button"

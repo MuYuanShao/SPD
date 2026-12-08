@@ -2232,9 +2232,6 @@ ref="invPriceAdjustColSettingsPopRef"
               </thead>
               <tbody>
                 <tr v-if="stocktakingPreviewLoading"><td colspan="6" class="approval-empty">正在加载当前库房库存...</td></tr>
-                <tr v-else-if="stocktakingSheetForm.scopes.length && !stocktakingPreviewRows.length">
-                  <td colspan="6" class="approval-empty">所选范围暂无库存明细</td>
-                </tr>
                 <tr v-else-if="!stocktakingSheetForm.scopes.length"><td colspan="6" class="approval-empty">选择商品范围后展示当前库存明细</td></tr>
                 <tr v-for="row in stocktakingPreviewRows" v-else :key="row.productCode">
                   <td class="stocktaking-code-cell">{{ row.productCode }}</td><td>{{ row.productName }}</td><td>{{ row.specModel || '-' }}</td>
@@ -2294,9 +2291,6 @@ ref="invPriceAdjustColSettingsPopRef"
             <tbody>
               <tr v-if="stocktakingDetailLoading">
                 <td colspan="8" class="approval-empty">正在加载盘点明细...</td>
-              </tr>
-              <tr v-else-if="!stocktakingDetailRows.length">
-                <td colspan="8" class="approval-empty">所选范围内暂无库存商品</td>
               </tr>
               <tr v-for="row in stocktakingDetailRows" v-else :key="row.itemId">
                 <td class="code-cell">{{ row.productCode }}</td>

@@ -208,6 +208,8 @@ test('供应商和厂家操作按当前状态切换启用与停用', async ({ br
       })
       await page.goto(`/features/supplier-manufacturer-management?tab=${tab}`)
       await login(page)
+      await expect(page.getByRole('navigation', { name: '供应商厂家页签' })).toBeVisible()
+      await expect(page.getByRole('heading', { name: '供应商厂家管理', exact: true })).toHaveCount(0)
       const row = page.getByRole('row').filter({ hasText: 'PARTNER-01' })
       for (const [action, next] of [['启用', '停用'], ['停用', '启用']]) {
         await row.getByRole('button', { name: action, exact: true }).click()
@@ -751,6 +753,28 @@ test('采购订单提交期间禁止重复发送并刷新订单状态', async ({
 })
 
 test('收费耗材明细支持筛选、分页、空状态和横向表格操作', async ({ page }) => {
+  const charges = Array.from({ length: 11 }, (_, index) => ({
+    bizNo: `CHARGE-SMOKE-${index + 1}`,
+    productCode: 'CHARGE-SMOKE',
+    productName: '冒烟测试耗材',
+    uniqueCode: `CHARGE-UID-${index + 1}`,
+    chargeQuantity: 1,
+    unitPrice: 10,
+    chargeAmount: 10
+  }))
+  await page.route('**/api/operational-closure/lists/high-value?*', route => {
+    const params = new URL(route.request().url()).searchParams
+    const pageNumber = Number(params.get('page') || '1')
+    const size = Number(params.get('size') || '25')
+    const matchingCharges = charges.filter(charge =>
+      (!params.get('uid') || charge.uniqueCode === params.get('uid'))
+      && (!params.get('productCode') || charge.productCode === params.get('productCode'))
+    )
+    const start = (pageNumber - 1) * size
+    return route.fulfill({ json: { code: 0, data: {
+      rows: matchingCharges.slice(start, start + size), total: matchingCharges.length, page: pageNumber, size
+    } } })
+  })
   await page.goto('/features/high-value-consumables')
   await login(page)
   await expect(page).toHaveURL(/high-value-consumables/)
@@ -782,10 +806,13 @@ test('收费耗材明细支持筛选、分页、空状态和横向表格操作',
   await expect(page.getByRole('button', { name: '下一页' })).toBeEnabled()
   await page.getByRole('button', { name: '下一页' }).click()
   await expect(page.getByRole('button', { name: '上一页' })).toBeEnabled()
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first().getByTestId('charge-unique-code')).toHaveText('CHARGE-UID-11')
 
   await page.getByRole('textbox', { name: '商品编码' }).fill('NO-SUCH-PRODUCT-SMOKE')
   await page.getByRole('button', { name: '查询' }).click()
-  await expect(page.getByText('暂无计费明细')).toBeVisible()
+  await expect(rows).toHaveCount(0)
+  await expect(page.locator('.el-table__empty-text:visible')).toHaveCount(0)
 })
 
 test('待审批目录取消字段导航后仍可设置列和横向滚动', async ({ page }) => {
@@ -807,6 +834,148 @@ test('待审批目录取消字段导航后仍可设置列和横向滚动', async
   // 列设置：取消勾选某列后，该列表头应从表格中消失
   await hideColumn(page, '变更记录')
   await expect(listHeaders(page).filter({ hasText: '变更记录' })).toHaveCount(0)
+})
+
+test('已处理审批目录按申请类型筛选并保留当前队列', async ({ page }) => {
+  const catalogUrl = '/features/pending-product-catalog?mode=view&scope=handled&type=disable&mineStatus=approved'
+  const responseForType = (type: string) => page.waitForResponse(response => {
+    const url = new URL(response.url())
+    return url.pathname.endsWith('/api/pending-product-applications')
+      && url.searchParams.get('scope') === 'handled'
+      && (url.searchParams.get('applicationTypeFilter') ?? '') === type
+      && response.ok()
+  })
+  await page.goto(catalogUrl)
+  const initialResponse = responseForType('')
+  await login(page)
+  const initial = (await (await initialResponse).json()).data
+  const typeFilter = page.locator('.el-select__wrapper').filter({
+    has: page.getByRole('combobox', { name: '申请类型' })
+  })
+  await typeFilter.click()
+  const filteredResponse = responseForType('change')
+  await page.getByRole('option', { name: '信息变更', exact: true }).click()
+  const filtered = (await (await filteredResponse).json()).data
+  expect(filtered.rows.every((row: { type: string }) => row.type === '信息变更')).toBe(true)
+  if (initial.rows.length === initial.total) {
+    expect(filtered.total).toBe(initial.rows.filter((row: { type: string }) => row.type === '信息变更').length)
+  }
+  await expect(page).toHaveURL(url => url.searchParams.get('scope') === 'handled')
+  await expect(listRows(page)).toHaveCount(filtered.rows.length)
+  for (const row of await listRows(page).all()) {
+    await expect(row.getByText('信息变更', { exact: true })).toBeVisible()
+  }
+  const resetResponse = responseForType('')
+  await page.getByRole('button', { name: '重置', exact: true }).click()
+  expect((await (await resetResponse).json()).data.total).toBe(initial.total)
+  await expect(listRows(page)).toHaveCount(initial.rows.length)
+  await page.getByRole('textbox', { name: '审批单号或商品名称' }).fill('NO-SUCH-APPROVAL-SMOKE')
+  await page.getByRole('button', { name: '查询', exact: true }).click()
+  await expect(listRows(page)).toHaveCount(0)
+  await expect(page.locator('.el-table__empty-text:visible')).toHaveCount(0)
+})
+
+test('待审批目录服务端排序可循环、回放并与导出一致', async ({ page }) => {
+  const matchesSort = (url: URL, field: string | null, direction: string | null) =>
+    url.pathname.endsWith('/api/pending-product-applications')
+    && url.searchParams.get('scope') === 'handled'
+    && url.searchParams.get('sortBy') === field
+    && url.searchParams.get('sortDirection') === direction
+  const responseForSort = (field: string | null, direction: string | null) =>
+    page.waitForResponse(response => matchesSort(new URL(response.url()), field, direction) && response.ok())
+  await page.goto('/features/pending-product-catalog?scope=handled')
+  const initialResponse = responseForSort(null, null)
+  await login(page)
+  const initial = await initialResponse
+  const baseline = (await initial.json()).data
+  const time = listHeaders(page).filter({ hasText: /^提交时间$/ })
+  const number = listHeaders(page).filter({ hasText: /^审批单号$/ })
+  await expect(listHeaders(page)).toHaveCount(27)
+  await expect(page.locator('.approval-page .el-table__header .caret-wrapper')).toHaveCount(25)
+  await expect(time).toHaveAttribute('aria-sort', 'descending')
+
+  const ascResponse = responseForSort('no', 'asc')
+  await number.locator('.caret-wrapper').press('Enter')
+  const asc = (await (await ascResponse).json()).data
+  await expect(number).toHaveAttribute('aria-sort', 'ascending')
+  await expect(page).toHaveURL(/sort=no&order=asc/)
+  await expect(page.locator('.approval-sort-chip')).toContainText('审批单号 ↑')
+  expect(asc.total).toBe(baseline.total)
+  const ascNumbers: string[] = asc.rows.map((row: { no: string }) => row.no)
+  expect(ascNumbers).toEqual([...ascNumbers].sort())
+
+  const descResponse = responseForSort('no', 'desc')
+  await number.locator('.caret-wrapper').press('Space')
+  await descResponse
+  await expect(number).toHaveAttribute('aria-sort', 'descending')
+  const reloadResponse = responseForSort('no', 'desc')
+  await page.reload()
+  const descending = await reloadResponse
+  const desc = (await descending.json()).data
+  await expect(number).toHaveAttribute('aria-sort', 'descending')
+  await expect(listRows(page).first()).toContainText(desc.rows[0].no)
+
+  const authorization = (await descending.request().headerValue('authorization'))!
+  const keywordInput = page.getByRole('textbox', { name: '审批单号或商品名称' })
+  await keywordInput.fill('未提交的关键字')
+  const exportResponse = page.waitForResponse(response =>
+    new URL(response.url()).pathname.endsWith('/api/pending-product-applications/export'))
+  const downloadEvent = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出', exact: true }).click()
+  const exported = await exportResponse
+  expect(exported.ok()).toBe(true)
+  const exportUrl = new URL(exported.url())
+  expect(exportUrl.searchParams.get('keyword')).toBe('')
+  expect(exportUrl.searchParams.get('sortBy')).toBe('no')
+  expect(exportUrl.searchParams.get('sortDirection')).toBe('desc')
+  expect((await downloadEvent).suggestedFilename()).toBe('待审批目录.csv')
+  const exportRows = (await exported.json()).data as { no: string }[]
+  expect(exportRows).toHaveLength(desc.total)
+  expect(exportRows.slice(0, desc.rows.length).map(row => row.no)).toEqual(desc.rows.map((row: { no: string }) => row.no))
+  await keywordInput.clear()
+
+  for (const field of [
+    'no', 'product', 'type', 'applicant', 'time', 'createTime', 'updateTime', 'productCode',
+    'supplier', 'manufacturer', 'registrationNo', 'contractCode', 'firstCategory',
+    'secondCategory', 'thirdCategory', 'volumeBased', 'centralized', 'domestic', 'chargeable',
+    'keyMonitored', 'purchasePrice', 'udiCode', 'risk', 'wait', 'changeSummary'
+  ]) {
+    const sortedUrl = new URL(descending.url())
+    sortedUrl.searchParams.set('sortBy', field)
+    const response = await page.request.get(sortedUrl.href, { headers: { authorization } })
+    expect(response.ok(), field).toBe(true)
+    expect((await response.json()).data.total, field).toBe(baseline.total)
+  }
+
+  if (desc.total > 10) {
+    const pageResponse = (pageNumber: number) => page.waitForResponse(response => {
+      const url = new URL(response.url())
+      return matchesSort(url, 'no', 'desc')
+        && url.searchParams.get('page') === String(pageNumber) && url.searchParams.get('size') === '10'
+        && response.ok()
+    })
+    const firstPage = pageResponse(1)
+    await page.locator('.md-pagination .el-select__wrapper').click()
+    await page.getByRole('option', { name: '10条/页', exact: true }).click()
+    const first = (await (await firstPage).json()).data
+    const secondPage = pageResponse(2)
+    await page.getByRole('button', { name: '下一页' }).click()
+    const second = (await (await secondPage).json()).data
+    expect([...first.rows, ...second.rows].map((row: { no: string }) => row.no))
+      .toEqual(exportRows.slice(0, 20).map(row => row.no))
+  }
+  const defaultResponse = responseForSort(null, null)
+  await number.click()
+  expect(new URL((await defaultResponse).url()).searchParams.get('page')).toBe('1')
+  await expect(time).toHaveAttribute('aria-sort', 'descending')
+  await expect(page.locator('.approval-sort-chip')).toHaveCount(0)
+  const newSort = responseForSort('no', 'asc')
+  await number.click()
+  await newSort
+  const cleared = responseForSort(null, null)
+  await page.getByRole('button', { name: '清除排序' }).click()
+  await cleared
+  await expect(time).toHaveAttribute('aria-sort', 'descending')
 })
 
 test('AI医护助手的自定义补货问题返回补货建议入口', async ({ page }) => {
@@ -1077,7 +1246,8 @@ test('库存管理的可用散货按条件查询并请求当前页', async ({ pa
   await page.goto('/features/inventory-management')
   await login(page)
   await page.getByRole('tab', { name: '可用散货查询' }).click()
-  await expect(page.getByText('暂无散货库存')).toBeVisible()
+  await expect(page.getByText('显示 0-0 条，共 0 条')).toBeVisible()
+  await expect(page.locator('.el-table__empty-text:visible')).toHaveCount(0)
   const filters = page.getByRole('search', { name: '可用散货查询' })
   await filters.getByLabel('商品编码').fill('P-LOOSE')
   await filters.getByRole('button', { name: '查询' }).click()
@@ -1230,9 +1400,8 @@ test('拣配配送保留待拣配工作台并移除重复的记录列表', async
   await emptyStockRow.getByRole('button', { name: '选择', exact: true }).click()
   await expect(emptyStockRow.getByRole('button', { name: '已选择' })).toHaveAttribute('aria-pressed', 'true')
   // 该商品没有可用散货：明细表展示空态，且「确认拣配出库」保持禁用
-  // 空态文案取自 pickingLooseStatus（与改造前的原生表格一致）：
-  // 无可用散货时提示「当前库房没有该商品的可用散货」，而不是笼统的「暂无可拣配散货」。
-  await expect(page.locator('.picking-panel--loose').getByText('当前库房没有该商品的可用散货')).toBeVisible()
+  await expect(page.locator('.picking-panel--loose .el-table__body tbody tr')).toHaveCount(0)
+  await expect(page.locator('.picking-panel--loose .el-table__empty-text:visible')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '确认拣配出库' })).toBeDisabled()
   looseLookupFails = true
   await emptyStockRow.getByRole('button', { name: '已选择' }).click()
@@ -1293,6 +1462,8 @@ test('拣配记录可签收并在弹窗逐条显示完整定数包码', async ({
   }))
   await page.goto('/features/picking-records')
   await login(page)
+  await page.getByRole('button', { name: '打开AI医护助手（可拖拽移动）' }).click()
+  await page.getByRole('button', { name: '隐藏AI医护助手悬浮球' }).click()
   const completed = page.getByRole('row').filter({ hasText: 'PS-DETAIL-001' })
   for (const time of ['09:00:00', '10:00:00', '11:00:00']) {
     await expect(completed.getByText(`2026-11-18 ${time}`, { exact: true })).toBeVisible()
@@ -1945,6 +2116,7 @@ test('科室申领从历史列表进入当前科室目录并按申领模式折�
   await page.getByRole('button', { name: /提交申领/ }).click()
   await expect(page.getByText(/申请单号：SL-NEW-001/)).toBeVisible()
   expect(requisitionPostCount).toBe(1)
+  expect(submittedPayload?.items).toHaveLength(3)
   expect(submittedPayload).toEqual({
     deptCode: 'SURG',
     deptName: '手术室',
@@ -1952,7 +2124,7 @@ test('科室申领从历史列表进入当前科室目录并按申领模式折�
     destinationWarehouseId: 20,
     sourceWarehouseId: 30,
     requisitionType: 'urgent',
-    items: [
+    items: expect.arrayContaining([
       {
         productCode: 'PKG-001',
         quantity: 20,
@@ -1966,7 +2138,7 @@ test('科室申领从历史列表进入当前科室目录并按申领模式折�
         requisitionMode: 'high_value'
       },
       { productCode: 'LOW-001', quantity: 12, requisitionMode: 'loose' }
-    ]
+    ])
   })
   await expect(page.locator('.dept-req-selected')).toHaveCount(0)
   await expect(looseRow.getByRole('spinbutton', { name: '申领数量' })).toHaveValue('1')

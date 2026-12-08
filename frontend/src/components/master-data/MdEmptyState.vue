@@ -8,6 +8,8 @@ defineProps<{
   hint?: string
   /** 加载状态 */
   loading?: boolean
+  /** 无数据时留白。错误和操作前置条件可显式显示。 */
+  showNotice?: boolean
 }>()
 </script>
 
@@ -16,7 +18,7 @@ defineProps<{
     <div class="md-loading-spinner" />
     <span>正在加载...</span>
   </div>
-  <div v-else class="md-empty">
+  <div v-else-if="showNotice" class="md-empty">
     <Inbox :size="48" :stroke-width="1.5" />
     <strong>{{ text || '暂无数据' }}</strong>
     <p v-if="hint">{{ hint }}</p>

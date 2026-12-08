@@ -203,6 +203,7 @@ ref="inventoryDetailColSettingsPopRef"
           class="ulc-table is-sticky"
           :max-height="fillHeightInventoryDetail.maxHeight"
           style="width: 100%"
+          :data-show-table-notice="loading || Boolean(error)"
           :empty-text="loading ? '正在加载进销存商品明细…' : error ? '加载失败，请刷新重试' : '暂无匹配商品'"
           @header-dragend="(width: number, oldWidth: number, column: any) => inventoryDetailCols.handleHeaderDragEnd(width, oldWidth, column)"
         >

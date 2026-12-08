@@ -2948,7 +2948,7 @@ ref="ocPickingQuotaPackageColSettingsPopRef"
                   </template>
                 </el-table-column>
                 <template #empty>
-                  <MdEmptyState text="请选择申领单和库房后查看可用定数包" />
+                  <MdEmptyState v-if="!selectedPickingItemId" show-notice text="请选择申领单和库房后查看可用定数包" />
                 </template>
               </el-table>
             </div>
@@ -3073,7 +3073,7 @@ ref="ocPickingLooseColSettingsPopRef"
                   <!-- 空态文案与散货查询状态保持一致：
                        加载中 / 查询失败 / 无可用散货 三种情况都给出明确提示，
                        而不是统一显示「暂无可拣配散货」。 -->
-                  <MdEmptyState :text="pickingLooseStatus || '暂无可拣配散货'" />
+                  <MdEmptyState :loading="pickingLooseLoading" :show-notice="Boolean(pickingLooseError)" :text="pickingLooseError" />
                 </template>
               </el-table>
             </div>
@@ -4611,9 +4611,6 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
                 </tr>
               </thead>
               <tbody>
-                <tr v-if="!packageDetail.sources.length">
-                  <td colspan="5" class="approval-empty">暂无来源批次数据</td>
-                </tr>
                 <tr v-for="source in packageDetail.sources" :key="`${source.batchId}`">
                   <td>{{ source.systemBatchNo || '-' }}</td>
                   <td>{{ source.productionBatchNo || '-' }}</td>

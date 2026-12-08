@@ -420,28 +420,30 @@ function openReturnedEditFromRoute() {
   }
 }
 
-async function promptReturnOpinion() {
+async function promptRequiredOpinion(action: 'return' | 'reject') {
   const applicationNo = detail.value?.applicationNo
   if (!detail.value?.canApprove || submitting.value || saving.value || loading.value) return
+  const label = action === 'return' ? '退回' : '驳回'
+  const title = action === 'return' ? '退回修改' : '驳回'
 
   try {
-    const { value } = await ElMessageBox.prompt('请填写退回意见，申请人将看到这段说明。', '退回修改', {
+    const { value } = await ElMessageBox.prompt(`请填写${label}原因，申请人将看到这段说明。`, title, {
       inputType: 'textarea',
       inputValue: opinion.value,
       inputPattern: /\S/,
-      inputErrorMessage: '请输入退回意见',
-      confirmButtonText: '确认退回',
+      inputErrorMessage: `请输入${label}原因`,
+      confirmButtonText: `确认${label}`,
       cancelButtonText: '取消',
       showClose: false,
       closeOnClickModal: false
     })
     if (detail.value?.applicationNo === applicationNo && !isViewOnly.value) {
       opinion.value = value.trim()
-      await submitAction('return')
+      await submitAction(action)
     }
   } catch (err) {
     if (err !== 'cancel' && err !== 'close') {
-      notify.error(err instanceof Error ? err.message : '无法打开退回意见弹窗')
+      notify.error(err instanceof Error ? err.message : `无法打开${label}原因弹窗`)
     }
   }
 }
@@ -637,7 +639,6 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
       <template v-else-if="detail">
         <div class="approval-header-top-row">
           <div class="approval-heading">
-            <h2>{{ detail.productName }}</h2>
             <span class="approval-type-badge">{{ detail.applicationType }}</span>
             <SpdStatusChip :tone="approvalStatusChipTone(detail.approvalStatus)" :label="detail.statusLabel" />
           </div>
@@ -649,12 +650,12 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
               {{ detail.enableOnly ? '重新提交启用申请' : '修改后重新提交' }}
             </SpdButton>
             <SpdButton label="驳回" tone="danger" variant="text" v-if="isPendingApprovalStatus(detail.approvalStatus)"
-              @click="submitAction('reject')"
+              @click="promptRequiredOpinion('reject')"
               :disabled="submitting || saving || !detail.canApprove">
               <template #icon><ElIcon><Close /></ElIcon></template>
             </SpdButton>
             <SpdButton label="退回修改" tone="neutral" variant="ghost" v-if="isPendingApprovalStatus(detail.approvalStatus)"
-              @click="promptReturnOpinion"
+              @click="promptRequiredOpinion('return')"
               :disabled="submitting || saving || !detail.canApprove">
               <template #icon><ElIcon><Refresh /></ElIcon></template>
             </SpdButton>
@@ -888,7 +889,7 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
               意见卡片只承载 textarea，避免重复操作。
             -->
             <p v-if="detail.canApprove" class="opinion-tip">
-              退回修改、驳回需要填写意见，审批通过可留空。
+              审批通过时意见可留空，退回修改和驳回时请在弹窗中确认原因。
             </p>
           </section>
         </div>

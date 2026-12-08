@@ -407,6 +407,7 @@ ref="reconciliationColSettingsPopRef"
           class="ulc-table is-sticky"
           :max-height="fillHeightReconciliation.maxHeight"
           style="width: 100%"
+          :data-show-table-notice="loading"
           :empty-text="loading ? '正在加载…' : '当前筛选条件下暂无对账数据'"
           @header-dragend="(width: number, oldWidth: number, column: any) => reconciliationCols.handleHeaderDragEnd(width, oldWidth, column)"
         >

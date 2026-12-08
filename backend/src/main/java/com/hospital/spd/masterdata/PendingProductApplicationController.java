@@ -105,8 +105,9 @@ public class PendingProductApplicationController {
     public ApiResponse<List<PendingProductApplicationRow>> export(@RequestParam(defaultValue = "new") String type,
                                                                   @RequestParam(defaultValue = "todo") String scope,
                                                                   @RequestParam(defaultValue = "pending") String mineStatus,
-                                                                  @RequestParam(required = false) String keyword) {
-        return ApiResponse.ok(productApprovalService.listApplications(type, scope, mineStatus, keyword).rows());
+                                                                  @RequestParam(required = false) String keyword,
+                                                                  @RequestParam Map<String, String> params) {
+        return ApiResponse.ok(productApprovalService.exportApplications(type, scope, mineStatus, keyword, params));
     }
 
     @GetMapping("/import-template.xlsx")

@@ -24,12 +24,13 @@ final class ProductApprovalMapper {
 
     static PendingProductApplicationRow mapRow(ResultSet rs, String changeSummary) throws SQLException {
         String status = rs.getString("approval_status");
+        String applicant = rs.getString("applicant_name");
         return new PendingProductApplicationRow(
                 rs.getString("application_no"),
                 rs.getString("application_type"),
                 rs.getString("product_name"),
                 rs.getString("supplier_name"),
-                "申请人" + rs.getLong("submit_by"),
+                applicant == null ? "申请人" + rs.getLong("submit_by") : applicant,
                 rs.getTimestamp("submit_time").toLocalDateTime().format(FORMATTER),
                 rs.getString("current_step_name") != null && status != null && status.startsWith("pending")
                         ? rs.getString("current_step_name") : toStatusLabel(status),

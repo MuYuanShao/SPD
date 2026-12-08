@@ -516,6 +516,70 @@ test('科室库房目录显示切回页面后的当前库房等级', async ({ pa
   await expect(row.getByText('库房等级：二级库', { exact: true })).toBeVisible()
 })
 
+test('科室库房目录弹窗显示商品价格并在原位校验和保存', async ({ page }) => {
+  const ok = (data: unknown) => ({ code: 0, data })
+  const products = [
+    { productCode: 'CAT-001', productName: '一次性注射器', specModel: '10ml', unit: '支', purchasePrice: 1.35, selectable: 1, maintained: 1 },
+    { productCode: 'CAT-002', productName: '无菌敷贴', specModel: '10cm', unit: '片', purchasePrice: 2.4, selectable: 0 }
+  ]
+  await page.route('**/api/system-notices/login-delivery?*', route => route.fulfill({ json: ok(null) }))
+  await page.route('**/api/operational-closure/options', route => route.fulfill({ json: ok({
+    departments: [{ deptName: '测试设备科', deptCode: 'CAT-DEPT' }], warehouses: [], balances: [], products
+  }) }))
+  await page.route('**/api/master-data/departments/CAT-DEPT/warehouses', route => route.fulfill({ json: ok([
+    { name: '设备库房', code: 'CAT-WH', selected: true }
+  ]) }))
+  await page.route('**/api/master-data/department-warehouse-catalogs/product-options?*', route => {
+    const keyword = new URL(route.request().url()).searchParams.get('keyword')
+    return route.fulfill({ json: ok(keyword ? products.filter(product => product.specModel.includes(keyword)) : products) })
+  })
+  let saves = 0
+  await page.route(/\/api\/master-data\/department-warehouse-catalogs(?:\?|$)/, async route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: ok({ rows: [], total: 0, page: 1, size: 20 }) })
+    saves++
+    expect(route.request().postDataJSON()).toEqual({
+      deptName: '测试设备科', warehouseName: '设备库房', productCode: 'CAT-001', status: 0
+    })
+    if (saves === 1) return route.fulfill({ json: { code: 400, message: '保存失败，请重试', data: null } })
+    return route.fulfill({ json: ok({ catalogId: 1 }) })
+  })
+  await page.goto('/features/department-warehouse-catalog')
+  await login(page)
+  await page.getByRole('button', { name: '新增目录', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '新增可申领商品' })
+  const create = dialog.getByRole('button', { name: '创建目录' })
+  const warehouse = dialog.getByLabel('关联库房')
+  await expect(dialog.locator('.dept-catalog-editor')).toHaveCSS('width', '1000px')
+  await expect(warehouse).toBeDisabled()
+  await expect(dialog.getByRole('radio', { name: '选择商品 CAT-001' })).toBeDisabled()
+  await create.click()
+  await expect(dialog.getByRole('alert')).toContainText('还有 2 项必填内容未完成：科室、商品')
+  await expect(dialog.getByText('请选择目录商品')).toBeVisible()
+  expect(saves).toBe(0)
+  await dialog.getByRole('textbox', { name: '搜索科室' }).fill('CAT-DEPT')
+  await dialog.getByRole('button', { name: /测试设备科/ }).click()
+  await expect(warehouse).toHaveValue('设备库房')
+  await expect(dialog.getByRole('radio', { name: '选择商品 CAT-002' })).toBeDisabled()
+  await expect(dialog.getByText('未绑定库房', { exact: true })).toBeVisible()
+  const search = dialog.getByRole('searchbox', { name: '搜索商品' })
+  await search.fill('10ml')
+  await search.press('Enter')
+  await expect(dialog.getByRole('status')).toHaveText('共 1 条')
+  const product = dialog.getByRole('row').filter({ hasText: 'CAT-001' })
+  await expect(product).toContainText('¥ 1.35')
+  await expect(product).toContainText('已维护')
+  await product.click()
+  await expect(dialog.getByRole('radio', { name: '选择商品 CAT-001' })).toBeChecked()
+  await expect(dialog.getByText(/已选：CAT-001/)).toBeVisible()
+  await dialog.getByRole('radio', { name: '停用', exact: true }).check()
+  await create.click()
+  await expect(dialog.getByRole('alert')).toContainText('保存失败，请重试')
+  await expect(dialog.getByRole('radio', { name: '选择商品 CAT-001' })).toBeChecked()
+  await create.click()
+  await expect(dialog).toBeHidden()
+  expect(saves).toBe(2)
+})
+
 test('新增库房按所属院区筛选关联科室并清除原选择', async ({ page }) => {
   await page.route('**/api/master-data/campuses/options', route => route.fulfill({
     json: { code: 0, data: [{ code: 'MAIN', name: '主院区' }, { code: 'EAST', name: '东院区' }] }
@@ -1716,19 +1780,31 @@ test('结算对账支持组合查询和服务端科室排序', async ({ page }) 
   await query.getByLabel('追溯码').fill('TEST-UDI')
   await query.getByLabel('科室', { exact: true }).fill('设备')
   await query.getByLabel('商品信息').fill('耗材')
-  const request = page.waitForRequest(r => r.url().includes('/lists/settlement?') && r.url().includes('departmentAsc'))
-  await query.getByLabel('排序').selectOption('departmentAsc')
+  await query.getByRole('button', { name: '查询', exact: true }).click()
+  await expect(page.getByText('JS-MATCH-1', { exact: true })).toBeVisible()
+  const ownerHeader = listHeaders(page).filter({ hasText: /^结算归属$/ })
+  await expect(page.locator('.settlement-sortable-table .el-table__header .caret-wrapper')).toHaveCount(19)
+  const request = page.waitForRequest(r => r.url().includes('/lists/settlement?') && r.url().includes('sortBy=settlementOwner'))
+  await ownerHeader.locator('.caret-wrapper').press('Enter')
   expect(Object.fromEntries(new URL((await request).url()).searchParams)).toMatchObject({
     dateFrom: '2026-11-01', dateTo: '2026-11-18', traceCode: 'TEST-UDI',
-    deptName: '设备', productKeyword: '耗材', sort: 'departmentAsc', page: '1'
+    deptName: '设备', productKeyword: '耗材', sortBy: 'settlementOwner', sortDirection: 'asc', page: '1'
   })
   await expect(page.getByText('JS-MATCH-1', { exact: true })).toBeVisible()
   await expect(page.getByText('申领：2026-11-18 12:30:00')).toBeVisible()
+  await expect(ownerHeader).toHaveAttribute('aria-sort', 'ascending')
+  await expect(page).toHaveURL(/sort=settlementOwner&order=asc/)
+  await expect(page.locator('.settlement-table-summary')).toContainText('1250.25')
   // 说明：结算对账页顶部的「结算汇总」KPI 卡片已按产品规则移除，
   // 这里只验证明细列表的组合筛选、服务端排序与分页。
   await page.getByRole('button', { name: '下一页' }).click()
   await expect(page.getByText('JS-MATCH-2', { exact: true })).toBeVisible()
   await expect(page.locator('.hospital-pagination-summary')).toContainText('显示 21-22 条，共 22 条')
+  await ownerHeader.locator('.caret-wrapper').press('Space')
+  await expect(page.getByText('JS-MATCH-1', { exact: true })).toBeVisible()
+  await expect(ownerHeader).toHaveAttribute('aria-sort', 'descending')
+  await page.getByRole('button', { name: '清除结算排序' }).click()
+  await expect(page).not.toHaveURL(/sort=/)
   await query.getByRole('button', { name: '重置' }).click()
   await expect(page.getByText('JS-DEFAULT', { exact: true })).toBeVisible()
   await expect(page.locator('.hospital-pagination-summary')).toContainText('显示 1-1 条，共 1 条')

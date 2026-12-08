@@ -261,8 +261,7 @@ public class DepartmentWarehouseCatalogService {
     }
 
     /**
-     * 科室库房目录弹窗商品搜索：范围限医院目录内已绑定当前库房的商品，
-     * 排除该科室库房已维护的目录，支持按编码/名称/规格/厂家模糊搜索。
+     * 科室库房目录弹窗商品搜索：返回医院目录商品及当前库房的绑定、维护状态。
      */
     public List<Map<String, Object>> catalogProductOptions(String deptName, String warehouseName, String keyword) {
         if (isBlank(deptName) || isBlank(warehouseName)) {
@@ -285,7 +284,7 @@ public class DepartmentWarehouseCatalogService {
                 SELECT p.product_code AS productCode, p.product_name AS productName,
                        COALESCE(p.spec_model, '-') AS specModel,
                        COALESCE(m.manufacturer_name, '-') AS manufacturerName,
-                       p.unit,
+                       p.unit, p.purchase_price AS purchasePrice,
                        CASE WHEN b.binding_id IS NOT NULL THEN 1 ELSE 0 END AS selectable,
                        CASE WHEN dwc.catalog_id IS NOT NULL THEN 1 ELSE 0 END AS maintained
                   FROM product p

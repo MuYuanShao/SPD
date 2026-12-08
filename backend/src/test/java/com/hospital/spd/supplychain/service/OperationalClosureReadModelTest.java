@@ -287,7 +287,7 @@ class OperationalClosureReadModelTest {
         verify(jdbcTemplate).queryForList(argThat(sql -> sql.contains("pb.label_id = qpl.label_id")
                         && sql.contains("dt.trace_code_id = sbi.trace_code_id")
                         && sql.contains("rt.trace_code_id = sbi.trace_code_id")
-                        && sql.contains("ORDER BY detail.settlementDept ASC, detail.requisitionAppliedAt DESC, detail.generatedAt DESC, detail.settlementItemId LIMIT ? OFFSET ?")),
+                        && sql.contains("ORDER BY detail.settlementDept ASC, detail.requisitionAppliedAt DESC, detail.settlementId DESC, detail.settlementItemId DESC LIMIT ? OFFSET ?")),
                 eq("quota_package"), eq("%设备%"), eq("%TRACE%"), eq("%耗材%"), eq(start), eq(end), eq(20), eq(20));
     }
 

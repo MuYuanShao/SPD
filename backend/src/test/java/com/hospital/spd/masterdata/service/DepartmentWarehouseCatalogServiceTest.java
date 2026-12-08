@@ -134,7 +134,7 @@ class DepartmentWarehouseCatalogServiceTest {
     }
 
     @Test
-    void catalogProductOptionsUseActiveWarehouseBindingsAndExcludeExistingCatalogRows() {
+    void catalogProductOptionsIncludeBindingStatusMaintenanceStatusAndPurchasePrice() {
         List<String> executedSql = new ArrayList<>();
         JdbcTemplate optionsJdbc = mock(JdbcTemplate.class, invocation -> {
             if (!"queryForList".equals(invocation.getMethod().getName())) {
@@ -158,6 +158,7 @@ class DepartmentWarehouseCatalogServiceTest {
                 sql.contains("JOIN warehouse_product_binding")
                         && sql.contains("b.deleted = 0")
                         && sql.contains("b.status = 1")
+                        && sql.contains("p.purchase_price AS purchasePrice")
                         && sql.contains("maintained")
                         && sql.contains("dwc.deleted = 0"));
     }

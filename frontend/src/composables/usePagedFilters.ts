@@ -12,7 +12,7 @@ export function usePagedFilters(options: {
   errorMessage: string
   isActive: () => boolean
   fetchPage: (params: Record<string, string>) => Promise<PageResult<Record<string, unknown>>>
-  onPage: (result: PageResult<Record<string, unknown>>) => void
+  onPage: (result: PageResult<Record<string, unknown>>, appliedFilters: Readonly<DateFilters>) => void
   onError?: () => void
 }) {
   const filters = reactive({ ...options.defaults })
@@ -44,7 +44,7 @@ export function usePagedFilters(options: {
         await load()
         return
       }
-      options.onPage(result)
+      options.onPage(result, applied)
     } catch (cause) {
       if (!isCurrent()) return
       options.loadError.value = cause instanceof Error ? cause.message : options.errorMessage

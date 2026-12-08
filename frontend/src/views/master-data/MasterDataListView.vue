@@ -256,6 +256,11 @@ const {
   departmentWarehouseSelectedCodes,
   activeDepartmentForWarehouses,
   departmentWarehouseCatalogForm,
+  departmentWarehouseCatalogProductsLoading,
+  departmentWarehouseCatalogWarehousesLoading,
+  departmentWarehouseCatalogSaving,
+  departmentWarehouseCatalogDialogError,
+  closeDepartmentWarehouseCatalog,
   departmentWarehouseCatalogBatchForm,
   departmentWarehouseCatalogBatchDialogOpen,
   departmentWarehouseCatalogBatchSaving,
@@ -374,7 +379,7 @@ function clearPageFeedback() {
   actionNotice?.close()
   actionNotice = undefined
   departmentDialogOpen.value = false
-  departmentWarehouseCatalogDialogOpen.value = false
+  if (departmentWarehouseCatalogDialogOpen.value) closeDepartmentWarehouseCatalog()
   clearActionState()
 }
 
@@ -3299,7 +3304,11 @@ ref="warehouseColSettingsPopRef"
       :form="departmentWarehouseCatalogForm"
       :options="departmentWarehouseCatalogOptions"
       :warehouses="departmentWarehouseCatalogWarehouses"
-      @close="departmentWarehouseCatalogDialogOpen = false"
+      :loading="departmentWarehouseCatalogProductsLoading"
+      :warehouses-loading="departmentWarehouseCatalogWarehousesLoading"
+      :saving="departmentWarehouseCatalogSaving"
+      :error="departmentWarehouseCatalogDialogError"
+      @close="closeDepartmentWarehouseCatalog"
       @change-dept="loadDepartmentWarehouseCatalogWarehouses"
       @change-warehouse="loadDepartmentWarehouseCatalogProducts"
       @search-products="searchDepartmentWarehouseCatalogProducts"

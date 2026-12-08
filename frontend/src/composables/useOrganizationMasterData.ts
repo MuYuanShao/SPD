@@ -113,6 +113,12 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     balances: []
   })
   const departmentWarehouseCatalogWarehouses = ref<DepartmentWarehouseRelation[]>([])
+  const departmentWarehouseCatalogProductsLoading = ref(false)
+  const departmentWarehouseCatalogWarehousesLoading = ref(false)
+  const departmentWarehouseCatalogSaving = ref(false)
+  const departmentWarehouseCatalogDialogError = ref('')
+  let catalogProductRequest = 0
+  let catalogWarehouseRequest = 0
   const warehouseLocationDialogOpen = ref(false)
   const warehouseLocationLoading = ref(false)
   const warehouseLocationSaving = ref(false)
@@ -388,6 +394,8 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
   }
 
   function clearDepartmentWarehouseCatalogProducts() {
+    ++catalogProductRequest
+    departmentWarehouseCatalogProductsLoading.value = false
     departmentWarehouseCatalogOptions.value = {
       ...departmentWarehouseCatalogOptions.value,
       products: []
@@ -400,6 +408,8 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     retainedProduct?: ClosureOptions['products'][number],
     keyword = ''
   ) {
+    const request = ++catalogProductRequest
+    const batch = departmentWarehouseCatalogBatchDialogOpen.value
     const warehouse = warehouses.find((item) => item.name === warehouseName)
     const deptName = departmentWarehouseCatalogBatchDialogOpen.value
       ? departmentWarehouseCatalogBatchForm.value.deptName : departmentWarehouseCatalogForm.value.deptName
@@ -407,14 +417,11 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
       clearDepartmentWarehouseCatalogProducts()
       return
     }
+    departmentWarehouseCatalogProductsLoading.value = true
+    if (!batch) departmentWarehouseCatalogDialogError.value = ''
     try {
-      // 商品范围：医院目录内已绑定该库房、且未在该科室库房维护的商品（支持关键词搜索）
-      const products = (await fetchDepartmentWarehouseCatalogProductOptions(deptName, warehouseName, keyword)).map(
-        (product) => ({
-          ...product,
-          purchasePrice: 0
-        })
-      )
+      const products: ClosureOptions['products'] = await fetchDepartmentWarehouseCatalogProductOptions(deptName, warehouseName, keyword)
+      if (request !== catalogProductRequest) return
       if (retainedProduct && !products.some((product) => product.productCode === retainedProduct.productCode)) {
         products.push(retainedProduct)
       }
@@ -423,8 +430,13 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
         products
       }
     } catch (err) {
+      if (request !== catalogProductRequest) return
       clearDepartmentWarehouseCatalogProducts()
-      deps.actionError.value = err instanceof Error ? err.message : '库房绑定商品加载失败'
+      const error = err instanceof Error ? err.message : '库房绑定商品加载失败'
+      if (batch) deps.actionError.value = error
+      else departmentWarehouseCatalogDialogError.value = error
+    } finally {
+      if (request === catalogProductRequest) departmentWarehouseCatalogProductsLoading.value = false
     }
   }
 
@@ -445,6 +457,7 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     warehouseName = departmentWarehouseCatalogForm.value.warehouseName
   ) {
     departmentWarehouseCatalogForm.value.productCode = ''
+    clearDepartmentWarehouseCatalogProducts()
     await loadCatalogProductsForWarehouse(warehouseName, departmentWarehouseCatalogWarehouses.value)
   }
 
@@ -456,9 +469,14 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
   }
 
   async function loadDepartmentWarehouseCatalogWarehouses(deptName = departmentWarehouseCatalogForm.value.deptName, resetProduct = true) {
+    const request = ++catalogWarehouseRequest
+    departmentWarehouseCatalogDialogError.value = ''
+    departmentWarehouseCatalogWarehousesLoading.value = false
+    departmentWarehouseCatalogWarehouses.value = []
     clearDepartmentWarehouseCatalogProducts()
     if (resetProduct) {
       departmentWarehouseCatalogForm.value.productCode = ''
+      departmentWarehouseCatalogForm.value.warehouseName = ''
     }
     const dept = departmentWarehouseCatalogOptions.value.departments.find((item) => item.deptName === deptName)
     if (!dept?.deptCode) {
@@ -466,8 +484,10 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
       departmentWarehouseCatalogForm.value.warehouseName = ''
       return
     }
+    departmentWarehouseCatalogWarehousesLoading.value = true
     try {
       const rows = await fetchDepartmentWarehouses(dept.deptCode)
+      if (request !== catalogWarehouseRequest) return
       departmentWarehouseCatalogWarehouses.value = rows.filter((row) => row.selected === true || row.selected === 1)
       if (
         departmentWarehouseCatalogForm.value.warehouseName &&
@@ -484,17 +504,31 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
         await loadDepartmentWarehouseCatalogProducts()
       }
     } catch (err) {
+      if (request !== catalogWarehouseRequest) return
       departmentWarehouseCatalogWarehouses.value = []
-      deps.actionError.value = err instanceof Error ? err.message : '科室关联库房加载失败'
+      departmentWarehouseCatalogDialogError.value = err instanceof Error ? err.message : '科室关联库房加载失败'
+    } finally {
+      if (request === catalogWarehouseRequest) departmentWarehouseCatalogWarehousesLoading.value = false
     }
   }
 
+  function closeDepartmentWarehouseCatalog() {
+    ++catalogWarehouseRequest
+    departmentWarehouseCatalogWarehousesLoading.value = false
+    departmentWarehouseCatalogDialogError.value = ''
+    clearDepartmentWarehouseCatalogProducts()
+    deps.departmentWarehouseCatalogDialogOpen.value = false
+  }
+
   async function openCreateDepartmentWarehouseCatalog() {
+    const scope = deps.actionScope.value
     deps.clearActionState()
     deps.departmentWarehouseCatalogDialogMode.value = 'create'
     departmentWarehouseCatalogForm.value = emptyDepartmentWarehouseCatalogForm()
-    await loadDepartmentWarehouseCatalogOptions()
     clearDepartmentWarehouseCatalogProducts()
+    departmentWarehouseCatalogDialogError.value = ''
+    await loadDepartmentWarehouseCatalogOptions()
+    if (scope !== deps.actionScope.value) return
     departmentWarehouseCatalogWarehouses.value = []
     deps.departmentWarehouseCatalogDialogOpen.value = true
   }
@@ -574,12 +608,14 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     row = deps.selectedDepartmentWarehouseCatalog.value,
     requireSelected = true
   ) {
+    const scope = deps.actionScope.value
     deps.clearActionState()
     if (!row || (requireSelected && deps.selectedCodes.value.length !== 1)) {
       deps.actionError.value = '请选择一条科室库房目录后再编辑'
       return
     }
     deps.departmentWarehouseCatalogDialogMode.value = 'edit'
+    departmentWarehouseCatalogDialogError.value = ''
     departmentWarehouseCatalogForm.value = {
       deptName: String(row.deptName ?? ''),
       warehouseName: String(row.warehouseName ?? ''),
@@ -587,24 +623,30 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
       status: String(row.status ?? '') === '停用' ? 0 : 1
     }
     await loadDepartmentWarehouseCatalogOptions()
+    if (scope !== deps.actionScope.value) return
     const retainedProduct = departmentWarehouseCatalogOptions.value.products.find(
       (product) => product.productCode === departmentWarehouseCatalogForm.value.productCode
     )
     await loadDepartmentWarehouseCatalogWarehouses(departmentWarehouseCatalogForm.value.deptName, false)
+    if (scope !== deps.actionScope.value) return
     await loadCatalogProductsForWarehouse(
       departmentWarehouseCatalogForm.value.warehouseName, departmentWarehouseCatalogWarehouses.value, retainedProduct)
+    if (scope !== deps.actionScope.value) return
     deps.departmentWarehouseCatalogDialogOpen.value = true
   }
 
   async function saveDepartmentWarehouseCatalog() {
+    if (departmentWarehouseCatalogSaving.value) return
     const scope = deps.actionScope.value
     deps.clearActionState()
     const payload = normalizeDepartmentWarehouseCatalogPayload(departmentWarehouseCatalogForm.value)
     if (!payload.deptName || !payload.warehouseName || !payload.productCode) {
-      deps.actionError.value = '科室、库房、商品为必填项'
+      departmentWarehouseCatalogDialogError.value = '科室、库房、商品为必填项'
       return
     }
     departmentWarehouseCatalogForm.value = payload
+    departmentWarehouseCatalogSaving.value = true
+    departmentWarehouseCatalogDialogError.value = ''
     try {
       if (deps.departmentWarehouseCatalogDialogMode.value === 'create') {
         await createDepartmentWarehouseCatalog(payload)
@@ -617,11 +659,13 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
       if (scope !== deps.actionScope.value) return
       await deps.loadPage()
       if (scope !== deps.actionScope.value) return
-      deps.departmentWarehouseCatalogDialogOpen.value = false
+      closeDepartmentWarehouseCatalog()
     } catch (err) {
       if (scope === deps.actionScope.value) {
-        deps.actionError.value = err instanceof Error ? err.message : '科室库房目录保存失败'
+        departmentWarehouseCatalogDialogError.value = err instanceof Error ? err.message : '科室库房目录保存失败'
       }
+    } finally {
+      departmentWarehouseCatalogSaving.value = false
     }
   }
 
@@ -948,6 +992,11 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     departmentWarehouseCatalogBatchWarehouses,
     departmentWarehouseCatalogOptions,
     departmentWarehouseCatalogWarehouses,
+    departmentWarehouseCatalogProductsLoading,
+    departmentWarehouseCatalogWarehousesLoading,
+    departmentWarehouseCatalogSaving,
+    departmentWarehouseCatalogDialogError,
+    closeDepartmentWarehouseCatalog,
     warehouseLocationDialogOpen,
     warehouseLocationLoading,
     warehouseLocationSaving,

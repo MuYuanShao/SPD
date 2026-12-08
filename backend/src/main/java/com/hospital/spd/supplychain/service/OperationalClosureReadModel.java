@@ -795,7 +795,7 @@ public class OperationalClosureReadModel {
             case "timeDesc" -> "detail.requisitionAppliedAt DESC, ";
             case "departmentAsc" -> "detail.settlementDept ASC, detail.requisitionAppliedAt DESC, ";
             case "departmentDesc" -> "detail.settlementDept DESC, detail.requisitionAppliedAt DESC, ";
-            default -> "";
+            default -> "detail.requisitionAppliedAt DESC, ";
         };
         Map<String, Object> summary = jdbcTemplate.queryForMap("""
                 SELECT COUNT(*) AS rowCount,
@@ -815,7 +815,8 @@ public class OperationalClosureReadModel {
                 SELECT detail.*, DATE_FORMAT(detail.requisitionAppliedAt, '%Y-%m-%d %H:%i:%s') AS requisitionTime
                   FROM (
                 """ + sql + ") detail" + where
-                + " ORDER BY " + orderBy + "detail.generatedAt DESC, detail.settlementItemId LIMIT ? OFFSET ?", args.toArray());
+                + " ORDER BY " + SettlementDetailSort.orderBy(params, orderBy)
+                + " LIMIT ? OFFSET ?", args.toArray());
         return PageResponse.of(rows, total, pageReq, summary);
     }
 

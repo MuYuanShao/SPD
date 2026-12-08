@@ -637,14 +637,14 @@ export async function fetchWarehouseProducts(warehouseCode: string) {
 }
 
 /**
- * 科室库房目录弹窗商品搜索：医院目录内已绑定该库房、且未在该科室库房维护的商品。
+ * 科室库房目录弹窗商品搜索，包含当前库房绑定状态、维护状态和采购价。
  */
 export async function fetchDepartmentWarehouseCatalogProductOptions(
   deptName: string,
   warehouseName: string,
   keyword = ''
 ) {
-  return getData<WarehouseProductOption[]>('/master-data/department-warehouse-catalogs/product-options', {
+  return getData<(WarehouseProductOption & { purchasePrice: number })[]>('/master-data/department-warehouse-catalogs/product-options', {
     params: { deptName, warehouseName, keyword }
   })
 }

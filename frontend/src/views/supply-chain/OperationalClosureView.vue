@@ -6,7 +6,7 @@ import { ElDialog } from 'element-plus/es/components/dialog/index.mjs'
 import 'element-plus/theme-chalk/el-dialog.css'
 import 'element-plus/theme-chalk/el-message.css'
 import 'element-plus/theme-chalk/el-message-box.css'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   AlertTriangle,
   Building2,
@@ -71,6 +71,7 @@ import { consumeQuotaPackageByCode } from '../../api/udiTraceability'
 import { formatApiErrorText, formatBusinessText, formatStatusText } from '../../utils/chineseDisplay'
 import { usePagedFilters } from '../../composables/usePagedFilters'
 import { formatDateTime } from '../../utils/dateTime'
+import { csvCell, downloadCsvContent } from '../../utils/downloadCsv'
 import type { PageResult } from '../../api/http'
 import { useAuthStore } from '../../stores/auth'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
@@ -87,6 +88,7 @@ import { confirmWarehouseReturn, fetchWarehouseReturnQueue, type ReturnRecord } 
 import { useFillHeightTable } from '../../composables/useFillHeightTable'
 
 const route = useRoute()
+const router = useRouter()
 const loading = ref(false)
 const actionError = ref('')
 const recallDialogError = ref('')
@@ -304,6 +306,23 @@ const effectiveReplenishmentDays = computed(() => {
 
 const settlementLoadError = ref('')
 const settlementSummary = ref<Record<string, number>>({})
+const appliedSettlementFilters = ref<Readonly<Record<string, string>>>({})
+const settlementExporting = ref(false)
+const settlementSortOrders = ['ascending', 'descending', null]
+const settlementSort = computed(() => {
+  const { sort, order } = route.query
+  if (typeof sort !== 'string' || !OCSETTLEMENT_COL_DEFAULTS.some(column => column.key === sort)
+      || (order !== 'asc' && order !== 'desc')) return undefined
+  return { prop: sort, order: order === 'asc' ? 'ascending' as const : 'descending' as const }
+})
+const settlementSortLabel = computed(() => OCSETTLEMENT_COL_DEFAULTS.find(column => column.key === settlementSort.value?.prop)?.label)
+const settlementAnnouncement = ref('')
+const settlementDatePreset = ref('')
+const settlementRange = computed(() => {
+  const filter = appliedSettlementFilters.value
+  return [filter.dateFrom || filter.dateTo ? `${filter.dateFrom || '不限'} – ${filter.dateTo || '不限'}` : '全部日期',
+    filter.goodsType ? settlementGoodsLabel(filter.goodsType) : '全部货型'].join(' · ')
+})
 const redFlushOptions = ref<Awaited<ReturnType<typeof fetchRedFlushOptions>>>({ departments: [], warehouses: [] })
 const redFlushFilters = reactive({ deptCode: '', warehouseId: '' })
 const appliedRedFlushFilters = ref({ ...redFlushFilters })
@@ -335,18 +354,20 @@ const {
   filters: settlementFilters, filterError: settlementFilterError, apply: applySettlementFilters,
   reset: resetSettlementFilters, load: loadSettlement, beginRequest: beginClosureRequest
 } = usePagedFilters({
-  defaults: { dateFrom: '', dateTo: '', traceCode: '', deptName: '', productKeyword: '', goodsType: '', sort: 'timeDesc' },
+  defaults: { dateFrom: '', dateTo: '', traceCode: '', deptName: '', productKeyword: '', goodsType: '' },
   page: currentPage,
   size: pageSize,
   loading,
   loadError: settlementLoadError,
   errorMessage: '结算明细加载失败',
   isActive: () => type.value === 'settlement',
-  fetchPage: params => fetchServerPagedClosureList('settlement', params),
-  onPage: (result) => {
+  fetchPage: params => fetchServerPagedClosureList('settlement', settlementRequest(params)),
+  onPage: (result, filters) => {
     rows.value = result.rows
     totalItems.value = result.total
     settlementSummary.value = result.summary ?? {}
+    appliedSettlementFilters.value = filters
+    settlementAnnouncement.value = `已按${settlementSortLabel.value || '申领时间'}${settlementSort.value?.order === 'ascending' ? '升序' : '降序'}排列，共 ${result.total} 条`
   },
   onError: () => {
     rows.value = []
@@ -354,6 +375,76 @@ const {
     settlementSummary.value = {}
   }
 })
+
+function settlementRequest(params: Readonly<Record<string, string>>) {
+  const sort = settlementSort.value
+  return sort ? { ...params, sortBy: sort.prop, sortDirection: sort.order === 'ascending' ? 'asc' : 'desc' } : { ...params }
+}
+
+function setSettlementSort({ prop, order }: { prop?: string; order: string | null }) {
+  if (syncingSettlementSort || type.value !== 'settlement') return
+  const query = { ...route.query }
+  delete query.sort
+  delete query.order
+  if (prop && order) {
+    query.sort = prop
+    query.order = order === 'ascending' ? 'asc' : 'desc'
+  }
+  void router.push({ path: route.path, query })
+}
+
+function localDateInput(date: Date) {
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${date.getFullYear()}-${month}-${day}`
+}
+
+function applySettlementDatePreset(preset: 'today' | 'week' | 'month' | '') {
+  settlementDatePreset.value = preset
+  const end = new Date()
+  const start = new Date(end)
+  if (preset === 'week') start.setDate(start.getDate() - 6)
+  if (preset === 'month') start.setDate(1)
+  settlementFilters.dateFrom = preset ? localDateInput(start) : ''
+  settlementFilters.dateTo = preset ? localDateInput(end) : ''
+  applySettlementFiltersWithGuard()
+}
+
+function resetSettlementQuery() {
+  settlementDatePreset.value = ''
+  resetSettlementFilters()
+}
+
+async function exportSettlementDetails() {
+  if (settlementExporting.value) return
+  settlementExporting.value = true
+  const params = settlementRequest(appliedSettlementFilters.value)
+  try {
+    const detailRows: Record<string, unknown>[] = []
+    for (let page = 1; ; page++) {
+      const result = await fetchServerPagedClosureList('settlement', { ...params, page: String(page), size: '100' })
+      detailRows.push(...result.rows)
+      if (!result.rows.length || detailRows.length >= result.total) break
+    }
+    const lines = [
+      OCSETTLEMENT_COL_DEFAULTS.map(column => csvCell(column.label)).join(','),
+      ...detailRows.map(row => [
+        row.settlementNo, [row.settlementDept, row.settlementWarehouse].join(' / '), row.requisitionTypeLabel,
+        [row.productName, row.productCode].join(' / '), [row.specModel, row.unit].join(' / '),
+        [row.manufacturerName, row.registrationNo].join(' / '), row.settlementSupplier, settlementGoodsLabel(row.goodsType),
+        row.unitPrice, row.settlementQuantity, row.packageCount, row.looseQuantity, row.highValueQuantity, row.settlementAmount,
+        [row.volumeBased, row.medicalInsurancePayment].join(' / '), [row.uid, row.uniqueCode, row.quotaPackageCode].join(' / '),
+        [row.patientName, row.financeDepartment].join(' / '),
+        [row.settlementOperator, row.requisitionTime, row.settlementTime, row.createTime].join(' / '), formatStatusText(row.status)
+      ].map(csvCell).join(','))
+    ]
+    downloadCsvContent('结算对账.csv', lines.join('\n'))
+  } catch (error) {
+    notifyErrorShared(apiErrorText(error, '结算明细导出失败'))
+  } finally {
+    settlementExporting.value = false
+  }
+}
 
 /**
  * 结算明细筛选的「查询」。
@@ -1567,7 +1658,28 @@ const ocSettlementCols = useListColumns({
 const ocSettlementTableRef = ocSettlementCols.tableRef
 const fillHeightOcSettlement = useFillHeightTable({ tableRef: ocSettlementTableRef })
 const isOcSettlementColVisible = (key: string) => ocSettlementCols.isColumnVisible(key)
-const ocSettlementColBinding = (key: string) => ocSettlementCols.columnBinding(key)
+const ocSettlementColBinding = (key: string) => ({
+  ...ocSettlementCols.columnBinding(key),
+  prop: key,
+  sortable: 'custom' as const,
+  sortOrders: settlementSortOrders
+})
+let syncingSettlementSort = false
+watch([settlementSort, ocSettlementTableRef], ([sort, table]) => {
+  if (!table) return
+  syncingSettlementSort = true
+  try {
+    if (sort) table.sort(sort.prop, sort.order)
+    else table.clearSort()
+  } finally {
+    syncingSettlementSort = false
+  }
+}, { flush: 'post' })
+watch([() => settlementSort.value?.prop, () => settlementSort.value?.order], () => {
+  if (type.value !== 'settlement') return
+  currentPage.value = 1
+  void loadSettlement()
+})
 
 /** 「列设置」浮层的视口定位（右侧空间不足时自动改为右对齐） */
 const ocSettlementColSettingsAnchorRef = ref<HTMLElement | null>(null)
@@ -3397,7 +3509,7 @@ ref="ocRecallQueueColSettingsPopRef"
     </section>
 
     <section v-if="type !== 'high-value' && type !== 'delivery'" class="hospital-catalog-panel" :class="{ 'consumption-history-card': type === 'consumption', 'finance-detail-card': type === 'settlement' }">
-      <div class="section-title" :class="{ 'consumption-section-title': type === 'consumption' }">
+      <div v-if="type !== 'settlement'" class="section-title" :class="{ 'consumption-section-title': type === 'consumption' }">
         <template v-if="type === 'consumption'">
           <i class="consumption-section-icon is-history"><History :size="20" /></i>
           <div>
@@ -3407,16 +3519,31 @@ ref="ocRecallQueueColSettingsPopRef"
         </template>
         <template v-else>
           <History :size="20" />
-          <h3>{{ isRecallPage ? '召回与隔离记录' : type === 'settlement' ? '结算明细' : '业务单据' }}</h3>
+          <h3>{{ isRecallPage ? '召回与隔离记录' : '业务单据' }}</h3>
         </template>
       </div>
       <div v-if="type === 'settlement'" class="settlement-query">
-        <form class="settlement-filters" aria-label="结算明细查询" @submit.prevent="applySettlementFiltersWithGuard">
-          <label><span>申领开始日期</span><input v-model="settlementFilters.dateFrom" class="md-input" type="date" :max="settlementFilters.dateTo || undefined" /></label>
-          <label><span>申领结束日期</span><input v-model="settlementFilters.dateTo" class="md-input" type="date" :min="settlementFilters.dateFrom || undefined" /></label>
+        <header class="settlement-page-heading">
+          <h2>结算对账</h2>
+          <p>按申领单关联查询结算明细，支持日期、科室、商品、货型与追溯码组合筛选。</p>
+        </header>
+        <section class="settlement-filter-panel" aria-label="查询条件">
+          <div class="settlement-filter-header">
+            <h3>查询条件</h3>
+            <div class="settlement-date-presets" aria-label="快捷日期">
+              <span>快捷日期</span>
+              <button v-for="preset in [{ key: 'today', label: '今日' }, { key: 'week', label: '近 7 天' }, { key: 'month', label: '本月' }] as const"
+                :key="preset.key" type="button" :aria-pressed="settlementDatePreset === preset.key" @click="applySettlementDatePreset(preset.key)">{{ preset.label }}</button>
+              <button type="button" @click="applySettlementDatePreset('')">清空</button>
+            </div>
+          </div>
+          <form aria-label="结算明细查询" @submit.prevent="applySettlementFiltersWithGuard">
+          <SpdFilterBar class="settlement-filter-form">
+          <label><span>申领开始日期</span><input v-model="settlementFilters.dateFrom" class="md-input" type="date" :max="settlementFilters.dateTo || undefined" @input="settlementDatePreset = ''" /></label>
+          <label><span>申领结束日期</span><input v-model="settlementFilters.dateTo" class="md-input" type="date" :min="settlementFilters.dateFrom || undefined" @input="settlementDatePreset = ''" /></label>
           <label><span>追溯码</span><input v-model.trim="settlementFilters.traceCode" class="md-input" type="search" placeholder="UDI、唯一码或定数包码" /></label>
           <label><span>科室</span><input v-model.trim="settlementFilters.deptName" class="md-input" type="search" placeholder="输入结算科室名称" /></label>
-          <label><span>商品信息</span><input v-model.trim="settlementFilters.productKeyword" class="md-input" type="search" placeholder="编码、名称、规格、厂家或注册证" /></label>
+          <label class="settlement-product-filter"><span>商品信息</span><input v-model.trim="settlementFilters.productKeyword" class="md-input" type="search" placeholder="编码、名称、规格、厂家或注册证" /></label>
           <label>
             <span>结算货型</span>
             <select v-model="settlementFilters.goodsType" class="md-select" @change="applySettlementFiltersWithGuard">
@@ -3427,29 +3554,36 @@ ref="ocRecallQueueColSettingsPopRef"
               <option value="unknown">待核对货型</option>
             </select>
           </label>
-          <label>
-            <span>排序</span>
-            <select v-model="settlementFilters.sort" class="md-select" @change="applySettlementFiltersWithGuard">
-              <option value="timeDesc">申领时间从新到旧</option>
-              <option value="timeAsc">申领时间从旧到新</option>
-              <option value="departmentAsc">科室名称升序</option>
-              <option value="departmentDesc">科室名称降序</option>
-            </select>
-          </label>
-          <div class="settlement-query-actions">
+          <template #actions>
+            <p class="settlement-query-hint">申领日期仅匹配可关联申领单的明细。同一定数包仅在首条结算明细计 1 包。</p>
+            <SpdButton label="重置" tone="neutral" @click="resetSettlementQuery">
+              <template #icon><RefreshCw :size="16" /></template>
+            </SpdButton>
             <SpdButton label="查询" tone="primary" type="submit">
               <template #icon><Search :size="16" /></template>
             </SpdButton>
-            <SpdButton label="重置" tone="neutral" @click="resetSettlementFilters">
-              <template #icon><RefreshCw :size="16" /></template>
-            </SpdButton>
-          </div>
-        </form>
-        <StatusMessage :message="settlementFilterError" tone="error" role="alert" />
-        <p class="settlement-query-hint">申领日期仅匹配可关联申领单的明细。同一定数包仅在首条结算明细计 1 包。</p>
+          </template>
+          </SpdFilterBar>
+          </form>
+          <StatusMessage :message="settlementFilterError" tone="error" role="alert" />
+        </section>
       </div>
             <MdDataTableCard v-if="type === 'settlement'">
         <template #toolbar>
+          <div class="settlement-table-summary">
+            <strong>结算明细</strong>
+            <span class="md-chip primary">共 {{ totalItems }} 条</span>
+            <span class="md-chip">金额合计 <strong>¥ {{ Number(settlementSummary.totalAmount ?? 0).toFixed(2) }}</strong></span>
+            <span v-if="settlementSort" class="md-chip primary">
+              排序：{{ settlementSortLabel }} {{ settlementSort.order === 'ascending' ? '升序' : '降序' }}
+              <button type="button" aria-label="清除结算排序" @click="setSettlementSort({ order: null })" @keydown.esc.stop.prevent="setSettlementSort({ order: null })">×</button>
+            </span>
+            <small>{{ settlementRange }}</small>
+            <span class="settlement-sort-announcement" aria-live="polite">{{ settlementAnnouncement }}</span>
+          </div>
+        </template>
+        <template #meta-extra>
+        <SpdButton label="导出" tone="info" :loading="settlementExporting" :disabled="loading || !totalItems" @click="exportSettlementDetails" />
         <div class="ulc-col-settings">
           <SpdButton label="列设置" tone="neutral" ref="ocSettlementColSettingsAnchorRef"
            
@@ -3475,16 +3609,20 @@ ref="ocSettlementColSettingsPopRef"
           <el-table
             ref="ocSettlementTableRef"
             :data="rows"
+            :default-sort="settlementSort"
+            v-loading="loading"
             border
             stripe
-            class="ulc-table is-sticky"
+            class="ulc-table is-sticky settlement-sortable-table"
             :max-height="fillHeightOcSettlement.maxHeight"
             style="width: 100%"
             :empty-text="'暂无结算明细'"
+            @sort-change="setSettlementSort"
             @header-dragend="(width: number, oldWidth: number, column: any) => ocSettlementCols.handleHeaderDragEnd(width, oldWidth, column)"
           >
             <el-table-column
               column-key="settlementNo"
+              fixed="left"
               v-if="isOcSettlementColVisible('settlementNo')"
               label="结算单"
               v-bind="ocSettlementColBinding('settlementNo')"
@@ -3600,7 +3738,8 @@ ref="ocSettlementColSettingsPopRef"
                 <span class="ulc-th-text">货型</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-wrap-text">{{ settlementGoodsLabel(row.goodsType) }}</span>
+                <SpdStatusChip :label="settlementGoodsLabel(row.goodsType)"
+                  :tone="row.goodsType === 'high_value' ? 'warning' : row.goodsType === 'quota_package' ? 'info' : row.goodsType === 'loose' ? 'neutral' : 'danger'" />
               </template>
             </el-table-column>
             <el-table-column
@@ -4680,6 +4819,70 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
 </template>
 
 <style scoped>
+.settlement-page-heading { padding: 0 0 12px; }
+.settlement-page-heading h2, .settlement-filter-header h3 { margin: 0; }
+.settlement-page-heading p { margin: 4px 0 0; color: var(--spd-p-text-secondary); }
+.settlement-filter-panel {
+  padding: 12px 16px;
+  border: 1px solid var(--spd-p-border);
+  border-radius: var(--spd-radius-md, 10px);
+  background: var(--spd-p-bg);
+}
+.settlement-filter-header, .settlement-date-presets, .settlement-table-summary {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+}
+.settlement-filter-header { justify-content: space-between; margin-bottom: 10px; }
+.settlement-date-presets, .settlement-table-summary small { color: var(--spd-p-text-secondary); font-size: var(--spd-font-size-sm); }
+.settlement-date-presets button, .settlement-table-summary button {
+  border: 1px solid var(--spd-p-border); border-radius: 999px; padding: 3px 10px;
+  background: var(--spd-p-bg); color: inherit; font: inherit; cursor: pointer;
+}
+.settlement-date-presets button[aria-pressed='true'] {
+  border-color: var(--spd-p-primary); background: var(--spd-p-primary-bg); color: var(--spd-p-primary-strong);
+}
+.settlement-table-summary button { padding: 0 4px; border: 0; background: transparent; }
+.settlement-filter-form {
+  display: flex !important; flex-direction: column; align-items: stretch !important;
+  padding: 0 !important; gap: 10px; border: 0 !important; box-shadow: none !important;
+}
+.settlement-filter-form :deep(.spd-filter-bar__fields) {
+  display: grid !important; grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  gap: 10px 16px;
+}
+.settlement-product-filter { grid-column: span 3; }
+.settlement-filter-form :deep(.spd-filter-bar__actions) {
+  display: flex; flex-wrap: wrap; align-items: center !important; width: 100%;
+  padding-top: 10px; border-top: 1px dashed var(--spd-p-border-subtle);
+}
+.settlement-filter-form .settlement-query-hint { margin: 0 auto 0 0; }
+.settlement-sortable-table :deep(th.is-sortable > .cell) { position: relative; padding-inline: 17px; }
+.settlement-sortable-table :deep(th.is-sortable:hover) { box-shadow: inset 0 0 0 100vmax rgb(255 255 255 / 7%); }
+.settlement-sortable-table :deep(th.is-sortable:is([aria-sort='ascending'], [aria-sort='descending'])) {
+  box-shadow: inset 0 0 0 100vmax rgb(255 255 255 / 12%);
+}
+.settlement-sortable-table :deep(th.is-sortable:is([aria-sort='ascending'], [aria-sort='descending'])::after) {
+  position: absolute; inset: auto 6px 0; height: 3px; background: currentColor; opacity: .9; pointer-events: none; content: '';
+}
+.settlement-sortable-table :deep(.caret-wrapper) {
+  position: absolute; top: 50%; right: 9px; width: 8px; height: 16px; padding: 0; color: inherit; transform: translateY(-50%);
+}
+.settlement-sortable-table :deep(.caret-wrapper:focus-visible) { outline: 2px solid currentColor; outline-offset: 1px; }
+.settlement-sortable-table :deep(.sort-caret) { left: 0; border-width: 5px 4px; opacity: .5; pointer-events: none; }
+.settlement-sortable-table :deep(.sort-caret.ascending) { top: -4px; border-bottom-color: currentColor; }
+.settlement-sortable-table :deep(.sort-caret.descending) { bottom: -4px; border-top-color: currentColor; }
+.settlement-sortable-table :deep(th:hover .sort-caret) { opacity: .82; }
+.settlement-sortable-table :deep(th:is([aria-sort='ascending'], [aria-sort='descending']) .sort-caret) { opacity: .2; }
+.settlement-sortable-table :deep(td.is-right > .cell) { justify-content: flex-end; text-align: right; }
+.settlement-sortable-table :deep(th[aria-sort='ascending'] .sort-caret.ascending),
+.settlement-sortable-table :deep(th[aria-sort='descending'] .sort-caret.descending) { opacity: 1; }
+.settlement-sort-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 1100px) {
+  .settlement-filter-form :deep(.spd-filter-bar__fields) { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .settlement-product-filter { grid-column: auto; }
+}
+@media (max-width: 760px) {
+  .settlement-filter-form :deep(.spd-filter-bar__fields) { grid-template-columns: minmax(0, 1fr) !important; }
+}
 .settlement-filters label {
   display: grid;
   gap: 5px;

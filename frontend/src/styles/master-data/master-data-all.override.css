@@ -2786,11 +2786,11 @@ body .approval-detail-page.product-detail-page .standard-page-header.standard-pa
 .product-detail-toolbar {
   display: flex !important;
   align-items: center !important;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
   padding: 12px 18px !important;
-  border: 1px solid var(--spd-p-chip-success-border) !important;
-  background: var(--spd-p-chip-success-bg) !important;
+  border: 1px solid var(--spd-p-border-subtle) !important;
+  background: var(--spd-p-bg) !important;
   border-radius: 12px !important;
   box-shadow: var(--spd-p-shadow-1);
   min-height: 56px;
@@ -2798,18 +2798,6 @@ body .approval-detail-page.product-detail-page .standard-page-header.standard-pa
   color: var(--spd-p-text-strong);
   position: relative;
   overflow: hidden;
-}
-
-/* 停用状态：跟随列表「状态」列 danger 状态条的浅色底 */
-.product-detail-toolbar:not(.is-active) {
-  border-color: var(--spd-p-chip-danger-border) !important;
-  background: var(--spd-p-chip-danger-bg) !important;
-}
-
-/* 顶部条里的状态条：白底 + 语义色文字，与顶部条底色拉开层次 */
-.product-detail-toolbar .spd-status-chip {
-  background: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-1);
 }
 
 .product-detail-toolbar-actions {

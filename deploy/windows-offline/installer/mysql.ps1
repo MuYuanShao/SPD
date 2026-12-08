@@ -16,7 +16,10 @@ function Write-SpdPrivateFile([string]$Path, [string]$Content) {
         & icacls.exe $temporary /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null
         if ($LASTEXITCODE -ne 0) { throw '无法保护数据库凭据文件。' }
         [IO.File]::WriteAllText($temporary, $Content, [Text.UTF8Encoding]::new($false))
-        if (Test-Path -LiteralPath $Path) { [IO.File]::Replace($temporary, $Path, $null) }
+        if (Test-Path -LiteralPath $Path) {
+            # Windows PowerShell converts plain $null to an empty backup path.
+            [IO.File]::Replace($temporary, $Path, [System.Management.Automation.Language.NullString]::Value)
+        }
         else { [IO.File]::Move($temporary, $Path) }
     } finally {
         if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force }

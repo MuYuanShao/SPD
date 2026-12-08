@@ -131,6 +131,8 @@ export interface PendingProductApplicationDetail {
   finalReviewOpinion?: string
   returnReason?: string
   rejectReason?: string
+  comparisonUnavailable: boolean
+  currentCatalogComparison: boolean
   changeItems: PendingProductChangeItem[]
   timeline: ApprovalTimelineNode[]
   canApprove: boolean

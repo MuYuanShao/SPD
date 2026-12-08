@@ -38,7 +38,7 @@ import static com.hospital.spd.masterdata.service.ProductApprovalValues.parseDat
 import static com.hospital.spd.masterdata.service.ProductApprovalValues.text;
 import static com.hospital.spd.masterdata.service.ProductApprovalStatus.toStatusLabel;
 import static com.hospital.spd.masterdata.service.ProductApprovalStatus.toStatusTone;
-import static com.hospital.spd.masterdata.service.ProductApprovalChangeSummary.computeChangeSummary;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -148,7 +148,11 @@ public class ProductApprovalService {
                                a.first_category, a.second_category, a.third_category, a.is_chargeable, a.tender_sub_code,
                                a.is_high_value, a.is_cold_chain, a.is_quota_managed, a.is_key_monitored,
                                a.storage_condition,
-                               a.change_diff, a.submit_by, submitter.dept_id AS submit_dept_id, a.submit_time, a.create_time, a.update_time,
+                               a.change_diff, %s,
+                               COALESCE(JSON_TYPE(JSON_EXTRACT(a.change_diff, '$.items')) = 'ARRAY', FALSE) AS has_items,
+                               (COALESCE(JSON_TYPE(JSON_EXTRACT(a.change_diff, '$.items')) = 'ARRAY', FALSE)
+                                AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(a.change_diff, '$.legacyBaseline')), 'false') <> 'true') AS has_saved_diff,
+                               a.submit_by, submitter.dept_id AS submit_dept_id, a.submit_time, a.create_time, a.update_time,
                                a.initial_review_time, a.final_review_time, a.approve_time,
                                COALESCE(NULLIF(initial_user.real_name, ''), initial_user.username, CAST(a.initial_review_by AS CHAR)) AS initial_actor,
                                COALESCE(NULLIF(final_user.real_name, ''), final_user.username, CAST(a.final_review_by AS CHAR)) AS final_actor,
@@ -157,12 +161,13 @@ public class ProductApprovalService {
                                a.final_review_opinion, a.return_reason, a.reject_reason
                         FROM pending_product_application a
                         LEFT JOIN supplier s ON s.supplier_id = a.supplier_id
+                        %s
                         LEFT JOIN sys_user submitter ON submitter.user_id = a.submit_by
                         LEFT JOIN sys_user initial_user ON initial_user.user_id = a.initial_review_by
                         LEFT JOIN sys_user final_user ON final_user.user_id = a.final_review_by
                         LEFT JOIN sys_user decider ON decider.user_id = a.approve_by
                         WHERE a.application_no = ?
-                        """,
+                        """.formatted(ProductApprovalChangeItems.ORIGINAL_COLUMNS, ProductApprovalChangeItems.ORIGINAL_JOINS),
                 (rs, rowNum) -> {
                     String status = rs.getString("approval_status");
                     String submitTime = ProductApprovalMapper.formatTimestamp(rs.getTimestamp("submit_time"));
@@ -284,27 +289,26 @@ public class ProductApprovalService {
         queryArgs.add(pageReq.size());
         queryArgs.add(pageReq.offset());
         List<PendingProductApplicationRow> rows = jdbcTemplate.query("""
-                        SELECT a.application_no, a.application_type, a.product_name, a.product_code, a.spec_model,
-                               a.registration_no, a.registration_expire_date,
-                               a.production_license_no, a.business_license_no,
-                               a.manufacturer_name,
+                        SELECT a.application_no, a.application_type, a.change_diff, a.product_name, a.product_code,
+                               a.spec_model, a.brand, a.registration_no, a.registration_expire_date,
+                               a.production_license_no, a.business_license_no, a.manufacturer_name,
                                COALESCE(s.supplier_name, a.supplier_name, '') AS supplier_name,
                                a.contract_code, a.first_category, a.second_category, a.third_category,
-                               a.is_volume_based, a.is_centralized_procurement, a.is_domestic,
-                               a.is_chargeable, a.purchase_price, a.purchase_unit, a.udi_code,
-                               a.is_quota_managed, a.is_key_monitored,
-                               a.approval_status, a.submit_by, a.submit_time, a.create_time, a.update_time,
-                               %s AS current_step_name
+                               a.is_volume_based, a.is_centralized_procurement, a.is_domestic, a.is_chargeable,
+                               a.unit, a.purchase_price, a.retail_price, a.min_purchase_qty, a.purchase_unit,
+                               a.conversion_rate, a.purchase_package_qty, a.udi_code, a.tender_sub_code,
+                               a.is_quota_managed, a.is_key_monitored, a.is_high_value, a.is_cold_chain,
+                               a.storage_condition, a.approval_status, a.submit_by, a.submit_time, a.create_time, a.update_time,
+                               %s AS current_step_name, %s
                         FROM pending_product_application a
                         LEFT JOIN supplier s ON s.supplier_id = a.supplier_id
                         %s
                         ORDER BY a.submit_time DESC, a.application_id DESC
                         LIMIT ? OFFSET ?
-                        """.formatted(CURRENT_CATALOG_STEP, whereClause),
-                (rs, rowNum) -> ProductApprovalMapper.mapRow(rs),
+                        """.formatted(CURRENT_CATALOG_STEP, ProductApprovalChangeItems.ORIGINAL_COLUMNS, ProductApprovalChangeItems.ORIGINAL_JOINS + whereClause),
+                (rs, rowNum) -> ProductApprovalMapper.mapRow(rs, changeItems.summary(rs)),
                 queryArgs.toArray()
         );
-        rows = enrichWithChangeSummaries(rows);
 
         Map<String, Integer> counts = jdbcTemplate.query("""
                         SELECT application_type, COUNT(*) AS total
@@ -720,7 +724,7 @@ public class ProductApprovalService {
                     enableHospitalCatalogProduct(applicationNo);
                 } else {
                     new ProductTraceabilityPolicy(jdbcTemplate).requireSafeTransition(detail.productCode(), detail.highValue());
-                    syncToHospitalCatalog(applicationNo);
+                    syncToHospitalCatalog(applicationNo, detail.applicationType());
                     quotaPricing.afterCatalogApproval(applicationNo, oldCatalogPrice, operator.userId());
                 }
             }
@@ -763,6 +767,7 @@ public class ProductApprovalService {
         com.hospital.spd.common.QuantityRules.optionalPositive(request.conversionRate(), "包装换算数量");
         com.hospital.spd.common.QuantityRules.optionalPositive(request.purchasePackageQty(), "采购包装数量");
         String applicationType = normalizeApplicationType(request.applicationType());
+        snapshotService.validateEdit(detail, request, applicationType);
         String productCode = resolveProductCode(request, applicationType, applicationNo);
         if ("新品准入".equals(applicationType)) {
             validateNoExistingCatalogMatch(request, applicationNo);
@@ -792,8 +797,6 @@ public class ProductApprovalService {
                        is_chargeable = ?, tender_sub_code = ?, qualification_attachment_count = ?,
                        is_high_value = ?, is_cold_chain = ?, is_quota_managed = ?, is_key_monitored = ?,
                        storage_condition = ?,
-                       product_snapshot = JSON_OBJECT('source','resubmit','changeReason', ?),
-                       change_diff = JSON_OBJECT('changeReason', ?),
                        approval_status = ?, submit_time = NOW(),
                        approval_round = approval_round + 1,
                        approve_by = NULL, approve_time = NULL, approve_opinion = NULL,
@@ -839,13 +842,15 @@ public class ProductApprovalService {
                 Boolean.TRUE.equals(request.quotaManaged()) ? 1 : 0,
                 Boolean.TRUE.equals(request.keyMonitored()) ? 1 : 0,
                 nullIfBlank(request.storageCondition()),
-                nullIfBlank(request.changeReason()),
-                nullIfBlank(request.changeReason()),
                 catalogApprovalRouteService == null ? firstPendingStatus() : "routing",
                 applicationNo
         );
 
         String resubmittedStatus = "pending_initial";
+        if (catalogApprovalRouteService == null) {
+            Long applicationId = jdbcTemplate.queryForObject("SELECT application_id FROM pending_product_application WHERE application_no = ?", Long.class, applicationNo);
+            snapshotService.write(applicationId, applicationType, nullIfBlank(request.changeReason()), targetStatus);
+        }
         if (catalogApprovalRouteService != null) {
             Map<String, Object> identity = jdbcTemplate.queryForMap("""
                     SELECT application_id AS applicationId, approval_round AS approvalRound
@@ -916,6 +921,7 @@ public class ProductApprovalService {
         com.hospital.spd.common.QuantityRules.optionalPositive(request.conversionRate(), "包装换算数量");
         com.hospital.spd.common.QuantityRules.optionalPositive(request.purchasePackageQty(), "采购包装数量");
         String applicationType = normalizeApplicationType(request.applicationType());
+        snapshotService.validateEdit(detail, request, applicationType);
         String productCode = resolveProductCode(request, applicationType, applicationNo);
         if("新品准入".equals(applicationType)) validateNoExistingCatalogMatch(request, applicationNo);
         else validateExistingApplicationSource(productCode,applicationType,request.purchasePrice(),applicationNo);
@@ -978,10 +984,8 @@ public class ProductApprovalService {
                 applicationNo
         );
 
-        if (targetStatus != null) {
-            Long applicationId = jdbcTemplate.queryForObject("SELECT application_id FROM pending_product_application WHERE application_no = ?", Long.class, applicationNo);
-            snapshotService.write(applicationId, applicationType, nullIfBlank(request.changeReason()), targetStatus);
-        }
+        Long applicationId = jdbcTemplate.queryForObject("SELECT application_id FROM pending_product_application WHERE application_no = ?", Long.class, applicationNo);
+        snapshotService.updateAfterEdit(applicationId, applicationType, nullIfBlank(request.changeReason()), targetStatus);
         writeAudit("reviewer_update", applicationNo, "Reviewer updated application fields");
         return Map.of("applicationNo", applicationNo);
     }
@@ -1109,95 +1113,6 @@ public class ProductApprovalService {
                    AND action.action = 'approve'
                 """, Integer.class, applicationNo, stepOrder);
         return count == null ? 0 : count;
-    }
-
-    /** Batch-computes change summaries by comparing current product data with pending-application values. */
-    private List<PendingProductApplicationRow> enrichWithChangeSummaries(List<PendingProductApplicationRow> rows) {
-        List<String> applicationNos = rows.stream()
-                .filter(r -> ("信息变更".equals(r.type()) || "资质更新".equals(r.type())) && !isBlank(r.productCode()))
-                .map(PendingProductApplicationRow::no)
-                .distinct()
-                .toList();
-        if (applicationNos.isEmpty()) {
-            return rows;
-        }
-
-        String placeholders = String.join(",", Collections.nCopies(applicationNos.size(), "?"));
-
-        // 1) Fetch pending-application field values we need for comparison
-        List<Map<String, Object>> pendingVals = jdbcTemplate.queryForList("""
-                SELECT a.application_no, a.product_code,
-                       a.registration_no, a.registration_expire_date,
-                       a.production_license_no, a.business_license_no,
-                       a.product_name, a.spec_model, a.brand,
-                       a.manufacturer_name,
-                       COALESCE(s.supplier_name, a.supplier_name, '') AS supplier_name,
-                       a.unit, a.purchase_price,
-                       a.is_volume_based, a.is_centralized_procurement, a.is_domestic,
-                       a.contract_code, a.first_category, a.second_category, a.third_category,
-                       a.is_chargeable, a.tender_sub_code,
-                       a.is_high_value, a.is_cold_chain, a.is_quota_managed, a.is_key_monitored,
-                       a.storage_condition
-                FROM pending_product_application a
-                LEFT JOIN supplier s ON s.supplier_id = a.supplier_id
-                WHERE a.application_no IN (%s)
-                """.formatted(placeholders), applicationNos.toArray());
-        Map<String, Map<String, Object>> pendingMap = new HashMap<>();
-        for (Map<String, Object> p : pendingVals) {
-            pendingMap.put((String) p.get("application_no"), p);
-        }
-
-        // 2) Batch-fetch current product data for the same codes
-        List<String> codes = pendingVals.stream()
-                .map(m -> (String) m.get("product_code"))
-                .filter(c -> !isBlank(c))
-                .distinct()
-                .toList();
-        Map<String, Map<String, Object>> productMap = new HashMap<>();
-        if (!codes.isEmpty()) {
-            String productPlaceholders = String.join(",", Collections.nCopies(codes.size(), "?"));
-            List<Map<String, Object>> products = jdbcTemplate.queryForList("""
-                    SELECT p.product_code,
-                           p.registration_no, p.registration_expire_date,
-                           p.production_license_no, p.business_license_no,
-                           p.product_name, p.spec_model, p.brand,
-                           COALESCE(m.manufacturer_name, '') AS manufacturer_name,
-                           COALESCE(s.supplier_name, '') AS supplier_name,
-                           p.unit, p.purchase_price, p.is_volume_based,
-                           p.is_centralized_procurement, p.is_domestic, p.contract_code,
-                           p.first_category, p.second_category, p.third_category,
-                           p.is_chargeable, p.tender_sub_code, p.is_high_value,
-                           p.is_cold_chain, p.is_quota_managed, p.is_key_monitored, p.storage_condition
-                    FROM product p
-                    LEFT JOIN manufacturer m ON m.manufacturer_id = p.manufacturer_id
-                    LEFT JOIN supplier s ON s.supplier_id = p.supplier_id
-                    WHERE p.product_code IN (%s) AND p.deleted = 0
-                    """.formatted(productPlaceholders), codes.toArray());
-            for (Map<String, Object> p : products) {
-                productMap.put((String) p.get("product_code"), p);
-            }
-        }
-
-        List<PendingProductApplicationRow> enriched = new ArrayList<>();
-        for (PendingProductApplicationRow row : rows) {
-            Map<String, Object> pending = pendingMap.get(row.no());
-            String summary = "";
-            if (pending != null) {
-                Map<String, Object> current = productMap.get(pending.get("product_code"));
-                summary = computeChangeSummary(row.type(), pending, current);
-            }
-            enriched.add(new PendingProductApplicationRow(
-                    row.no(), row.type(), row.product(), row.supplier(),
-                    row.applicant(), row.time(), row.status(), row.statusTone(), row.warning(),
-                    row.productCode(), summary,
-                    row.manufacturerName(), row.registrationNo(), row.contractCode(),
-                    row.firstCategory(), row.secondCategory(), row.thirdCategory(),
-                    row.volumeBased(), row.centralizedProcurement(), row.domestic(),
-                    row.chargeable(), row.purchasePrice(), row.purchaseUnit(), row.udiCode(),
-                    row.quotaManaged(), row.keyMonitored(), row.createTime(), row.updateTime(), row.specModel()
-            ));
-        }
-        return enriched;
     }
 
     private boolean usesSnapshotRoute(long applicationId, int approvalRound, String status) {
@@ -1417,11 +1332,51 @@ public class ProductApprovalService {
                 request.manufacturerName(), request.supplierName(), request.registrationNo()), excludedApplicationNo);
     }
 
-    private void syncToHospitalCatalog(String applicationNo) {
+    private void syncToHospitalCatalog(String applicationNo, String applicationType) {
         Integer invalidPrice = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM pending_product_application WHERE application_no = ? AND (purchase_price < 0 OR retail_price < 0)", Integer.class, applicationNo);
         if (invalidPrice != null && invalidPrice > 0) throw new IllegalArgumentException("目录价格不能为负数");
         new com.hospital.spd.integration.McpLicenseLifecycleService(jdbcTemplate).prepareApproval(applicationNo);
         new com.hospital.spd.licenses.LicenseEligibilityService(jdbcTemplate).requireAdmission(applicationNo);
+        var restricted = CatalogApplicationSnapshotService.restrictedFields(applicationType);
+        if (!restricted.isEmpty()) {
+            String assignments = restricted.stream().map(key -> "p." + key + " = a." + key)
+                    .collect(java.util.stream.Collectors.joining(", "));
+            int updated = jdbcTemplate.update("UPDATE product p JOIN pending_product_application a ON a.product_code = p.product_code SET "
+                    + assignments + " WHERE a.application_no = ? AND p.deleted = 0", applicationNo);
+            if (updated == 0 && !Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                    SELECT EXISTS(SELECT 1 FROM product p JOIN pending_product_application a ON a.product_code = p.product_code
+                                   WHERE a.application_no = ? AND p.deleted = 0)
+                    """, Boolean.class, applicationNo))) {
+                throw new IllegalArgumentException("医院目录商品不存在，请核对申请");
+            }
+        } else {
+            writeFullCatalogProduct(applicationNo);
+        }
+        retireMcpLicenseAttachments(applicationNo);
+        jdbcTemplate.update("""
+                INSERT INTO sys_attachment (
+                  biz_type, biz_id, file_name, file_ext, file_type, file_size, file_path, file_url,
+                  category, description, valid_date, create_by, source_attachment_id
+                )
+                SELECT 'product', p.product_id, source.file_name, source.file_ext, source.file_type,
+                       source.file_size, source.file_path,
+                       CONCAT('/pending-product-applications/attachments/', source.attachment_id, '/file'),
+                       source.category, source.description, source.valid_date, source.create_by,
+                       source.attachment_id
+                  FROM pending_product_application application
+                  JOIN product p ON p.product_code = application.product_code
+                  JOIN sys_attachment source
+                    ON source.biz_type = 'pending_product_application'
+                   AND source.biz_id = application.application_id AND source.deleted = 0
+                  LEFT JOIN sys_attachment promoted
+                    ON promoted.biz_type = 'product' AND promoted.biz_id = p.product_id
+                   AND promoted.source_attachment_id = source.attachment_id AND promoted.deleted = 0
+                 WHERE application.application_no = ? AND promoted.attachment_id IS NULL
+                """, applicationNo);
+        new com.hospital.spd.integration.McpLicenseLifecycleService(jdbcTemplate).publishApproval(applicationNo,operatorContextProvider);
+    }
+
+    private void writeFullCatalogProduct(String applicationNo) {
         jdbcTemplate.update("""
                 INSERT INTO product (
                   product_code, product_name, spec_model, brand, manufacturer_id, supplier_id, category_id,
@@ -1466,28 +1421,6 @@ public class ProductApprovalService {
                   is_key_monitored = VALUES(is_key_monitored),
                   storage_condition = VALUES(storage_condition), status = VALUES(status), deleted = 0
                 """, ensureCategory("未分类", null, null), applicationNo);
-        retireMcpLicenseAttachments(applicationNo);
-        jdbcTemplate.update("""
-                INSERT INTO sys_attachment (
-                  biz_type, biz_id, file_name, file_ext, file_type, file_size, file_path, file_url,
-                  category, description, valid_date, create_by, source_attachment_id
-                )
-                SELECT 'product', p.product_id, source.file_name, source.file_ext, source.file_type,
-                       source.file_size, source.file_path,
-                       CONCAT('/pending-product-applications/attachments/', source.attachment_id, '/file'),
-                       source.category, source.description, source.valid_date, source.create_by,
-                       source.attachment_id
-                  FROM pending_product_application application
-                  JOIN product p ON p.product_code = application.product_code
-                  JOIN sys_attachment source
-                    ON source.biz_type = 'pending_product_application'
-                   AND source.biz_id = application.application_id AND source.deleted = 0
-                  LEFT JOIN sys_attachment promoted
-                    ON promoted.biz_type = 'product' AND promoted.biz_id = p.product_id
-                   AND promoted.source_attachment_id = source.attachment_id AND promoted.deleted = 0
-                 WHERE application.application_no = ? AND promoted.attachment_id IS NULL
-                """, applicationNo);
-        new com.hospital.spd.integration.McpLicenseLifecycleService(jdbcTemplate).publishApproval(applicationNo,operatorContextProvider);
     }
 
     private void enableHospitalCatalogProduct(String applicationNo) {

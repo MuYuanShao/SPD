@@ -22,7 +22,7 @@ final class ProductApprovalMapper {
     private ProductApprovalMapper() {
     }
 
-    static PendingProductApplicationRow mapRow(ResultSet rs) throws SQLException {
+    static PendingProductApplicationRow mapRow(ResultSet rs, String changeSummary) throws SQLException {
         String status = rs.getString("approval_status");
         return new PendingProductApplicationRow(
                 rs.getString("application_no"),
@@ -36,7 +36,7 @@ final class ProductApprovalMapper {
                 toStatusTone(status),
                 "pending_initial".equals(status),
                 rs.getString("product_code"),
-                "",
+                changeSummary,
                 rs.getString("manufacturer_name"),
                 rs.getString("registration_no"),
                 rs.getString("contract_code"),
@@ -118,6 +118,8 @@ final class ProductApprovalMapper {
                 canApprove,
                 canResubmit,
                 enableOnly,
+                !rs.getBoolean("has_saved_diff"),
+                !rs.getBoolean("has_items") && rs.getObject("original_product_id") == null,
                 formatRecordTimestamp(rs.getTimestamp("create_time")),
                 formatRecordTimestamp(rs.getTimestamp("update_time"))
         );

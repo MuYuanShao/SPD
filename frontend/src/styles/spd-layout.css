@@ -28,7 +28,7 @@
   z-index: 100;
   display: flex;
   align-items: center;
-  height: var(--spd-topnav-height);
+  min-height: var(--spd-topnav-height);
   background: var(--spd-bg-surface);
   border-bottom: 1px solid var(--spd-border-default);
   padding: 0 20px;
@@ -105,13 +105,14 @@
   align-items: center;
   flex: 1;
   justify-content: center;
-  gap: 4px;
-  height: 100%;
+  min-width: 0;
+  flex-wrap: wrap;
+  column-gap: 4px;
 }
 
 .spd-menu-item {
   position: relative;
-  height: 100%;
+  height: var(--spd-topnav-height);
   display: flex;
   align-items: center;
   cursor: pointer;
@@ -346,6 +347,9 @@
 
 /* ============== 用户按钮 ============== */
 .spd-user-btn {
+  border: 0;
+  background: transparent;
+  font: inherit;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -377,6 +381,9 @@
 }
 
 .spd-user-name {
+  max-width: 8em;
+  overflow: hidden;
+  text-overflow: ellipsis;
   /* G-06 顶栏用户姓名：--spd-font-size-sm / 600 */
   font-size: var(--spd-font-size-sm);
   font-weight: 600;
@@ -847,6 +854,27 @@
 
 .spd-content-inner {
   padding: var(--spd-content-padding);
+}
+
+@media (max-width: 1600px) {
+  .spd-topnav { padding-inline: 12px; }
+  .spd-topnav-brand { margin-right: 12px; }
+  .spd-menu-label { padding-inline: 7px; gap: 4px; }
+  .spd-menu-item { height: 40px; }
+}
+
+@media (max-width: 1000px) {
+  .spd-topnav { flex-wrap: wrap; padding-block: 4px; }
+  .spd-topnav-menu { order: 1; flex-basis: 100%; }
+  .spd-menu-dropdown { left: 0; transform: none; }
+  .spd-menu-item:nth-last-child(-n+3) .spd-menu-dropdown { left: auto; right: 0; }
+}
+
+@media (max-width: 600px) {
+  .spd-topnav { padding-inline: 6px; }
+  .spd-topnav-brand { margin-right: 0; }
+  .spd-topnav-brand-text, .spd-user-name { display: none; }
+  .spd-topnav-actions { gap: 0; }
 }
 
 @media (max-width: 1100px) {

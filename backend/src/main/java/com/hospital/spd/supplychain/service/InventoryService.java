@@ -26,6 +26,10 @@ import java.util.*;
  */
 @Service
 public class InventoryService {
+    private static final Set<String> BALANCE_SORT_FIELDS = Set.of(
+            "warehouseName", "deptName", "productCode", "productName", "specModel", "registrationNo",
+            "unitPrice", "unit", "qty", "amount", "manufacturerName", "supplierName", "updateTime");
+
     private static final String QUOTA_STOCK_STATUSES = "('pending_print', 'available', 'signed')";
 
     private final JdbcTemplate jdbcTemplate;
@@ -126,6 +130,13 @@ public class InventoryService {
                 """;
         Long total = jdbcTemplate.queryForObject("SELECT COUNT(*) " + fromClause + where, Long.class, args.toArray());
 
+        String sortBy = params.getOrDefault("sortBy", "");
+        String orderBy = "w.warehouse_name, p.product_code, w.warehouse_id, p.product_id";
+        if (BALANCE_SORT_FIELDS.contains(sortBy)) {
+            String direction = "desc".equalsIgnoreCase(params.get("sortDirection")) ? " DESC" : " ASC";
+            orderBy = sortBy + direction + ", " + orderBy;
+        }
+
         List<Object> queryArgs = new ArrayList<>(args);
         queryArgs.add(pageReq.size());
         queryArgs.add(pageReq.offset());
@@ -152,7 +163,7 @@ public class InventoryService {
                        JOIN department_requisition dr ON dr.requisition_id = binding.requisition_id
                       GROUP BY dr.source_warehouse_id, binding.product_id
                    ) picks ON picks.warehouse_id = stock.warehouse_id AND picks.product_id = stock.product_id
-                """ + where + " ORDER BY w.warehouse_name, p.product_code LIMIT ? OFFSET ?",
+                """ + where + " ORDER BY " + orderBy + " LIMIT ? OFFSET ?",
                 queryArgs.toArray());
 
         String summarySql = """

@@ -115,6 +115,16 @@ class InventoryServiceTest {
     class BalancesTest {
 
         @Test
+        void sortsBalancesBeforePaginatingInBothDirections() {
+            for (String direction : List.of("asc", "desc")) {
+                service.balances(Map.of("sortBy", "qty", "sortDirection", direction, "page", "2", "size", "20"));
+                String order = "ORDER BY qty " + direction.toUpperCase(java.util.Locale.ROOT)
+                        + ", w.warehouse_name, p.product_code, w.warehouse_id, p.product_id LIMIT ? OFFSET ?";
+                verify(jdbcTemplate).queryForList(contains(order), eq(20), eq(20));
+            }
+        }
+
+        @Test
         @DisplayName("无筛选条件时返回全部库存汇总")
         void shouldReturnAllBalances() {
             Map<String, String> params = Map.of("page", "1", "size", "20");

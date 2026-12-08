@@ -105,6 +105,16 @@ const isEditing = computed(() =>
   && !detail.value.enableOnly
 )
 
+function canChangeField(key?: string) {
+  if (!key) return false
+  switch (detail.value?.applicationType) {
+    case '价格调整': return ['purchasePrice', 'retailPrice'].includes(key)
+    case '资质更新': return ['registrationNo', 'registrationExpireDate', 'productionLicenseNo', 'businessLicenseNo'].includes(key)
+    case '停用申请': return false
+    default: return true
+  }
+}
+
 const currentApprovalNode = computed(() =>
   detail.value?.timeline.find((node) => node.status === 'active')?.title ?? '审批'
 )
@@ -325,7 +335,7 @@ const qualificationInfo = computed(() => {
 })
 
 const changeItems = computed(() => detail.value?.changeItems ?? [])
-const showChangeDiff = computed(() => detail.value?.applicationType === '信息变更')
+const showChangeDiff = computed(() => detail.value && detail.value.applicationType !== '新品准入')
 
 const manufacturerOptions = ref<PartnerOption[]>([])
 const supplierOptions = ref<PartnerOption[]>([])
@@ -724,7 +734,7 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
                 :class="{ highlight: f.highlight, full: f.full }"
               >
                 <span class="flabel">{{ f.label }}</span>
-                <span v-if="!isEditing || !f.key" class="fvalue">{{ f.value }}</span>
+                <span v-if="!isEditing || !f.key || !canChangeField(f.key)" class="fvalue">{{ f.value }}</span>
                 <el-select
                   v-else-if="f.key === 'manufacturerName' || f.key === 'supplierName'"
                   :disabled="submitting || saving" v-model="(editForm as any)[f.key]"
@@ -759,7 +769,7 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
           <!-- Tag cloud for business attributes -->
           <template v-else>
             <div class="tag-cloud">
-              <template v-if="!isEditing">
+              <template v-if="!isEditing || !canChangeField('storageCondition')">
                 <span
                   v-for="b in group.booleans"
                   :key="b.label"
@@ -783,7 +793,7 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
             </div>
             <div v-if="group.categories" class="approval-category-path">
               <div class="clabel">目录分类</div>
-              <div v-if="!isEditing" class="cvalue">{{ group.categories }}</div>
+              <div v-if="!isEditing || !canChangeField('firstCategory')" class="cvalue">{{ group.categories }}</div>
               <div v-else class="category-edit-row">
                 <input :disabled="submitting || saving" v-model="editForm.firstCategory" placeholder="一级分类" class="edit-input" />
                 <input :disabled="submitting || saving" v-model="editForm.secondCategory" placeholder="二级分类" class="edit-input" />
@@ -805,7 +815,7 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
             <span class="q-icon"><ElIcon><component :is="q.icon" /></ElIcon></span>
             <div class="q-body">
               <span class="qlabel">{{ q.label }}</span>
-              <span v-if="!isEditing || !q.key" class="qvalue">{{ q.value }}</span>
+              <span v-if="!isEditing || !q.key || !canChangeField(q.key)" class="qvalue">{{ q.value }}</span>
               <!-- 注册证有效期：编辑态用 Element Plus 日历选择器（值仍是 YYYY-MM-DD 字符串） -->
               <el-date-picker
                 v-else-if="q.key === 'registrationExpireDate'"
@@ -832,12 +842,14 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
         </div>
       </div>
 
-      <!-- ═══ Change Diff (信息变更 only) ═══ -->
+
       <section v-if="showChangeDiff" class="change-diff-section">
         <div class="approval-info-title">
           <ElIcon><Document /></ElIcon>
           <h4>字段变更对比</h4>
         </div>
+        <p v-if="detail?.comparisonUnavailable" class="muted">历史申请缺少提交记录，医院目录中也找不到原商品，无法核对变更。</p>
+        <p v-else-if="detail?.currentCatalogComparison" class="muted">历史申请缺少提交时的变更记录，以下按当前医院目录核对。</p>
         <div v-if="changeItems.length" class="change-diff-table-wrap">
           <table class="change-diff-table">
             <thead>
@@ -850,13 +862,13 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
             <tbody>
               <tr v-for="item in changeItems" :key="item.fieldName">
                 <td>{{ item.fieldName }}</td>
-                <td>{{ item.beforeValue }}</td>
-                <td>{{ item.afterValue }}</td>
+                <td>{{ item.beforeValue || '（空）' }}</td>
+                <td>{{ item.afterValue || '（空）' }}</td>
               </tr>
             </tbody>
           </table>
         </div>
-        <p v-else class="muted" style="margin:8px 0 0;color:var(--spd-p-text-muted);">未检测到与医院目录当前数据的差异。</p>
+        <p v-else-if="!detail?.comparisonUnavailable" class="muted" style="margin:8px 0 0;color:var(--spd-p-text-muted);">未检测到字段变更。</p>
       </section>
 
       <!-- ═══ Approval Opinion（查看模式下不显示填写入口） ═══ -->
@@ -903,14 +915,14 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
             <h4>商品信息</h4>
             <div class="supplier-form-grid compact">
             <template v-if="!detail?.enableOnly">
-            <label><span>申请类型</span><input :disabled="submitting || saving" v-model="resubmitForm.applicationType" readonly /></label>
-            <label><span>商品编码</span><input :disabled="submitting || saving" v-model.trim="resubmitForm.productCode" required /></label>
-            <label><span>商品名称</span><input :disabled="submitting || saving" v-model.trim="resubmitForm.productName" required /></label>
-            <label><span>规格型号</span><input :disabled="submitting || saving" v-model.trim="resubmitForm.specModel" required /></label>
+            <label><span>申请类型</span><input :disabled="submitting || saving || !canChangeField('applicationType')" v-model="resubmitForm.applicationType" readonly /></label>
+            <label><span>商品编码</span><input :disabled="submitting || saving || !canChangeField('productCode')" v-model.trim="resubmitForm.productCode" required /></label>
+            <label><span>商品名称</span><input :disabled="submitting || saving || !canChangeField('productName')" v-model.trim="resubmitForm.productName" required /></label>
+            <label><span>规格型号</span><input :disabled="submitting || saving || !canChangeField('specModel')" v-model.trim="resubmitForm.specModel" required /></label>
             <label>
               <span>生产厂家</span>
               <el-select
-                :disabled="submitting || saving" v-model="resubmitForm.manufacturerName"
+                :disabled="submitting || saving || !canChangeField('manufacturerName')" v-model="resubmitForm.manufacturerName"
                 popper-class="spd-select-popper"
                 placeholder="请选择生产厂家"
                 @change="handlePartnerSelectChange('resubmit', 'manufacturerName')"
@@ -927,7 +939,7 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
             <label>
               <span>供应商</span>
               <el-select
-                :disabled="submitting || saving" v-model="resubmitForm.supplierName"
+                :disabled="submitting || saving || !canChangeField('supplierName')" v-model="resubmitForm.supplierName"
                 popper-class="spd-select-popper"
                 placeholder="请选择供应商"
                 @change="handlePartnerSelectChange('resubmit', 'supplierName')"
@@ -941,15 +953,15 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
                 />
               </el-select>
             </label>
-            <label><span>单位</span><input :disabled="submitting || saving" v-model.trim="resubmitForm.unit" required /></label>
-            <label><span>采购价</span><input :disabled="submitting || saving" v-model.number="resubmitForm.purchasePrice" type="number" min="0" step="0.0001" /></label>
-            <label><span>中包装数量</span><input v-integer-quantity :disabled="submitting || saving" v-model.number="resubmitForm.conversionRate" type="number" min="0" step="1" /></label>
-            <label><span>采购包装数量</span><input v-integer-quantity :disabled="submitting || saving" v-model.number="resubmitForm.purchasePackageQty" type="number" min="0" step="1" /></label>
-            <label><span>注册证号</span><input :disabled="submitting || saving" v-model.trim="resubmitForm.registrationNo" /></label>
+            <label><span>单位</span><input :disabled="submitting || saving || !canChangeField('unit')" v-model.trim="resubmitForm.unit" required /></label>
+            <label><span>采购价</span><input :disabled="submitting || saving || !canChangeField('purchasePrice')" v-model.number="resubmitForm.purchasePrice" type="number" min="0" step="0.0001" /></label>
+            <label><span>中包装数量</span><input v-integer-quantity :disabled="submitting || saving || !canChangeField('conversionRate')" v-model.number="resubmitForm.conversionRate" type="number" min="0" step="1" /></label>
+            <label><span>采购包装数量</span><input v-integer-quantity :disabled="submitting || saving || !canChangeField('purchasePackageQty')" v-model.number="resubmitForm.purchasePackageQty" type="number" min="0" step="1" /></label>
+            <label><span>注册证号</span><input :disabled="submitting || saving || !canChangeField('registrationNo')" v-model.trim="resubmitForm.registrationNo" /></label>
             <label>
               <span>注册证有效期</span>
               <el-date-picker
-                :disabled="submitting || saving"
+                :disabled="submitting || saving || !canChangeField('registrationExpireDate')"
                 v-model="resubmitForm.registrationExpireDate"
                 type="date"
                 value-format="YYYY-MM-DD"
@@ -960,18 +972,18 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
                 class="approval-date-picker"
               />
             </label>
-            <label><span>一级分类</span><input :disabled="submitting || saving" v-model.trim="resubmitForm.firstCategory" /></label>
-            <label><span>二级分类</span><input :disabled="submitting || saving" v-model.trim="resubmitForm.secondCategory" /></label>
-            <label><span>三级分类</span><input :disabled="submitting || saving" v-model.trim="resubmitForm.thirdCategory" /></label>
-            <label><span>附件数量</span><input :disabled="submitting || saving" v-model.number="resubmitForm.qualificationAttachmentCount" type="number" min="0" /></label>
+            <label><span>一级分类</span><input :disabled="submitting || saving || !canChangeField('firstCategory')" v-model.trim="resubmitForm.firstCategory" /></label>
+            <label><span>二级分类</span><input :disabled="submitting || saving || !canChangeField('secondCategory')" v-model.trim="resubmitForm.secondCategory" /></label>
+            <label><span>三级分类</span><input :disabled="submitting || saving || !canChangeField('thirdCategory')" v-model.trim="resubmitForm.thirdCategory" /></label>
+            <label><span>附件数量</span><input :disabled="submitting || saving || !canChangeField('qualificationAttachmentCount')" v-model.number="resubmitForm.qualificationAttachmentCount" type="number" min="0" /></label>
             <div class="dialog-toggle-row">
-              <label><input :disabled="submitting || saving" v-model="resubmitForm.volumeBased" type="checkbox" /> 是否带量</label>
-              <label><input :disabled="submitting || saving" v-model="resubmitForm.domestic" type="checkbox" /> 是否国产</label>
-              <label><input :disabled="submitting || saving" v-model="resubmitForm.chargeable" type="checkbox" /> 是否收费</label>
-              <label><input :disabled="submitting || saving" v-model="resubmitForm.highValue" type="checkbox" /> 高值耗材</label>
-              <label><input :disabled="submitting || saving" v-model="resubmitForm.coldChain" type="checkbox" /> 冷链</label>
-              <label><input :disabled="submitting || saving" v-model="resubmitForm.quotaManaged" type="checkbox" /> 定数管理</label>
-              <label><input :disabled="submitting || saving" v-model="resubmitForm.keyMonitored" type="checkbox" /> 重点监控</label>
+              <label><input :disabled="submitting || saving || !canChangeField('volumeBased')" v-model="resubmitForm.volumeBased" type="checkbox" /> 是否带量</label>
+              <label><input :disabled="submitting || saving || !canChangeField('domestic')" v-model="resubmitForm.domestic" type="checkbox" /> 是否国产</label>
+              <label><input :disabled="submitting || saving || !canChangeField('chargeable')" v-model="resubmitForm.chargeable" type="checkbox" /> 是否收费</label>
+              <label><input :disabled="submitting || saving || !canChangeField('highValue')" v-model="resubmitForm.highValue" type="checkbox" /> 高值耗材</label>
+              <label><input :disabled="submitting || saving || !canChangeField('coldChain')" v-model="resubmitForm.coldChain" type="checkbox" /> 冷链</label>
+              <label><input :disabled="submitting || saving || !canChangeField('quotaManaged')" v-model="resubmitForm.quotaManaged" type="checkbox" /> 定数管理</label>
+              <label><input :disabled="submitting || saving || !canChangeField('keyMonitored')" v-model="resubmitForm.keyMonitored" type="checkbox" /> 重点监控</label>
             </div>
             </template>
             </div>

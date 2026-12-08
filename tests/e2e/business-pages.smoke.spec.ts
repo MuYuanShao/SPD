@@ -337,6 +337,36 @@ test('Vite 代理保留局域网同源登录的 Host', async ({ request }) => {
   expect(Boolean(body.data?.token)).toBe(true)
 })
 
+test('缩窄窗口后顶栏账号菜单和全部导航仍可操作', async ({ page }) => {
+  const user = { userId: 1, username: 'test', realName: '院内供应链平台测试管理员', roles: [],
+    menuCodes: [], permissionCodes: [], dataScope: 2 }
+  await page.route(url => url.pathname.startsWith('/api/'), route => {
+    const path = new URL(route.request().url()).pathname
+    const data = path === '/api/auth/login' ? { token: 'layout-test' } : path === '/api/auth/me' ? user : null
+    return route.fulfill({ json: { code: 0, data } })
+  })
+  await page.goto('/')
+  await login(page)
+  const account = page.getByRole('button', { name: '账号菜单' })
+  await expect(account).toBeVisible()
+  await page.locator('html').evaluate(el => el.setAttribute('data-font-size', 'xlarge'))
+  for (const width of [1920, 1440, 1366, 1280, 1024, 800, 390]) {
+    await page.setViewportSize({ width, height: 820 })
+    const controls = page.locator('.spd-menu-label, .spd-topnav-actions button')
+    expect(await controls.evaluateAll(nodes => nodes.filter(node => {
+      const r = node.getBoundingClientRect()
+      return r.width > 0 && (r.left < 0 || r.right > innerWidth + 1)
+    }).map(node => node.textContent))).toEqual([])
+    await account.click()
+    await expect(page.getByRole('menuitem', { name: '退出登录' })).toBeVisible()
+    await page.getByRole('menuitem', { name: '修改密码' }).click()
+    await page.getByRole('dialog', { name: '修改密码' }).getByRole('button', { name: '取消' }).click()
+  }
+  await account.click()
+  await page.getByRole('menuitem', { name: '退出登录' }).click()
+  await expect(page).toHaveURL(/\/login$/)
+})
+
 test('账户菜单修改密码支持校验、失败重试和重新登录', async ({ page }) => {
   let attempts = 0
   await page.route(url => url.pathname === '/api/auth/password', async route => {

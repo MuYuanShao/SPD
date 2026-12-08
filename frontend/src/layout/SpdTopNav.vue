@@ -319,7 +319,7 @@ watch(
     <!-- 顶部水平导航栏：悬浮展开下拉菜单 -->
     <header class="spd-topnav">
       <!-- 品牌区 -->
-      <RouterLink to="/" class="spd-topnav-brand">
+      <RouterLink to="/" class="spd-topnav-brand" aria-label="SPD 院内供应链工作台">
         <span class="spd-topnav-brand-mark">
           <Box :size="18" />
         </span>
@@ -448,15 +448,15 @@ watch(
           @command="handleUserCommand"
           placement="bottom-end"
         >
-          <div class="spd-user-btn">
-            <div class="spd-user-avatar">
+          <button class="spd-user-btn" type="button" aria-label="账号菜单" title="账号菜单">
+            <span class="spd-user-avatar">
               {{ (auth.currentUser?.realName || auth.username || 'U').slice(0, 1) }}
-            </div>
+            </span>
             <span class="spd-user-name">
               {{ auth.currentUser?.realName || auth.username }}
             </span>
             <ChevronDown :size="12" class="spd-user-caret" />
-          </div>
+          </button>
           <template #dropdown>
             <div class="spd-user-dropdown">
               <div class="spd-user-profile">

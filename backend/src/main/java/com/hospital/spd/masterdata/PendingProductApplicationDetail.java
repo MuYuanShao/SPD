@@ -53,6 +53,8 @@ public record PendingProductApplicationDetail(
         boolean canApprove,
         boolean canResubmit,
         boolean enableOnly,
+        boolean currentCatalogComparison,
+        boolean comparisonUnavailable,
         String createTime,
         String updateTime
 ) {
@@ -80,6 +82,6 @@ public record PendingProductApplicationDetail(
                 secondCategory, thirdCategory, chargeable, tenderSubCode,
                 qualificationAttachmentCount, highValue, coldChain, quotaManaged, false,
                 storageCondition, applicant, submitTime, approveOpinion, initialReviewOpinion,
-                finalReviewOpinion, returnReason, rejectReason, changeItems, timeline, canApprove, false, false, null, null);
+                finalReviewOpinion, returnReason, rejectReason, changeItems, timeline, canApprove, false, false, false, false, null, null);
     }
 }

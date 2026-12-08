@@ -238,7 +238,7 @@ class ProductApprovalServiceTest {
             when(jdbcTemplate.queryForObject(contains("a.application_id"), any(RowMapper.class), eq("APP001")))
                     .thenAnswer(call -> ((RowMapper<?>) call.getArgument(1)).mapRow(row, 0));
 
-            assertThat(ProductApprovalMapper.mapRow(row).specModel()).isEqualTo("10 ml");
+            assertThat(ProductApprovalMapper.mapRow(row, "").specModel()).isEqualTo("10 ml");
             var detail = service.getDetail("APP001");
             assertThat(detail.retailPrice()).isNull();
             assertThat(detail.timeline()).contains(new ApprovalTimelineNode("第1轮 · 采购审批 · 通过",
@@ -1033,6 +1033,18 @@ class ProductApprovalServiceTest {
             Map<String, Object> result = service.processAction("APP001", action("approve", null));
 
             assertThat(result.get("status")).isEqualTo("approved");
+        }
+
+        @Test
+        void priceApprovalOnlyWritesPrices() {
+            when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), eq("APP001")))
+                    .thenReturn(detail("pending_final", "价格调整"));
+            when(jdbcTemplate.update(contains("UPDATE product p JOIN pending_product_application"), eq("APP001")))
+                    .thenReturn(1);
+
+            assertThat(service.processAction("APP001", action("approve", null)).get("status")).isEqualTo("approved");
+            verify(jdbcTemplate).update(contains("SET p.purchase_price = a.purchase_price, p.retail_price = a.retail_price WHERE"), eq("APP001"));
+            verify(jdbcTemplate, never()).update(contains("INSERT INTO product ("), any(Object[].class));
         }
 
         @Test

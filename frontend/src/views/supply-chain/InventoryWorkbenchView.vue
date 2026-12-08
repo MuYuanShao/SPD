@@ -309,6 +309,15 @@ function searchLooseStock() {
   void loadData()
 }
 
+const balanceSort = ref<{ prop: string, order: 'ascending' | 'descending' }>()
+let balanceRequest = 0
+
+function changeBalanceSort(sort: { prop: string, order: 'ascending' | 'descending' }) {
+  balanceSort.value = sort
+  inventoryPagination.balances.page = 1
+  return loadData()
+}
+
 async function loadData() {
   if (mode.value === 'inventory' && inventoryTab.value === 'loose') return loadLooseStock()
   loading.value = true
@@ -338,6 +347,8 @@ async function loadData() {
       }
     }
 
+    const request = ++balanceRequest
+    const sort = mode.value === 'inventory' ? balanceSort.value : undefined
     const balanceData = await fetchInventoryBalances({
       deptName: query.deptName,
       warehouseName: query.warehouseName,
@@ -346,9 +357,11 @@ async function loadData() {
       systemBatchNo: query.systemBatchNo,
       manufacturerName: query.manufacturerName,
       supplierName: query.supplierName,
+      ...(sort && { sortBy: sort.prop, sortDirection: sort.order === 'ascending' ? 'asc' : 'desc' }),
       page: String(inventoryPagination.balances.page),
       size: String(inventoryPagination.balances.size)
     })
+    if (request !== balanceRequest) return
     balances.value = balanceData.rows
     inventoryPagination.balances.total = balanceData.total
 
@@ -711,7 +724,13 @@ const invBalanceCols = useListColumns({
 const invBalanceTableRef = invBalanceCols.tableRef
 const fillHeightInvBalance = useFillHeightTable({ tableRef: invBalanceTableRef })
 const isInvBalanceColVisible = (key: string) => invBalanceCols.isColumnVisible(key)
-const invBalanceColBinding = (key: string) => invBalanceCols.columnBinding(key)
+const balanceSortFields: Record<string, string> = { spec: 'specModel', quantity: 'qty', manufacturer: 'manufacturerName' }
+const invBalanceColBinding = (key: string) => ({
+  ...invBalanceCols.columnBinding(key),
+  prop: balanceSortFields[key] ?? key,
+  sortable: 'custom' as const,
+  sortOrders: ['ascending', 'descending'] as ('ascending' | 'descending')[]
+})
 
 /** 「列设置」浮层的视口定位（右侧空间不足时自动改为右对齐） */
 const invBalanceColSettingsAnchorRef = ref<HTMLElement | null>(null)
@@ -796,6 +815,8 @@ ref="invBalanceColSettingsPopRef"
             <el-table
               ref="invBalanceTableRef"
               :data="balances"
+              :default-sort="balanceSort"
+              @sort-change="changeBalanceSort"
               border
               stripe
               class="ulc-table is-sticky"

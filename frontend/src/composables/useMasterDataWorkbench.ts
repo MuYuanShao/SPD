@@ -292,7 +292,8 @@ export function useMasterDataWorkbench() {
     loading.value = true
     error.value = ''
     actionError.value = ''
-    page.value = null
+    // Keep the total stable while the pagination control waits for the new page.
+    if (!isHospitalCatalog.value) page.value = null
 
     try {
       const response = await fetchMasterDataPage(expectedCode, queryParams.value)
@@ -516,6 +517,7 @@ export function useMasterDataWorkbench() {
     if (active.value && isWorkbenchRoute()) void loadPage()
   })
   watch(code, () => {
+    page.value = null
     hospitalCurrentPage.value = 1
     hospitalPageJumpInput.value = '1'
     catalogCurrentPage.value = 1

@@ -73,6 +73,8 @@ public class ProductService {
                 """);
         appendLike(where, args, "p.product_code", params.get("productCode"));
         appendLike(where, args, "p.product_name", params.get("productName"));
+        appendLike(where, args, "p.generic_name", params.get("genericName"));
+        appendLike(where, args, "p.alias_name", params.get("aliasName"));
         appendLike(where, args, "p.spec_model", params.get("specModel"));
         appendLike(where, args, "p.spec_model", params.get("model"));
         appendLike(where, args, "m.manufacturer_name", params.get("manufacturerName"));
@@ -127,7 +129,7 @@ public class ProductService {
         queryArgs.add(pageReq.size());
         queryArgs.add(pageReq.offset());
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
-                SELECT p.product_code AS code, p.product_name AS name, p.spec_model AS spec,
+                SELECT p.product_code AS code, p.product_name AS name, p.generic_name AS genericName, p.alias_name AS aliasName, p.spec_model AS spec,
                        COALESCE(p.brand, '-') AS brand,
                        COALESCE(m.manufacturer_name, '-') AS manufacturer,
                        COALESCE(s.supplier_name, '-') AS supplier,
@@ -157,7 +159,7 @@ public class ProductService {
         return new MasterDataPage(
                 "医院目录",
                 "审批通过后的院内正式可用商品。",
-                List.of("商品编码", "商品名称", "规格型号", "厂家", "供应商", "注册证号", "合同编码",
+                List.of("商品编码", "商品名称", "商品通用名", "商品别名", "规格型号", "厂家", "供应商", "注册证号", "合同编码",
                         "一级分类", "二级分类", "三级分类", "是否带量", "是否集采", "是否国产", "是否收费",
                         "重点监控", "招采子编码", "单位", "采购价", "状态"),
                 rows,
@@ -296,7 +298,7 @@ public class ProductService {
     public ProductDetail hospitalProductDetail(String productCode) {
         try {
             return jdbcTemplate.queryForObject("""
-                SELECT p.product_id AS product_id, p.product_code, p.product_name, p.spec_model,
+                SELECT p.product_id AS product_id, p.product_code, p.product_name, p.generic_name, p.alias_name, p.spec_model,
                        p.brand, COALESCE(c.category_name, '-') AS category_name,
                        COALESCE(m.manufacturer_name, '-') AS manufacturer_name,
                        COALESCE(s.supplier_name, '-') AS supplier_name,
@@ -358,7 +360,9 @@ public class ProductService {
                     rs.getInt("status") == 1 ? "启用" : "停用",
                     attachments,
                     rs.getString("createTime"),
-                    rs.getString("updateTime")
+                    rs.getString("updateTime"),
+                    rs.getString("generic_name"),
+                    rs.getString("alias_name")
             );
             }, productCode);
         } catch (org.springframework.dao.EmptyResultDataAccessException ex) {
@@ -450,7 +454,7 @@ public class ProductService {
 
         jdbcTemplate.update("""
                 INSERT INTO pending_product_application (
-                  application_no, application_type, supplier_id, product_name, product_code, spec_model,
+                  application_no, application_type, supplier_id, product_name, generic_name, alias_name, product_code, spec_model,
                   brand, manufacturer_id, manufacturer_name, category_id, unit, purchase_price, retail_price,
                   min_purchase_qty, purchase_unit, conversion_rate, purchase_package_qty, udi_code, registration_no,
                   registration_expire_date, production_license_no, business_license_no,
@@ -458,7 +462,7 @@ public class ProductService {
                   first_category, second_category, third_category, is_chargeable, tender_sub_code,
                   qualification_attachment_count, is_high_value, is_cold_chain, is_quota_managed, is_key_monitored,
                   storage_condition, product_snapshot, change_diff, approval_status, submit_by, submit_time
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                   JSON_OBJECT('source','manual','changeReason', ?), JSON_OBJECT('changeReason', ?),
                   ?, ?, NOW())
                 """,
@@ -466,6 +470,8 @@ public class ProductService {
                 normalizedType,
                 supplierId,
                 request.productName().trim(),
+                request.genericName() == null ? null : request.genericName().trim(),
+                request.aliasName() == null ? null : request.aliasName().trim(),
                 productCode,
                 request.specModel().trim(),
                 nullIfBlank(request.brand()),
@@ -584,7 +590,7 @@ public class ProductService {
                 detail.coldChain(),
                 detail.quotaManaged(),
                 detail.keyMonitored(),
-                cleanFallback(detail.storageCondition())
+                cleanFallback(detail.storageCondition()), detail.genericName(), detail.aliasName()
         );
     }
 
@@ -622,7 +628,7 @@ public class ProductService {
                 base.coldChain(),
                 base.quotaManaged(),
                 base.keyMonitored(),
-                base.storageCondition()
+                base.storageCondition(), base.genericName(), base.aliasName()
         );
     }
 
@@ -641,6 +647,7 @@ public class ProductService {
 
     private boolean hasInformationChangeDifference(ProductDetail current, ProductCreateRequest request) {
         return differentText(current.productName(), request.productName()) ||
+                hasAdditionalNameDifference(current, request) ||
                 differentText(current.specModel(), request.specModel()) ||
                 differentText(current.brand(), request.brand()) ||
                 differentText(current.manufacturerName(), request.manufacturerName()) ||
@@ -674,6 +681,7 @@ public class ProductService {
     }
 
     private String classifyApplication(ProductDetail current, ProductCreateRequest request) {
+        if (hasAdditionalNameDifference(current, request)) return "信息变更";
         if (differentDecimal(current.purchasePrice(), request.purchasePrice())) return "价格调整";
         boolean qualificationChanged = differentText(current.registrationNo(), request.registrationNo())
                 || differentText(current.registrationExpireDate(), request.registrationExpireDate())
@@ -681,6 +689,11 @@ public class ProductService {
                 || differentText(current.businessLicenseNo(), request.businessLicenseNo());
         return qualificationChanged && !hasNonQualificationDifference(current, request)
                 ? "资质更新" : "信息变更";
+    }
+
+    private boolean hasAdditionalNameDifference(ProductDetail current, ProductCreateRequest request) {
+        return (request.genericName() != null && differentText(current.genericName(), request.genericName()))
+                || (request.aliasName() != null && differentText(current.aliasName(), request.aliasName()));
     }
 
     private boolean hasNonQualificationDifference(ProductDetail current, ProductCreateRequest request) {

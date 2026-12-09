@@ -35,7 +35,7 @@
  *
  * 清理：组件卸载时断开所有观察器与监听，避免 keep-alive 之外的内存泄漏。
  */
-import { onBeforeUnmount, onMounted, reactive, ref, type Ref } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref, watch, type Ref } from 'vue'
 
 export interface FillHeightTableOptions {
   /**
@@ -188,6 +188,11 @@ export function useFillHeightTable(options: FillHeightTableOptions = {}) {
   function onWindowResize() {
     scheduleMeasure()
   }
+
+  watch(() => options.tableRef?.value, () => {
+    setupObservers()
+    scheduleMeasure()
+  }, { flush: 'post' })
 
   onMounted(() => {
     // 表格可能尚未渲染完成，先测一轮，延后再测一轮

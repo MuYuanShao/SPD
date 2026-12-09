@@ -27,6 +27,8 @@ type ProductDialogMode = 'create' | 'edit'
 const HOSPITAL_EXPORT_COLUMNS: Array<{ prop: string; label: string }> = [
   { prop: 'code', label: '商品编码' },
   { prop: 'name', label: '商品名称' },
+  { prop: 'genericName', label: '商品通用名' },
+  { prop: 'aliasName', label: '商品别名' },
   { prop: 'spec', label: '规格型号' },
   { prop: 'brand', label: '品牌' },
   { prop: 'manufacturer', label: '厂家' },
@@ -54,6 +56,8 @@ function emptyProductForm(): ProductCreatePayload {
   return {
     productCode: '',
     productName: '',
+    genericName: '',
+    aliasName: '',
     specModel: '',
     brand: '',
     manufacturerName: '',
@@ -212,6 +216,8 @@ export function useHospitalProductManagement(options: {
     productForm.value = {
       productCode: detail.productCode,
       productName: detail.productName,
+      genericName: detail.genericName ?? '',
+      aliasName: detail.aliasName ?? '',
       specModel: detail.specModel,
       brand: detail.brand === '-' ? '' : detail.brand,
       manufacturerName: detail.manufacturerName === '-' ? '' : detail.manufacturerName,

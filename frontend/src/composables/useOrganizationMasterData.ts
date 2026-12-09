@@ -782,7 +782,10 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     }
   }
 
+  const warehouseSaving = ref(false)
+
   async function saveWarehouse() {
+    if (warehouseSaving.value) return
     deps.clearActionState()
     if (deps.warehouseDialogMode.value === 'edit' && !warehouseProductBindingsLoaded.value) {
       deps.actionError.value = '已绑定商品尚未加载成功，请关闭弹窗后重试，避免清空库房商品绑定'
@@ -799,6 +802,7 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     }
     warehouseForm.value.deptName = String(warehouseForm.value.deptName ?? '').trim()
     warehouseForm.value.deptCode = String(warehouseForm.value.deptCode ?? '').trim()
+    warehouseSaving.value = true
     try {
       if (deps.warehouseDialogMode.value === 'create') {
         await createWarehouse(warehouseForm.value)
@@ -811,6 +815,8 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
       deps.warehouseDialogOpen.value = false
     } catch (err) {
       deps.actionError.value = err instanceof Error ? err.message : '库房保存失败'
+    } finally {
+      warehouseSaving.value = false
     }
   }
 
@@ -1036,6 +1042,7 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     openCreateWarehouse,
     openEditWarehouse,
     saveWarehouse,
+    warehouseSaving,
     deleteSelectedWarehouses,
     openWarehouseLocationDialog,
     closeWarehouseLocationDialog,

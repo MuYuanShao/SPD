@@ -149,19 +149,12 @@ public class RbacAuthorizationService {
         if ("POST".equals(verb)) {
             if (path.equals("/purchase-orders")) return List.of("purchase-order:create");
             if (path.equals("/purchase-orders/demands")) return List.of("purchase-demand:create");
-            if (path.equals("/purchase-orders/plans/from-demands")) return List.of("purchase-demand:convert-plan");
             if (path.matches("/purchase-orders/[^/]+/remarks")) return List.of("purchase-order:remark");
             if (path.matches("/purchase-orders/[^/]+/attachments")) return List.of("purchase-order:attachment");
         }
         if ("PUT".equals(verb)) {
-            if (path.matches("/purchase-orders/plans/[^/]+/items/[0-9]+/supplier")) {
-                return List.of("purchase-demand:convert-plan");
-            }
             if (path.matches("/purchase-orders/demands/[^/]+/action")) {
                 return List.of("purchase-demand:submit", "purchase-demand:review", "purchase-demand:reject");
-            }
-            if (path.matches("/purchase-orders/plans/[^/]+/action")) {
-                return List.of("purchase-plan:approve", "purchase-plan:reject", "purchase-plan:execute");
             }
             if (path.matches("/purchase-orders/[^/]+/action")) {
                 return List.of("purchase-order:submit", "purchase-order:approve", "purchase-order:reject",

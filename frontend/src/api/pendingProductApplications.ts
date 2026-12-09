@@ -35,6 +35,8 @@ export interface PendingProductApplicationRow {
   no: string
   type: string
   product: string
+  genericName?: string | null
+  aliasName?: string | null
   supplier: string
   applicant: string
   time: string
@@ -92,6 +94,8 @@ export interface PendingProductApplicationDetail {
   approvalStatus: string
   statusLabel: string
   productName: string
+  genericName?: string | null
+  aliasName?: string | null
   productCode: string
   specModel: string
   brand: string
@@ -144,6 +148,8 @@ export interface PendingProductApplicationPayload {
   applicationType: string
   productCode: string
   productName: string
+  genericName?: string | null
+  aliasName?: string | null
   specModel: string
   brand?: string
   manufacturerName?: string
@@ -181,6 +187,8 @@ export interface PendingProductApplicationPayload {
 export interface PendingProductSourceRow {
   productCode: string
   productName: string
+  genericName?: string | null
+  aliasName?: string | null
   specModel: string
   unit: string
   purchasePrice: number
@@ -254,13 +262,15 @@ export async function fetchPendingProductAttachmentBlob(attachmentId: number) {
   return response.data
 }
 
-const PENDING_PRODUCT_FREE_TEXT_FIELDS = ['productName', 'specModel', 'brand', 'manufacturerName', 'supplierName', 'storageCondition', 'changeReason'] as const
+const PENDING_PRODUCT_FREE_TEXT_FIELDS = ['productName', 'genericName', 'aliasName', 'specModel', 'brand', 'manufacturerName', 'supplierName', 'storageCondition', 'changeReason'] as const
 
 /** 仅提交申请字段，排除来源目录的状态等只读信息。 */
 export const PENDING_PRODUCT_PAYLOAD_FIELDS = [
   'applicationType',
   'productCode',
   'productName',
+  'genericName',
+  'aliasName',
   'specModel',
   'brand',
   'manufacturerName',

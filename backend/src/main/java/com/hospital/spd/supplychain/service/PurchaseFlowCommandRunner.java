@@ -13,36 +13,26 @@ import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.BiFunction;
 
 /**
- * Runs purchase demand, plan, and order action commands through one flow seam.
+ * Runs purchase demand and order action commands through one flow seam.
  */
 final class PurchaseFlowCommandRunner {
 
     private final JdbcTemplate jdbcTemplate;
     private final OperatorContextProvider operatorContextProvider;
-    private final BiFunction<String, Map<String, Object>, String> orderFromPlanFactory;
     private final ApprovalFlowGuard approvalFlowGuard;
     private final AuditLogService auditLogService;
 
-    PurchaseFlowCommandRunner(JdbcTemplate jdbcTemplate, BiFunction<String, Map<String, Object>, String> orderFromPlanFactory) {
-        this(jdbcTemplate, OperatorContext::system, orderFromPlanFactory, new ApprovalFlowGuard(jdbcTemplate));
+    PurchaseFlowCommandRunner(JdbcTemplate jdbcTemplate, OperatorContextProvider operatorContextProvider) {
+        this(jdbcTemplate, operatorContextProvider, new ApprovalFlowGuard(jdbcTemplate, operatorContextProvider));
     }
 
     PurchaseFlowCommandRunner(JdbcTemplate jdbcTemplate,
                               OperatorContextProvider operatorContextProvider,
-                              BiFunction<String, Map<String, Object>, String> orderFromPlanFactory) {
-        this(jdbcTemplate, operatorContextProvider, orderFromPlanFactory, new ApprovalFlowGuard(jdbcTemplate, operatorContextProvider));
-    }
-
-    PurchaseFlowCommandRunner(JdbcTemplate jdbcTemplate,
-                              OperatorContextProvider operatorContextProvider,
-                              BiFunction<String, Map<String, Object>, String> orderFromPlanFactory,
                               ApprovalFlowGuard approvalFlowGuard) {
         this.jdbcTemplate = jdbcTemplate;
         this.operatorContextProvider = operatorContextProvider;
-        this.orderFromPlanFactory = orderFromPlanFactory;
         this.approvalFlowGuard = approvalFlowGuard;
         this.auditLogService = new AuditLogService(jdbcTemplate, operatorContextProvider);
     }
@@ -91,7 +81,7 @@ final class PurchaseFlowCommandRunner {
     Map<String, Object> runDemandAction(String demandNo, PurchaseOrderActionRequest request) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
                 SELECT demand_id AS demandId, demand_status AS demandStatus,
-                       dept_id AS deptId
+                       dept_id AS deptId, create_by AS createBy
                  FROM purchase_demand
                  WHERE demand_no = ?
                  FOR UPDATE
@@ -99,12 +89,16 @@ final class PurchaseFlowCommandRunner {
         if (rows.isEmpty()) {
             throw new IllegalArgumentException("purchase demand not found");
         }
+        String currentStatus = String.valueOf(rows.get(0).get("demandStatus"));
+        if ("approve".equals(normalizeAction(request.action())) && List.of("approved", "ordered").contains(currentStatus)) {
+            return result("demandNo", demandNo, currentStatus);
+        }
         String nextStatus = PurchaseFlowRules.nextDemandStatus(
                 String.valueOf(rows.get(0).get("demandStatus")),
                 request.action()
         );
         if (!recordApprovalForAction(request.action(), "demand-review", demandNo,
-                number(rows.get(0).get("deptId")), null)) return result("demandNo", demandNo, String.valueOf(rows.get(0).get("demandStatus")));
+                number(rows.get(0).get("deptId")), number(rows.get(0).get("createBy")))) return result("demandNo", demandNo, String.valueOf(rows.get(0).get("demandStatus")));
 
         jdbcTemplate.update("""
                 UPDATE purchase_demand
@@ -116,40 +110,6 @@ final class PurchaseFlowCommandRunner {
         writeAudit("purchase_demand", request.action(),
                 ((Number) rows.get(0).get("demandId")).longValue(), demandNo, request.opinion());
         return result("demandNo", demandNo, nextStatus);
-    }
-
-    Map<String, Object> runPlanAction(String planNo, PurchaseOrderActionRequest request) {
-        Map<String, Object> plan = jdbcTemplate.queryForMap("""
-                SELECT plan_id AS planId, plan_status AS planStatus, supplier_id AS supplierId,
-                       create_by AS createBy, dept_id AS deptId,
-                       product_id AS productId, planned_quantity AS plannedQuantity
-                 FROM purchase_plan
-                 WHERE plan_no = ?
-                 FOR UPDATE
-                """, planNo);
-        String nextStatus = PurchaseFlowRules.nextPlanStatus(String.valueOf(plan.get("planStatus")), request.action());
-        if (!recordApprovalForAction(request.action(), "plan-approval", planNo, number(plan.get("deptId")), number(plan.get("createBy"))))
-            return result("planNo", planNo, String.valueOf(plan.get("planStatus")));
-
-        if ("approved".equals(nextStatus)) {
-            requireSingleChange(jdbcTemplate.update("UPDATE purchase_plan SET plan_status = 'approved', approve_time = NOW() WHERE plan_no = ? AND plan_status = 'draft'", planNo));
-            writeAudit("purchase_plan", request.action(), number(plan.get("planId")), planNo, request.opinion());
-        }
-        if ("approved".equals(nextStatus) || "executed".equals(nextStatus)) {
-            String orderNo = orderFromPlanFactory.apply(planNo, plan);
-            requireSingleChange(jdbcTemplate.update("UPDATE purchase_plan SET plan_status = 'executed', converted_order_no = ? WHERE plan_no = ? AND plan_status = 'approved'", orderNo, planNo));
-            writeAudit("purchase_plan", "approved".equals(nextStatus) ? "auto_execute" : request.action(), number(plan.get("planId")), planNo, request.opinion());
-            Map<String, Object> result = result("planNo", planNo, "executed");
-            result.put("orderNo", orderNo);
-            return result;
-        }
-        if ("rejected".equals(nextStatus)) {
-            requireSingleChange(jdbcTemplate.update("UPDATE purchase_plan SET plan_status = 'rejected', remark = COALESCE(?, remark) WHERE plan_no = ? AND plan_status = 'draft'",
-                    nullIfBlank(request.opinion()), planNo));
-            writeAudit("purchase_plan", request.action(), number(plan.get("planId")), planNo, request.opinion());
-            return result("planNo", planNo, nextStatus);
-        }
-        throw new IllegalArgumentException("purchase plan action is invalid");
     }
 
     private void appendTracking(Long orderId, String eventType, String eventStatus, String remark) {
@@ -175,12 +135,6 @@ final class PurchaseFlowCommandRunner {
 
     private static Long number(Object value) {
         return value instanceof Number number ? number.longValue() : null;
-    }
-
-    private static void requireSingleChange(int changed) {
-        if (changed != 1) {
-            throw new IllegalStateException("document status changed, please refresh and retry");
-        }
     }
 
     private static String normalizeAction(String action) {

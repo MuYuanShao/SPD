@@ -23,7 +23,8 @@ public class CatalogApplicationSnapshotService {
     static final String STATUS_CHANGE_REASON = "医院目录启停提交审批";
     private static final Map<String, String> FIELDS = new LinkedHashMap<>();
     static {
-        FIELDS.put("product_name", "商品名称"); FIELDS.put("spec_model", "规格型号");
+        FIELDS.put("product_name", "商品名称");
+        FIELDS.put("generic_name", "商品通用名"); FIELDS.put("alias_name", "商品别名"); FIELDS.put("spec_model", "规格型号");
         FIELDS.put("brand", "品牌"); FIELDS.put("manufacturer_id", "生产厂家");
         FIELDS.put("supplier_id", "供应商"); FIELDS.put("category_id", "商品分类");
         FIELDS.put("unit", "单位"); FIELDS.put("purchase_price", "采购价");
@@ -99,6 +100,7 @@ public class CatalogApplicationSnapshotService {
                 if (!includesField(applicationType, key)) return;
                 Object before = old.get(key);
                 Object after = application.get(key);
+                if (after == null && ("generic_name".equals(key) || "alias_name".equals(key))) return;
                 if (!equalValue(before, after)) {
                     items.add(Map.of("fieldKey", key, "fieldName", label,
                             "beforeValue", fieldDisplay(key, old), "afterValue", fieldDisplay(key, application)));
@@ -115,6 +117,8 @@ public class CatalogApplicationSnapshotService {
         snapshot.put("productId", old.get("product_id"));
         snapshot.put("productCode", application.get("product_code"));
         snapshot.put("productName", old.get("product_name"));
+        if (old.containsKey("generic_name")) snapshot.put("genericName", old.get("generic_name"));
+        if (old.containsKey("alias_name")) snapshot.put("aliasName", old.get("alias_name"));
         snapshot.put("specModel", old.get("spec_model"));
         snapshot.put("unit", old.get("unit"));
         snapshot.put("purchasePrice", old.get("purchase_price"));
@@ -193,6 +197,7 @@ public class CatalogApplicationSnapshotService {
         for (var field : submitted.entrySet()) {
             String name = field.getKey();
             if (List.of("changeReason", "qualificationAttachmentCount", "applicationType").contains(name)) continue;
+            if (field.getValue() == null && List.of("genericName", "aliasName").contains(name)) continue;
             String column = PropertyNamingStrategies.SnakeCaseStrategy.INSTANCE.translate(name);
             if (restrictedFields(type).contains(column)) continue;
             Object previous = before.get(name);

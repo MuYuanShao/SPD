@@ -234,6 +234,8 @@ const defaultRecallHistoryFilters = { dateFrom: '', dateTo: '', productName: '',
 const recallHistoryFilters = reactive({ ...defaultRecallHistoryFilters })
 const appliedRecallHistoryFilters = ref({ ...defaultRecallHistoryFilters })
 const recallHistoryError = ref('')
+const recallDetailOpen = ref(false)
+const recallDetailRow = ref<Record<string, unknown> | null>(null)
 const receivingRecallNo = ref('')
 const recallBatchNo = ref('')
 const recallInventoryRows = ref<Array<Record<string, unknown>>>([])
@@ -959,13 +961,14 @@ function togglePickingUniqueCode(code: string, checked: boolean) {
 }
 
 /** 当前已选拣配总量（定数包按包内基础数量、唯一码按个数、散货按数量） */
+const selectedLoosePickingTotal = computed(() => pickingLooseRows.value.reduce((sum, row) => sum + Number(row.pickQty || 0), 0))
 const selectedPickingTotal = computed(() => {
   const labels = selectedPickingLabels.value.reduce((sum, labelNo) => {
     const row = pickingPackageRows.value.find(item => String(item.labelNo) === labelNo)
     return sum + Number(row?.packageQuantity || 0)
   }, 0)
   const codes = selectedPickingUniqueCodes.value.length
-  const loose = pickingLooseRows.value.reduce((sum, row) => sum + Number(row.pickQty || 0), 0)
+  const loose = selectedLoosePickingTotal.value
   return labels + codes + loose
 })
 
@@ -2090,6 +2093,7 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
         @refresh="loadData"
       >
         <template #actions>
+          <span class="md-chip primary">共 {{ totalItems }} 条</span>
           <SpdButton label="离线补传" tone="primary" v-if="type === 'pda'" @click="runAction('pda')">
           <template #icon><Smartphone :size="16" /></template>
         </SpdButton>
@@ -2214,17 +2218,19 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
             </template>
             <template v-else>
               <ClipboardCheck :size="20" />
-              <h3>业务动作</h3>
+              <h3>{{ type === 'pda' ? '离线补传条件' : '业务动作' }}</h3>
             </template>
           </div>
           <span v-if="type === 'consumption'" class="consumption-action-hint">登记后将同步扣减所选科室库房库存，并写入追溯记录</span>
         </div>
         <!-- 右侧动作区：仅在确有按钮时渲染，避免出现空的有边框容器 -->
         <div v-if="hasActionButtons" class="spd-action-bar__aside">
-          <span v-if="type === 'delivery'" class="delivery-action-hint">
-            <template v-if="!selectedPickingItemId">请先在下方「待拣配申领单」中选择要拣配的申领明细</template>
-            <template v-else>已选 {{ selectedPickingLabels.length }} 个定数包 / {{ selectedPickingUniqueCodes.length }} 个唯一码 / 散货 {{ selectedPickingTotal }}，待拣配 {{ selectedPendingQty }}</template>
-          </span>
+          <div v-if="type === 'delivery'" class="operation-counts">
+            <span class="md-chip primary">定数包 {{ selectedPickingLabels.length }}</span>
+            <span class="md-chip primary">唯一码 {{ selectedPickingUniqueCodes.length }}</span>
+            <span class="md-chip primary">散货 {{ selectedLoosePickingTotal }}</span>
+            <span class="md-chip primary">待拣配 {{ selectedPendingQty || 0 }}</span>
+          </div>
           <SpdButton label="智能补货分析" tone="primary" v-if="type === 'shortage'" @click="openSmartAnalysis">
             <template #icon><AlertTriangle :size="18" /></template>
           </SpdButton>
@@ -2242,7 +2248,7 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
           </SpdButton>
         </div>
       </div>
-      <SpdFilterBar :class="{ 'consumption-form-grid': type === 'consumption' }" @submit="applyFilterBarFilters" @reset="resetFilterBarFilters">
+      <SpdFilterBar :role="type === 'delivery' ? 'search' : undefined" :aria-label="type === 'delivery' ? '待拣配申领查询' : undefined" :class="{ 'consumption-form-grid': type === 'consumption', 'oc-four-fields': type === 'delivery' || type === 'consumption', 'oc-three-fields': type === 'pda' }" @submit="applyFilterBarFilters" @reset="resetFilterBarFilters">
         <label v-if="isRecallPage">
           <span>召回范围</span>
           <select v-model="recallScope" @change="applyRecallScope">
@@ -2252,7 +2258,7 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
         </label>
         <label v-if="!isRecallPage || ['secondary', 'tertiary'].includes(recallScope)">
           <span>科室</span>
-          <select v-if="type === 'delivery'" v-model="pickingFilters.deptCode" @change="applyPickingFilters">
+          <select v-if="type === 'delivery'" v-model="pickingFilters.deptCode">
             <option value="">全部授权科室</option>
             <option v-for="item in options.departments" :key="item.deptCode" :value="item.deptCode">{{ item.deptName }}</option>
           </select>
@@ -2330,10 +2336,14 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
             <input v-model.trim="form.reason" placeholder="填写召回原因" />
           </label>
         </template>
-        <label v-if="['requisition', 'consumption'].includes(type)" class="wide-field">
+        <label v-if="['requisition', 'consumption'].includes(type)" :class="type === 'consumption' ? 'oc-unique-code' : 'wide-field'">
           <span>高值唯一码</span>
           <input v-model.trim="form.uniqueCodes" placeholder="扫描或输入唯一码；多码用逗号分隔" />
         </label>
+        <template v-if="type === 'delivery'">
+          <label><span>审批开始日期</span><input v-model="pickingFilters.dateFrom" class="md-input" type="date" :max="pickingFilters.dateTo || undefined" /></label>
+            <label><span>审批结束日期</span><input v-model="pickingFilters.dateTo" class="md-input" type="date" :min="pickingFilters.dateFrom || undefined" /></label>
+        </template>
         <template v-if="type === 'shortage'">
           <label>
             <span>补货周期</span>
@@ -2545,18 +2555,7 @@ ref="ocRecallInventoryColSettingsPopRef"
       <div v-if="type === 'delivery'" id="delivery-panel-picking" class="picking-workbench"
         role="tabpanel" aria-labelledby="delivery-tab-picking">
         <section class="picking-panel picking-panel--requisition">
-          <form class="settlement-filters" aria-label="待拣配申领日期查询" @submit.prevent="applyPickingFilters">
-            <label><span>审批开始日期</span><input v-model="pickingFilters.dateFrom" class="md-input" type="date" :max="pickingFilters.dateTo || undefined" /></label>
-            <label><span>审批结束日期</span><input v-model="pickingFilters.dateTo" class="md-input" type="date" :min="pickingFilters.dateFrom || undefined" /></label>
-            <div class="settlement-query-actions">
-              <SpdButton label="查询" tone="primary" type="submit">
-                <template #icon><Search :size="16" /></template>
-              </SpdButton>
-              <SpdButton label="重置" tone="neutral" @click="resetPickingFilters">
-                <template #icon><RefreshCw :size="16" /></template>
-              </SpdButton>
-            </div>
-          </form>
+
                     <MdDataTableCard>
             <template #toolbar>
             <div class="ulc-col-settings">
@@ -2736,7 +2735,7 @@ ref="ocPickingRequisitionColSettingsPopRef"
                     <span class="ulc-th-text">待拣配</span>
                   </template>
                   <template #default="{ row }">
-                    <span class="ulc-wrap-text">{{ row.remainingQty }}</span>
+                    <strong class="oc-picking-pending">{{ row.remainingQty }}</strong>
                   </template>
                 </el-table-column>
                 <el-table-column
@@ -3164,11 +3163,11 @@ ref="ocPickingLooseColSettingsPopRef"
                 <el-table-column
                   column-key="pickedQty"
                   v-if="isOcPickingLooseColVisible('pickedQty')"
-                  label="拣配数量"
+                  label="本次拣配数量"
                   v-bind="ocPickingLooseColBinding('pickedQty')"
                 >
                   <template #header>
-                    <span class="ulc-th-text">拣配数量</span>
+                    <span class="ulc-th-text">本次拣配数量</span>
                   </template>
                   <template #default="{ row }">
                     <span class="ulc-wrap-text"><input v-integer-quantity
@@ -3519,7 +3518,7 @@ ref="ocRecallQueueColSettingsPopRef"
         </template>
         <template v-else>
           <History :size="20" />
-          <h3>{{ isRecallPage ? '召回与隔离记录' : '业务单据' }}</h3>
+          <h3>{{ isRecallPage ? '召回与隔离记录' : type === 'pda' ? '离线单据' : '业务单据' }}</h3>
         </template>
       </div>
       <div v-if="type === 'settlement'" class="settlement-query">
@@ -4103,18 +4102,18 @@ ref="ocRedFlushColSettingsPopRef"
       </div>
       <template v-else-if="isRecallPage">
         <div class="settlement-query">
-          <form class="settlement-filters" aria-label="召回与隔离记录查询" @submit.prevent="applyRecallHistoryFilters">
+          <form class="settlement-filters oc-recall-filters" aria-label="召回与隔离记录查询" @submit.prevent="applyRecallHistoryFilters">
             <label><span>开始日期</span><input v-model="recallHistoryFilters.dateFrom" type="date" class="md-input" :max="recallHistoryFilters.dateTo || undefined" /></label>
             <label><span>结束日期</span><input v-model="recallHistoryFilters.dateTo" type="date" class="md-input" :min="recallHistoryFilters.dateFrom || undefined" /></label>
             <label><span>商品名称</span><input v-model.trim="recallHistoryFilters.productName" type="search" class="md-input" /></label>
             <label><span>商品编码</span><input v-model.trim="recallHistoryFilters.productCode" type="search" class="md-input" /></label>
             <label><span>来源科室</span><input v-model.trim="recallHistoryFilters.deptName" type="search" class="md-input" /></label>
             <div class="settlement-query-actions">
-              <SpdButton label="查询" tone="primary" type="submit">
-                <template #icon><Search :size="16" /></template>
-              </SpdButton>
               <SpdButton label="重置" tone="neutral" @click="resetRecallHistoryFilters">
                 <template #icon><RefreshCw :size="16" /></template>
+              </SpdButton>
+              <SpdButton label="查询" tone="primary" type="submit">
+                <template #icon><Search :size="16" /></template>
               </SpdButton>
             </div>
           </form>
@@ -4179,7 +4178,7 @@ ref="ocRecallHistoryColSettingsPopRef"
                   <span class="ulc-th-text">类型</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-wrap-text">{{ row.businessType === 'isolate' ? '库存隔离' : '产品召回' }}</span>
+                  <SpdStatusChip size="sm" :tone="row.businessType === 'isolate' ? 'warning' : 'danger'" :label="row.businessType === 'isolate' ? '库存隔离' : '产品召回'" />
                 </template>
               </el-table-column>
               <el-table-column
@@ -4218,7 +4217,7 @@ ref="ocRecallHistoryColSettingsPopRef"
                   <span class="ulc-th-text">来源科室</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-wrap-text">{{ row.sourceDepartments || '-' }}</span>
+                  <span class="ulc-wrap-text">{{ row.sourceDepartments || '—' }}</span>
                 </template>
               </el-table-column>
               <el-table-column
@@ -4231,7 +4230,7 @@ ref="ocRecallHistoryColSettingsPopRef"
                   <span class="ulc-th-text">记录库房</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-wrap-text">{{ row.warehouseName || '-' }}</span>
+                  <span class="ulc-wrap-text">{{ row.warehouseName || '—' }}</span>
                 </template>
               </el-table-column>
               <el-table-column
@@ -4257,7 +4256,7 @@ ref="ocRecallHistoryColSettingsPopRef"
                   <span class="ulc-th-text">状态</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-wrap-text">{{ formatStatusText(row.status) }}</span>
+                  <SpdStatusChip size="sm" dot :tone="row.status === 'isolated' ? 'warning' : 'neutral'" :label="formatStatusText(row.status)" />
                 </template>
               </el-table-column>
               <el-table-column
@@ -4283,7 +4282,12 @@ ref="ocRecallHistoryColSettingsPopRef"
                   <span class="ulc-th-text">签收时间</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-wrap-text">{{ formatDateTime(row.receivedTime) }}</span>
+                  <span class="ulc-wrap-text">{{ row.receivedTime ? formatDateTime(row.receivedTime) : '—' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column column-key="actions" label="操作" width="82">
+                <template #default="{ row }">
+                  <button class="ulc-action" type="button" @click="recallDetailRow = row; recallDetailOpen = true">明细</button>
                 </template>
               </el-table-column>
               <template #empty>
@@ -4359,21 +4363,19 @@ ref="ocClosureDocColSettingsPopRef"
               <el-table-column
                 column-key="deptWarehouse"
                 v-if="isOcClosureDocColVisible('deptWarehouse')"
-                :label="type === 'consumption' ? '科室 / 库房' : '来源/科室'"
+                :label="type === 'consumption' ? '科室' : '来源/科室'"
                 v-bind="ocClosureDocColBinding('deptWarehouse')"
               >
                 <template #header>
-                  <span class="ulc-th-text">{{ type === 'consumption' ? '科室 / 库房' : '来源/科室' }}</span>
+                  <span class="ulc-th-text">{{ type === 'consumption' ? '科室' : '来源/科室' }}</span>
                 </template>
                 <template #default="{ row }">
-                  <template v-if="type === 'consumption'">
-                    <span class="ulc-cell-stack">
-                      <strong>{{ row.deptName || '-' }}</strong>
-                      <span class="muted-cell"><Building2 :size="13" />{{ row.warehouseName || '-' }}</span>
-                    </span>
-                  </template>
+                  <template v-if="type === 'consumption'">{{ row.deptName || '—' }}</template>
                   <template v-else>{{ row.deptName || row.sourceNo || row.supplierName || row.deviceNo || formatBusinessText(row.eventType) }}</template>
                 </template>
+              </el-table-column>
+              <el-table-column v-if="type === 'consumption'" column-key="warehouseName" label="库房" min-width="105">
+                <template #default="{ row }">{{ row.warehouseName || '—' }}</template>
               </el-table-column>
               <el-table-column
                 column-key="productCode"
@@ -4405,11 +4407,11 @@ ref="ocClosureDocColSettingsPopRef"
               <el-table-column
                 column-key="quantity"
                 v-if="isOcClosureDocColVisible('quantity')"
-                :label="type === 'consumption' ? '数量 / 成本金额' : '数量/金额'"
+                :label="type === 'consumption' ? '数量' : '数量/金额'"
                 v-bind="ocClosureDocColBinding('quantity')"
               >
                 <template #header>
-                  <span class="ulc-th-text">{{ type === 'consumption' ? '数量 / 成本金额' : '数量/金额' }}</span>
+                  <span class="ulc-th-text">{{ type === 'consumption' ? '数量' : '数量/金额' }}</span>
                 </template>
                 <template #default="{ row }">
                   <template v-if="type === 'shortage'">
@@ -4419,14 +4421,12 @@ ref="ocClosureDocColSettingsPopRef"
                       <span v-if="Number(row.manualAdjusted || 0) === 1" class="muted-cell">人工调整</span>
                     </span>
                   </template>
-                  <template v-else-if="type === 'consumption'">
-                    <span class="ulc-cell-stack">
-                      <strong>{{ row.quantity ?? '-' }}</strong>
-                      <span class="muted-cell">成本金额：{{ row.amount ?? '-' }}</span>
-                    </span>
-                  </template>
+                  <template v-else-if="type === 'consumption'"><span class="oc-numeric">{{ row.quantity ?? '—' }}</span></template>
                   <template v-else>{{ row.quantity || row.amount || '-' }}</template>
                 </template>
+              </el-table-column>
+              <el-table-column v-if="type === 'consumption'" column-key="costAmount" label="成本金额" min-width="110" align="right">
+                <template #default="{ row }"><span class="oc-numeric">{{ row.amount == null ? '—' : '¥ ' + Number(row.amount).toFixed(2) }}</span></template>
               </el-table-column>
               <el-table-column
                 column-key="status"
@@ -4444,7 +4444,7 @@ ref="ocClosureDocColSettingsPopRef"
                           ? 'success'
                           : ['reversed', 'red_flushed'].includes(String(row.status)) ? 'neutral' : 'warning')
                       : 'warning'"
-                    :label="formatStatusText(row.status)"
+                    :label="formatStatusText(row.status)" :dot="type === 'consumption'"
                   />
                 </template>
               </el-table-column>
@@ -4491,7 +4491,13 @@ ref="ocClosureDocColSettingsPopRef"
                 </template>
               </el-table-column>
               <template #empty>
-                <MdEmptyState text="暂无业务单据" />
+                <div v-if="type === 'pda' && !loading" class="oc-pda-empty">
+                  <Smartphone :size="34" aria-hidden="true" />
+                  <strong>暂无离线记录</strong>
+                  <small>PDA 暂存的业务单据补传后，可在这里核对。</small>
+                  <SpdButton label="开始离线补传" tone="neutral" @click="runAction('pda')" />
+                </div>
+                <MdEmptyState v-else text="暂无业务单据" />
               </template>
             </el-table>
           </div>
@@ -4499,6 +4505,7 @@ ref="ocClosureDocColSettingsPopRef"
       </div>
       <div class="oc-closure-pagination">
         <MdPagination
+          v-if="type !== 'pda' || totalItems > 0"
           :page="currentPage"
           :total-pages="Math.max(1, Math.ceil(totalItems / Math.max(pageSize, 1)))"
           :total="totalItems"
@@ -4510,6 +4517,19 @@ ref="ocClosureDocColSettingsPopRef"
       </div>
     </section>
 
+    <ElDialog v-model="recallDetailOpen" title="召回与隔离明细" append-to-body width="min(620px, 94vw)">
+      <dl v-if="recallDetailRow" class="recall-detail-grid">
+        <div><dt>单据号</dt><dd>{{ recallDetailRow.bizNo || '—' }}</dd></div>
+        <div><dt>商品编码</dt><dd>{{ recallDetailRow.productCode || '—' }}</dd></div>
+        <div><dt>商品名称</dt><dd>{{ recallDetailRow.productName || '—' }}</dd></div>
+        <div><dt>来源科室</dt><dd>{{ recallDetailRow.sourceDepartments || '—' }}</dd></div>
+        <div><dt>记录库房</dt><dd>{{ recallDetailRow.warehouseName || '—' }}</dd></div>
+        <div><dt>数量</dt><dd>{{ recallDetailRow.quantity ?? '—' }}</dd></div>
+        <div><dt>状态</dt><dd>{{ formatStatusText(recallDetailRow.status) }}</dd></div>
+        <div><dt>签收时间</dt><dd>{{ recallDetailRow.receivedTime ? formatDateTime(recallDetailRow.receivedTime) : '—' }}</dd></div>
+      </dl>
+      <template #footer><SpdButton label="关闭" tone="neutral" @click="recallDetailOpen = false" /></template>
+    </ElDialog>
     <HighValueOperationsPanel v-if="type === 'high-value'" />
 
     <div v-if="analysisDialogOpen" class="attachment-preview-mask" @click.self="analysisDialogOpen = false">
@@ -4819,6 +4839,29 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
 </template>
 
 <style scoped>
+.operation-counts { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.oc-picking-pending { color:var(--spd-p-warning-text); font-variant-numeric:tabular-nums; }
+.oc-numeric { font-variant-numeric:tabular-nums; }
+.closure-page .oc-four-fields :deep(.spd-filter-bar__fields) { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.closure-page .oc-three-fields :deep(.spd-filter-bar__fields) { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.oc-unique-code { grid-column:span 2; }
+.oc-recall-filters {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px 16px;
+  padding:12px 16px; border:1px solid var(--spd-p-border); border-radius:8px;
+  background:var(--spd-p-bg); align-items:end;
+}
+.oc-recall-filters label { display:grid; gap:5px; }
+.oc-recall-filters .settlement-query-actions { justify-content:flex-end; }
+.oc-pda-empty { display:grid; justify-items:center; gap:8px; padding:24px; }
+.recall-detail-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:0; }
+.recall-detail-grid dt { color:var(--spd-p-text-muted); }
+.recall-detail-grid dd { margin:4px 0 0; overflow-wrap:anywhere; }
+@media(max-width:760px) {
+  .oc-recall-filters,
+  .closure-page .oc-four-fields :deep(.spd-filter-bar__fields),
+  .closure-page .oc-three-fields :deep(.spd-filter-bar__fields) { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+
 .settlement-page-heading { padding: 0 0 12px; }
 .settlement-page-heading h2, .settlement-filter-header h3 { margin: 0; }
 .settlement-page-heading p { margin: 4px 0 0; color: var(--spd-p-text-secondary); }

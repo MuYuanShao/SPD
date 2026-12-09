@@ -38,13 +38,6 @@ class PurchaseFlowRulesTest {
     }
 
     @Test
-    void planActionsFollowExecutionLifecycle() {
-        assertEquals("approved", PurchaseFlowRules.nextPlanStatus("draft", "approve"));
-        assertEquals("executed", PurchaseFlowRules.nextPlanStatus("approved", "execute"));
-        assertEquals("rejected", PurchaseFlowRules.nextPlanStatus("draft", "reject"));
-    }
-
-    @Test
     void invalidTransitionsAreRejected() {
         assertThrows(IllegalArgumentException.class, () -> PurchaseFlowRules.nextOrderStatus(
                 "draft", "send", null, null, null));
@@ -53,6 +46,5 @@ class PurchaseFlowRulesTest {
         assertThrows(IllegalArgumentException.class, () -> PurchaseFlowRules.nextOrderStatus(
                 "draft", "void", null, null, ""));
         assertThrows(IllegalArgumentException.class, () -> PurchaseFlowRules.nextDemandStatus("approved", "reject"));
-        assertThrows(IllegalArgumentException.class, () -> PurchaseFlowRules.nextPlanStatus("approved", "reject"));
     }
 }

@@ -853,7 +853,7 @@ const deptReqSmartColSettingsPop = useColSettingsPopover({
       <section class="dept-req-table-wrap dept-req-history-card">
         <div class="dept-req-section-title">
           <History :size="18" />
-          <h3>历史申领单</h3>
+          <h3>历史申领单</h3><span class="md-chip primary">共 {{ historyTotal }} 条</span>
           <SpdButton label="新增申领" tone="primary" class="dept-req-create-btn" v-if="canCreateRequisition" @click="startRequisition">
           <template #icon><UserPlus :size="16" /></template>
         </SpdButton>
@@ -1085,7 +1085,7 @@ ref="deptReqOrdersColSettingsPopRef"
     <ElDialog
       v-model="requisitionStarted"
       title="新增科室申领"
-      width="min(1320px, 97vw)"
+      width="min(1240px, 97vw)"
       :close-on-click-modal="false"
       :close-on-press-escape="!submitting"
       @closed="leaveRequisition"
@@ -1100,12 +1100,10 @@ ref="deptReqOrdersColSettingsPopRef"
               <ShoppingCart :size="14" />
               已选 <strong>{{ selectedItems.length }}</strong> 条
             </span>
-            <SpdButton label="智能补货" tone="primary" :disabled="loading || optionsLoading || submitting || !!warehouseSetupMessage" @click="openSmartReplenishment">
+            <SpdButton label="智能补货" tone="neutral" :disabled="loading || optionsLoading || submitting || !!warehouseSetupMessage" @click="openSmartReplenishment">
           <template #icon><AlertTriangle :size="14" /></template>
         </SpdButton>
-            <SpdButton label="提交申领" tone="primary" :disabled="loading || submitting || selectedItems.length === 0" @click="submitSelectedRequisitions">
-          <template #icon><ShoppingCart :size="14" /></template>
-        </SpdButton>
+
           </div>
         </div>
       </template>
@@ -1500,7 +1498,7 @@ ref="deptReqProductsColSettingsPopRef"
                 <!-- 空态优先显示前置条件提示：
                      未选科室 / 未关联收货库房 / 未选供货库房时，
                      说明具体原因，而不是笼统显示「暂无可申领商品」。 -->
-                <MdEmptyState :show-notice="Boolean(error || warehouseSetupMessage)" :text="error || warehouseSetupMessage" />
+                <MdEmptyState :show-notice="!loading" :text="error || warehouseSetupMessage || '暂无可申领商品'" hint="可调整查询条件后重新检索" />
               </template>
             </el-table>
           </div>
@@ -1518,6 +1516,14 @@ ref="deptReqProductsColSettingsPopRef"
         </MdDataTableCard>
         </div>
       </div>
+      <template #footer>
+        <div class="dept-req-dialog-footer__actions">
+          <SpdButton label="取消" tone="neutral" :disabled="submitting" @click="requisitionStarted = false" />
+          <SpdButton label="提交申领" tone="primary" :disabled="loading || submitting || selectedItems.length === 0" @click="submitSelectedRequisitions">
+          <template #icon><ShoppingCart :size="14" /></template>
+        </SpdButton>
+        </div>
+      </template>
     </ElDialog>
 
     <div v-if="detailOpen" class="dept-req-modal-backdrop" @click.self="closeDetails">
@@ -1761,7 +1767,7 @@ ref="deptReqDetailColSettingsPopRef"
       </section>
     </div>
 
-    <ElDialog v-model="smartOpen" title="智能补货分析" width="min(1280px, 98vw)" :close-on-click-modal="false" class="dept-req-smart-dialog">
+    <ElDialog v-model="smartOpen" title="智能补货分析" width="min(1000px, 98vw)" :close-on-click-modal="false" class="dept-req-smart-dialog">
       <div class="smart-toolbar">
         <label>
           <span>统计周期</span>
@@ -1921,7 +1927,7 @@ ref="deptReqSmartColSettingsPopRef"
               </template>
             </el-table-column>
             <template #empty>
-              <MdEmptyState text="暂无智能补货建议" />
+              <MdEmptyState :show-notice="!smartLoading" text="暂无智能补货建议" hint="可切换统计周期后重新分析" />
             </template>
           </el-table>
         </div>
@@ -1929,7 +1935,7 @@ ref="deptReqSmartColSettingsPopRef"
       <template #footer>
         <div class="dept-req-smart-footer">
           <SpdButton label="取消" tone="neutral" :disabled="smartGenerating" @click="smartOpen = false"></SpdButton>
-          <SpdButton tone="primary" :disabled="smartLoading || smartGenerating" @click="generateSmartRequisitions">
+          <SpdButton tone="primary" :disabled="smartLoading || smartGenerating || !smartRows.some(row => row.selected && Number(row.recommendedQty) > 0)" @click="generateSmartRequisitions">
           {{ smartGenerating ? '正在生成...' : '确认并生成申领单' }}
         </SpdButton>
         </div>
@@ -1939,6 +1945,12 @@ ref="deptReqSmartColSettingsPopRef"
 </template>
 
 <style scoped>
+.dept-req-new-dialog .dept-req-filterbar { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px 16px; }
+.dept-req-new-dialog .dept-req-filterbar-actions { grid-column:1 / -1; justify-content:flex-end; }
+.dept-req-new-dialog .dept-req-dialog-footer__actions { display:flex; justify-content:flex-end; gap:8px; }
+.dept-req-history-card :deep(.el-table__row) { height:56px; }
+@media(max-width:760px) { .dept-req-new-dialog .dept-req-filterbar { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
 .dept-req-selected {
   margin: 0;
   overflow: hidden;

@@ -514,16 +514,45 @@ public class ReceivingOrderService {
 
     public Map<String, Object> productOptions(Map<String, String> params) {
         permissionGuard.require("receiving-order:read");
+        String supplierId = params.get("supplierId");
+        String purchaseOrderNo = params.get("purchaseOrderNo");
+        String where = "deleted = 0 AND status = 1";
+        List<Object> args = new ArrayList<>();
+        if (!isBlank(supplierId)) {
+            Long id;
+            try {
+                id = Long.valueOf(supplierId.trim());
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("配送商无效");
+            }
+            if (id <= 0) throw new IllegalArgumentException("配送商无效");
+            where += " AND supplier_id IN (SELECT s.supplier_id FROM supplier s WHERE s.supplier_id = ? AND s.status = 1 AND s.deleted = 0)";
+            args.add(id);
+            if (!isBlank(purchaseOrderNo)) {
+                where += """
+                         AND EXISTS (
+                           SELECT 1 FROM purchase_order_item poi
+                           JOIN purchase_order po ON po.purchase_order_id = poi.purchase_order_id
+                           WHERE po.order_no = ? AND po.supplier_id = product.supplier_id
+                             AND po.order_status IN ('approved', 'sent')
+                             AND poi.product_id = product.product_id AND poi.quantity > poi.received_quantity
+                         )
+                        """;
+                args.add(purchaseOrderNo.trim());
+            }
+        } else if (!isBlank(purchaseOrderNo)) {
+            throw new IllegalArgumentException("请先选择配送商");
+        }
         return simpleOptions(params, "product", "product_id",
                 "product_code AS productCode, product_name AS productName, spec_model AS specModel, unit, purchase_price AS purchasePrice",
-                "deleted = 0 AND status = 1", "CONCAT(product_code, ' ', product_name)", "product_id DESC");
+                where, "CONCAT_WS(' ', product_code, product_name, spec_model)", "product_id DESC", args.toArray());
     }
 
     private Map<String, Object> simpleOptions(Map<String, String> params, String table, String idColumn,
                                                String selectColumns, String fixedWhere, String searchExpression,
-                                               String orderBy) {
+                                               String orderBy, Object... fixedArgs) {
         PageRequest pageReq = PageRequest.from(params);
-        List<Object> args = new ArrayList<>();
+        List<Object> args = new ArrayList<>(List.of(fixedArgs));
         StringBuilder where = new StringBuilder(" WHERE ").append(fixedWhere);
         appendLike(where, args, searchExpression, params.get("keyword"));
         Long total = jdbcTemplate.queryForObject("SELECT COUNT(" + idColumn + ") FROM " + table + where,

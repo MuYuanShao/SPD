@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Check, CheckSquare, Layers3, Search, Square, X } from '@lucide/vue'
+import { Box, CheckSquare, Save, Search, Square, Warehouse } from '@lucide/vue'
+import SectionTitle from '../common/SectionTitle.vue'
 import type {
   CampusOption,
   WarehouseDepartmentOption,
@@ -16,9 +17,26 @@ const props = defineProps<{
   departmentOptions: WarehouseDepartmentOption[]
   productOptions: WarehouseProductOption[]
   productsLoading: boolean
+  saving: boolean
 }>()
 
 const WAREHOUSE_TYPES = ['一级库', '二级库', '三级库'] as const
+const BINDING_LIMIT = 500
+const title = computed(() => props.mode === 'create' ? '新增库房' : '编辑库房')
+const warehouseToggles = [
+  { key: 'status', label: '库房状态', options: [
+    { value: 1, label: '启用', select: () => { props.form.status = 1 } },
+    { value: 0, label: '停用', select: () => { props.form.status = 0 } }
+  ] },
+  { key: 'participateStats', label: '是否参与统计', options: [
+    { value: true, label: '参与', select: () => { props.form.participateStats = true } },
+    { value: false, label: '不参与', select: () => { props.form.participateStats = false } }
+  ] },
+  { key: 'receivingEnabled', label: '允许收货', options: [
+    { value: true, label: '允许', select: () => { props.form.receivingEnabled = true } },
+    { value: false, label: '不允许', select: () => { props.form.receivingEnabled = false } }
+  ] }
+] as const
 
 const productKeyword = ref('')
 const deptResultsOpen = ref(false)
@@ -76,12 +94,13 @@ function pickDepartment(dept: { deptCode: string; deptName: string }) {
 }
 
 function toggleAllFiltered() {
+  if (props.saving || props.productsLoading || allSelectionDisabled.value) return
   const filteredCodes = filteredProducts.value.map((product) => product.productCode)
   const selected = new Set(props.form.productCodes)
   const allSelected = filteredCodes.length > 0 && filteredCodes.every((code) => selected.has(code))
   filteredCodes.forEach((code) => {
     if (allSelected) selected.delete(code)
-    else if (selected.size < 500) selected.add(code)
+    else if (selected.size < BINDING_LIMIT) selected.add(code)
   })
   props.form.productCodes = [...selected]
 }
@@ -92,15 +111,21 @@ const isAllFilteredSelected = computed(() => {
   const selected = new Set(props.form.productCodes)
   return codes.every((code) => selected.has(code))
 })
+const someFilteredSelected = computed(() => !isAllFilteredSelected.value
+  && filteredProducts.value.some(product => isProductSelected(product.productCode)))
+const atBindingLimit = computed(() => props.form.productCodes.length >= BINDING_LIMIT)
+const allSelectionDisabled = computed(() => !filteredProducts.value.length || (atBindingLimit.value && !isAllFilteredSelected.value))
+const requiresDepartment = computed(() => ['二级库', '三级库', '科室库'].some(type => props.form.warehouseType.includes(type)))
 
 function isProductSelected(code: string): boolean {
   return props.form.productCodes.includes(code)
 }
 
 function toggleProduct(code: string) {
+  if (props.saving || props.productsLoading) return
   if (isProductSelected(code)) {
     props.form.productCodes = props.form.productCodes.filter((c) => c !== code)
-  } else if (props.form.productCodes.length < 500) {
+  } else if (!atBindingLimit.value) {
     props.form.productCodes = [...props.form.productCodes, code]
   }
 }
@@ -109,41 +134,51 @@ const emit = defineEmits<{
   close: []
   save: []
 }>()
+
+function updateVisibility(open: boolean) {
+  if (!open && !props.saving) emit('close')
+}
+
+function submit() {
+  if (!props.saving && !props.productsLoading) emit('save')
+}
 </script>
 
 <template>
-  <div v-if="open" class="attachment-preview-mask" @click.self="emit('close')">
-    <section class="warehouse-dialog" role="dialog" aria-modal="true">
-      <header class="warehouse-dialog-header">
-        <div class="warehouse-dialog-title">
-          <p>库房 / 货位管理</p>
-          <h3>{{ mode === 'create' ? '新增库房' : '编辑库房' }}</h3>
-          <span v-if="mode === 'edit'" class="warehouse-dialog-editing-tag">正在编辑</span>
-        </div>
-        <SpdButton label="" tone="primary" aria-label="关闭" @click="emit('close')">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-      </header>
-
-      <form class="warehouse-dialog-form" @submit.prevent="emit('save')">
+  <el-dialog :model-value="open" :title="title" append-to-body align-center
+    class="warehouse-editor" width="min(1080px, calc(100vw - 32px))"
+    :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving"
+    @update:model-value="updateVisibility">
+    <template #header="{ titleId }">
+      <div class="warehouse-editor-heading">
+        <span><Warehouse :size="14" /> 库房 / 货位管理</span>
+        <h3 :id="titleId">{{ title }}</h3>
+        <p>库房参与库存扣减、收货与统计口径，编码保存后不可修改。</p>
+      </div>
+    </template>
+    <form id="warehouse-editor-form" @submit.prevent="submit">
+      <fieldset class="warehouse-editor-fields" :disabled="saving">
+        <section class="warehouse-editor-section" aria-label="基本信息">
+          <SectionTitle title="基本信息" :level="4"><template #icon><Warehouse :size="16" /></template></SectionTitle>
         <div class="warehouse-dialog-form-grid">
           <label class="field-cell">
-            <span>库房编码</span>
-            <input v-model.trim="form.warehouseCode" :readonly="mode === 'edit'" required />
+            <span>库房编码 <em>*</em></span>
+            <input v-model.trim="form.warehouseCode" :readonly="mode === 'edit'" placeholder="如 ZX-01" required />
+            <small>保存后不可修改</small>
           </label>
           <label class="field-cell">
-            <span>库房名称</span>
-            <input v-model.trim="form.warehouseName" required />
+            <span>库房名称 <em>*</em></span>
+            <input v-model.trim="form.warehouseName" placeholder="如 中心库房" required />
           </label>
           <label class="field-cell">
-            <span>库房类型</span>
+            <span>库房类型 <em>*</em></span>
             <select v-model.trim="form.warehouseType" required>
               <option value="">请选择库房类型</option>
               <option v-for="type in warehouseTypeOptions" :key="type" :value="type">{{ type }}</option>
             </select>
           </label>
           <label class="field-cell">
-            <span>所属院区</span>
+            <span>所属院区 <em>*</em></span>
             <select v-model.trim="form.campusName" required @change="changeCampus">
               <option value="">请选择院区</option>
               <option v-for="campus in campusOptions" :key="campus.code" :value="campus.name">
@@ -152,14 +187,15 @@ const emit = defineEmits<{
             </select>
           </label>
           <label class="field-cell warehouse-dept-field">
-            <span>关联科室</span>
+            <span>关联科室 <em v-if="requiresDepartment">*</em></span>
             <div class="dept-search">
               <div class="dept-search-input">
                 <input
                   v-model.trim="form.deptName"
                   :placeholder="form.campusName ? '输入科室名称或编码' : '请先选择所属院区'"
                   :disabled="!form.campusName"
-                  @keyup.enter="searchDepartments"
+                  :required="requiresDepartment"
+                  @keydown.enter.prevent="searchDepartments"
                   @input="handleDepartmentInput"
                   @focus="searchDepartments"
                 />
@@ -184,52 +220,42 @@ const emit = defineEmits<{
               </div>
             </div>
           </label>
-          <label class="field-cell">
-            <span>库房状态</span>
-            <select v-model.number="form.status">
-              <option :value="1">启用</option>
-              <option :value="0">停用</option>
-            </select>
-          </label>
-          <label class="field-cell">
-            <span>是否参与统计</span>
-            <select v-model="form.participateStats">
-              <option :value="true">参与</option>
-              <option :value="false">不参与</option>
-            </select>
-          </label>
-          <label class="field-cell">
-            <span>允许收货</span>
-            <select v-model="form.receivingEnabled">
-              <option :value="true">允许</option>
-              <option :value="false">不允许</option>
-            </select>
-          </label>
+          <div v-for="toggle in warehouseToggles" :key="toggle.key" class="field-cell">
+            <span :id="'warehouse-' + toggle.key">{{ toggle.label }}</span>
+            <div class="warehouse-editor-toggle" role="radiogroup" :aria-labelledby="'warehouse-' + toggle.key">
+              <label v-for="option in toggle.options" :key="String(option.value)">
+                <input type="radio" :name="'warehouse-' + toggle.key" :checked="form[toggle.key] === option.value"
+                  @change="option.select()" />
+                <span>{{ option.label }}</span>
+              </label>
+            </div>
+          </div>
           <label class="field-cell">
             <span>统计分类</span>
             <input v-model.trim="form.statsCategories" placeholder="耗材、试剂、高值" />
+            <small>用逗号分隔，用于报表口径</small>
           </label>
         </div>
 
-        <section class="warehouse-product-picker" aria-label="商品绑定">
+        </section>
+        <section class="warehouse-editor-section warehouse-product-picker" aria-label="商品绑定">
+          <SectionTitle title="商品绑定" :level="4"><template #icon><Box :size="16" /></template></SectionTitle>
           <div class="warehouse-product-toolbar">
             <div class="warehouse-product-toolbar-text">
-              <strong>商品绑定</strong>
               <span>选择该库房允许管理的商品，可按编码、名称或规格搜索</span>
             </div>
             <div class="warehouse-product-toolbar-right">
-              <span class="warehouse-product-counter">
-                已选 <b>{{ form.productCodes.length }}</b> / 500 项
+              <span class="warehouse-product-counter" aria-live="polite">
+                已选 <b>{{ form.productCodes.length }}</b> / {{ BINDING_LIMIT }} 项
               </span>
             </div>
           </div>
 
           <div class="warehouse-product-controls">
             <label class="warehouse-product-search">
-              <Search :size="16" />
-              <input v-model.trim="productKeyword" type="search" placeholder="搜索商品编码、名称或规格" />
+              <input v-model.trim="productKeyword" type="search" aria-label="搜索绑定商品" placeholder="搜索商品编码、名称或规格" />
             </label>
-            <SpdButton tone="primary" :disabled="productsLoading || !filteredProducts.length"
+            <SpdButton tone="primary" variant="ghost" :disabled="productsLoading || allSelectionDisabled"
               @click="toggleAllFiltered">
           <template #icon><component :is="isAllFilteredSelected ? CheckSquare : Square" :size="16" /></template>
           {{ isAllFilteredSelected ? '取消当前结果' : '全选当前结果' }}
@@ -237,10 +263,13 @@ const emit = defineEmits<{
           </div>
 
           <div class="warehouse-product-options-wrap">
-            <table v-if="filteredProducts.length" class="warehouse-product-table">
+            <table class="warehouse-product-table" aria-label="绑定商品">
               <thead>
                 <tr>
-                  <th class="col-check">选择</th>
+                  <th class="col-check" scope="col">
+                    <input type="checkbox" aria-label="切换当前搜索结果全选" :checked="isAllFilteredSelected"
+                      :indeterminate.prop="someFilteredSelected" :disabled="productsLoading || allSelectionDisabled" @change="toggleAllFiltered" />
+                  </th>
                   <th>商品编码</th>
                   <th>商品名称</th>
                   <th>规格型号</th>
@@ -257,9 +286,9 @@ const emit = defineEmits<{
                   @click="toggleProduct(product.productCode)"
                 >
                   <td class="col-check">
-                    <span class="check-box" :class="{ on: isProductSelected(product.productCode) }">
-                      <Check v-if="isProductSelected(product.productCode)" :size="12" />
-                    </span>
+                    <input type="checkbox" :aria-label="'选择商品 ' + product.productCode" :checked="isProductSelected(product.productCode)"
+                      :disabled="productsLoading || (atBindingLimit && !isProductSelected(product.productCode))"
+                      @click.stop @change="toggleProduct(product.productCode)" />
                   </td>
                   <td><span class="product-code">{{ product.productCode }}</span></td>
                   <td><span class="product-name">{{ product.productName }}</span></td>
@@ -273,625 +302,92 @@ const emit = defineEmits<{
                     >
                       {{ product.selectable }}
                     </span>
-                    <span v-else class="product-qty-none">-</span>
+                    <span v-else class="product-qty-none">—</span>
                   </td>
                 </tr>
               </tbody>
             </table>
-            <p v-else-if="productsLoading" class="warehouse-product-empty">正在加载可用商品...</p>
-            <p v-else class="warehouse-product-empty">没有匹配的可用商品</p>
+            <p v-if="productsLoading" class="warehouse-product-empty" role="status">正在加载可用商品…</p>
           </div>
-          <p class="warehouse-product-hint">商品绑定可后续编辑，单个库房最多绑定 500 项。</p>
+          <p v-if="atBindingLimit" class="warehouse-product-hint" role="status">已达到 {{ BINDING_LIMIT }} 项上限。取消已选商品后可继续选择。</p>
+          <p v-else class="warehouse-product-hint">商品绑定可后续编辑，单个库房最多绑定 {{ BINDING_LIMIT }} 项。</p>
         </section>
 
-        <div class="warehouse-dialog-actions">
-          <SpdButton label="取消" tone="neutral" @click="emit('close')"></SpdButton>
-          <SpdButton label="保存" tone="success" type="submit">
-          <template #icon><Check :size="16" /></template>
-        </SpdButton>
-        </div>
-      </form>
-    </section>
-  </div>
+      </fieldset>
+    </form>
+    <template #footer>
+      <SpdButton label="取消" tone="neutral" :disabled="saving" @click="emit('close')" />
+      <SpdButton tone="success" type="submit" form="warehouse-editor-form" :loading="saving" :disabled="productsLoading">
+        <template #icon><Save :size="16" /></template>
+        {{ saving ? '保存中…' : '保存' }}
+      </SpdButton>
+    </template>
+  </el-dialog>
 </template>
 
 <style scoped>
-.warehouse-dialog {
-  width: min(1280px, calc(100vw - 32px)) !important;
-  max-height: 92vh !important;
-  display: flex !important;
-  flex-direction: column;
-  background: var(--spd-p-bg);
-  border: 0 !important;
-  border-radius: 16px !important;
-  box-shadow: var(--spd-p-shadow-dialog);
-  overflow: hidden;
+:global(.el-dialog.warehouse-editor) {
+  width: var(--el-dialog-width) !important;
+  max-width: calc(100vw - 32px) !important;
+  max-height: 92dvh !important;
 }
-
-.warehouse-dialog-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 18px 24px;
-  background: linear-gradient(135deg, var(--spd-p-primary) 0%, var(--spd-p-primary-strong) 100%);
-  color: var(--spd-p-bg);
+:global(.warehouse-editor .el-dialog__header) { padding: 0 !important; }
+:global(.warehouse-editor .el-dialog__body) { min-height: 0; overflow: auto; padding: 14px 18px !important; }
+:global(.warehouse-editor .el-dialog__footer) {
+  display: flex; flex-shrink: 0; justify-content: flex-end; gap: 10px;
+  padding: 12px 18px !important; border-top: 1px solid var(--spd-p-border-subtle);
 }
-
-.warehouse-dialog-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.warehouse-dialog-title p {
-  width: 100%;
-  margin: 0 0 4px;
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-  letter-spacing: 0.5px;
-  opacity: 0.85;
-}
-
-.warehouse-dialog-title h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-xl);
-  font-weight: 600;
-  color: var(--spd-p-bg);
-}
-
-.field-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: var(--spd-font-size-sm);
-  color: var(--spd-p-text-muted);
-  font-weight: 500;
-}
-
-.field-cell input,
-.field-cell select {
-  min-height: 32px;
-  padding: 5px 10px;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 6px;
-  background: var(--spd-p-bg);
-  color: var(--spd-p-text);
-  font-size: var(--spd-font-size-base);
-  transition: border-color 0.18s, box-shadow 0.18s;
-}
-
-.field-cell input:focus,
-.field-cell select:focus {
-  outline: none;
-  border-color: var(--spd-p-primary);
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-.field-cell input[readonly] {
-  background: var(--spd-p-bg-muted);
-  color: var(--spd-p-text-secondary);
-  cursor: not-allowed;
-}
-.wdb-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 5px 14px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.18s, transform 0.18s, box-shadow 0.18s, color 0.18s;
-  font-family: inherit;
-}
-
-.wdb-btn:hover {
-  transform: translateY(-1px);
-}
-
-.wdb-btn:active {
-  transform: translateY(0);
-}
-
-.wdb-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-  transform: none;
-}
-
-.wdb-btn-icon {
-  width: 32px;
-  min-height: 32px;
-  padding: 0;
-  justify-content: center;
-}
-
-.wdb-btn-primary {
-  background: linear-gradient(135deg, var(--spd-p-primary) 0%, var(--spd-p-primary-strong) 100%);
-  color: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-2);
-}
-
-.wdb-btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--spd-p-primary) 0%, var(--spd-p-primary-strong) 100%);
-  box-shadow: var(--spd-p-shadow-2);
-}
-
-.wdb-btn-secondary {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--spd-p-primary) 10%, transparent), color-mix(in srgb, var(--spd-p-success-text) 10%, transparent));
-  color: var(--spd-p-primary-hover);
-  border-color: color-mix(in srgb, var(--spd-p-primary) 20%, transparent);
-}
-
-.wdb-btn-secondary:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-hover));
-  color: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-2);
-}
-
-.wdb-btn-info {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--spd-p-success-text) 10%, transparent), color-mix(in srgb, var(--spd-p-info) 10%, transparent));
-  color: var(--spd-p-primary-hover);
-  border-color: color-mix(in srgb, var(--spd-p-success-text) 20%, transparent);
-}
-
-.wdb-btn-info:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-info));
-  color: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-2);
-}
-
-.wdb-btn-ghost {
-  width: 32px;
-  min-height: 32px;
-  padding: 0;
-  justify-content: center;
-  background: color-mix(in srgb, var(--spd-p-bg) 18%, transparent);
-  color: var(--spd-p-bg);
-  border-color: color-mix(in srgb, var(--spd-p-bg) 30%, transparent);
-}
-
-.wdb-btn-ghost:hover {
-  background: color-mix(in srgb, var(--spd-p-bg) 30%, transparent);
-  box-shadow: none;
-}
-.warehouse-dept-field {
-  position: relative;
-}
-
-.dept-search {
-  position: relative;
-  display: grid;
-  gap: 4px;
-}
-
-.dept-search-input {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.dept-search-input input {
-  flex: 1;
-  min-width: 0;
-}
-
+:global(.warehouse-editor .el-dialog__footer .spd-btn) { min-width: 92px; }
+.warehouse-editor-heading { padding: 14px 64px 14px 18px; }
+.warehouse-editor-heading > span { display: inline-flex; align-items: center; gap: 5px; color: var(--spd-p-primary-strong); font-weight: 600; }
+.warehouse-editor-heading h3 { margin: 5px 0; }
+.warehouse-editor-heading p { margin: 0; }
+.warehouse-editor-fields { margin: 0; padding: 0; border: 0; min-width: 0; }
+.warehouse-editor-section { min-width: 0; padding: 12px 14px; border: 1px solid var(--spd-p-primary-border); border-radius: 9px; }
+.warehouse-editor-section + .warehouse-editor-section { margin-top: 12px; }
+.warehouse-editor-section :deep(.section-title) { display: flex; gap: 8px; align-items: center; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid var(--spd-p-border-subtle); }
+.warehouse-editor-section :deep(.section-title h4) { margin: 0; font-size: var(--spd-font-size-base); }
+.warehouse-editor-section :deep(.section-title svg) { color: var(--spd-p-primary); }
+.warehouse-dialog-form-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px 16px; }
+.field-cell { display: grid; min-width: 0; align-content: start; gap: 4px; font-weight: 600; }
+.field-cell em { color: var(--spd-p-danger-strong); font-style: normal; }
+.field-cell small { color: var(--spd-p-text-secondary); font-size: var(--spd-font-size-sm); font-weight: 400; }
+.warehouse-dialog-form-grid input:not([type='radio']), .warehouse-dialog-form-grid select, .warehouse-product-search input { width: 100%; min-width: 0; }
+.dept-search { position: relative; }
+.dept-search-input { display: flex; gap: 4px; }
+.dept-search-input input { flex: 1; }
 .dept-results {
-  position: absolute;
-  top: calc(100% - 4px);
-  left: 0;
-  right: 0;
-  z-index: 20;
-  max-height: 220px;
-  overflow: auto;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 6px;
-  background: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-3);
+  position: absolute; z-index: 5; inset: 100% 0 auto; max-height: 180px; overflow: auto; padding: 4px;
+  border: 1px solid var(--spd-p-border); border-radius: 6px; background: var(--spd-p-bg); box-shadow: var(--spd-p-shadow-3);
 }
-
-.dept-result-option {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 9px 12px;
-  border: none;
-  border-bottom: 1px solid var(--spd-p-bg-muted);
-  background: var(--spd-p-bg);
-  color: var(--spd-p-text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.dept-result-option:hover,
-.dept-result-option.active {
-  background: var(--spd-p-primary-bg);
-}
-
-.dept-result-option small {
-  color: var(--spd-p-text-secondary);
-}
-
-.dept-results-empty {
-  margin: 0;
-  padding: 12px;
-  color: var(--spd-p-text-secondary);
-  font-size: var(--spd-font-size-base);
-  text-align: center;
-}
-
-.warehouse-product-search:focus-within {
-  border-color: var(--spd-p-primary);
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-.warehouse-product-search input {
-  min-width: 0;
-  flex: 1;
-  border: 0;
-  outline: 0;
-  font: inherit;
-  color: var(--spd-p-text);
-}
-
-.warehouse-product-options-wrap {
-  flex: 1;
-  min-height: 280px;
-  max-height: 100%;
-  overflow: auto;
-}
-
-.warehouse-product-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  padding: 10px 14px;
-  text-align: left;
-  font-size: var(--spd-font-size-table-head);
-  font-weight: 700;
-  letter-spacing: 0.3px;
-  color: var(--spd-p-bg);
-  background: linear-gradient(135deg, var(--spd-p-text-secondary) 0%, var(--spd-p-text-secondary) 100%);
-  white-space: nowrap;
-}
-
-.warehouse-product-table thead th.col-check {
-  width: 72px;
-  text-align: center;
-}
-
-.warehouse-product-table thead th.col-unit {
-  width: 80px;
-  text-align: center;
-}
-
-.warehouse-product-table thead th.col-qty {
-  width: 96px;
-  text-align: center;
-}
-
-.warehouse-product-table tbody tr:nth-child(even) td {
-  background: var(--spd-p-bg-muted);
-}
-
-.warehouse-product-table tbody tr:hover td {
-  background: var(--spd-p-primary-bg);
-}
-
-.warehouse-product-table tbody td.col-check {
-  text-align: center;
-}
-
-.warehouse-product-table tbody td.col-unit {
-  text-align: center;
-}
-
-.warehouse-product-table thead th.col-qty {
-  width: 96px;
-  text-align: center;
-}
-
-.warehouse-product-table tbody td.col-qty {
-  text-align: center;
-}
-.warehouse-dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  padding: 16px 24px 20px;
-  background: var(--spd-p-bg-subtle);
-  border-top: 1px solid var(--spd-p-border);
-}
-
-</style>
-
-<style scoped>
-/* ============================================================
-   本文件只描述**内容层**的补充样式。
-   表单控件 / 列表表头 / 行底色 / 两段式布局 / 必填星号
-   全部来自全局 styles/components/spd-modal-template.css，
-   弹窗外壳来自 components/common/BaseModal.vue。
-   ============================================================ */
-
-.warehouse-dialog-editing-tag {
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: var(--spd-p-primary-bg);
-  border: 1px solid var(--spd-p-primary-border);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 600;
-  color: var(--spd-p-primary);
-}
-
-.warehouse-dialog-form {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-}
-
-/* 表单区：三列栅格
-   【注意】.spd-modal-form 默认是 flex 列容器（label 纵向排列），
-   这里需要**多列**排布，因此显式覆盖 display 为 grid。
-   显式写出来（而不是靠 scoped 权重碰巧压过），
-   避免以后有人调整 .spd-modal-form 时这里悄悄变形。 */
-.warehouse-dialog-form-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px 18px;
-  align-content: start;
-}
-
-@media (max-width: 1100px) {
-  .warehouse-dialog-form-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 720px) {
-  .warehouse-dialog-form-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-/* 科室下拉项：名称 + 编码 */
-.dept-option {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-width: 0;
-}
-
-.dept-option > * {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.dept-option .dept-name {
-  color: var(--spd-p-text);
-  font-weight: 600;
-}
-
-.dept-option .dept-code {
-  color: var(--spd-p-text-secondary);
-  font-size: var(--spd-font-size-sm);
-}
-
-/* ============================================================
-   商品绑定区
-   ============================================================
-   【关键 · 去掉「框套框」】
-   旧写法给 .warehouse-product-picker 加了
-   `1px 边框 + 12px 圆角 + 阴影`，
-   把里面的搜索框（本身也有 1px 边框）再套进一层边框里，
-   形成用户反馈的「输入框双层边框」。
-   现在 picker 本身**不画外框、不加阴影**，
-   只靠工具条底色与分隔线划分区块，控件保持单层描边。 */
-.warehouse-product-picker {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  margin: 0;
-  border: 0;
-  border-radius: 0;
-  background: var(--spd-p-bg);
-  overflow: hidden;
-  box-shadow: none;
-}
-
-.warehouse-product-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 0 0 12px;
-}
-
-.warehouse-product-toolbar-text {
-  display: grid;
-  gap: 3px;
-}
-
-.warehouse-product-toolbar-text strong {
-  color: var(--spd-p-text);
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-}
-
-.warehouse-product-toolbar-text span {
-  color: var(--spd-p-text-secondary);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-}
-
-.warehouse-product-counter {
-  padding: 4px 12px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--spd-p-info) 12%, transparent);
-  color: var(--spd-p-primary);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.warehouse-product-counter b {
-  font-weight: 700;
-  color: var(--spd-p-primary);
-}
-
-/* 搜索栏：控件本身单层描边（走 .spd-modal-form / el-input 标准令牌） */
-.warehouse-product-controls {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 0 10px;
-}
-
-.warehouse-product-search {
-  flex: 1;
-  min-width: 200px;
-}
-
-/* ============================================================
-   商品表格
-   ============================================================
-   表头 / 行底色 / Hover 全部由 .spd-modal-table 提供：
-     表头 = --spd-p-table-head-bg (#F5F7FA) + 700 字重 + 深色字
-     行底 = 纯白，**取消斑马纹**
-     Hover = 主色浅底高亮 */
-.warehouse-product-table {
-  min-width: 620px;
-}
-
-.warehouse-product-table .col-check {
-  width: 72px;
-  text-align: center;
-}
-
-.warehouse-product-table .col-unit {
-  width: 80px;
-  text-align: center;
-}
-
-.warehouse-product-table .col-qty {
-  width: 96px;
-  text-align: center;
-}
-
-.warehouse-product-table tbody td {
-  padding: 8px 14px;
-  vertical-align: middle;
-}
-
-.warehouse-product-table tbody tr {
-  cursor: pointer;
-}
-
-/* 选中行：与 Hover 高亮区分开（选中态更明确） */
-.warehouse-product-table tbody tr.selected td {
-  background: color-mix(in srgb, var(--spd-p-primary) 10%, var(--spd-p-bg));
-}
-
-.check-box {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border: 1.5px solid var(--spd-p-border-strong);
-  border-radius: 4px;
-  background: var(--spd-p-bg);
-  color: transparent;
-  transition: background 0.18s, border-color 0.18s, color 0.18s;
-}
-
-.check-box.on {
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-strong));
-  border-color: transparent;
-  color: var(--spd-p-bg);
-}
-
-.product-code {
-  color: var(--spd-p-primary);
-  font-weight: 700;
-}
-
-.product-name {
-  color: var(--spd-p-text);
-  font-weight: 600;
-}
-
-.product-spec {
-  color: var(--spd-p-text-secondary);
-  font-size: var(--spd-font-size-sm);
-}
-
-.product-unit {
-  display: inline-block;
-  padding: 1px 8px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--spd-p-primary) 12%, transparent);
-  color: var(--spd-p-primary-hover);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 600;
-}
-
-.product-qty-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 32px;
-  padding: 1px 8px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--spd-p-success) 12%, transparent);
-  color: var(--spd-p-success-text);
-  font-size: var(--spd-font-size-base);
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-.product-qty-badge.zero {
-  background: color-mix(in srgb, var(--spd-p-warning) 12%, transparent);
-  color: var(--spd-p-warning-text);
-}
-
-.product-qty-none {
-  color: var(--spd-p-text-muted);
-  font-size: var(--spd-font-size-base);
-}
-
-.warehouse-product-empty {
-  margin: 0;
-  padding: 32px 16px;
-  color: var(--spd-p-text-secondary);
-  text-align: center;
-}
-
-.warehouse-product-hint {
-  margin: 0;
-  padding: 8px 0 0;
-  color: var(--spd-p-text-secondary);
-  font-size: var(--spd-font-size-sm);
-}
-
-@media (max-width: 720px) {
-  .warehouse-product-controls {
-    align-items: stretch;
-    flex-wrap: wrap;
-  }
-
-  .warehouse-product-search {
-    flex-basis: 100%;
-  }
-}
+.dept-result-option { display: flex; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 8px; color: inherit; background: transparent; border: 0; font: inherit; cursor: pointer; }
+.dept-result-option:hover { background: var(--spd-p-primary-bg); }
+.warehouse-editor-toggle { display: flex; justify-self: start; border: 1px solid var(--spd-p-border); border-radius: 4px; }
+.warehouse-editor-toggle label { position: relative; cursor: pointer; }
+.warehouse-editor-toggle label + label { border-inline-start: 1px solid var(--spd-p-border); }
+.warehouse-editor-toggle input { position: absolute; margin: 0; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: inherit; }
+.warehouse-editor-toggle span { display: grid; place-items: center; min-width: 64px; min-height: 32px; padding: 0 8px; font-weight: 400; }
+.warehouse-editor-toggle input:checked + span { background: var(--spd-p-primary); color: var(--spd-p-text-on-primary); font-weight: 600; }
+.warehouse-editor-toggle input:focus-visible + span { outline: 2px solid var(--spd-p-primary); outline-offset: 2px; }
+.warehouse-product-toolbar, .warehouse-product-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
+.warehouse-product-toolbar { justify-content: space-between; }
+.warehouse-product-toolbar-text, .warehouse-product-hint, .warehouse-product-empty { color: var(--spd-p-text-secondary); font-size: var(--spd-font-size-sm); }
+.warehouse-product-search { flex: 1; min-width: min(200px, 100%); }
+.warehouse-product-counter { padding: 3px 10px; border: 1px solid var(--spd-p-primary-border); border-radius: 999px; background: var(--spd-p-primary-bg); color: var(--spd-p-primary-strong); white-space: nowrap; font-size: var(--spd-font-size-sm); }
+.warehouse-product-options-wrap { max-height: 252px; overflow: auto; border: 1px solid var(--spd-p-border-subtle); border-radius: 8px; }
+.warehouse-product-table { width: 100%; min-width: 620px; border-collapse: separate; border-spacing: 0; }
+.warehouse-product-table :is(th, td) { height: 44px; padding: 5px 10px; text-align: left; border-bottom: 1px solid var(--spd-p-border-subtle); }
+.warehouse-product-table th { position: sticky; z-index: 1; top: 0; background: var(--spd-p-bg-muted); color: var(--spd-p-text-secondary); }
+.warehouse-product-table .col-check { width: 60px; text-align: center; }
+.warehouse-product-table :is(.col-unit, .col-qty) { width: 92px; text-align: center; }
+.warehouse-product-table tbody tr { cursor: pointer; }
+.warehouse-product-table tbody tr:hover { background: color-mix(in srgb, var(--spd-p-primary) 5%, var(--spd-p-bg)); }
+.warehouse-product-table tbody tr.selected { background: color-mix(in srgb, var(--spd-p-primary) 9%, var(--spd-p-bg)); }
+.warehouse-product-table input { width: 16px; height: 16px; margin: 0; accent-color: var(--spd-p-primary); vertical-align: middle; }
+.product-code, .product-qty-none { color: var(--spd-p-text-muted); font-variant-numeric: tabular-nums; }
+.product-qty-badge { padding: 2px 7px; border-radius: 4px; background: var(--spd-p-primary-bg); color: var(--spd-p-primary-strong); font-variant-numeric: tabular-nums; }
+.warehouse-product-hint { margin: 8px 0 0; }
+.warehouse-product-empty { margin: 0; padding: 10px; }
+@media (max-width: 1100px) { .warehouse-dialog-form-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (max-width: 700px) { .warehouse-dialog-form-grid { grid-template-columns: minmax(0,1fr); } }
 </style>

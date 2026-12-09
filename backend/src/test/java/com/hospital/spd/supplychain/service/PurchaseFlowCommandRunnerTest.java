@@ -11,7 +11,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -28,16 +27,11 @@ class PurchaseFlowCommandRunnerTest {
     @Mock
     private JdbcTemplate jdbcTemplate;
 
-    private AtomicReference<Map<String, Object>> planSeenByFactory;
     private PurchaseFlowCommandRunner runner;
 
     @BeforeEach
     void setUp() {
-        planSeenByFactory = new AtomicReference<>();
-        runner = new PurchaseFlowCommandRunner(jdbcTemplate, (planNo, plan) -> {
-            planSeenByFactory.set(Map.of("planNo", planNo, "plan", plan));
-            return "CG20260609001";
-        });
+        runner = new PurchaseFlowCommandRunner(jdbcTemplate, com.hospital.spd.common.OperatorContext::system);
     }
 
     @Test
@@ -86,31 +80,10 @@ class PurchaseFlowCommandRunnerTest {
     }
 
     @Test
-    void planExecuteCreatesOrderAndStoresConvertedOrderNo() {
-        Map<String, Object> plan = Map.of(
-                "planId", 1L,
-                "planStatus", "approved",
-                "supplierId", 2L,
-                "productId", 3L,
-                "plannedQuantity", BigDecimal.TEN
-        );
-        when(jdbcTemplate.queryForMap(anyString(), eq("JH001"))).thenReturn(plan);
-        when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
-
-        Map<String, Object> result = runner.runPlanAction("JH001", new PurchaseOrderActionRequest("execute", null));
-
-        assertThat(result)
-                .containsEntry("planNo", "JH001")
-                .containsEntry("status", "executed")
-                .containsEntry("orderNo", "CG20260609001");
-        assertThat(planSeenByFactory.get()).containsEntry("planNo", "JH001").containsEntry("plan", plan);
-        verify(jdbcTemplate).update(contains("converted_order_no"), eq("CG20260609001"), eq("JH001"));
-    }
-    @Test
     void draftCannotCollectApprovalVotesBeforeSubmission() {
         var approvals = org.mockito.Mockito.mock(com.hospital.spd.system.service.ApprovalFlowGuard.class);
         var subject = new PurchaseFlowCommandRunner(jdbcTemplate, com.hospital.spd.common.OperatorContext::system,
-                (no, plan) -> "unused", approvals);
+                approvals);
         when(jdbcTemplate.queryForMap(anyString(), eq("CG-DRAFT"))).thenReturn(Map.of(
                 "orderId", 1L, "orderStatus", "draft", "orderQuantity", BigDecimal.TEN, "receivedQuantity", BigDecimal.ZERO));
         assertThatThrownBy(() -> subject.runOrderAction("CG-DRAFT", new PurchaseOrderActionRequest("approve", null)))
@@ -120,17 +93,20 @@ class PurchaseFlowCommandRunnerTest {
     }
 
     @Test
-    void finalPlanApprovalCreatesOrdersButIntermediateVoteDoesNot() {
+    void onlyFinalDemandApprovalTransitionsStatus() {
         var approvals = org.mockito.Mockito.mock(com.hospital.spd.system.service.ApprovalFlowGuard.class);
-        var calls = new java.util.concurrent.atomic.AtomicInteger();
-        var subject = new PurchaseFlowCommandRunner(jdbcTemplate, com.hospital.spd.common.OperatorContext::system,
-                (no, plan) -> { calls.incrementAndGet(); return "CG-FINAL"; }, approvals);
-        when(jdbcTemplate.queryForMap(anyString(), eq("JH-FINAL"))).thenReturn(Map.of("planId",1L,"planStatus","draft"));
-        when(approvals.recordDecision("purchase-management","plan-approval","JH-FINAL",null,null,true)).thenReturn(false,true);
-        when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
-        assertThat(subject.runPlanAction("JH-FINAL",new PurchaseOrderActionRequest("approve",null))).containsEntry("status","draft");
-        assertThat(calls.get()).isZero();
-        assertThat(subject.runPlanAction("JH-FINAL",new PurchaseOrderActionRequest("approve",null))).containsEntry("status","executed");
-        assertThat(calls.get()).isEqualTo(1);
+        var subject = new PurchaseFlowCommandRunner(jdbcTemplate, com.hospital.spd.common.OperatorContext::system, approvals);
+        when(jdbcTemplate.queryForList(anyString(), eq("XQ-FINAL"))).thenReturn(List.of(
+                Map.of("demandId", 1L, "demandStatus", "pending_review", "deptId", 2L, "createBy", 3L)));
+        when(approvals.recordDecision("purchase-management", "demand-review", "XQ-FINAL", 2L, 3L, true))
+                .thenReturn(false, true);
+
+        assertThat(subject.runDemandAction("XQ-FINAL", new PurchaseOrderActionRequest("approve", null)))
+                .containsEntry("status", "pending_review");
+        verify(jdbcTemplate, org.mockito.Mockito.never()).update(contains("UPDATE purchase_demand"), any(Object[].class));
+        assertThat(subject.runDemandAction("XQ-FINAL", new PurchaseOrderActionRequest("approve", null)))
+                .containsEntry("status", "approved");
+        verify(jdbcTemplate).update(contains("UPDATE purchase_demand"), eq("approved"), eq("approved"),
+                eq("approved"), eq("XQ-FINAL"), eq("pending_review"));
     }
 }

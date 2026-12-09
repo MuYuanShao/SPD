@@ -74,7 +74,6 @@ const featureNameMap: Record<string, string> = {
 const nodeNameMap: Record<string, string> = {
   'initial-review':           '目录顺序审批',
   'demand-review':            '采购需求审核',
-  'plan-approval':            '采购计划审批',
   'order-approval':           '采购订单审批',
   'receiving-approval':       '收货验收审批',
   'requisition-approval':     '申领审批',

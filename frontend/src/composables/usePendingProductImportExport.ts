@@ -62,8 +62,8 @@ export function usePendingProductImportExport({
     try {
       const rows = await exportPendingProductApplications(params)
       const content = [
-        '审批单号,申请类型,商品名称,申请方,申请人,时间,状态',
-        ...rows.map((row) => [row.no, row.type, row.product, row.supplier, row.applicant, row.time, row.status].map(csvCell).join(','))
+        '审批单号,申请类型,商品名称,商品通用名,商品别名,申请方,申请人,时间,状态',
+        ...rows.map((row) => [row.no, row.type, row.product, row.genericName, row.aliasName, row.supplier, row.applicant, row.time, row.status].map(csvCell).join(','))
       ].join('\n')
       downloadCsvContent('待审批目录.csv', content)
     } catch (err) {

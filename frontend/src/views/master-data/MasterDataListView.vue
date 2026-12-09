@@ -7,6 +7,7 @@ import {
   CheckSquare,
   Columns3,
   Download,
+  Ellipsis,
   Edit3,
   Eye,
   Factory,
@@ -117,9 +118,11 @@ const {
   hospitalQuery,
   supplierQuery,
   manufacturerQuery,
+  appliedManufacturerStatus,
   campusQuery,
   departmentQuery,
   departmentWarehouseCatalogQuery,
+  appliedDepartmentCatalogFilters,
   warehouseQuery,
   code,
   isHospitalCatalog,
@@ -302,6 +305,7 @@ const {
   openCreateWarehouse,
   openEditWarehouse,
   saveWarehouse,
+  warehouseSaving,
   deleteSelectedWarehouses,
   openWarehouseLocationDialog,
   closeWarehouseLocationDialog,
@@ -416,6 +420,8 @@ function closeHospitalDetail() {
 // 与科室库房目录等其他统一列表页共用 useListColumns，保证交互与持久化行为一致。
 const HOSPITAL_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'product', label: '商品 / 编码', width: 240, visible: true, weight: 8, minWidth: 160, maxWidth: 420 },
+  { key: 'genericName', label: '商品通用名', width: 140, visible: true, weight: 3, minWidth: 100, maxWidth: 220 },
+  { key: 'aliasName', label: '商品别名', width: 140, visible: true, weight: 3, minWidth: 100, maxWidth: 220 },
   { key: 'spec', label: '规格型号', width: 160, visible: true, weight: 5, minWidth: 110, maxWidth: 280 },
   { key: 'vendor', label: '厂家 / 供应商', width: 190, visible: true, weight: 6, minWidth: 130, maxWidth: 320 },
   { key: 'price', label: '单价', width: 110, visible: true, weight: 3, minWidth: 90, maxWidth: 160 },
@@ -502,45 +508,18 @@ const DEPARTMENT_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'actions', label: '操作', width: 200, visible: true, fill: true, minWidth: 150, maxWidth: 280 }
 ]
 
-/**
- * 科室库房目录列定义 —— 按实测内容排名得到的权重比例分配
- * ---------------------------------------------------------------------
- * 列宽不是拍脑袋定的，而是用 canvas 按真实字体量出每列内容的自然宽度，
- * 再据此排出名次、换算成权重，最后按权重比例铺满内容区。
- *
- *   排名  列              内容P90   权重   保底   基准   上限
- *    1   商品名称             789     9     104     171     560
-    2   生产厂家             464     7     104     156     420
-    3   规格型号             188     5     104     141     280
-    4   科室 / 库房          156     3     119     141     175
-    5   更新时间             148     3     104     126     175
-    6   商品编码             132     2     104     119     150
-    7   维护来源              56     2      56      71     105
-    8   状态                28     2      56      71      92
- *
- * 分配机制（useListColumns.ts → effectiveWidths）：
- *   1. 先给每列发「保底宽度」，短列不会被压到放不下表头；
- *   2. 剩余空间按「权重」比例分配 —— 字多的列权重高，自然份额大；
- *   3. 某列超过上限时把超出部分回收，重新分给还有空间的列。
- *
- * 结果：表格默认**恰好铺满内容区**，右侧不留空白、也不出现横向滚动；
- * 同时「状态」「维护来源」这类字少的列只拿到与其内容匹配的宽度，
- * 不会像早期版本那样被撑成 139–241px 的空旷大块。
- *
- * 基准合计 996（+ 选择列 48 + 操作列 200 = 1244），
- * 恰好等于 1280px 内容区宽度。
- */
+/** 按内容分配剩余列宽，为两行库房信息和单行操作预留最小宽度。 */
 const CATALOG_COL_DEFAULTS: ListColumnConfig[] = [
-  { key: 'scope', label: '科室 / 库房', width: 141, visible: true, weight: 3, minWidth: 119, maxWidth: 175 },
-  { key: 'productCode', label: '商品编码', width: 119, visible: true, weight: 2, minWidth: 104, maxWidth: 150 },
+  { key: 'scope', label: '科室 / 库房', width: 190, visible: true, weight: 4, minWidth: 150, maxWidth: 240 },
+  { key: 'productCode', label: '商品编码', width: 128, visible: true, weight: 2, minWidth: 120, maxWidth: 165 },
   { key: 'productName', label: '商品名称', width: 171, visible: true, flexible: true, idealWidth: 300, weight: 9, minWidth: 104, maxWidth: 560 },
   { key: 'spec', label: '规格型号', width: 141, visible: true, flexible: true, idealWidth: 190, weight: 5, minWidth: 104, maxWidth: 280 },
   { key: 'manufacturer', label: '生产厂家', width: 156, visible: true, flexible: true, idealWidth: 280, weight: 7, minWidth: 104, maxWidth: 420 },
-  { key: 'source', label: '维护来源', width: 71, visible: true, weight: 2, minWidth: 56, maxWidth: 105 },
-  { key: 'status', label: '状态', width: 71, visible: true, weight: 2, minWidth: 56, maxWidth: 92 },
+  { key: 'source', label: '维护来源', width: 104, visible: true, weight: 2, minWidth: 74, maxWidth: 112 },
+  { key: 'status', label: '状态', width: 92, visible: true, weight: 2, minWidth: 68, maxWidth: 104 },
   { key: 'createTime', label: '创建时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
   { key: 'updateTime', label: '更新时间', width: 126, visible: true, weight: 3, minWidth: 104, maxWidth: 175 },
-  { key: 'actions', label: '操作', width: 200, visible: true, fill: true, minWidth: 150, maxWidth: 260 }
+  { key: 'actions', label: '操作', width: 180, visible: true, fill: true, minWidth: 170, maxWidth: 220 }
 ]
 
 const WAREHOUSE_COL_DEFAULTS: ListColumnConfig[] = [
@@ -598,7 +577,7 @@ const MANUFACTURER_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'contact', label: '联系人', width: 130, visible: true, weight: 3, minWidth: 110, maxWidth: 220 },
   { key: 'address', label: '地址', width: 190, visible: true, weight: 5, minWidth: 130, maxWidth: 300 },
   { key: 'status', label: '状态', width: 90, visible: true, weight: 2, minWidth: 70, maxWidth: 130 },
-  { key: 'actions', label: '操作', width: 200, visible: true, fill: true, minWidth: 150, maxWidth: 280 }
+  { key: 'actions', label: '操作', width: 136, visible: true, minWidth: 136, maxWidth: 136 }
 ]
 
 const departmentCols = useListColumns({
@@ -660,7 +639,7 @@ const fillHeightCampus = useFillHeightTable({ tableRef: campusTableRef })
 const supplierTableRef = supplierCols.tableRef
 const fillHeightSupplier = useFillHeightTable({ tableRef: supplierTableRef })
 const manufacturerTableRef = manufacturerCols.tableRef
-const fillHeightManufacturer = useFillHeightTable({ tableRef: manufacturerTableRef })
+const fillHeightManufacturer = useFillHeightTable({ tableRef: manufacturerTableRef, minHeight: 240 })
 
 const isDepartmentColVisible = (key: string) => departmentCols.isColumnVisible(key)
 const departmentColWidth = (key: string) => departmentCols.columnWidth(key)
@@ -676,18 +655,21 @@ const catalogColBinding = (key: string) => catalogCols.columnBinding(key)
  * 需求：页面/内容区整体滚动时表头不固定（随内容滚走）；
  *      表格内部出现滚动条时，表头固定在表格容器顶部，方便确认当前列。
  *
- * 实现：给 el-table 设置 max-height，Element Plus 会把超出的行收进
+ * 实现：给 el-table 设置计算后的高度，Element Plus 会把超出的行收进
  *      表格自身的滚动容器（.el-table__body-wrapper），表头留在容器顶部不动。
  *      高度按「内容区可视高度 - 表格上方占用高度 - 分页区预留」动态计算，
  *      测量规则收敛在共享 composable useFillHeightTable 中，
  *      避免硬编码像素在不同分辨率下出现大片留白或表格被压扁。
  * ------------------------------------------------------------------ */
 
-/** 表格最大高度（px），由共享 composable 维护 */
-const { maxHeight: catalogTableMaxHeight } = useFillHeightTable({
+const fillHeightDepartmentCatalog = useFillHeightTable({
   tableRef: catalogTableRef,
   minHeight: 260,
   paginationReserve: 76
+})
+const departmentCatalogFilterSummary = computed(() => {
+  const { deptName, warehouseName, productKeyword, status } = appliedDepartmentCatalogFilters.value
+  return [deptName || '全部科室', warehouseName, productKeyword, status || '全部状态'].filter(Boolean).join(' · ')
 })
 
 const isWarehouseColVisible = (key: string) => warehouseCols.isColumnVisible(key)
@@ -778,6 +760,13 @@ function catalogSourceChipTone(value: unknown): SpdStatusChipTone {
     CATALOG_SOURCE_CHIP_TONE[formatBusinessText(value).toLowerCase()] ??
     'neutral'
   )
+}
+
+function catalogSourceLabel(value: unknown) {
+  const label = formatBusinessText(value)
+  if (label === '手工维护') return '手工'
+  if (label === '系统生成') return '系统'
+  return label
 }
 
 function onDepartmentSelectionChange(selection: Array<Record<string, unknown>>) {
@@ -927,6 +916,14 @@ const warehouseColSettingsPop = useColSettingsPopover({
               placeholder="模糊查询商品名称"
               autocomplete="off"
             />
+          </label>
+          <label>
+            <span>商品通用名</span>
+            <input v-model.trim="hospitalQuery.genericName" class="md-input" type="search" placeholder="模糊查询商品通用名" autocomplete="off" />
+          </label>
+          <label>
+            <span>商品别名</span>
+            <input v-model.trim="hospitalQuery.aliasName" class="md-input" type="search" placeholder="模糊查询商品别名" autocomplete="off" />
           </label>
           <label>
             <span>厂家 / 供应商</span>
@@ -1093,6 +1090,12 @@ ref="hospitalColSettingsPopRef"
                   </span>
                 </div>
               </template>
+            </el-table-column>
+            <el-table-column column-key="genericName" v-if="isHospitalColVisible('genericName')" label="商品通用名" v-bind="hospitalColBinding('genericName')">
+              <template #default="{ row }"><span class="ulc-wrap-text">{{ row.genericName || '-' }}</span></template>
+            </el-table-column>
+            <el-table-column column-key="aliasName" v-if="isHospitalColVisible('aliasName')" label="商品别名" v-bind="hospitalColBinding('aliasName')">
+              <template #default="{ row }"><span class="ulc-wrap-text">{{ row.aliasName || '-' }}</span></template>
             </el-table-column>
             <el-table-column
             column-key="spec"
@@ -1861,6 +1864,13 @@ ref="supplierColSettingsPopRef"
         :loading="loading"
       >
         <template #toolbar>
+          <div class="manufacturer-list-summary">
+            <strong>厂家列表</strong>
+            <span class="md-chip primary">共 {{ partnerTotal }} 条</span>
+            <small>{{ appliedManufacturerStatus === '' ? '全部状态' : formatStatusText(appliedManufacturerStatus) }}</small>
+            <span v-if="selectedCodes.length" class="md-chip primary">已选 {{ selectedCodes.length }} 条</span>
+          </div>
+          <div class="manufacturer-list-buttons">
           <SpdButton label="新增厂家" tone="primary" v-if="authStore.canWrite(code)"
            
            
@@ -1922,9 +1932,7 @@ ref="manufacturerColSettingsPopRef"
 @confirm="manufacturerCols.settingsOpen.value = false"
           />
           </div>
-        </template>
-        <template #meta-extra>
-          <span v-if="selectedCodes.length" class="md-chip primary">已选 {{ selectedCodes.length }} 条</span>
+          </div>
         </template>
         <div class="ulc-table-wrap">
           <el-table
@@ -1935,7 +1943,7 @@ ref="manufacturerColSettingsPopRef"
             row-key="code"
             border
             stripe
-            :max-height="fillHeightManufacturer.maxHeight" style="width: 100%"
+            :height="fillHeightManufacturer.maxHeight" style="width: 100%"
             empty-text="暂无符合条件的厂家"
             @selection-change="onManufacturerSelectionChange"
 
@@ -1951,7 +1959,7 @@ ref="manufacturerColSettingsPopRef"
                 <span class="ulc-th-text">厂家编码</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-mono ulc-wrap-text">{{ row.code }}</span>
+                <span class="ulc-mono manufacturer-single-line" :title="row.code">{{ row.code }}</span>
               </template>
             </el-table-column>
             <el-table-column
@@ -1977,7 +1985,7 @@ ref="manufacturerColSettingsPopRef"
                 <span class="ulc-th-text">统一社会信用代码</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-mono ulc-wrap-text">{{ row.creditCode || '-' }}</span>
+                <span class="ulc-mono manufacturer-single-line" :title="row.creditCode">{{ row.creditCode || '-' }}</span>
               </template>
             </el-table-column>
             <el-table-column
@@ -2003,13 +2011,11 @@ ref="manufacturerColSettingsPopRef"
                 <span class="ulc-th-text">联系人</span>
               </template>
               <template #default="{ row }">
-                <div class="ulc-cell-stack">
-                  <!-- 联系人与电话是一个整体：整体放得下就保持一行 -->
-                  <span class="ulc-joined">
-                    <span class="ulc-strong">{{ row.contactName || '-' }}</span>
-                    <span class="ulc-sub">{{ row.contactPhone || '-' }}</span>
-                  </span>
-                </div>
+                <span class="manufacturer-single-line" :title="[row.contactName, row.contactPhone].filter(Boolean).join(' ')">
+                  <span v-if="row.contactName" class="ulc-strong">{{ row.contactName }} </span>
+                  <span v-if="row.contactPhone" class="ulc-sub">{{ row.contactPhone }}</span>
+                  <span v-if="!row.contactName && !row.contactPhone" class="ulc-sub">-</span>
+                </span>
               </template>
             </el-table-column>
             <el-table-column
@@ -2022,7 +2028,7 @@ ref="manufacturerColSettingsPopRef"
                 <span class="ulc-th-text">地址</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-strong ulc-wrap-text">{{ row.address || '-' }}</span>
+                <span class="manufacturer-single-line" :class="row.address ? 'ulc-strong' : 'ulc-sub'" :title="row.address">{{ row.address || '-' }}</span>
               </template>
             </el-table-column>
             <template v-for="column in PARTNER_TIME_COLUMNS" :key="column.key">
@@ -2046,7 +2052,7 @@ ref="manufacturerColSettingsPopRef"
                 <span class="ulc-th-text">状态</span>
               </template>
               <template #default="{ row }">
-                <SpdStatusChip :tone="statusChipTone(row.status)" :label="formatStatusText(row.status)" />
+                <SpdStatusChip :tone="statusChipTone(row.status)" :label="formatStatusText(row.status)" size="sm" dot />
               </template>
             </el-table-column>
             <el-table-column
@@ -2059,6 +2065,7 @@ ref="manufacturerColSettingsPopRef"
               v-bind="manufacturerColBinding('actions')"
 
               :fixed="manufacturerActionFixed"
+              :resizable="false"
             >
 
               <template #header>
@@ -2650,6 +2657,13 @@ ref="departmentColSettingsPopRef"
         :loading="loading"
       >
         <template #toolbar>
+          <div class="department-catalog-summary">
+            <strong>科室库房目录</strong>
+            <span class="md-chip primary">共 {{ catalogTotal }} 条</span>
+            <small>{{ departmentCatalogFilterSummary }}</small>
+            <span v-if="selectedCodes.length" class="md-chip primary">已选 {{ selectedCodes.length }} 条</span>
+          </div>
+          <div class="department-catalog-buttons">
           <SpdButton v-if="authStore.canWrite(code)" label="新增目录" tone="primary" @click="openCreateDepartmentWarehouseCatalog">
             <template #icon><Plus :size="16" /></template>
           </SpdButton>
@@ -2705,6 +2719,7 @@ ref="catalogColSettingsPopRef"
 @confirm="catalogCols.settingsOpen.value = false"
           />
           </div>
+          </div>
         </template>
         <div class="ulc-table-wrap">
         <el-table
@@ -2718,7 +2733,7 @@ ref="catalogColSettingsPopRef"
           style="width: 100%"
           empty-text="暂无符合条件的科室库房目录"
           @selection-change="onCatalogSelectionChange"
-          :max-height="catalogTableMaxHeight"
+          :height="fillHeightDepartmentCatalog.maxHeight"
           @header-dragend="(width: number, oldWidth: number, column: any) => catalogCols.handleHeaderDragEnd(width, oldWidth, column)">
           <el-table-column type="selection" width="48" align="center" :reserve-selection="false" />
           <el-table-column
@@ -2731,10 +2746,12 @@ ref="catalogColSettingsPopRef"
               <span class="ulc-th-text">科室 / 库房</span>
             </template>
             <template #default="{ row }">
-              <div class="ulc-cell-stack">
-                <span class="ulc-strong ulc-wrap-text">{{ row.deptName || '-' }}</span>
-                <span class="ulc-sub ulc-wrap-text is-sub">{{ row.warehouseName ? `库房名称：${row.warehouseName}` : '未关联库房' }}</span>
-                <span class="ulc-sub ulc-wrap-text is-sub">库房等级：{{ row.warehouseType || '-' }}</span>
+              <div class="department-catalog-scope">
+                <strong class="department-catalog-ellipsis" :title="row.deptName">{{ row.deptName || '-' }}</strong>
+                <div class="department-catalog-warehouse">
+                  <span class="ulc-sub department-catalog-ellipsis" :title="row.warehouseName">{{ row.warehouseName || '未关联库房' }}</span>
+                  <span v-if="row.warehouseType" class="department-catalog-level" :title="`库房等级：${row.warehouseType}`">{{ row.warehouseType }}</span>
+                </div>
               </div>
             </template>
           </el-table-column>
@@ -2748,7 +2765,7 @@ ref="catalogColSettingsPopRef"
               <span class="ulc-th-text">商品编码</span>
             </template>
             <template #default="{ row }">
-              <span class="ulc-mono ulc-wrap-text">{{ row.productCode || '-' }}</span>
+              <span class="ulc-mono department-catalog-ellipsis" :title="row.productCode">{{ row.productCode || '-' }}</span>
             </template>
           </el-table-column>
           <el-table-column
@@ -2761,10 +2778,7 @@ ref="catalogColSettingsPopRef"
               <span class="ulc-th-text">商品名称</span>
             </template>
             <template #default="{ row }">
-              <div class="ulc-cell-stack">
-                <span class="ulc-strong ulc-wrap-text">{{ row.productName || '-' }}</span>
-                <span class="ulc-sub ulc-wrap-text is-sub">科室可申领商品</span>
-              </div>
+              <span class="department-catalog-ellipsis" :title="row.productName">{{ row.productName || '-' }}</span>
             </template>
           </el-table-column>
           <el-table-column
@@ -2804,7 +2818,12 @@ ref="catalogColSettingsPopRef"
               <span class="ulc-th-text">维护来源</span>
             </template>
             <template #default="{ row }">
-              <SpdStatusChip :tone="catalogSourceChipTone(row.sourceType)" :label="formatBusinessText(row.sourceType)" />
+              <SpdStatusChip
+                :tone="catalogSourceChipTone(row.sourceType)"
+                :label="catalogSourceLabel(row.sourceType)"
+                :title="formatBusinessText(row.sourceType)"
+                size="sm"
+              />
             </template>
           </el-table-column>
           <el-table-column
@@ -2821,6 +2840,8 @@ ref="catalogColSettingsPopRef"
               <SpdStatusChip
                 :tone="String(row.status) === '启用' ? 'success' : 'danger'"
                 :label="formatStatusText(row.status)"
+                size="sm"
+                dot
               />
             </template>
           </el-table-column>
@@ -2866,18 +2887,25 @@ ref="catalogColSettingsPopRef"
             </template>
 
             <template #default="{ row }">
-              <div class="ulc-actions">
+              <div v-if="authStore.canWrite(code)" class="ulc-actions department-catalog-row-actions">
                 <button type="button" class="ulc-action" @click="openEditDepartmentWarehouseCatalog(row, false)">编辑</button>
                 <button
                   type="button"
-                  class="ulc-action is-info"
+                  class="ulc-action"
                   @click="updateSelectedDepartmentWarehouseCatalogStatus(String(row.status) === '停用' ? 1 : 0, [String(row.code)])"
                 >
                   {{ String(row.status) === '停用' ? '启用' : '停用' }}
                 </button>
-                <button type="button" class="ulc-action is-danger" @click="deleteSelectedDepartmentWarehouseCatalogs([String(row.code)])">
-                  删除
-                </button>
+                <el-dropdown trigger="click" @command="deleteSelectedDepartmentWarehouseCatalogs([String(row.code)])">
+                  <button type="button" class="ulc-action" :aria-label="`${row.productName || row.productCode}的更多操作`">
+                    <Ellipsis :size="16" aria-hidden="true" />
+                  </button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item command="delete">删除</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
               </div>
             </template>
           </el-table-column>
@@ -3338,6 +3366,7 @@ ref="warehouseColSettingsPopRef"
       :products-loading="warehouseProductOptionsLoading"
       @close="warehouseDialogOpen = false"
       @save="saveWarehouse"
+      :saving="warehouseSaving"
     />
 
     <WarehouseLocationDialog

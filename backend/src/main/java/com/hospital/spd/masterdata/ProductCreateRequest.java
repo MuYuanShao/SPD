@@ -34,8 +34,51 @@ public record ProductCreateRequest(
         boolean coldChain,
         boolean quotaManaged,
         boolean keyMonitored,
-        String storageCondition
+        String storageCondition,
+        @jakarta.validation.constraints.Size(max = 100, message = "商品通用名不能超过100字") String genericName,
+        @jakarta.validation.constraints.Size(max = 150, message = "商品别名不能超过150字") String aliasName
 ) {
+    public ProductCreateRequest(
+        String productCode,
+        String productName,
+        String specModel,
+        String brand,
+        String manufacturerName,
+        String supplierName,
+        String unit,
+        BigDecimal purchasePrice,
+        BigDecimal retailPrice,
+        BigDecimal minPurchaseQty,
+        String purchaseUnit,
+        BigDecimal conversionRate,
+        BigDecimal purchasePackageQty,
+        String udiCode,
+        String registrationNo,
+        String registrationExpireDate,
+        String productionLicenseNo,
+        String businessLicenseNo,
+        boolean volumeBased,
+        boolean centralizedProcurement,
+        boolean domestic,
+        String contractCode,
+        String firstCategory,
+        String secondCategory,
+        String thirdCategory,
+        boolean chargeable,
+        String tenderSubCode,
+        boolean highValue,
+        boolean coldChain,
+        boolean quotaManaged,
+        boolean keyMonitored,
+        String storageCondition
+    ) {
+        this(productCode, productName, specModel, brand, manufacturerName, supplierName, unit,
+                purchasePrice, retailPrice, minPurchaseQty, purchaseUnit, conversionRate, purchasePackageQty, udiCode,
+                registrationNo, registrationExpireDate, productionLicenseNo, businessLicenseNo, volumeBased, centralizedProcurement, domestic,
+                contractCode, firstCategory, secondCategory, thirdCategory, chargeable, tenderSubCode, highValue,
+                coldChain, quotaManaged, keyMonitored, storageCondition, null, null);
+    }
+
     public ProductCreateRequest(
             String productCode, String productName, String specModel, String brand,
             String manufacturerName, String supplierName, String unit, BigDecimal purchasePrice,
@@ -52,6 +95,6 @@ public record ProductCreateRequest(
                 purchasePackageQty, udiCode, registrationNo, registrationExpireDate,
                 productionLicenseNo, businessLicenseNo, volumeBased, centralizedProcurement,
                 domestic, contractCode, firstCategory, secondCategory, thirdCategory, chargeable,
-                tenderSubCode, highValue, coldChain, quotaManaged, false, storageCondition);
+                tenderSubCode, highValue, coldChain, quotaManaged, false, storageCondition, null, null);
     }
 }

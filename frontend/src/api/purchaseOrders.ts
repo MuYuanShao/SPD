@@ -1,4 +1,9 @@
 import { getServerPage, getData, getPage, http, postData, putData, type PageResult } from './http'
+import type { FieldOption } from './fieldOptions'
+
+export function fetchPurchaseSourceOptions() {
+  return getData<FieldOption[]>('/purchase-orders/purchase-source-options')
+}
 
 
 export interface PurchaseOrderRow {
@@ -81,31 +86,6 @@ export interface PurchaseDemandRow {
   createTime: string
 }
 
-export interface PurchasePlanRow {
-  planId: number
-  planNo: string
-  planStatus: string
-  supplierName?: string
-  productCode?: string
-  productName?: string
-  specModel?: string
-  registrationNo?: string
-  manufacturerName?: string
-  unit?: string
-  unitPrice?: number
-  plannedQuantity?: number
-  itemCount: number
-  supplierCount: number
-  orderCount: number
-  amount?: number
-  tenderSubCode?: string
-  convertedOrderNo?: string
-  initiatingDeptName?: string
-  deliveryWarehouseName?: string
-  remark?: string
-  createTime: string
-}
-
 export async function fetchPurchaseSelectableProducts(params: Record<string, string>) {
   return getPage<PurchaseProductOption>('/purchase-orders/product-selection', { params })
 }
@@ -114,6 +94,7 @@ export interface PurchaseProductOption {
   productCode: string
   productName: string
   specModel: string
+  manufacturerName?: string | null
   unit: string
   purchasePrice: number
 }
@@ -282,61 +263,8 @@ export async function createPurchaseDemand(payload: Record<string, unknown>) {
  * @returns 操作后的需求状态
  */
 export async function updatePurchaseDemandAction(demandNo: string, action: string, opinion = '') {
-  return putData<{ demandNo: string; status: string }>(
+  return putData<{ demandNo: string; status: string; orderNos?: string[] }>(
     `/purchase-orders/demands/${demandNo}/action`,
     { action, opinion }
   )
-}
-
-/**
- * 分页查询采购计划列表
- * @param params - 查询参数
- * @returns 采购计划列表
- */
-export async function fetchPurchasePlans(params: Record<string, string>) {
-  return getServerPage<PageResult<PurchasePlanRow>>('/purchase-orders/plans', { params })
-}
-
-/**
- * 从采购需求生成采购计划
- * @param payload - 需求到计划的转换参数
- * @returns 创建的采购计划数量
- */
-export async function createPurchasePlansFromDemands(payload: { demandNos: string[]; supplierName?: string; remark?: string }) {
-  return postData<{ createdPlans: number; planNos: string[] }>(
-    '/purchase-orders/plans/from-demands',
-    payload
-  )
-}
-
-/**
- * 执行采购计划操作（提交/审核/转订单等）
- * @param planNo - 计划编号
- * @param action - 操作类型
- * @param opinion - 审批意见
- * @returns 操作后的计划状态及关联订单号
- */
-export async function updatePurchasePlanAction(planNo: string, action: string, opinion = '') {
-  return putData<{ planNo: string; status: string; orderNo?: string; orderNos: string[] }>(
-    `/purchase-orders/plans/${planNo}/action`,
-    { action, opinion }
-  )
-}
-
-export interface PurchasePlanDetail {
-  planNo: string
-  status: string
-  canEditSupplier: boolean
-  orderNos: string[]
-  suppliers: Array<{ supplierId: number; supplierName: string }>
-  items: Array<{ planItemId: number; productCode: string; productName: string; specModel: string;
-    quantity: number; unit: string; supplierId: number; supplierName: string; unitPrice: number | null; amount: number | null }>
-}
-
-export function fetchPurchasePlanDetail(planNo: string) {
-  return getData<PurchasePlanDetail>(`/purchase-orders/plans/${encodeURIComponent(planNo)}`)
-}
-
-export function updatePurchasePlanSupplier(planNo: string, itemId: number, supplierId: number) {
-  return putData<PurchasePlanDetail>(`/purchase-orders/plans/${encodeURIComponent(planNo)}/items/${itemId}/supplier`, { supplierId })
 }

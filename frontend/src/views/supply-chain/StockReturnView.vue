@@ -103,6 +103,17 @@ async function refresh() {
   }
 }
 
+function resetReturnSearch() {
+  searchVersion++
+  searching.value = false
+  sourceId.value = centerId.value = supplierId.value = ''
+  selectionType.value = 'batch'
+  batchNo.value = keyword.value = ''
+  candidates.value = []
+  selected.value = {}
+  error.value = ''
+}
+
 async function search() {
   if (!choiceReady.value || !sourceId.value) return
   const version = ++searchVersion
@@ -338,7 +349,13 @@ const stockReturnItemsColSettingsPop = useColSettingsPopover({
 </script>
 
 <template><section class="return-page spd-unified-list">
-    <MdPageHeader crumb="供应链业务" title="退货管理" :loading="loading" @refresh="refresh" />
+    <MdPageHeader crumb="供应链业务" title="退货管理" :loading="loading" @refresh="refresh">
+      <template #actions>
+        <span class="md-chip primary">可退库存 {{ candidates.length }} 条</span>
+        <span class="md-chip primary">本次退货 {{ selectedItems.length }} 项</span>
+        <span class="md-chip primary">退货记录 {{ records.length }} 条</span>
+      </template>
+    </MdPageHeader>
     <StatusMessage :message="error" tone="error" role="alert" />
     <section v-if="canWrite" class="hospital-catalog-panel">
       <h3>登记退货</h3>
@@ -361,10 +378,12 @@ const stockReturnItemsColSettingsPop = useColSettingsPopover({
         </select></label>
         <label>批号<input v-model.trim="batchNo" class="md-input" placeholder="系统批号或生产批号" :disabled="submitting" /></label>
         <label>关键词<input v-model.trim="keyword" class="md-input" placeholder="商品或追溯码" :disabled="submitting" /></label>
-        <SpdButton label="查询可退库存" tone="primary" type="submit" :disabled="!choiceReady || searching || submitting"></SpdButton>
+        <div class="return-search-actions"><SpdButton label="重置" tone="neutral" :disabled="submitting" @click="resetReturnSearch" />
+        <SpdButton label="查询可退库存" tone="primary" type="submit" :disabled="!choiceReady || searching || submitting"></SpdButton></div>
       </form>
             <MdDataTableCard>
         <template #toolbar>
+          <div class="return-list-summary"><strong>可退库存</strong><span class="md-chip primary">共 {{ candidates.length }} 条</span></div>
         <div class="ulc-col-settings">
           <SpdButton label="列设置" tone="neutral" ref="stockReturnCandidatesColSettingsAnchorRef"
            
@@ -486,7 +505,7 @@ ref="stockReturnCandidatesColSettingsPopRef"
               </template>
             </el-table-column>
             <template #empty>
-              <MdEmptyState text="暂无可退库存" />
+              <MdEmptyState :show-notice="!searching" text="暂无可退库存" hint="选择来源库房并查询，勾选库存后填写退货原因。" />
             </template>
           </el-table>
         </div>
@@ -500,9 +519,10 @@ ref="stockReturnCandidatesColSettingsPopRef"
       </div>
     </section>
     <section class="hospital-catalog-panel">
-      <h3>退货记录</h3>
+
             <MdDataTableCard>
         <template #toolbar>
+          <div class="return-list-summary"><strong>退货记录</strong><span class="md-chip primary">共 {{ records.length }} 条</span></div>
         <div class="ulc-col-settings">
           <SpdButton label="列设置" tone="neutral" ref="stockReturnListColSettingsAnchorRef"
            
@@ -647,7 +667,7 @@ ref="stockReturnListColSettingsPopRef"
               </template>
             </el-table-column>
             <template #empty>
-              <MdEmptyState text="暂无退货单" />
+              <MdEmptyState show-notice text="暂无退货单" hint="提交退货后，可在这里查看单号和状态。" />
             </template>
           </el-table>
         </div>
@@ -801,6 +821,13 @@ ref="stockReturnItemsColSettingsPopRef"
 </template>
 
 <style scoped>
+.return-page .return-filters { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px 16px; align-items:end; }
+.return-search-actions { grid-column:1 / -1; justify-self:end; display:flex; gap:8px; }
+.return-list-summary { display:flex; align-items:center; gap:8px; margin-inline-end:auto; }
+.return-page .return-actions { border-top:1px solid var(--spd-p-border); padding:12px 0 0; }
+.return-page .return-actions label { flex:1 1 200px; max-width:460px; }
+@media(max-width:720px) { .return-page .return-filters { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
 .hospital-catalog-panel { padding: 12px 16px; }
 .return-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px,100%),1fr)); gap: 10px; align-items: end; }
 .return-filters label, .return-actions label { display: grid; gap: 4px; min-width: 0; }

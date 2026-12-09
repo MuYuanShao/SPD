@@ -68,6 +68,8 @@ function handleSupplierChange() {
 const form = reactive<ProductCreatePayload>({
   productCode: '',
   productName: '',
+  genericName: '',
+  aliasName: '',
   specModel: '',
   brand: '',
   manufacturerName: '',
@@ -102,6 +104,8 @@ const form = reactive<ProductCreatePayload>({
 
 const requiredFields = [
   ['productName', '商品名称'],
+  ['genericName', '商品通用名'],
+  ['aliasName', '商品别名'],
   ['specModel', '规格型号'],
   ['unit', '基本单位']
 ] as const
@@ -116,6 +120,8 @@ function assignDetail(detail: ProductDetail) {
   Object.assign(form, {
     productCode: detail.productCode,
     productName: detail.productName,
+      genericName: detail.genericName ?? '',
+      aliasName: detail.aliasName ?? '',
     specModel: detail.specModel,
     brand: detail.brand === '-' ? '' : detail.brand,
     manufacturerName: detail.manufacturerName === '-' ? '' : detail.manufacturerName,
@@ -235,6 +241,8 @@ onMounted(() => {
             <span>商品名称</span>
             <input v-model.trim="form.productName" required type="text" placeholder="耗材名称" />
           </label>
+          <label><span>商品通用名</span><input v-model.trim="form.genericName" maxlength="100" /></label>
+          <label><span>商品别名</span><input v-model.trim="form.aliasName" maxlength="150" /></label>
           <label>
             <span>规格型号</span>
             <input v-model.trim="form.specModel" required type="text" placeholder="规格 / 型号" />

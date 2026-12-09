@@ -64,6 +64,8 @@ function handleSupplierChange() {
                 <span>商品名称</span>
                 <input :disabled="saving" v-model.trim="form.productName" required />
               </label>
+              <label><span>商品通用名</span><input v-model.trim="form.genericName" maxlength="100" :disabled="saving" /></label>
+              <label><span>商品别名</span><input v-model.trim="form.aliasName" maxlength="150" :disabled="saving" /></label>
               <label>
                 <span>规格型号</span>
                 <input :disabled="saving" v-model.trim="form.specModel" required />

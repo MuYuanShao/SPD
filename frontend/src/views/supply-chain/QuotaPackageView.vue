@@ -231,6 +231,7 @@ const packingForm = reactive({
 const {
   productSelectorOpen,
   productLoading,
+  productSearchError,
   productQuery,
   quotaProducts,
   productPage,
@@ -567,13 +568,22 @@ const pageAvailableQty = computed(() => {
 
 /** 是否已勾选当前页全部模板 */
 const allTemplatesSelected = computed(
-  () => templates.value.length > 0 && selectedTemplateCodes.value.length === templates.value.length
+  () => templates.value.length > 0 && selectedTemplates.value.length === templates.value.length
 )
+
+watch(templates, (rows) => {
+  const visibleCodes = new Set(rows.map((row) => row.templateCode))
+  selectedTemplateCodes.value = selectedTemplateCodes.value.filter((code) => visibleCodes.has(code))
+})
 
 /** 勾选/取消勾选当前页全部模板 */
 function toggleAllTemplates(event: Event) {
   const checked = (event.target as HTMLInputElement).checked
   selectedTemplateCodes.value = checked ? templates.value.map((item) => item.templateCode) : []
+}
+
+function templateRowClass({ row }: { row: QuotaTemplateRow }) {
+  return selectedTemplateCodes.value.includes(row.templateCode) ? 'tpl-row-selected' : ''
 }
 
 /** 是否填写了模板查询条件（用于禁用「重置」） */
@@ -1115,21 +1125,21 @@ const quotaLooseStockColSettingsPop = useColSettingsPopover({
      - max-height 让表体成为独立滚动区，表头天然固定。
    ===================================================================== */
 const QUOTATEMPLATE_COL_DEFAULTS: ListColumnConfig[] = [
-  { key: 'selection', label: '', width: 60, visible: true, weight: 1, minWidth: 48, maxWidth: 80 },
-  { key: 'templateCode', label: '模板编码', width: 160, visible: true, weight: 4, minWidth: 120, maxWidth: 230 },
-  { key: 'templateName', label: '模板名称', width: 190, visible: true, weight: 6, minWidth: 130, maxWidth: 320 },
-  { key: 'productCode', label: '商品编码', width: 150, visible: true, weight: 3, minWidth: 120, maxWidth: 210 },
-  { key: 'productName', label: '商品名称', width: 190, visible: true, weight: 6, minWidth: 130, maxWidth: 320 },
-  { key: 'spec', label: '规格', width: 150, visible: true, weight: 4, minWidth: 110, maxWidth: 240 },
-  { key: 'manufacturer', label: '厂家', width: 170, visible: true, weight: 5, minWidth: 120, maxWidth: 280 },
-  { key: 'supplierName', label: '供应商', width: 170, visible: true, weight: 4, minWidth: 120, maxWidth: 270 },
-  { key: 'version', label: '版本', width: 100, visible: true, weight: 2, minWidth: 80, maxWidth: 140 },
-  { key: 'packageQty', label: '包装数量', width: 110, visible: true, weight: 2, minWidth: 80, maxWidth: 150 },
-  { key: 'packageUnitPrice', label: '套包参考单价', width: 130, visible: true, weight: 3, minWidth: 100, maxWidth: 190 },
-  { key: 'status', label: '状态', width: 110, visible: true, weight: 2, minWidth: 80, maxWidth: 150 },
-  { key: 'createTime', label: '创建时间', width: 170, visible: true, weight: 3, minWidth: 130, maxWidth: 210 },
-  { key: 'updateTime', label: '修改时间', width: 170, visible: true, weight: 3, minWidth: 130, maxWidth: 210 },
-  { key: 'actions', label: '操作', width: 180, visible: true, fill: true, minWidth: 150, maxWidth: 280 }
+  { key: 'selection', label: '', width: 44, visible: true, weight: 1, minWidth: 40, maxWidth: 80 },
+  { key: 'templateCode', label: '模板编码', width: 136, visible: true, weight: 4, minWidth: 112, maxWidth: 230 },
+  { key: 'templateName', label: '模板名称', width: 132, visible: true, weight: 6, minWidth: 110, maxWidth: 320 },
+  { key: 'productCode', label: '商品编码', width: 117, visible: true, weight: 3, minWidth: 98, maxWidth: 210 },
+  { key: 'productName', label: '商品名称', width: 137, visible: true, weight: 6, minWidth: 112, maxWidth: 320 },
+  { key: 'spec', label: '规格', width: 72, visible: true, weight: 4, minWidth: 62, maxWidth: 240 },
+  { key: 'manufacturer', label: '厂家', width: 110, visible: true, weight: 5, minWidth: 90, maxWidth: 280 },
+  { key: 'supplierName', label: '供应商', width: 110, visible: true, weight: 4, minWidth: 90, maxWidth: 270 },
+  { key: 'version', label: '版本', width: 70, visible: true, weight: 2, minWidth: 62, maxWidth: 140 },
+  { key: 'packageQty', label: '包装数量', width: 86, visible: true, weight: 2, minWidth: 76, maxWidth: 150 },
+  { key: 'packageUnitPrice', label: '套包参考单价', width: 106, visible: true, weight: 3, minWidth: 96, maxWidth: 190 },
+  { key: 'status', label: '状态', width: 72, visible: true, weight: 2, minWidth: 66, maxWidth: 150 },
+  { key: 'createTime', label: '创建时间', width: 126, visible: true, weight: 3, minWidth: 108, maxWidth: 210 },
+  { key: 'updateTime', label: '修改时间', width: 126, visible: true, weight: 3, minWidth: 108, maxWidth: 210 },
+  { key: 'actions', label: '操作', width: 153, visible: true, fill: true, minWidth: 139, maxWidth: 280 }
 ]
 
 const quotaTemplateCols = useListColumns({
@@ -1248,8 +1258,18 @@ const quotaSnapshotColSettingsPop = useColSettingsPopover({
           </div>
         </form>
 
-        <div class="tpl-toolbar">
-          <div class="tpl-toolbar-main">
+        <MdDataTableCard class="quota-template-list">
+          <template #toolbar>
+            <div class="tpl-list-summary">
+              <strong>模板列表</strong>
+              <span class="md-chip primary">共 {{ quotaPagination.templates.total }} 条</span>
+              <span v-if="selectedTemplateCodes.length" class="md-chip primary tpl-selection-summary">
+                已选 {{ selectedTemplateCodes.length }} 条
+                <button type="button" @click="selectedTemplateCodes = []">取消选择</button>
+              </span>
+              <small>按修改时间倒序</small>
+            </div>
+            <div class="tpl-toolbar-main">
             <SpdButton label="新增" tone="primary" v-if="authStore.hasPermission('quota-template-maintenance:write')"
              
              
@@ -1261,21 +1281,21 @@ const quotaSnapshotColSettingsPop = useColSettingsPopover({
             <SpdButton label="修改" tone="primary" v-if="authStore.hasPermission('quota-template-maintenance:write')"
              
              
-              :disabled="selectedTemplateCodes.length !== 1"
+              :disabled="selectedTemplates.length !== 1"
               @click="openEditTemplate()">
           <template #icon><Edit3 :size="16" /></template>
         </SpdButton>
             <SpdButton label="停用" tone="danger" v-if="authStore.hasPermission('quota-template-maintenance:write')"
              
              
-              :disabled="!selectedTemplateCodes.length"
+              :disabled="!selectedTemplates.some(row => row.status !== '禁用')"
               @click="disableSelectedTemplates()">
           <template #icon><Ban :size="16" /></template>
         </SpdButton>
             <SpdButton label="启用" tone="success" v-if="authStore.hasPermission('quota-template-maintenance:write')"
              
              
-              :disabled="!selectedTemplateCodes.length"
+              :disabled="!selectedTemplates.some(row => row.status === '禁用')"
               @click="enableSelectedTemplates()">
           <template #icon><CheckCircle2 :size="16" /></template>
         </SpdButton>
@@ -1293,15 +1313,10 @@ const quotaSnapshotColSettingsPop = useColSettingsPopover({
                 </SpdButton>
               </div>
             </details>
-            <SpdButton label="导出" tone="neutral" @click="exportTemplates">
+            <SpdButton label="导出" tone="neutral" :disabled="!selectedTemplates.length" @click="exportTemplates">
           <template #icon><Download :size="16" /></template>
         </SpdButton>
             <input ref="importInput" class="tpl-file-input" type="file" accept=".csv" @change="handleTemplateImport" />
-          </div>
-        </div>
-
-                <MdDataTableCard>
-          <template #toolbar>
           <div class="ulc-col-settings">
             <SpdButton label="列设置" tone="neutral" ref="quotaTemplateColSettingsAnchorRef"
              
@@ -1322,12 +1337,7 @@ ref="quotaTemplateColSettingsPopRef"
 @confirm="quotaTemplateCols.settingsOpen.value = false"
           />
           </div>
-          </template>
-          <template #meta-extra>
-            <span class="md-chip primary">共 {{ quotaPagination.templates.total }} 条</span>
-            <span v-if="selectedTemplateCodes.length" class="md-chip primary">
-              已选 {{ selectedTemplateCodes.length }} 条
-            </span>
+            </div>
           </template>
           <div class="ulc-table-wrap">
             <el-table
@@ -1337,7 +1347,8 @@ ref="quotaTemplateColSettingsPopRef"
               border
               stripe
               class="ulc-table is-sticky"
-              :max-height="fillHeightQuotaTemplate.maxHeight"
+              :height="fillHeightQuotaTemplate.maxHeight"
+              :row-class-name="templateRowClass"
               style="width: 100%"
               :empty-text="'暂无符合条件的定数包模板'"
               @header-dragend="(width: number, oldWidth: number, column: any) => quotaTemplateCols.handleHeaderDragEnd(width, oldWidth, column)"
@@ -1352,12 +1363,13 @@ ref="quotaTemplateColSettingsPopRef"
                   <input
                     type="checkbox"
                     :checked="allTemplatesSelected"
+                    :indeterminate="selectedTemplateCodes.length > 0 && !allTemplatesSelected"
                     aria-label="选择当前页全部模板"
                     @change="toggleAllTemplates"
                   />
                 </template>
                 <template #default="{ row }">
-                  <input v-model="selectedTemplateCodes" type="checkbox" :value="row.templateCode" :aria-label="`选择模板 ${row.templateCode}`" />
+                  <input v-model="selectedTemplateCodes" type="checkbox" :value="row.templateCode" :aria-label="`选择模板 ${row.templateCode} ${row.productName || row.templateName || ''}`" />
                 </template>
               </el-table-column>
               <el-table-column
@@ -1461,7 +1473,7 @@ ref="quotaTemplateColSettingsPopRef"
                   <span class="ulc-th-text">版本</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-cell-stack">
+                  <span class="ulc-joined tpl-version-cell">
                     <span class="tpl-version">V{{ row.versionNo || 1 }}</span>
                     <span v-if="row.currentVersion" class="tpl-version-current">当前</span>
                   </span>
@@ -1493,7 +1505,7 @@ ref="quotaTemplateColSettingsPopRef"
                   <span class="ulc-th-text">套包参考单价</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-wrap-text">{{ row.packageUnitPrice == null ? '-' : `¥ ${Number(row.packageUnitPrice).toFixed(4)}` }}</span>
+                  <span class="tpl-list-price">{{ row.packageUnitPrice == null ? '-' : `¥ ${Number(row.packageUnitPrice).toFixed(4)}` }}</span>
                 </template>
               </el-table-column>
               <el-table-column
@@ -1550,19 +1562,19 @@ ref="quotaTemplateColSettingsPopRef"
                   <span class="ulc-th-text">操作</span>
                 </template>
                 <template #default="{ row }">
-                <div class="ulc-actions">
+                <div class="ulc-actions tpl-inline-actions">
                   <button v-if="authStore.hasPermission('quota-template-maintenance:write')"
-                      @click="openEditTemplate(row)" class="ulc-action tpl-act" type="button"><Edit3 :size="14" />
+                      @click="openEditTemplate(row)" class="ulc-action tpl-act" type="button">
                       修改</button>
                   <button v-if="authStore.hasPermission('quota-template-maintenance:write')"
-                      @click="disableSelectedTemplates(row)" class="ulc-action tpl-act tpl-act-danger" type="button"><Ban :size="14" />
+                      v-show="row.status !== '禁用'" @click="disableSelectedTemplates(row)" class="ulc-action tpl-act tpl-act-danger" type="button">
                       停用</button>
                   <button v-if="row.status === '禁用' && authStore.hasPermission('quota-template-maintenance:write')"
-                      @click="enableSelectedTemplates(row)" class="ulc-action tpl-act" type="button"><CheckCircle2 :size="14" />
+                      @click="enableSelectedTemplates(row)" class="ulc-action tpl-act" type="button">
                       启用</button>
                   <button v-if="authStore.hasPermission('quota-packing-task:create') && authStore.canAccessMenu('packing-task-confirmation')"
                       :disabled="row.status !== '启用' && row.status !== 'enabled'"
-                      @click="openPackingTaskForTemplate(row)" class="ulc-action tpl-act tpl-act-primary" type="button"><PackageCheck :size="14" />
+                      @click="openPackingTaskForTemplate(row)" class="ulc-action tpl-act tpl-act-primary" type="button">
                       打包</button>
                 </div>
                 </template>
@@ -3309,45 +3321,50 @@ ref="quotaSafetyColSettingsPopRef"
     />
 
     <Teleport to="body">
-    <div v-if="templateDialogOpen" class="attachment-preview-mask" @click.self="templateDialogOpen = false">
-      <section class="quota-template-dialog" role="dialog" aria-modal="true">
+    <el-dialog
+      v-model="templateDialogOpen" class="quota-template-editor" align-center
+      :close-on-click-modal="false" :close-on-press-escape="!productSelectorOpen"
+      :title="templateDialogMode === 'create' ? '新增定数包模板' : '修改定数包模板'"
+    >
+      <template #header>
         <header class="qtd-dialog-header">
           <div class="qtd-dialog-title">
             <p>定数包模板维护</p>
             <h3>{{ templateDialogMode === 'create' ? '新增定数包模板' : '修改定数包模板' }}</h3>
-            <span v-if="templateDialogMode !== 'create'" class="qtd-dialog-tag">编辑模式</span>
+            <small>选择商品后自动回填模板名称。包内数量决定每包可申领的数量。</small>
           </div>
-          <SpdButton label="" tone="primary" aria-label="关闭" @click="templateDialogOpen = false">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
         </header>
+      </template>
         <div class="qtd-dialog-body">
           <div class="qtd-form-grid">
             <label class="qtd-field">
               <span>模板编码</span>
               <input
-                v-model="templateForm.templateCode"
+                v-model="templateForm.templateCode" aria-label="模板编码"
                 readonly
                 :placeholder="templateDialogMode === 'create' ? '商品编码 + 001 起自动生成' : ''"
               />
+              <small>新增时由系统生成，保存后不可修改</small>
             </label>
-            <label class="qtd-field qtd-field-wide">
+            <label class="qtd-field">
               <span>模板名称</span>
               <input
                 readonly
                 :value="selectedProductInfo?.productName || ''"
-                placeholder="选择商品后自动回填"
+                placeholder="选择商品后自动回填" aria-label="模板名称"
               />
+              <small>沿用所选商品的名称</small>
             </label>
-            <label class="qtd-field qtd-field-wide">
-              <span>商品编码</span>
+            <div class="qtd-field qtd-field-wide">
+              <label for="quota-template-product">商品编码 <b aria-hidden="true">*</b></label>
               <div class="qtd-input-with-btn">
-                <input v-model="templateForm.productCode" readonly placeholder="点击右侧按钮选择已启用定数管理的商品" />
-                <SpdButton label="" tone="primary" icon-only title="选择商品" @click="openProductSelector">
+                <input id="quota-template-product" v-model="templateForm.productCode" readonly aria-label="商品编码" aria-required="true" placeholder="点击右侧按钮选择已启用定数管理的商品" />
+                <SpdButton label="" tone="primary" icon-only title="选择商品" aria-label="选择商品" @click="openProductSelector">
           <template #icon><Search :size="16" /></template>
         </SpdButton>
               </div>
-            </label>
+              <small>仅可选择已启用定数管理的医院目录商品</small>
+            </div>
 
             <template v-if="selectedProductInfo">
               <label class="qtd-field">
@@ -3382,32 +3399,36 @@ ref="quotaSafetyColSettingsPopRef"
             </template>
 
             <label class="qtd-field">
-              <span>包内数量</span>
-              <input v-integer-quantity v-model.number="templateForm.quantity" type="number" min="1" />
+              <span>包内数量 <b aria-hidden="true">*</b></span>
+              <input v-integer-quantity v-model.number="templateForm.quantity" type="number" min="1" required />
+              <small>每包包含的基本单位数量</small>
             </label>
             <label class="qtd-field">
               <span>套包单位</span>
               <input value="包" readonly />
+              <small>定数包的计量单位为「包」</small>
             </label>
           </div>
-          <p v-if="templateError" class="qtd-error">{{ templateError }}</p>
+          <p v-if="templateError" class="qtd-error" role="alert">{{ templateError }}</p>
+        </div>
+        <template #footer>
           <div class="qtd-dialog-actions">
             <SpdButton label="取消" tone="neutral" @click="templateDialogOpen = false"></SpdButton>
             <SpdButton label="保存" tone="success" @click="submitTemplate">
           <template #icon><Save :size="16" /></template>
         </SpdButton>
           </div>
-        </div>
-      </section>
-    </div>
+        </template>
+    </el-dialog>
       <QuotaProductSelectorDialog
         v-model:open="productSelectorOpen"
         :loading="productLoading"
+        :error="productSearchError"
         :product-query="productQuery"
         :products="quotaProducts" :page="productPage" :size="productSize" :total="productTotal"
         @change-page="searchQuotaProducts($event)" @change-size="productSize = $event; searchQuotaProducts()"
         @search="searchQuotaProducts()"
-        @select="selectProduct"
+        @select="selectProduct($event); templateError = ''"
       />
     <QuotaTemplateSelectorDialog
       v-model:open="templateSelectorOpen"
@@ -3430,6 +3451,68 @@ ref="quotaSafetyColSettingsPopRef"
    全部内联到本文件，不依赖任何外部样式表
    ===================================================================== -->
 <style scoped>
+.quota-template-list :deep(.md-table-toolbar-main) {
+  flex: 1 1 100%;
+  justify-content: space-between;
+  min-width: 0;
+  gap: 8px 16px;
+}
+
+.tpl-list-summary,
+.quota-template-list .tpl-toolbar-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tpl-list-summary small { color: var(--spd-p-text-muted); }
+.tpl-selection-summary button {
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.quota-template-list :deep(.tpl-row-selected > td.el-table__cell) {
+  background: color-mix(in srgb, var(--spd-p-primary) 6%, var(--spd-p-bg)) !important;
+}
+
+.quota-template-list input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--spd-p-primary);
+  vertical-align: middle;
+}
+
+.quota-template-list :deep(.el-table__row) { height: 64px; }
+.quota-template-list .tpl-version-cell,
+.quota-template-list .tpl-list-price {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.quota-template-list :deep(.el-table__cell .cell > .tpl-inline-actions) {
+  display: flex;
+  flex-wrap: nowrap !important;
+  gap: 4px;
+}
+
+.quota-template-list .tpl-inline-actions .tpl-act {
+  min-width: 0;
+  min-height: 26px;
+  padding-inline: 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.quota-template-editor .qtd-dialog-actions :deep(button) {
+  min-width: 92px;
+  min-height: 40px;
+}
 .pt-page {
   /* 跟随全局主题色（theme.css → --fli-brand → --primary） */
   --pt-primary: var(--primary, var(--fli-brand, var(--spd-p-primary)));
@@ -6719,131 +6802,92 @@ th.snp-col-num {
 /* ============================================================
    定数包模板新增/编辑弹窗
    ============================================================ */
-.quota-template-dialog {
-  width: min(1280px, calc(100vw - 32px)) !important;
-  max-height: 92vh !important;
-  display: flex !important;
+/* 定数包模板编辑器 */
+:global(.el-dialog.quota-template-editor) {
+  width: min(760px, calc(100vw - 24px)) !important;
+  max-height: 92dvh;
+  display: flex;
   flex-direction: column;
-  background: var(--spd-p-bg);
-  border: 0 !important;
-  border-radius: 16px !important;
-  box-shadow: var(--spd-p-shadow-dialog);
   overflow: hidden;
+  border-radius: 14px;
 }
 
-.qtd-dialog-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 18px 24px;
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-strong));
-  color: var(--spd-p-bg);
+:global(.quota-template-editor .el-dialog__body) {
+  min-height: 0;
+  overflow: auto;
 }
 
 .qtd-dialog-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
+  display: grid;
+  gap: 6px;
+  padding-right: 28px;
 }
 
-.qtd-dialog-title p {
-  width: 100%;
-  margin: 0 0 4px;
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-  letter-spacing: 0.5px;
-  opacity: 0.85;
-}
-
+.qtd-dialog-title p,
 .qtd-dialog-title h3 {
   margin: 0;
-  font-size: var(--spd-font-size-xl);
-  font-weight: 600;
-  color: var(--spd-p-bg);
 }
 
-.qtd-dialog-tag {
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--spd-p-success) 30%, transparent);
-  color: var(--spd-p-primary-bg);
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-}
-
-.qtd-dialog-body {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-}
+.qtd-dialog-title p { color: var(--spd-p-primary); }
+.qtd-dialog-title small,
+.qtd-field small { color: var(--spd-p-text-muted); font-weight: 400; }
 
 .qtd-form-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px 18px;
-  padding: 20px 24px 12px;
-  background: var(--spd-p-bg-subtle);
-  border-bottom: 1px solid var(--spd-p-border);
-  overflow-y: auto;
-}
-
-@media (max-width: 900px) {
-  .qtd-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@media (max-width: 600px) {
-  .qtd-form-grid { grid-template-columns: 1fr; }
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
 }
 
 .qtd-field {
-  display: flex;
-  flex-direction: column;
+  min-width: 0;
+  display: grid;
   gap: 4px;
+  align-content: start;
+  color: var(--spd-p-text);
   font-size: var(--spd-font-size-sm);
-  color: var(--spd-p-text-muted);
   font-weight: 600;
 }
 
-.qtd-field-wide {
-  grid-column: 1 / -1;
-}
+.qtd-field b { color: var(--spd-p-danger-strong); }
+.qtd-field-wide { grid-column: 1 / -1; }
 
-.qtd-field input,
-.qtd-field select {
-  min-height: 32px;
-  padding: 5px 10px;
+.qtd-field input {
+  width: 100%;
+  min-height: 34px;
+  border-radius: 4px;
   border: 1px solid var(--spd-p-border);
-  border-radius: 6px;
+  padding: 5px 10px;
   background: var(--spd-p-bg);
   color: var(--spd-p-text);
-  font-size: var(--spd-font-size-base);
-  transition: border-color 0.18s, box-shadow 0.18s;
 }
 
-.qtd-field input:focus {
-  outline: none;
-  border-color: var(--spd-p-primary);
-  box-shadow: var(--spd-p-shadow-1);
+.qtd-field input:focus-visible {
+  outline: 2px solid var(--spd-p-primary);
+  outline-offset: 1px;
 }
 
 .qtd-field input[readonly] {
+  border-style: dashed;
   background: var(--spd-p-bg-muted);
   color: var(--spd-p-text-secondary);
-  cursor: not-allowed;
 }
 
-.qtd-input-with-btn {
-  display: flex;
-  gap: 6px;
-  align-items: center;
+.qtd-input-with-btn { position: relative; }
+.qtd-input-with-btn input[readonly] { padding-inline-end: 38px; border-style: solid; }
+.qtd-input-with-btn :deep(button) {
+  position: absolute;
+  inset-inline-end: 3px;
+  top: 50%;
+  translate: 0 -50%;
+  width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 
-.qtd-input-with-btn input {
-  flex: 1;
-  min-width: 0;
+@media (max-width: 560px) {
+  .qtd-form-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 .qtd-error {

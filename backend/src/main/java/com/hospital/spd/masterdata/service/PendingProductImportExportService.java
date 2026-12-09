@@ -31,11 +31,11 @@ public class PendingProductImportExportService {
                 "采购价","零售价","最小采购量","采购单位","中包装数量","UDI编码","注册证号","注册证有效期",
                 "生产许可证号","经营许可证号","合同编码","招采子编码","一级分类","二级分类","三级分类",
                 "是否带量","是否集采","是否国产","是否收费","是否高值耗材","是否冷链","是否定数管理",
-                "储存条件","附件数量","变更原因","重点监控"};
+                "储存条件","附件数量","变更原因","重点监控","商品通用名","商品别名"};
         Object[] example = {"新品准入","P-NEW-003","一次性使用输液器","0.55mm","康莱德","康德莱器械","九州通","支",
                 1.60,3.20,1,"盒",1,"(01)06901234567890","械注准20260003","2029-12-31","XK-2025-00123",
                 "JJ-2025-00456","HT-2025-888","TENDER-SUB-001","一级分类","二级分类","三级分类","是","否",
-                "是","是","否","否","是","常温",0,"","是"};
+                "是","是","否","否","是","常温",0,"","是","输液器",""};
         try (var workbook = new XSSFWorkbook(); var output = new ByteArrayOutputStream()) {
             Sheet sheet = workbook.createSheet("模板");
             Row headerRow = sheet.createRow(0);
@@ -116,7 +116,8 @@ public class PendingProductImportExportService {
                 bool(row,column(c,26,"是否收费"),false), string(row,column(c,19,"招采子编码"),""), 0,
                 bool(row,column(c,27,"是否高值耗材"),false), bool(row,column(c,28,"是否冷链"),false),
                 bool(row,column(c,29,"是否定数管理","定数管理"),false), bool(row,column(c,33,"重点监控"),false),
-                string(row,column(c,30,"储存条件"),"常温"), string(row,column(c,32,"变更原因"),""));
+                string(row,column(c,30,"储存条件"),"常温"), string(row,column(c,32,"变更原因"),""),
+                string(row,column(c,34,"商品通用名"),null), string(row,column(c,35,"商品别名"),null));
     }
 
     private static Map<String,Integer> readHeaderIndexes(Row row) {

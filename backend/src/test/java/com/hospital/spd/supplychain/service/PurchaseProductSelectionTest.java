@@ -40,8 +40,26 @@ class PurchaseProductSelectionTest {
         ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
         verify(jdbc).queryForList(sql.capture(), args.capture());
         assertThat(sql.getValue()).doesNotContain("department_warehouse_catalog", "supplier");
+        assertThat(sql.getValue()).contains("m.manufacturer_name AS manufacturerName",
+                "LEFT JOIN manufacturer m ON m.manufacturer_id = p.manufacturer_id");
         assertThat(args.getValue()).containsExactly(20, 20);
         verify(jdbc, never()).queryForList(anyString(), eq(Long.class), any(Object[].class));
+    }
+
+    @Test
+    void orderSelectionFiltersCountAndRowsBySupplierAndKeyword() {
+        when(jdbc.queryForList(contains("FROM supplier"), eq(Long.class), eq("供货商"))).thenReturn(List.of(7L));
+        when(jdbc.queryForObject(anyString(), eq(Long.class), any(Object[].class))).thenReturn(1L);
+        when(jdbc.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(Map.of("productCode", "P001")));
+
+        var result = service.listSelectableProducts(Map.of("scope", "order", "supplierName", "供货商", "keyword", "纱布"));
+        assertThat(result.get("total")).isEqualTo(1L);
+        ArgumentCaptor<Object[]> countArgs = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbc).queryForObject(contains("p.supplier_id = ?"), eq(Long.class), countArgs.capture());
+        assertThat(countArgs.getValue()).containsExactly(7L, "%纱布%", "%纱布%", "%纱布%");
+        ArgumentCaptor<Object[]> rowArgs = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbc).queryForList(contains("p.supplier_id = ?"), rowArgs.capture());
+        assertThat(rowArgs.getValue()).startsWith(countArgs.getValue());
     }
 
     @Test

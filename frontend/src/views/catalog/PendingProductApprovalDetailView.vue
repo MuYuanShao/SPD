@@ -51,6 +51,8 @@ const resubmitForm = reactive({
   applicationType: '',
   productCode: '',
   productName: '',
+  genericName: null as string | null,
+  aliasName: null as string | null,
   specModel: '',
   brand: '',
   manufacturerName: '',
@@ -138,6 +140,8 @@ const editForm = reactive({
   applicationType: '',
   productCode: '',
   productName: '',
+  genericName: null as string | null,
+  aliasName: null as string | null,
   specModel: '',
   brand: '',
   manufacturerName: '',
@@ -193,6 +197,8 @@ function initEditForm() {
   editForm.applicationType = d.applicationType
   editForm.productCode = d.productCode
   editForm.productName = d.productName
+  editForm.genericName = d.genericName ?? null
+  editForm.aliasName = d.aliasName ?? null
   editForm.specModel = d.specModel
   editForm.brand = d.brand || ''
   editForm.manufacturerName = d.manufacturerName || ''
@@ -276,6 +282,8 @@ const approvalInfoGroups = computed(() => {
       iconClass: 'blue',
       fields: [
         { label: '商品名称', value: item.productName, key: 'productName', highlight: true, full: false },
+        { label: '商品通用名', value: item.genericName || '-', key: 'genericName', highlight: false, full: false },
+        { label: '商品别名', value: item.aliasName || '-', key: 'aliasName', highlight: false, full: false },
         { label: '商品编码', value: item.productCode, key: 'productCode', highlight: false, full: false },
         { label: '规格型号', value: item.specModel, key: 'specModel', highlight: false, full: false },
         { label: '品牌', value: item.brand || '-', key: 'brand', highlight: false, full: false },
@@ -499,6 +507,8 @@ function openResubmitModal() {
     applicationType: detail.value.applicationType,
     productCode: detail.value.productCode,
     productName: detail.value.productName,
+    genericName: detail.value.genericName,
+    aliasName: detail.value.aliasName,
     specModel: detail.value.specModel,
     brand: detail.value.brand || '',
     manufacturerName: detail.value.manufacturerName || '',
@@ -760,6 +770,7 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
                     class="edit-input"
                     autocomplete="off"
                     :type="f.inputType || 'text'"
+                    :maxlength="f.key === 'genericName' ? 100 : f.key === 'aliasName' ? 150 : undefined"
                     :step="f.inputType === 'number' ? (['minPurchaseQty', 'conversionRate', 'purchasePackageQty'].includes(f.key) ? '1' : '0.0001') : undefined"
                   />
                 </div>
@@ -943,6 +954,8 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
             <label><span>申请类型</span><input :disabled="submitting || saving || !canChangeField('applicationType')" v-model="resubmitForm.applicationType" readonly /></label>
             <label><span>商品编码</span><input :disabled="submitting || saving || !canChangeField('productCode')" v-model.trim="resubmitForm.productCode" required /></label>
             <label><span>商品名称</span><input :disabled="submitting || saving || !canChangeField('productName')" v-model.trim="resubmitForm.productName" required /></label>
+            <label><span>商品通用名</span><input v-model.trim="resubmitForm.genericName" maxlength="100" :disabled="submitting || saving || !canChangeField('genericName')" /></label>
+            <label><span>商品别名</span><input v-model.trim="resubmitForm.aliasName" maxlength="150" :disabled="submitting || saving || !canChangeField('aliasName')" /></label>
             <label><span>规格型号</span><input :disabled="submitting || saving || !canChangeField('specModel')" v-model.trim="resubmitForm.specModel" required /></label>
             <label>
               <span>生产厂家</span>

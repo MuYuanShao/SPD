@@ -132,6 +132,14 @@ export function useQuotaTemplateActions(options: {
 
   async function submitTemplate() {
     options.templateError.value = ''
+    if (!options.templateForm.productCode.trim()) {
+      options.templateError.value = '请选择商品'
+      return
+    }
+    if (!Number.isInteger(options.templateForm.quantity) || options.templateForm.quantity < 1) {
+      options.templateError.value = '包内数量必须为正整数'
+      return
+    }
     if (hasDuplicateTemplate()) {
       options.templateError.value = '已有记录存在：相同商品的定数包模板已存在'
       return
@@ -147,7 +155,7 @@ export function useQuotaTemplateActions(options: {
   }
 
   async function disableSelectedTemplates(row?: QuotaTemplateRow) {
-    const rows = row ? [row] : options.selectedTemplates.value
+    const rows = row ? [row] : options.selectedTemplates.value.filter((item) => item.status !== '禁用')
     if (!rows.length) {
       setResult('请先选择需要停用的定数包模板', 'warning')
       return
@@ -226,8 +234,10 @@ export function useQuotaTemplateActions(options: {
   }
 
   function exportTemplates() {
+    const rows = options.selectedTemplates.value
+    if (!rows.length) return
     const header = ['模板编码', '模板名称', '商品编码', '商品名称', '数量', '单位', '状态']
-    const lines = options.templates.value.map((item) =>
+    const lines = rows.map((item) =>
       [item.templateCode, item.templateName, item.productCode, item.productName, item.quantity, item.unit, item.status]
         .map((value) => `"${String(value ?? '').replace(/"/g, '""')}"`)
         .join(',')

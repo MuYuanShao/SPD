@@ -5,7 +5,7 @@ import static com.hospital.spd.common.SqlHelper.isBlank;
 import java.math.BigDecimal;
 
 /**
- * Encapsulates purchase demand, plan, and order status transitions.
+ * Encapsulates purchase demand and order status transitions.
  */
 public final class PurchaseFlowRules {
 
@@ -34,15 +34,6 @@ public final class PurchaseFlowRules {
             case "approve" -> requireStatus(currentStatus, "pending_review", "approved");
             case "reject" -> requireStatus(currentStatus, "pending_review", "rejected");
             default -> throw new IllegalArgumentException("purchase demand action is invalid");
-        };
-    }
-
-    public static String nextPlanStatus(String currentStatus, String action) {
-        return switch (normalizeAction(action)) {
-            case "approve" -> requireStatus(currentStatus, "draft", "approved");
-            case "execute" -> requireStatus(currentStatus, "approved", "executed");
-            case "reject" -> requireStatus(currentStatus, "draft", "rejected");
-            default -> throw new IllegalArgumentException("purchase plan action is invalid");
         };
     }
 

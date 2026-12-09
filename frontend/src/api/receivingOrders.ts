@@ -124,6 +124,10 @@ export async function updateReceivingAction(receivingNo: string, action: string,
  * 获取收货相关选项（采购订单、库房、商品）
  * @returns 收货选项
  */
+export function fetchReceivingSupplierProducts(params: { supplierId: number; purchaseOrderNo?: string; keyword: string; page: number; size: number }) {
+  return getServerPage<PageResult<ReceivingOptionRow & { productCode: string }>>('/receiving-orders/options/products', { params })
+}
+
 export async function fetchReceivingOptions() {
   const [purchaseOrders, warehouses, products, suppliers] = await Promise.all([
     getData<PageResult<ReceivingOptionRow>>('/receiving-orders/options/purchase-orders', { params: { page: 1, size: 200 } }),

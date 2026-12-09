@@ -21,6 +21,8 @@ final class ProductApprovalSort {
     private static final Map<String, List<String>> FIELDS = Map.ofEntries(
             Map.entry("no", text("a.application_no")),
             Map.entry("product", List.of(nullableText("a.product_name"), nullableText("a.spec_model"))),
+            Map.entry("genericName", text("a.generic_name")),
+            Map.entry("aliasName", text("a.alias_name")),
             Map.entry("type", List.of("NULLIF(FIELD(a.application_type, '新品准入', '信息变更', '资质更新', '价格调整', '停用申请'), 0)")),
             Map.entry("applicant", List.of(APPLICANT)),
             Map.entry("time", List.of("a.submit_time")),

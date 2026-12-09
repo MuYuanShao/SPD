@@ -6,6 +6,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class ProductApprovalSortTest {
     @Test
+    void sortsAdditionalProductNames() {
+        assertThat(ProductApprovalSort.orderBy("genericName", "asc")).contains("a.generic_name");
+        assertThat(ProductApprovalSort.orderBy("aliasName", "desc")).contains("a.alias_name");
+    }
+
+    @Test
     void rejectsUnknownFieldsAndDirections() {
         assertThat(ProductApprovalSort.orderBy("a.purchase_price", "desc"))
                 .isEqualTo("a.submit_time DESC, a.application_id DESC");

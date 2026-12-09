@@ -49,6 +49,8 @@ export interface ProductDetail {
   productId: number
   productCode: string
   productName: string
+  genericName?: string | null
+  aliasName?: string | null
   specModel: string
   brand: string
   categoryName: string
@@ -87,6 +89,8 @@ export interface ProductDetail {
 export interface ProductCreatePayload {
   productCode: string
   productName: string
+  genericName?: string | null
+  aliasName?: string | null
   specModel: string
   brand: string
   manufacturerName: string
@@ -348,7 +352,7 @@ export async function fetchMasterDataPage(code: string, query: MasterDataQuery =
   return getData<MasterDataPage>(endpoint, { params: query })
 }
 
-const HOSPITAL_PRODUCT_FREE_TEXT_FIELDS = ['productName', 'specModel', 'brand', 'manufacturerName', 'supplierName', 'storageCondition'] as const
+const HOSPITAL_PRODUCT_FREE_TEXT_FIELDS = ['productName', 'genericName', 'aliasName', 'specModel', 'brand', 'manufacturerName', 'supplierName', 'storageCondition'] as const
 
 /**
  * 获取医院商品目录详情

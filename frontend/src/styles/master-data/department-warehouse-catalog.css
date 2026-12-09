@@ -1,3 +1,104 @@
+.master-page .md-table-card-catalog .md-table-toolbar-main {
+  flex: 1 1 100%;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.department-catalog-summary,
+.department-catalog-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.department-catalog-summary small {
+  color: var(--spd-p-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.md-table-card-catalog .department-catalog-scope {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  text-align: left;
+}
+
+.md-table-card-catalog .department-catalog-warehouse {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.md-table-card-catalog .department-catalog-ellipsis {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.md-table-card-catalog .department-catalog-level {
+  flex: none;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--spd-p-bg-muted);
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-xs);
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.master-page .md-table-card-catalog .ulc-table .el-table__cell > .cell {
+  padding-block: 0;
+  line-height: 1.4;
+}
+
+.master-page .md-table-card-catalog .ulc-table .el-table__cell {
+  padding-block: 6px;
+}
+
+.master-page .md-table-card-catalog .ulc-table .ulc-time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.master-page .md-table-card-catalog .ulc-table .department-catalog-row-actions {
+  display: inline-flex;
+  flex-wrap: nowrap !important;
+  gap: 6px;
+}
+
+.master-page .md-table-card-catalog .ulc-table .department-catalog-row-actions .ulc-action {
+  min-height: 26px;
+  min-width: 0;
+  padding-inline: 5px;
+  border-radius: 4px;
+}
+
+.master-page .md-table-card-catalog .ulc-table .spd-status-chip {
+  white-space: nowrap;
+}
+
+.master-page .md-table-card-catalog .ulc-table .spd-status-chip__label {
+  white-space: nowrap;
+}
+
+.master-page .md-table-card-catalog .ulc-table .department-catalog-row-actions .ulc-action:not(:hover) {
+  border-color: var(--spd-p-border-strong);
+  background: var(--spd-p-bg);
+  color: var(--spd-p-text-secondary);
+}
+
+@media (max-width: 1100px) {
+  .master-page .md-table-card-catalog .md-table-toolbar-main {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
 .department-warehouse-catalog-panel {
   display: grid;
   gap: 20px;

@@ -427,6 +427,8 @@ const {
 const APPROVAL_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'no', label: '审批单号', width: 150, visible: true, weight: 3, minWidth: 120, maxWidth: 220 },
   { key: 'product', label: '商品名称', width: 200, visible: true, weight: 6, minWidth: 130, maxWidth: 320 },
+  { key: 'genericName', label: '商品通用名', width: 140, visible: true, weight: 3, minWidth: 100, maxWidth: 220 },
+  { key: 'aliasName', label: '商品别名', width: 140, visible: true, weight: 3, minWidth: 100, maxWidth: 220 },
   { key: 'type', label: '申请类型', width: 110, visible: true, weight: 3, minWidth: 90, maxWidth: 160 },
   { key: 'applicant', label: '申请人', width: 100, visible: true, weight: 3, minWidth: 85, maxWidth: 160 },
   { key: 'time', label: '提交时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
@@ -864,7 +866,7 @@ onUnmounted(() => document.removeEventListener('click', handleOutsideClick))
               v-model.trim="keyword"
               class="md-input approval-keyword-input"
               type="text"
-              placeholder="输入审批单号或商品名称"
+              placeholder="输入审批单号、商品名称、通用名或别名"
               aria-label="审批单号或商品名称"
               autocomplete="off"
             />
@@ -1007,6 +1009,12 @@ ref="approvalColSettingsPopRef"
                 <span class="ulc-strong ulc-wrap-text" :title="row.product">{{ row.product }}</span>
                 <span class="ulc-sub ulc-wrap-text">{{ row.specModel || '-' }}</span>
               </template>
+            </el-table-column>
+            <el-table-column v-if="isColVisible('genericName')" column-key="genericName" label="商品通用名" v-bind="approvalColBinding('genericName')">
+              <template #default="{ row }"><span class="ulc-wrap-text">{{ row.genericName || '-' }}</span></template>
+            </el-table-column>
+            <el-table-column v-if="isColVisible('aliasName')" column-key="aliasName" label="商品别名" v-bind="approvalColBinding('aliasName')">
+              <template #default="{ row }"><span class="ulc-wrap-text">{{ row.aliasName || '-' }}</span></template>
             </el-table-column>
             <el-table-column
               column-key="type"
@@ -1563,6 +1571,8 @@ ref="approvalColSettingsPopRef"
             <div class="supplier-form-grid compact">
               <label><span>商品编码</span><input v-model="createForm.productCode" :readonly="!isNewApplication" placeholder="选填，留空取招采子编码" /></label>
               <label><span>商品名称 <i class="req-mark">*</i></span><input v-model="createForm.productName" :readonly="!canEditInformation" required /></label>
+              <label><span>商品通用名</span><input v-model.trim="createForm.genericName" maxlength="100" :readonly="!canEditInformation" /></label>
+              <label><span>商品别名</span><input v-model.trim="createForm.aliasName" maxlength="150" :readonly="!canEditInformation" /></label>
               <label><span>规格型号 <i class="req-mark">*</i></span><input v-model="createForm.specModel" :readonly="!canEditInformation" required /></label>
               <label><span>品牌</span><input v-model="createForm.brand" :readonly="!canEditInformation" /></label>
               <label>

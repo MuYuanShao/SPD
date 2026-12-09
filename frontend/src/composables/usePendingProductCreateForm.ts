@@ -188,6 +188,8 @@ function emptyCreateForm(): PendingProductApplicationPayload {
     applicationType: '新品准入',
     productCode: '',
     productName: '',
+    genericName: '',
+    aliasName: '',
     specModel: '',
     brand: '',
     manufacturerName: '',

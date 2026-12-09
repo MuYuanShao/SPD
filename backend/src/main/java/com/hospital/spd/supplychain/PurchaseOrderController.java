@@ -91,37 +91,6 @@ public class PurchaseOrderController {
         return ApiResponse.ok(service.performDemandAction(demandNo, request));
     }
 
-    // ==================== 采购计划 ====================
-
-    @GetMapping("/plans")
-    public ApiResponse<Map<String, Object>> plans(@RequestParam Map<String, String> params) {
-        return ApiResponse.ok(service.listPlans(params));
-    }
-
-    @PostMapping("/plans/from-demands")
-    public ApiResponse<Map<String, Object>> createPlanFromDemands(@RequestBody Map<String, Object> request) {
-        return ApiResponse.ok(service.createPlanFromDemands(request));
-    }
-
-    @GetMapping("/plans/{planNo}")
-    public ApiResponse<Map<String,Object>> planDetail(@PathVariable String planNo) {
-        return ApiResponse.ok(service.getPlanDetail(planNo));
-    }
-
-    @PutMapping("/plans/{planNo}/items/{itemId}/supplier")
-    public ApiResponse<Map<String,Object>> planSupplier(@PathVariable String planNo,@PathVariable long itemId,
-                                                        @RequestBody Map<String,Long> request) {
-        Long supplier=request.get("supplierId");
-        if(supplier==null||supplier<=0)throw new IllegalArgumentException("请选择明细配送商");
-        return ApiResponse.ok(service.updatePlanSupplier(planNo,itemId,supplier));
-    }
-
-    @PutMapping("/plans/{planNo}/action")
-    public ApiResponse<Map<String, Object>> planAction(@PathVariable String planNo,
-                                                       @jakarta.validation.Valid @RequestBody PurchaseOrderActionRequest request) {
-        return ApiResponse.ok(service.performPlanAction(planNo, request));
-    }
-
     // ==================== 跟踪与选项 ====================
 
     @GetMapping("/{orderNo}/tracking")
@@ -137,6 +106,11 @@ public class PurchaseOrderController {
     @GetMapping("/options")
     public ApiResponse<Map<String, Object>> options() {
         return ApiResponse.ok(service.getOptions());
+    }
+
+    @GetMapping("/purchase-source-options")
+    public ApiResponse<List<Map<String, Object>>> purchaseSourceOptions() {
+        return ApiResponse.ok(service.purchaseSourceOptions());
     }
 
     @GetMapping("/smart-replenishment-analysis")

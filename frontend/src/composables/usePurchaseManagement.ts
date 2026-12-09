@@ -3,24 +3,20 @@ import {
   addPurchaseOrderRemark,
   createPurchaseDemand,
   createPurchaseOrder,
-  createPurchasePlansFromDemands,
   fetchPurchaseDemands,
   fetchPurchaseOrderAttachmentBlob,
   fetchPurchaseOrderAttachments,
   fetchPurchaseOrderDetail,
   fetchPurchaseOptions,
   fetchPurchaseOrders,
-  fetchPurchasePlans,
   fetchPurchaseSmartReplenishmentAnalysis,
   uploadPurchaseOrderAttachment,
   updatePurchaseDemandAction,
   updatePurchaseOrderAction,
-  updatePurchasePlanAction,
   type PurchaseDemandRow,
   type PurchaseOrderRow,
   type PurchaseOrderAttachment,
   type PurchaseOrderDetail,
-  type PurchasePlanRow,
   type PurchaseProductOption,
   type PurchaseSmartReplenishmentRow,
   type PurchaseSupplierOption,
@@ -30,7 +26,7 @@ import { useNotify } from './useNotify'
 import { formatStatusText } from '../utils/chineseDisplay'
 import type { SpdStatusChipTone } from '../components/common/SpdStatusChip.vue'
 
-export type PurchaseTab = 'smart' | 'demands' | 'plans' | 'orders' | 'tracking'
+export type PurchaseTab = 'smart' | 'demands' | 'orders' | 'tracking'
 
 interface DemandGroup {
   demandNo: string
@@ -51,7 +47,7 @@ export function usePurchaseManagement() {
   const activeTab = ref<PurchaseTab>('demands')
   const rows = ref<PurchaseOrderRow[]>([])
   const demands = ref<PurchaseDemandRow[]>([])
-  const plans = ref<PurchasePlanRow[]>([])
+  const appliedDemandStatus = ref('')
   const products = ref<PurchaseProductOption[]>([])
   const suppliers = ref<PurchaseSupplierOption[]>([])
   const departments = ref<PurchaseDepartmentOption[]>([])
@@ -70,7 +66,6 @@ export function usePurchaseManagement() {
   const loading = ref(false)
   const purchasePagination = reactive({
     demands: { page: 1, size: 20, total: 0 },
-    plans: { page: 1, size: 20, total: 0 },
     orders: { page: 1, size: 20, total: 0 }
   })
   const showCreateModal = ref(false)
@@ -98,13 +93,11 @@ export function usePurchaseManagement() {
     status: '',
     keyword: '',
     demandNo: '',
-    planNo: '',
     deptCode: ''
   })
-  const tabQueries = reactive<Record<'demands' | 'plans' | 'orders', typeof query>>({
-    demands: { orderNo: '', supplierName: '', status: '', keyword: '', demandNo: '', planNo: '', deptCode: '' },
-    plans: { orderNo: '', supplierName: '', status: '', keyword: '', demandNo: '', planNo: '', deptCode: '' },
-    orders: { orderNo: '', supplierName: '', status: '', keyword: '', demandNo: '', planNo: '', deptCode: '' }
+  const tabQueries = reactive<Record<'demands' | 'orders', typeof query>>({
+    demands: { orderNo: '', supplierName: '', status: '', keyword: '', demandNo: '', deptCode: '' },
+    orders: { orderNo: '', supplierName: '', status: '', keyword: '', demandNo: '', deptCode: '' }
   })
 
   const form = reactive({
@@ -119,20 +112,21 @@ export function usePurchaseManagement() {
   const productSearchQuery = ref('')
   const demandProductSearchQuery = ref('')
 
-  const demandForm = reactive({
+  const demandForm = reactive<{
+    deptCode: string
+    deptName: string
+    demandSource: string
+    urgentLevel: string
+    remark: string
+    items: Array<{ productCode: string; quantity: number }>
+  }>({
     deptCode: '',
     deptName: '',
-    demandSource: '临时采购',
+    demandSource: '',
     urgentLevel: 'normal',
     remark: '',
-    items: [{ productCode: '', quantity: 1 }]
+    items: []
   })
-
-  const planForm = reactive({
-    supplierName: '',
-    remark: '由已审核采购需求生成'
-  })
-  const selectedDemandNos = ref<string[]>([])
 
   const demandGroups = computed<DemandGroup[]>(() => {
     const groups = new Map<string, DemandGroup>()
@@ -168,7 +162,6 @@ export function usePurchaseManagement() {
   const tabs: Array<{ key: PurchaseTab; label: string }> = [
     { key: 'smart', label: '智能补货' },
     { key: 'demands', label: '采购需求池' },
-    { key: 'plans', label: '采购计划' },
     { key: 'orders', label: '采购订单' },
     { key: 'tracking', label: '订单跟踪' }
   ]
@@ -180,7 +173,7 @@ export function usePurchaseManagement() {
     { value: 'pending_approval', label: '待审批' },
     { value: 'approved', label: '已审核' },
     { value: 'planned', label: '已转计划' },
-    { value: 'executed', label: '已转订单' },
+    { value: 'ordered', label: '已转订单' },
     { value: 'sent', label: '已发送' },
     { value: 'closed', label: '已关闭' },
     { value: 'voided', label: '已作废' },
@@ -191,14 +184,8 @@ export function usePurchaseManagement() {
     draft: '草稿',
     pending_review: '待审核',
     approved: '已审核',
-    planned: '已转计划',
-    rejected: '已驳回'
-  }
-
-  const planStatusText: Record<string, string> = {
-    draft: '草稿',
-    approved: '已审核',
-    executed: '已转订单',
+    planned: '历史已转计划',
+    ordered: '已转订单',
     rejected: '已驳回'
   }
 
@@ -215,20 +202,17 @@ export function usePurchaseManagement() {
   const stats = computed(() => [
     { label: '智能建议', value: smartRows.value.filter((row) => Number(row.recommendedQty) > 0).length },
     { label: '采购需求', value: demandGroups.value.length },
-    { label: '采购计划', value: plans.value.length },
     { label: '采购订单', value: summary.value.totalOrders ?? rows.value.length },
     { label: '订单金额', value: `¥ ${Number(summary.value.totalAmount ?? 0).toFixed(2)}` }
   ])
 
   const actionQueryLabel = computed(() => {
     if (activeTab.value === 'smart') return '智能分析'
-    if (activeTab.value === 'plans') return '计划查询'
     if (activeTab.value === 'orders') return '订单查询'
     if (activeTab.value === 'tracking') return '刷新跟踪'
     return '查询'
   })
 
-  const filteredProducts = computed(() => filterProducts(products.value, productSearchQuery.value))
   const demandFilteredProducts = computed(() => filterProducts(products.value, demandProductSearchQuery.value))
   const demandValidItemCount = computed(() => demandForm.items.filter((item) => item.productCode).length)
   const demandEstimatedAmount = computed(() =>
@@ -244,7 +228,7 @@ export function usePurchaseManagement() {
   }
 
   function statusLabel(status: string) {
-    return orderStatusText[status] ?? demandStatusText[status] ?? planStatusText[status] ?? formatStatusText(status)
+    return orderStatusText[status] ?? demandStatusText[status] ?? formatStatusText(status)
   }
 
   /** 状态条语义色调（全站统一状态条组件 SpdStatusChip 的 tone）
@@ -252,7 +236,7 @@ export function usePurchaseManagement() {
    *  已驳回 / 已作废 → danger
    *  其余（待提交 / 待审批 / 处理中…） → warning */
   function statusTone(status: string): SpdStatusChipTone {
-    if (['closed', 'sent', 'approved', 'executed', 'planned'].includes(status)) return 'success'
+    if (['closed', 'sent', 'approved', 'ordered', 'planned'].includes(status)) return 'success'
     if (['rejected', 'voided'].includes(status)) return 'danger'
     return 'warning'
   }
@@ -281,7 +265,7 @@ export function usePurchaseManagement() {
   }
 
   function removeItem(index: number) {
-    if (form.items.length > 1) form.items.splice(index, 1)
+    form.items.splice(index, 1)
   }
 
   function resetOrderForm() {
@@ -290,7 +274,7 @@ export function usePurchaseManagement() {
     form.purchaseType = 'regular'
     form.expectedArrivalDate = ''
     form.remark = ''
-    form.items = [{ productCode: '', quantity: 1, unit: '', estimatedUnitPrice: 0 }]
+    form.items = []
     productSearchQuery.value = ''
   }
 
@@ -298,10 +282,9 @@ export function usePurchaseManagement() {
     const currentDepartment = departments.value.find((department) => Boolean(department.isCurrent))
     demandForm.deptCode = currentDepartment?.deptCode ?? ''
     demandForm.deptName = currentDepartment?.deptName ?? ''
-    demandForm.demandSource = '临时采购'
     demandForm.urgentLevel = 'normal'
     demandForm.remark = ''
-    demandForm.items = [{ productCode: '', quantity: 1 }]
+    demandForm.items = []
     demandProductSearchQuery.value = ''
   }
 
@@ -324,6 +307,7 @@ export function usePurchaseManagement() {
       if (activeTab.value === 'orders') {
         const result = await fetchPurchaseOrders({
           orderNo: query.orderNo,
+          demandNo: query.demandNo,
           supplierName: query.supplierName,
           status: query.status,
           keyword: query.keyword,
@@ -337,30 +321,18 @@ export function usePurchaseManagement() {
         purchasePagination.orders.total = result.total
         summary.value = result.summary ?? {}
       } else if (activeTab.value === 'demands') {
+        const status = query.status
         const result = await fetchPurchaseDemands({
           demandNo: query.demandNo,
           deptCode: query.deptCode,
           keyword: query.keyword,
-          status: query.status,
+          status,
           page: String(purchasePagination.demands.page),
           size: String(purchasePagination.demands.size)
         })
         demands.value = result.rows
+        appliedDemandStatus.value = status
         purchasePagination.demands.total = result.total
-        selectedDemandNos.value = selectedDemandNos.value.filter((no) =>
-          demandGroups.value.some((group) => group.demandNo === no && group.demandStatus === 'approved')
-        )
-      } else if (activeTab.value === 'plans') {
-        const result = await fetchPurchasePlans({
-          planNo: query.planNo,
-          supplierName: query.supplierName,
-          keyword: query.keyword,
-          status: query.status,
-          page: String(purchasePagination.plans.page),
-          size: String(purchasePagination.plans.size)
-        })
-        plans.value = result.rows
-        purchasePagination.plans.total = result.total
       }
     } catch (error) {
       notify.error(errorMessage(error))
@@ -369,7 +341,7 @@ export function usePurchaseManagement() {
     }
   }
 
-  async function changePurchasePage(tab: 'demands' | 'plans' | 'orders', page: number) {
+  async function changePurchasePage(tab: 'demands' | 'orders', page: number) {
     const state = purchasePagination[tab]
     const totalPages = Math.max(Math.ceil(state.total / Math.max(state.size, 1)), 1)
     const nextPage = Math.min(Math.max(page, 1), totalPages)
@@ -380,19 +352,19 @@ export function usePurchaseManagement() {
 
   async function selectTab(tab: PurchaseTab) {
     if (activeTab.value === tab) return
-    if (activeTab.value === 'demands' || activeTab.value === 'plans' || activeTab.value === 'orders') {
+    if (activeTab.value === 'demands' || activeTab.value === 'orders') {
       Object.assign(tabQueries[activeTab.value], query)
     }
     activeTab.value = tab
-    if (tab === 'demands' || tab === 'plans' || tab === 'orders') {
+    if (tab === 'demands' || tab === 'orders') {
       Object.assign(query, tabQueries[tab])
     } else {
-      Object.assign(query, { orderNo: '', supplierName: '', status: '', keyword: '', demandNo: '', planNo: '', deptCode: '' })
+      Object.assign(query, { orderNo: '', supplierName: '', status: '', keyword: '', demandNo: '', deptCode: '' })
     }
     await loadData()
   }
 
-  async function changePurchasePageSize(tab: 'demands' | 'plans' | 'orders', size: number) {
+  async function changePurchasePageSize(tab: 'demands' | 'orders', size: number) {
     const state = purchasePagination[tab]
     if (state.size === size) return
     state.size = size
@@ -401,8 +373,8 @@ export function usePurchaseManagement() {
   }
 
   function resetQuery() {
-    Object.assign(query, { orderNo: '', supplierName: '', status: '', keyword: '', demandNo: '', planNo: '', deptCode: '' })
-    if (activeTab.value === 'demands' || activeTab.value === 'plans' || activeTab.value === 'orders') {
+    Object.assign(query, { orderNo: '', supplierName: '', status: '', keyword: '', demandNo: '', deptCode: '' })
+    if (activeTab.value === 'demands' || activeTab.value === 'orders') {
       Object.assign(tabQueries[activeTab.value], query)
     }
   }
@@ -411,7 +383,12 @@ export function usePurchaseManagement() {
     if (orderSubmitting.value) return
     orderSubmitting.value = true
     try {
-      const result = await createPurchaseOrder(form)
+      const items = form.items.filter(item => item.productCode)
+      if (!form.supplierName || items.length === 0) {
+        notify.warning(!form.supplierName ? '请选择供应商' : '请至少添加一项商品')
+        return
+      }
+      const result = await createPurchaseOrder({ ...form, items })
       notify.success(`采购订单已创建：${result.orderNo}`)
       showCreateModal.value = false
       activeTab.value = 'orders'
@@ -432,7 +409,7 @@ export function usePurchaseManagement() {
         return
       }
       if (!demandForm.demandSource.trim()) {
-        notify.warning('请填写采购来源')
+        notify.warning('请选择采购来源')
         return
       }
       const validItems = demandForm.items.filter((item) => item.productCode)
@@ -472,42 +449,10 @@ export function usePurchaseManagement() {
     }
   }
 
-  function addDemandItem() {
-    const lastItem = demandForm.items[demandForm.items.length - 1]
-    if (lastItem.productCode) {
-      const existing = demandForm.items.find(
-        (item, index) => index !== demandForm.items.length - 1 && item.productCode === lastItem.productCode
-      )
-      if (existing) {
-        existing.quantity += lastItem.quantity
-        demandForm.items.pop()
-      }
-    }
-    demandForm.items.push({ productCode: '', quantity: 1 })
-  }
-
   function removeDemandItem(index: number) {
     demandForm.items.splice(index, 1)
   }
 
-  async function generatePlans() {
-    try {
-      if (selectedDemandNos.value.length === 0) {
-        notify.warning('请选择需要转计划的已审核需求')
-        return
-      }
-      const result = await createPurchasePlansFromDemands({
-        demandNos: selectedDemandNos.value,
-        remark: planForm.remark
-      })
-      notify.success(`已根据审核通过需求生成 ${result.createdPlans} 条采购计划`)
-      selectedDemandNos.value = []
-      activeTab.value = 'plans'
-      await loadData()
-    } catch (error) {
-      notify.error(errorMessage(error))
-    }
-  }
 
   async function runSmartAnalysis() {
     if (smartAnalysisLoading.value || demandSubmitting.value) return
@@ -639,27 +584,39 @@ export function usePurchaseManagement() {
     }
   }
 
-  async function runDemandAction(row: { demandNo: string; demandStatus: string }, action: string) {
-    try {
-      const result = await updatePurchaseDemandAction(row.demandNo, action, `${statusLabel(row.demandStatus)}→${action}`)
-      notify.success(`${row.demandNo} 已更新为 ${statusLabel(result.status)}`)
+  const pendingDemandActions = reactive(new Set<string>())
+
+  async function showOrdersForDemand(demandNo: string) {
+    Object.assign(tabQueries.orders, { demandNo, orderNo: '', supplierName: '', keyword: '', status: '' })
+    purchasePagination.orders.page = 1
+    if (activeTab.value === 'orders') {
+      Object.assign(query, tabQueries.orders)
       await loadData()
-    } catch (error) {
-      notify.error(errorMessage(error))
+    } else {
+      await selectTab('orders')
     }
   }
 
-  async function runPlanAction(row: PurchasePlanRow, action: string) {
+  async function runDemandAction(row: { demandNo: string; demandStatus: string }, action: string) {
+    if (pendingDemandActions.has(row.demandNo)) return
+    pendingDemandActions.add(row.demandNo)
     try {
-      const result = await updatePurchasePlanAction(row.planNo, action, `${statusLabel(row.planStatus)}→${action}`)
-      notify.success(
-        result.orderNos?.length
-          ? `${row.planNo} 已生成 ${result.orderNos.length} 张采购订单：${result.orderNos.join('、')}`
-          : `${row.planNo} 已更新为 ${statusLabel(result.status)}`
-      )
-      await loadData()
+      const result = await updatePurchaseDemandAction(row.demandNo, action, `${demandStatusText[row.demandStatus]}→${action}`)
+      if (result.orderNos?.length) {
+        notify.success(`已生成 ${result.orderNos.length} 张采购订单：${result.orderNos.join('、')}`)
+        if (activeTab.value === 'demands') await showOrdersForDemand(row.demandNo)
+      } else {
+        if (result.status !== row.demandStatus) {
+          notify.success(`${row.demandNo} 已更新为 ${demandStatusText[result.status] ?? statusLabel(result.status)}`)
+        } else if (action === 'approve') {
+          notify.success('本级审批通过，等待下一审批节点')
+        }
+        await loadData()
+      }
     } catch (error) {
       notify.error(errorMessage(error))
+    } finally {
+      pendingDemandActions.delete(row.demandNo)
     }
   }
 
@@ -830,7 +787,6 @@ export function usePurchaseManagement() {
     activeTab,
     rows,
     demands,
-    plans,
     smartRows,
     smartPeriods,
     smartSelectedPeriod,
@@ -873,16 +829,14 @@ export function usePurchaseManagement() {
     productSearchQuery,
     demandProductSearchQuery,
     demandForm,
-    planForm,
-    selectedDemandNos,
     demandGroups,
+    appliedDemandStatus,
     showDemandDetailDialog,
     selectedDemandGroup,
     tabs,
     statusOptions,
     stats,
     actionQueryLabel,
-    filteredProducts,
     demandFilteredProducts,
     demandValidItemCount,
     demandEstimatedAmount,
@@ -893,7 +847,6 @@ export function usePurchaseManagement() {
     remainingQty,
     canCloseOrder,
     fillProduct,
-    addItem,
     removeItem,
     resetOrderForm,
     resetDemandForm,
@@ -904,9 +857,7 @@ export function usePurchaseManagement() {
     resetQuery,
     submitCreate,
     submitDemand,
-    addDemandItem,
     removeDemandItem,
-    generatePlans,
     runSmartAnalysis,
     updateSmartRecommendedQty,
     createDemandFromSmartAnalysis,
@@ -914,7 +865,8 @@ export function usePurchaseManagement() {
     requestClose,
     submitClose,
     runDemandAction,
-    runPlanAction,
+    pendingDemandActions,
+    showOrdersForDemand,
     openDetail,
     openTracking,
     selectOrder,

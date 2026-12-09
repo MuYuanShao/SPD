@@ -26,10 +26,14 @@ export function useQuotaProductSelector(templateForm: TemplateProductForm) {
   const productQuery = reactive({ productCode: '', productName: '' })
   const quotaProducts = ref<Record<string, unknown>[]>([])
   const selectedProductInfo = ref<SelectedQuotaProductInfo | null>(null)
+  const productSearchError = ref('')
+  let requestVersion = 0
 
   async function searchQuotaProducts(page = 1) {
+    const request = ++requestVersion
     productPage.value = page
     productLoading.value = true
+    productSearchError.value = ''
     try {
       const result = await fetchQuotaManagedProducts({
         page: String(productPage.value),
@@ -37,10 +41,16 @@ export function useQuotaProductSelector(templateForm: TemplateProductForm) {
         productCode: productQuery.productCode,
         productName: productQuery.productName
       })
+      if (request !== requestVersion) return
       quotaProducts.value = result.rows
       productTotal.value = result.total
+    } catch {
+      if (request !== requestVersion) return
+      quotaProducts.value = []
+      productTotal.value = 0
+      productSearchError.value = '商品列表加载失败，请重新查询'
     } finally {
-      productLoading.value = false
+      if (request === requestVersion) productLoading.value = false
     }
   }
 
@@ -48,6 +58,7 @@ export function useQuotaProductSelector(templateForm: TemplateProductForm) {
     productQuery.productCode = ''
     productQuery.productName = ''
     quotaProducts.value = []
+    productTotal.value = 0
     productSelectorOpen.value = true
     searchQuotaProducts()
   }
@@ -73,6 +84,7 @@ export function useQuotaProductSelector(templateForm: TemplateProductForm) {
   return {
     productSelectorOpen,
     productLoading,
+    productSearchError,
     productPage,
     productSize,
     productTotal,

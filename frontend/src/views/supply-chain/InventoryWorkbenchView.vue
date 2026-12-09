@@ -1796,14 +1796,16 @@ ref="invLooseStockColSettingsPopRef"
       <div class="section-title stocktaking-title">
         <ClipboardCheck :size="20" />
         <h3>盘点管理</h3>
+        <span class="md-chip primary">共 {{ inventoryPagination.stocktaking.total }} 条</span>
         <SpdButton label="新增盘点表" tone="primary" class="stocktaking-create-btn" @click="openStocktakingSheet">
           <template #icon><Plus :size="16" /></template>
         </SpdButton>
       </div>
-      <p class="stocktaking-hint">盘点复核后生成盘盈/盘亏库存事件，禁止形成负库存。</p>
+
       
               <MdDataTableCard>
         <template #toolbar>
+          <small class="stocktake-list-note">复核后生成盘盈或盘亏记录</small>
         <div class="ulc-col-settings">
           <SpdButton label="列设置" tone="neutral" ref="invStocktakingColSettingsAnchorRef"
            
@@ -1874,7 +1876,7 @@ ref="invStocktakingColSettingsPopRef"
                 <span class="ulc-th-text">科室</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-wrap-text">{{ row.deptName || '-' }}</span>
+                <span class="ulc-wrap-text">{{ row.deptName || '—' }}</span>
               </template>
             </el-table-column>
             <el-table-column
@@ -1887,7 +1889,7 @@ ref="invStocktakingColSettingsPopRef"
                 <span class="ulc-th-text">类型</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-wrap-text">{{ row.stocktakingType || '-' }}</span>
+                <SpdStatusChip tone="neutral" size="sm" :label="row.stocktakingType || '—'" />
               </template>
             </el-table-column>
             <el-table-column
@@ -1900,7 +1902,8 @@ ref="invStocktakingColSettingsPopRef"
                 <span class="ulc-th-text">差异</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-wrap-text ulc-number">{{ row.diffQty ?? '-' }}</span>
+                <SpdStatusChip size="sm" :tone="Number(row.diffQty) < 0 ? 'danger' : Number(row.diffQty) > 0 ? 'success' : 'neutral'"
+                  :label="row.diffQty == null ? '—' : Number(row.diffQty) > 0 ? '+' + row.diffQty : String(row.diffQty)" />
               </template>
             </el-table-column>
             <el-table-column
@@ -1913,7 +1916,7 @@ ref="invStocktakingColSettingsPopRef"
                 <span class="ulc-th-text">状态</span>
               </template>
               <template #default="{ row }">
-                <SpdStatusChip :tone="stocktakingTone(row.status)" :label="formatStatusText(row.status)" />
+                <SpdStatusChip :tone="stocktakingTone(row.status)" dot size="sm" :label="formatStatusText(row.status)" />
               </template>
             </el-table-column>
             <el-table-column
@@ -1926,7 +1929,7 @@ ref="invStocktakingColSettingsPopRef"
                 <span class="ulc-th-text">原因</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-wrap-text">{{ row.reason || '-' }}</span>
+                <span class="ulc-wrap-text">{{ row.reason || '—' }}</span>
               </template>
             </el-table-column>
             <el-table-column
@@ -2329,6 +2332,11 @@ ref="invPriceAdjustColSettingsPopRef"
 </template>
 
 <style scoped>
+.stocktake-list-note { margin-inline-end:auto; color:var(--spd-p-text-muted); }
+.stocktaking-workspace :deep(.el-table__row) { height:56px; }
+.stocktaking-workspace :deep(.ulc-actions) { flex-wrap:nowrap !important; gap:5px; }
+.stocktaking-workspace :deep(.ulc-action) { white-space:nowrap; min-height:26px; }
+
 .stocktaking-sheet-dialog {
   width: min(1380px, 98vw) !important;
   max-width: 1380px;

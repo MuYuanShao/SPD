@@ -297,7 +297,7 @@ class ProductServiceTest {
                     "生产许可001", "经营许可001",
                     true, true, true, "合同001",
                     "一级", "二级", "三级", true, "招采001",
-                    false, false, true, "常温"
+                    false, false, true, false, "常温", "测试通用名", "测试别名"
             );
         }
 
@@ -343,8 +343,15 @@ class ProductServiceTest {
             assertThat(result.get("productCode")).isEqualTo("P001");
             assertThat((String) result.get("applicationNo")).startsWith("SP");
 
-            // Verify the INSERT was called
-            verify(jdbcTemplate, atLeastOnce()).update(anyString(), any(Object[].class));
+            var insertSql = org.mockito.ArgumentCaptor.forClass(String.class);
+            var insertArgs = org.mockito.ArgumentCaptor.forClass(Object[].class);
+            verify(jdbcTemplate, atLeastOnce()).update(insertSql.capture(), insertArgs.capture());
+            String sql = insertSql.getAllValues().stream().filter(value -> value.contains("INSERT INTO pending_product_application"))
+                    .findFirst().orElseThrow();
+            Object[] args = insertArgs.getAllValues().get(insertSql.getAllValues().indexOf(sql));
+            assertThat(sql).contains("product_name, generic_name, alias_name");
+            assertThat(args).containsSequence("测试商品A", "测试通用名", "测试别名", "P001");
+            assertThat(sql.chars().filter(ch -> ch == '?').count()).isEqualTo(args.length);
         }
 
         @Test

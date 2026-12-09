@@ -64,6 +64,8 @@ export function useMasterDataWorkbench() {
   const hospitalQuery = ref({
     productCode: '',
     productName: '',
+    genericName: '',
+    aliasName: '',
     specModel: '',
     model: '',
     manufacturerName: '',
@@ -87,6 +89,7 @@ export function useMasterDataWorkbench() {
     licenseNo: '',
     status: ''
   })
+  const appliedManufacturerStatus = ref('')
 
   const campusQuery = ref({
     campusCode: '',
@@ -116,6 +119,7 @@ export function useMasterDataWorkbench() {
     productKeyword: '',
     status: ''
   })
+  const appliedDepartmentCatalogFilters = ref<MasterDataQuery>({})
 
   const routeCode = ref(String(route.params.code ?? ''))
   watch(() => route.fullPath, () => {
@@ -244,6 +248,8 @@ export function useMasterDataWorkbench() {
   const hospitalColumnPropMap: Record<string, string> = {
     商品编码: 'code',
     商品名称: 'name',
+    商品通用名: 'genericName',
+    商品别名: 'aliasName',
     规格型号: 'spec',
     品牌: 'brand',
     厂家: 'manufacturer',
@@ -296,8 +302,11 @@ export function useMasterDataWorkbench() {
     if (!isHospitalCatalog.value) page.value = null
 
     try {
-      const response = await fetchMasterDataPage(expectedCode, queryParams.value)
+      const params = queryParams.value
+      const response = await fetchMasterDataPage(expectedCode, params)
       if (request !== pageRequestVersion || !active.value || expectedCode !== code.value) return
+      if (isManufacturerManagement.value) appliedManufacturerStatus.value = String(params.status ?? '')
+      if (isDepartmentWarehouseCatalog.value) appliedDepartmentCatalogFilters.value = params
       page.value = response
       needsReload = false
       if (isHospitalCatalog.value) loadedHospitalVersion = hospitalVersion
@@ -620,9 +629,11 @@ export function useMasterDataWorkbench() {
     hospitalQuery,
     supplierQuery,
     manufacturerQuery,
+    appliedManufacturerStatus,
     campusQuery,
     departmentQuery,
     departmentWarehouseCatalogQuery,
+    appliedDepartmentCatalogFilters,
     warehouseQuery,
     code,
     isHospitalCatalog,

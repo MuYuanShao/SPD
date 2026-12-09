@@ -47,6 +47,20 @@ class ReceivingOrderServiceTest {
         service = new ReceivingOrderService(jdbcTemplate, support);
     }
 
+    @Test
+    void productOptionsScopeCountAndRowsToSupplierAndReceivableOrder() {
+        var result = service.productOptions(Map.of(
+                "supplierId", "7", "purchaseOrderNo", "CG001", "keyword", "纱布"));
+        assertThat(result).containsKey("rows");
+        var count = org.mockito.ArgumentCaptor.forClass(Object[].class);
+        var rows = org.mockito.ArgumentCaptor.forClass(Object[].class);
+        verify(jdbcTemplate).queryForObject(org.mockito.ArgumentMatchers.contains("poi.quantity > poi.received_quantity"),
+                eq(Long.class), count.capture());
+        verify(jdbcTemplate).queryForList(org.mockito.ArgumentMatchers.contains("s.supplier_id = ?"), rows.capture());
+        assertThat(count.getValue()).containsExactly(7L, "CG001", "%纱布%");
+        assertThat(rows.getValue()).startsWith(count.getValue());
+    }
+
     // ==================== 收货单列表 ====================
 
     @Nested

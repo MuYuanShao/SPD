@@ -55,7 +55,9 @@ final class ProductApprovalMapper {
                 rs.getInt("is_key_monitored") == 1,
                 formatRecordTimestamp(rs.getTimestamp("create_time")),
                 formatRecordTimestamp(rs.getTimestamp("update_time")),
-                rs.getString("spec_model")
+                rs.getString("spec_model"),
+                rs.getString("generic_name"),
+                rs.getString("alias_name")
         );
     }
 
@@ -122,7 +124,9 @@ final class ProductApprovalMapper {
                 !rs.getBoolean("has_saved_diff"),
                 !rs.getBoolean("has_items") && rs.getObject("original_product_id") == null,
                 formatRecordTimestamp(rs.getTimestamp("create_time")),
-                formatRecordTimestamp(rs.getTimestamp("update_time"))
+                formatRecordTimestamp(rs.getTimestamp("update_time")),
+                rs.getString("generic_name"),
+                rs.getString("alias_name")
         );
     }
 

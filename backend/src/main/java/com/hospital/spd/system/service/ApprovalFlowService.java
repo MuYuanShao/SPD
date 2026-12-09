@@ -26,7 +26,6 @@ public class ApprovalFlowService {
     private static final List<ApprovalFlowNodeOption> DEFAULT_NODES = List.of(
             new ApprovalFlowNodeOption("pending-product-catalog", "待审批目录", "initial-review", "目录顺序审批"),
             new ApprovalFlowNodeOption("purchase-management", "采购管理", "demand-review", "采购需求审核"),
-            new ApprovalFlowNodeOption("purchase-management", "采购管理", "plan-approval", "采购计划审批"),
             new ApprovalFlowNodeOption("purchase-management", "采购管理", "order-approval", "采购订单审批"),
             new ApprovalFlowNodeOption("receiving-acceptance", "收货验收", "receiving-approval", "收货验收审批"),
             new ApprovalFlowNodeOption("department-requisition", "科室申领", "requisition-approval", "申领审批"),
@@ -47,7 +46,11 @@ public class ApprovalFlowService {
     public List<ApprovalFlowRow> list(String featureCode, String keyword, String status) {
         OperatorContext operator = operatorContextProvider.current();
         List<Object> args = new ArrayList<>();
-        StringBuilder where = new StringBuilder(" WHERE af.deleted = 0 AND NOT (af.feature_code = 'pending-product-catalog' AND af.node_code = 'final-review')");
+        StringBuilder where = new StringBuilder("""
+                WHERE af.deleted = 0
+                  AND NOT (af.feature_code = 'pending-product-catalog' AND af.node_code = 'final-review')
+                  AND NOT (af.feature_code = 'purchase-management' AND af.node_code = 'plan-approval')
+                """);
         if (featureCode != null && !featureCode.isBlank()) {
             where.append(" AND af.feature_code = ?");
             args.add(featureCode.trim());

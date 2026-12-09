@@ -36,6 +36,7 @@ import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.never;
 
 @ExtendWith(MockitoExtension.class)
@@ -168,26 +169,6 @@ class PurchaseOrderServiceTest {
             Map<String, Object> result = service.listOrders(params);
 
             assertThat(((Number) result.get("total")).intValue()).isZero();
-        }
-    }
-
-    // ==================== 采购计划列表 ====================
-
-    @Nested
-    @DisplayName("listPlans() 采购计划明细查询")
-    class ListPlansTest {
-
-        @Test
-        @DisplayName("返回商品、价格、配送商及来源科室库房字段")
-        void shouldReturnCompletePlanDetailFields() {
-            when(jdbcTemplate.queryForObject(anyString(), eq(Long.class), any(Object[].class))).thenReturn(1L);
-            when(jdbcTemplate.queryForList(argThat(sql -> sql.contains("AS itemCount") && sql.contains("AS supplierCount") && sql.contains("AS initiatingDeptName")),
-                    any(Object[].class))).thenReturn(List.of(Map.of("planNo","JH20260825001","itemCount",2L,"supplierCount",2L)));
-
-            Map<String, Object> result = service.listPlans(Map.of("page", "1", "size", "20"));
-
-            assertThat(result.get("total")).isEqualTo(1L);
-            assertThat(result.get("rows")).asList().hasSize(1);
         }
     }
 
@@ -711,90 +692,46 @@ class PurchaseOrderServiceTest {
         }
     }
 
-    @Nested
-    @DisplayName("采购计划相关方法")
-    class PlanTest {
+    @Test
+    void finalDemandReviewCreatesOneOrderPerSupplier() {
+        String demandNo = "XQ202612090001";
+        when(jdbcTemplate.queryForObject(contains("COUNT(*) FROM purchase_demand"), eq(Long.class), any(Object[].class)))
+                .thenReturn(2L);
+        when(jdbcTemplate.queryForList(contains("demand_status AS demandStatus"), eq(demandNo)))
+                .thenReturn(List.of(Map.of("demandId", 10L, "demandStatus", "pending_review")));
+        when(jdbcTemplate.queryForList(contains("pd.approved_quantity AS quantity"), eq(demandNo)))
+                .thenReturn(List.of(demandLine(10L, 1L), demandLine(20L, 2L)));
+        when(support.nextNo(DocumentKind.PURCHASE_ORDER)).thenReturn("CG-A", "CG-B");
+        mockKeyHolderInsert(jdbcTemplate, 30L);
+        when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(2);
 
-        @Test
-        @DisplayName("listPlans 成功返回分页列表")
-        void shouldReturnPlanList() {
-            Map<String, String> params = Map.of("page", "1", "size", "20");
-            when(jdbcTemplate.queryForObject(anyString(), eq(Long.class), any(Object[].class))).thenReturn(5L);
-            when(jdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(
-                    Map.of("planId", 1L, "planNo", "JH20260601001", "planStatus", "draft")
-            ));
+        var result = service.performDemandAction(demandNo, new PurchaseOrderActionRequest("approve", null));
 
-            Map<String, Object> result = service.listPlans(params);
-
-            assertThat((List<?>) result.get("rows")).hasSize(1);
-            assertThat(result.get("total")).isEqualTo(5L);
-        }
-
-        @Test
-        @DisplayName("createPlanFromDemands 成功生成采购计划")
-        void shouldCreatePlanFromDemandsSuccessfully() {
-            Map<String, Object> request = Map.of(
-                    "remark", "由需求生成",
-                    "demandNos", List.of("XQ20260601001")
-            );
-            when(jdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(
-                    Map.ofEntries(Map.entry("demand_id",20L),Map.entry("demand_no","XQ20260601001"),Map.entry("product_id",10L),
-                            Map.entry("supplier_id",1L),Map.entry("approved_quantity",BigDecimal.valueOf(100)),Map.entry("unit","支"),
-                            Map.entry("purchase_price",BigDecimal.ONE),Map.entry("product_status",1),Map.entry("product_deleted",0),
-                            Map.entry("supplier_status",1),Map.entry("supplier_deleted",0))
-            ));
-            when(support.nextNo(any(DocumentKind.class)))
-                    .thenReturn("JH20260601001");
-            mockKeyHolderInsert(jdbcTemplate, 30L);
-            when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
-
-            Map<String, Object> result = service.createPlanFromDemands(request);
-
-            assertThat(result.get("createdPlans")).isEqualTo(1);
-            assertThat(result.get("planNos")).isEqualTo(List.of("JH20260601001"));
-        }
-
-        @Test
-        @DisplayName("createPlanFromDemands 无已审核需求时抛出异常")
-        void shouldThrowWhenNoApprovedDemands() {
-            Map<String, Object> request = Map.of();
-
-            assertThatThrownBy(() -> service.createPlanFromDemands(request))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("请选择已审核需求");
-            verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
-        }
-
-        @Test
-        @DisplayName("最终计划审批返回全部自动生成订单")
-        void shouldApprovePlan() throws Exception {
-            var plans=mockPlans();var request=new PurchaseOrderActionRequest("approve",null);
-            when(plans.action("JH001",request)).thenReturn(Map.of("status","executed","orderNos",List.of("CG-A","CG-B")));
-            assertThat(service.performPlanAction("JH001",request)).containsEntry("status","executed").containsEntry("orderNos",List.of("CG-A","CG-B"));
-            verify(plans).action("JH001",request);
-        }
-
-        @Test
-        @DisplayName("旧执行入口调用同一计划拆单边界")
-        void shouldExecutePlanAndCreateOrder() throws Exception {
-            var plans=mockPlans();var request=new PurchaseOrderActionRequest("execute",null);
-            when(plans.action("JH001",request)).thenReturn(Map.of("status","executed","orderNos",List.of("CG-A","CG-B")));
-            assertThat(service.performPlanAction("JH001",request)).containsEntry("orderNos",List.of("CG-A","CG-B"));
-        }
-
-        @Test
-        @DisplayName("驳回计划不触发订单生成")
-        void shouldRejectPlan() throws Exception {
-            var plans=mockPlans();var request=new PurchaseOrderActionRequest("reject","不需要");
-            when(plans.action("JH001",request)).thenReturn(Map.of("status","rejected","orderNos",List.of()));
-            assertThat(service.performPlanAction("JH001",request)).containsEntry("status","rejected").containsEntry("orderNos",List.of());
-        }
-
+        assertThat(result).containsEntry("status", "ordered").containsEntry("orderNos", List.of("CG-A", "CG-B"));
+        verify(support, times(2)).nextNo(DocumentKind.PURCHASE_ORDER);
+        verify(jdbcTemplate, times(2)).update(any(org.springframework.jdbc.core.PreparedStatementCreator.class), any(KeyHolder.class));
+        verify(jdbcTemplate).update(contains("SET demand_status = 'ordered'"), eq(demandNo));
     }
 
-    private MixedPurchasePlanService mockPlans() throws Exception {
-        var plans=org.mockito.Mockito.mock(MixedPurchasePlanService.class);
-        var field=PurchaseOrderService.class.getDeclaredField("mixedPlans");field.setAccessible(true);field.set(service,plans);return plans;
+    @Test
+    void repeatedApprovalReturnsExistingOrderNumbersWithoutCreatingOrders() {
+        String demandNo = "XQ202612090001";
+        when(jdbcTemplate.queryForObject(contains("COUNT(*) FROM purchase_demand"), eq(Long.class), any(Object[].class)))
+                .thenReturn(1L);
+        when(jdbcTemplate.queryForList(contains("demand_status AS demandStatus"), eq(demandNo)))
+                .thenReturn(List.of(Map.of("demandId", 10L, "demandStatus", "ordered")));
+        when(jdbcTemplate.queryForList(contains("source_demand_no"), eq(String.class), eq(demandNo)))
+                .thenReturn(List.of("CG-A"));
+
+        assertThat(service.performDemandAction(demandNo, new PurchaseOrderActionRequest("approve", null)))
+                .containsEntry("status", "ordered").containsEntry("orderNos", List.of("CG-A"));
+        verify(support, never()).nextNo(any(DocumentKind.class));
+    }
+
+    private Map<String, Object> demandLine(long productId, long supplierId) {
+        return Map.of("product_id", productId, "product_name", "测试商品", "supplier_id", supplierId,
+                "quantity", BigDecimal.TEN, "unit", "支", "purchase_price", BigDecimal.ONE,
+                "product_status", 1, "product_deleted", 0, "supplier_status", 1, "supplier_deleted", 0);
     }
 
     // ==================== 辅助方法 ====================

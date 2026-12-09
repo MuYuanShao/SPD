@@ -1,6 +1,7 @@
 package com.hospital.spd.supplychain.service;
 
 import com.hospital.spd.common.PageRequest;
+import com.hospital.spd.common.QuantityRules;
 import com.hospital.spd.common.PageResponse;
 import com.hospital.spd.common.DataScopeService;
 import com.hospital.spd.common.OperatorContext;
@@ -10,6 +11,7 @@ import com.hospital.spd.supplychain.PurchaseOrderActionRequest;
 import com.hospital.spd.supplychain.PurchaseOrderItemRequest;
 import com.hospital.spd.supplychain.PurchaseOrderRequest;
 import com.hospital.spd.supplychain.SupplyChainSupport;
+import com.hospital.spd.system.service.FieldOptionService;
 import static com.hospital.spd.common.service.DocumentKind.*;
 import static com.hospital.spd.common.SqlHelper.isBlank;
 import static com.hospital.spd.common.SqlHelper.nullIfBlank;
@@ -33,24 +35,20 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Coordinates purchase demands, plans, orders, and order status transitions before receiving.
+ * Coordinates purchase demands, orders, and order status transitions before receiving.
  */
 @Service
 public class PurchaseOrderService {
-    @org.springframework.beans.factory.annotation.Autowired(required=false)
-    private com.hospital.spd.integration.McpPhase3Outbox phase3Outbox;
-
-
     private static final List<Integer> SMART_REPLENISHMENT_PERIOD_DAYS = List.of(5, 15, 30, 45, 60);
 
     private final JdbcTemplate jdbcTemplate;
     private final SupplyChainSupport support;
     private final PurchaseFlowCommandRunner purchaseFlow;
-    private final MixedPurchasePlanService mixedPlans;
     private final DataScopeService dataScopeService;
     private final OperatorContextProvider operatorContextProvider;
     private final PurchasePermissionGuard permissionGuard;
     private final AuditLogService auditLogService;
+    private final FieldOptionService fieldOptions;
 
     public PurchaseOrderService(JdbcTemplate jdbcTemplate, SupplyChainSupport support) {
         this(jdbcTemplate, support, OperatorContext::system, new DataScopeService(OperatorContext::system));
@@ -73,8 +71,8 @@ public class PurchaseOrderService {
         this.operatorContextProvider = operatorContextProvider;
         this.permissionGuard = new PurchasePermissionGuard(jdbcTemplate, operatorContextProvider);
         this.auditLogService = new AuditLogService(jdbcTemplate, operatorContextProvider);
-        this.mixedPlans = new MixedPurchasePlanService(jdbcTemplate, support, operatorContextProvider, dataScopeService);
-        this.purchaseFlow = new PurchaseFlowCommandRunner(jdbcTemplate, operatorContextProvider, this::createOrderFromPlan);
+        this.fieldOptions = new FieldOptionService(jdbcTemplate);
+        this.purchaseFlow = new PurchaseFlowCommandRunner(jdbcTemplate, operatorContextProvider);
     }
 
     // ==================== 采购订单 ====================
@@ -86,6 +84,10 @@ public class PurchaseOrderService {
                  WHERE 1 = 1
                 """);
         appendLike(where, args, "po.order_no", params.get("orderNo"));
+        if (!isBlank(params.get("demandNo"))) {
+            where.append(" AND po.source_demand_no = ?");
+            args.add(params.get("demandNo").trim());
+        }
         appendLike(where, args, "s.supplier_name", params.get("supplierName"));
         if (!isBlank(params.get("status"))) {
             where.append(" AND po.order_status = ?");
@@ -482,48 +484,104 @@ public class PurchaseOrderService {
             case "reject" -> "purchase-demand:reject";
             default -> throw new IllegalArgumentException("purchase demand action is invalid");
         });
-        return purchaseFlow.runDemandAction(demandNo, request);
-    }
+        List<Object> scopeArgs = new ArrayList<>(List.of(demandNo));
+        StringBuilder allowed = new StringBuilder(" WHERE pd.demand_no = ?");
+        dataScopeService.appendScope(allowed, scopeArgs, "pd.dept_id", "pd.create_by");
+        Long visible = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM purchase_demand pd" + allowed,
+                Long.class, scopeArgs.toArray());
+        if (visible == null || visible == 0) {
+            throw new IllegalArgumentException("采购需求不存在或无权访问");
+        }
 
-    // ==================== 采购计划 ====================
-
-    public Map<String, Object> listPlans(Map<String, String> params) {
-        permissionGuard.require("purchase-management");
-        return mixedPlans.list(params);
-    }
-
-    public Map<String,Object> getPlanDetail(String planNo) {
-        permissionGuard.require("purchase-management");
-        return mixedPlans.detail(planNo);
-    }
-
-    @Transactional
-    public Map<String,Object> updatePlanSupplier(String planNo,long itemId,long supplierId) {
-        permissionGuard.require("purchase-demand:convert-plan");
-        mixedPlans.supplier(planNo,itemId,supplierId);
-        if(phase3Outbox!=null)phase3Outbox.capturePlan(planNo);
-        return mixedPlans.detail(planNo);
-    }
-
-    @Transactional
-    public Map<String, Object> createPlanFromDemands(Map<String, Object> request) {
-        permissionGuard.require("purchase-demand:convert-plan");
-        var result=mixedPlans.create(request);
-        if(phase3Outbox!=null)phase3Outbox.capturePlan(result.get("planNo").toString());
+        Map<String, Object> result = purchaseFlow.runDemandAction(demandNo, request);
+        if (!"approve".equals(request.action().trim())) return result;
+        if ("approved".equals(result.get("status"))) {
+            result.put("orderNos", createOrdersFromDemand(demandNo));
+            result.put("status", "ordered");
+        } else if ("ordered".equals(result.get("status"))) {
+            result.put("orderNos", jdbcTemplate.queryForList(
+                    "SELECT order_no FROM purchase_order WHERE source_demand_no = ? ORDER BY purchase_order_id FOR SHARE",
+                    String.class, demandNo));
+        }
         return result;
     }
 
-    @Transactional
-    public Map<String, Object> performPlanAction(String planNo, PurchaseOrderActionRequest request) {
-        permissionGuard.require(switch (request.action() == null ? "" : request.action().trim()) {
-            case "approve" -> "purchase-plan:approve";
-            case "reject" -> "purchase-plan:reject";
-            case "execute" -> "purchase-plan:execute";
-            default -> throw new IllegalArgumentException("purchase plan action is invalid");
-        });
-        var result=mixedPlans.action(planNo,request);
-        if(phase3Outbox!=null)phase3Outbox.capturePlan(planNo);
-        return result;
+    private List<String> createOrdersFromDemand(String demandNo) {
+        var lines = jdbcTemplate.queryForList("""
+                SELECT pd.product_id, pd.approved_quantity AS quantity, pd.create_by,
+                       p.product_name, p.unit, p.purchase_price, p.supplier_id,
+                       p.status AS product_status, p.deleted AS product_deleted,
+                       s.status AS supplier_status, s.deleted AS supplier_deleted
+                  FROM purchase_demand pd
+                  JOIN product p ON p.product_id = pd.product_id
+                  LEFT JOIN supplier s ON s.supplier_id = p.supplier_id
+                 WHERE pd.demand_no = ? AND pd.demand_status = 'approved'
+                 ORDER BY pd.demand_id FOR UPDATE
+                """, demandNo);
+        if (lines.isEmpty()) throw new IllegalArgumentException("采购需求没有可转订单的明细");
+
+        var groups = new LinkedHashMap<Long, List<Map<String, Object>>>();
+        for (var line : lines) {
+            String name = String.valueOf(line.get("product_name"));
+            if (!Objects.equals(line.get("product_status"), 1) || !Objects.equals(line.get("product_deleted"), 0)
+                    || !(line.get("supplier_id") instanceof Number supplierId)
+                    || !Objects.equals(line.get("supplier_status"), 1) || !Objects.equals(line.get("supplier_deleted"), 0)) {
+                throw new IllegalArgumentException(name + "的商品或供应商无效，请维护医院目录后重试");
+            }
+            QuantityRules.positive((BigDecimal) line.get("quantity"), "审核数量");
+            if (isBlank(stringValue(line.get("unit"))) || !(line.get("purchase_price") instanceof BigDecimal price)
+                    || price.signum() < 0) {
+                throw new IllegalArgumentException(name + "缺少有效的采购单价或单位");
+            }
+            groups.computeIfAbsent(supplierId.longValue(), id -> new ArrayList<>()).add(line);
+        }
+
+        Long approver = operatorContextProvider.current().userId();
+        Object owner = lines.get(0).get("create_by");
+        List<String> orderNos = new ArrayList<>();
+        for (var group : groups.entrySet()) {
+            String orderNo = support.nextNo(PURCHASE_ORDER);
+            BigDecimal total = group.getValue().stream().map(PurchaseOrderService::demandLineAmount)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            KeyHolder key = new GeneratedKeyHolder();
+            jdbcTemplate.update(connection -> {
+                var statement = connection.prepareStatement("""
+                        INSERT INTO purchase_order (order_no, supplier_id, order_source, order_status, total_amount,
+                            expected_arrival_date, create_by, approve_by, approve_time, purchase_type, source_demand_no)
+                        VALUES (?, ?, 'demand', 'approved', ?, DATE_ADD(CURRENT_DATE, INTERVAL 7 DAY), ?, ?, NOW(), 'regular', ?)
+                        """, Statement.RETURN_GENERATED_KEYS);
+                statement.setString(1, orderNo);
+                statement.setLong(2, group.getKey());
+                statement.setBigDecimal(3, total);
+                statement.setObject(4, owner == null ? approver : owner);
+                statement.setObject(5, approver);
+                statement.setString(6, demandNo);
+                return statement;
+            }, key);
+            long orderId = Objects.requireNonNull(key.getKey()).longValue();
+            for (var line : group.getValue()) {
+                jdbcTemplate.update("""
+                        INSERT INTO purchase_order_item (purchase_order_id, product_id, quantity, unit,
+                            estimated_unit_price, amount, received_quantity)
+                        VALUES (?, ?, ?, ?, ?, ?, 0)
+                        """, orderId, line.get("product_id"), line.get("quantity"), line.get("unit"),
+                        line.get("purchase_price"), demandLineAmount(line));
+            }
+            appendTracking(orderId, "approved_from_demand", "approved", "来源采购需求：" + demandNo);
+            writeAudit("approved_from_demand", orderId, orderNo, "来源采购需求：" + demandNo);
+            orderNos.add(orderNo);
+        }
+        int changed = jdbcTemplate.update("""
+                UPDATE purchase_demand SET demand_status = 'ordered'
+                 WHERE demand_no = ? AND demand_status = 'approved'
+                """, demandNo);
+        if (changed != lines.size()) throw new IllegalStateException("采购需求状态已变化，请刷新重试");
+        writeAudit("demand_to_order", taskNoNumeric(demandNo), demandNo, String.join("、", orderNos));
+        return orderNos;
+    }
+
+    private static BigDecimal demandLineAmount(Map<String, Object> line) {
+        return ((BigDecimal) line.get("quantity")).multiply((BigDecimal) line.get("purchase_price"));
     }
 
     // ==================== 跟踪与选项 ====================
@@ -536,11 +594,18 @@ public class PurchaseOrderService {
 
     /** 科室目录仅限定科室入口，普通新增始终查询启用的医院商品目录。 */
     public Map<String, Object> listSelectableProducts(Map<String, String> params) {
-        permissionGuard.require("purchase-demand:create");
+        boolean orderSelection = "order".equals(params.get("scope"));
+        permissionGuard.require(orderSelection ? "purchase-order:create" : "purchase-demand:create");
         PageRequest pageReq = PageRequest.from(params);
         List<Object> args = new ArrayList<>();
         StringBuilder where = new StringBuilder(" WHERE p.deleted = 0 AND p.status = 1");
-        if ("department".equals(params.get("scope"))) {
+        if (orderSelection) {
+            if (isBlank(params.get("supplierName"))) {
+                throw new IllegalArgumentException("请先选择供应商");
+            }
+            where.append(" AND p.supplier_id = ?");
+            args.add(findSupplierId(params.get("supplierName")));
+        } else if ("department".equals(params.get("scope"))) {
             if (isBlank(params.get("deptCode"))) {
                 throw new IllegalArgumentException("目前没有选择发起科室，请先选择发起科室");
             }
@@ -570,10 +635,16 @@ public class PurchaseOrderService {
         rowArgs.add(pageReq.offset());
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
                 SELECT p.product_code AS productCode, p.product_name AS productName,
-                       p.spec_model AS specModel, p.unit, p.purchase_price AS purchasePrice
+                       p.spec_model AS specModel, m.manufacturer_name AS manufacturerName,
+                       p.unit, p.purchase_price AS purchasePrice
                   FROM product p
+                  LEFT JOIN manufacturer m ON m.manufacturer_id = p.manufacturer_id
                 """ + where + " ORDER BY p.product_code, p.product_id LIMIT ? OFFSET ?", rowArgs.toArray());
         return PageResponse.of(rows, total == null ? 0 : total, pageReq);
+    }
+
+    public List<Map<String, Object>> purchaseSourceOptions() {
+        return fieldOptions.activeOptions("purchase_source");
     }
 
     public Map<String, Object> getOptions() {
@@ -718,10 +789,6 @@ public class PurchaseOrderService {
     }
 
     // ==================== 私有辅助方法 ====================
-
-    private String createOrderFromPlan(String planNo, Map<String, Object> plan) {
-        return mixedPlans.createOrders(planNo,plan);
-    }
 
     private void insertItems(Long orderId, List<PurchaseOrderItemRequest> items) {
         for (PurchaseOrderItemRequest item : items) {

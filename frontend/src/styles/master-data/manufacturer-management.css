@@ -1,3 +1,55 @@
+.master-page .manufacturer-management-list-card .md-table-toolbar-main {
+  flex: 1 1 100%;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.manufacturer-list-summary,
+.manufacturer-list-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.manufacturer-list-summary small {
+  color: var(--spd-p-text-muted);
+}
+
+.manufacturer-management-list-card .manufacturer-single-line {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.manufacturer-management-list-card.spd-unified-list .ulc-table .el-table__cell > .cell {
+  line-height: 1.4;
+}
+
+.manufacturer-management-list-card.spd-unified-list .ulc-actions {
+  gap: 6px;
+}
+
+.manufacturer-management-list-card.spd-unified-list .ulc-action {
+  min-height: 26px;
+  border-radius: 4px;
+}
+
+.manufacturer-management-list-card.spd-unified-list .ulc-action:not(.is-danger):not(:hover) {
+  border-color: var(--spd-p-border-strong);
+  background: var(--spd-p-bg);
+  color: var(--spd-p-text-secondary);
+}
+
+@media (max-width: 1100px) {
+  .master-page .manufacturer-management-list-card .md-table-toolbar-main {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
 .manufacturer-management-panel {
   gap: 12px;
   border-color: var(--spd-p-primary-border);

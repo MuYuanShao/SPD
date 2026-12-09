@@ -94,6 +94,8 @@ const detailSections = computed<DetailSection[]>(() => {
       fields: [
         { label: '商品编码', value: displayValue(item.productCode), emphasis: true },
         { label: '商品名称', value: displayValue(item.productName), emphasis: true },
+        { label: '商品通用名', value: displayValue(item.genericName), emphasis: false },
+        { label: '商品别名', value: displayValue(item.aliasName), emphasis: false },
         { label: '规格型号', value: displayValue(item.specModel) },
         { label: '品牌', value: displayValue(item.brand) },
         { label: '商品分类', value: displayValue(item.categoryName) },

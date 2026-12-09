@@ -139,7 +139,7 @@ public class ProductApprovalService {
     public PendingProductApplicationDetail getDetail(String applicationNo) {
         return jdbcTemplate.queryForObject("""
                         SELECT a.application_id, a.approval_round, a.application_no, a.application_type, a.approval_status,
-                               a.product_name, a.product_code, a.spec_model, a.brand, a.manufacturer_name,
+                               a.product_name, a.generic_name, a.alias_name, a.product_code, a.spec_model, a.brand, a.manufacturer_name,
                                COALESCE(s.supplier_name, a.supplier_name, '') AS supplier_name,
                                a.unit, a.purchase_price, a.retail_price, a.min_purchase_qty, a.purchase_unit,
                                a.conversion_rate, a.purchase_package_qty, a.udi_code, a.registration_no, a.registration_expire_date,
@@ -275,11 +275,8 @@ public class ProductApprovalService {
             args.add(TYPE_MAP.get(applicationTypeFilter));
         }
         if (!isBlank(keyword)) {
-            whereClause.append(" AND (a.application_no LIKE ? OR a.product_name LIKE ? OR a.manufacturer_name LIKE ? OR COALESCE(s.supplier_name, a.supplier_name, '') LIKE ?)");
-            args.add("%" + keyword.trim() + "%");
-            args.add("%" + keyword.trim() + "%");
-            args.add("%" + keyword.trim() + "%");
-            args.add("%" + keyword.trim() + "%");
+            whereClause.append(" AND (a.application_no LIKE ? OR a.product_name LIKE ? OR a.generic_name LIKE ? OR a.alias_name LIKE ? OR a.manufacturer_name LIKE ? OR COALESCE(s.supplier_name, a.supplier_name, '') LIKE ?)");
+            args.addAll(java.util.Collections.nCopies(6, "%" + keyword.trim() + "%"));
         }
 
         List<String> statusOptions = export ? List.of() : approvalStatusOptions(applicationType, scope, whereClause.toString(), args);
@@ -305,7 +302,7 @@ public class ProductApprovalService {
             queryArgs.add(pageReq.offset());
         }
         List<PendingProductApplicationRow> rows = jdbcTemplate.query("""
-                        SELECT a.application_no, a.application_type, a.change_diff, a.product_name, a.product_code,
+                        SELECT a.application_no, a.application_type, a.change_diff, a.product_name, a.generic_name, a.alias_name, a.product_code,
                                a.spec_model, a.brand, a.registration_no, a.registration_expire_date,
                                a.production_license_no, a.business_license_no, a.manufacturer_name,
                                COALESCE(s.supplier_name, a.supplier_name, '') AS supplier_name,
@@ -451,9 +448,9 @@ public class ProductApprovalService {
     public Map<String, Object> sourceProducts(String keyword, Map<String, String> params) {
         PageRequest page = PageRequest.from(params);
         String term = isBlank(keyword) ? "" : keyword.trim();
-        String where = term.isEmpty() ? "" : " AND (p.product_code LIKE ? OR p.product_name LIKE ? OR p.spec_model LIKE ?)";
+        String where = term.isEmpty() ? "" : " AND (p.product_code LIKE ? OR p.product_name LIKE ? OR p.generic_name LIKE ? OR p.alias_name LIKE ? OR p.spec_model LIKE ?)";
         Object[] filterArgs = term.isEmpty() ? new Object[0]
-                : new Object[]{"%" + term + "%", "%" + term + "%", "%" + term + "%"};
+                : java.util.Collections.nCopies(5, "%" + term + "%").toArray();
         Long total = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM product p WHERE p.deleted = 0" + where,
                 Long.class, filterArgs);
@@ -461,7 +458,7 @@ public class ProductApprovalService {
         args.add(page.size());
         args.add(page.offset());
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
-                SELECT p.product_code AS productCode, p.product_name AS productName,
+                SELECT p.product_code AS productCode, p.product_name AS productName, p.generic_name AS genericName, p.alias_name AS aliasName,
                        p.spec_model AS specModel, p.unit, p.purchase_price AS purchasePrice,
                        p.status, COALESCE(m.manufacturer_name, '') AS manufacturerName,
                        COALESCE(s.supplier_name, '') AS supplierName
@@ -475,7 +472,7 @@ public class ProductApprovalService {
 
     public Map<String, Object> sourceProduct(String productCode) {
         return jdbcTemplate.queryForMap("""
-                SELECT p.product_code AS productCode, p.product_name AS productName, p.spec_model AS specModel,
+                SELECT p.product_code AS productCode, p.product_name AS productName, p.generic_name AS genericName, p.alias_name AS aliasName, p.spec_model AS specModel,
                        COALESCE(p.brand,'') AS brand, COALESCE(m.manufacturer_name,'') AS manufacturerName,
                        COALESCE(s.supplier_name,'') AS supplierName, p.unit, p.purchase_price AS purchasePrice,
                        p.retail_price AS retailPrice, p.min_purchase_qty AS minPurchaseQty,
@@ -533,7 +530,7 @@ public class ProductApprovalService {
 
         jdbcTemplate.update("""
                 INSERT INTO pending_product_application (
-                  application_no, application_type, supplier_id, product_name, product_code, spec_model,
+                  application_no, application_type, supplier_id, product_name, generic_name, alias_name, product_code, spec_model,
                   supplier_name, brand, manufacturer_id, manufacturer_name, category_id, unit, purchase_price, retail_price,
                   min_purchase_qty, purchase_unit, conversion_rate, purchase_package_qty, udi_code, registration_no,
                   registration_expire_date, production_license_no, business_license_no,
@@ -541,7 +538,7 @@ public class ProductApprovalService {
                   first_category, second_category, third_category, is_chargeable, tender_sub_code,
                   qualification_attachment_count, is_high_value, is_cold_chain, is_quota_managed, is_key_monitored,
                   storage_condition, product_snapshot, change_diff, approval_status, submit_by, submit_time
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                   JSON_OBJECT('source','manual','changeReason', ?), JSON_OBJECT('changeReason', ?),
                   ?, ?, NOW())
                 """,
@@ -549,6 +546,8 @@ public class ProductApprovalService {
                 applicationType,
                 supplierId,
                 request.productName().trim(),
+                request.genericName() == null ? null : request.genericName().trim(),
+                request.aliasName() == null ? null : request.aliasName().trim(),
                 productCode,
                 request.specModel().trim(),
                 nullIfBlank(request.supplierName()),
@@ -807,7 +806,7 @@ public class ProductApprovalService {
 
         jdbcTemplate.update("""
                 UPDATE pending_product_application
-                   SET application_type = ?, supplier_id = ?, supplier_name = ?, product_name = ?, product_code = ?,
+                   SET application_type = ?, supplier_id = ?, supplier_name = ?, product_name = ?, generic_name = COALESCE(?, generic_name), alias_name = COALESCE(?, alias_name), product_code = ?,
                        spec_model = ?, brand = ?, manufacturer_id = ?, manufacturer_name = ?,
                        category_id = ?, unit = ?, purchase_price = ?, retail_price = ?,
                        min_purchase_qty = ?, purchase_unit = ?, conversion_rate = ?, purchase_package_qty = ?,
@@ -830,6 +829,8 @@ public class ProductApprovalService {
                 supplierId,
                 nullIfBlank(request.supplierName()),
                 request.productName().trim(),
+                request.genericName() == null ? null : request.genericName().trim(),
+                request.aliasName() == null ? null : request.aliasName().trim(),
                 productCode,
                 request.specModel().trim(),
                 nullIfBlank(request.brand()),
@@ -953,7 +954,7 @@ public class ProductApprovalService {
 
         jdbcTemplate.update("""
                 UPDATE pending_product_application
-                   SET supplier_id = ?, supplier_name = ?, product_name = ?, product_code = ?,
+                   SET supplier_id = ?, supplier_name = ?, product_name = ?, generic_name = COALESCE(?, generic_name), alias_name = COALESCE(?, alias_name), product_code = ?,
                        spec_model = ?, brand = ?, manufacturer_id = ?, manufacturer_name = ?,
                        category_id = ?, unit = ?, purchase_price = ?, retail_price = ?,
                        min_purchase_qty = ?, purchase_unit = ?, conversion_rate = ?, purchase_package_qty = ?,
@@ -969,6 +970,8 @@ public class ProductApprovalService {
                 supplierId,
                 nullIfBlank(request.supplierName()),
                 request.productName().trim(),
+                request.genericName() == null ? null : request.genericName().trim(),
+                request.aliasName() == null ? null : request.aliasName().trim(),
                 productCode,
                 request.specModel().trim(),
                 nullIfBlank(request.brand()),
@@ -1254,7 +1257,7 @@ public class ProductApprovalService {
             return;
         }
         List<Map<String, Object>> products = jdbcTemplate.queryForList("""
-                SELECT p.product_name, p.spec_model, p.brand,
+                SELECT p.product_name, p.generic_name, p.alias_name, p.spec_model, p.brand,
                        COALESCE(m.manufacturer_name, '') AS manufacturer_name,
                        COALESCE(s.supplier_name, '') AS supplier_name,
                        p.unit, p.purchase_price, p.retail_price, p.min_purchase_qty,
@@ -1278,6 +1281,8 @@ public class ProductApprovalService {
         Map<String, Object> current = products.get(0);
         List<PendingProductChangeItem> changes = new ArrayList<>();
         addChange(changes, "商品名称", current.get("product_name"), request.productName());
+        if (request.genericName() != null) addChange(changes, "商品通用名", current.get("generic_name"), request.genericName());
+        if (request.aliasName() != null) addChange(changes, "商品别名", current.get("alias_name"), request.aliasName());
         addChange(changes, "规格型号", current.get("spec_model"), request.specModel());
         addChange(changes, "品牌", current.get("brand"), request.brand());
         addChange(changes, "生产厂家", current.get("manufacturer_name"), request.manufacturerName());
@@ -1400,14 +1405,14 @@ public class ProductApprovalService {
     private void writeFullCatalogProduct(String applicationNo) {
         jdbcTemplate.update("""
                 INSERT INTO product (
-                  product_code, product_name, spec_model, brand, manufacturer_id, supplier_id, category_id,
+                  product_code, product_name, generic_name, alias_name, spec_model, brand, manufacturer_id, supplier_id, category_id,
                   unit, purchase_price, retail_price, min_purchase_qty, purchase_unit, conversion_rate, purchase_package_qty,
                   udi_code, registration_no, registration_expire_date, production_license_no, business_license_no,
                   is_volume_based, is_centralized_procurement, is_domestic, contract_code,
                   first_category, second_category, third_category, is_chargeable, tender_sub_code,
                   is_high_value, is_cold_chain, is_quota_managed, is_key_monitored, storage_condition, status
                 )
-                SELECT product_code, product_name, spec_model, brand, manufacturer_id, supplier_id,
+                SELECT product_code, product_name, generic_name, alias_name, spec_model, brand, manufacturer_id, supplier_id,
                        COALESCE(category_id, ?), unit, COALESCE(purchase_price, 0), retail_price,
                        COALESCE(min_purchase_qty, 1), purchase_unit, COALESCE(conversion_rate, 1), purchase_package_qty,
                        udi_code, registration_no, registration_expire_date, production_license_no,
@@ -1420,6 +1425,8 @@ public class ProductApprovalService {
                   FROM pending_product_application
                  WHERE application_no = ?
                 ON DUPLICATE KEY UPDATE product_name = VALUES(product_name),
+                  generic_name = COALESCE(VALUES(generic_name), product.generic_name),
+                  alias_name = COALESCE(VALUES(alias_name), product.alias_name),
                   spec_model = VALUES(spec_model), brand = VALUES(brand),
                   manufacturer_id = VALUES(manufacturer_id), supplier_id = VALUES(supplier_id),
                   category_id = VALUES(category_id),
@@ -1513,6 +1520,10 @@ public class ProductApprovalService {
                    AND JSON_UNQUOTE(JSON_EXTRACT(a.product_snapshot, '$.source')) = 'hospital'
                    AND NOT (
                      p.product_name <=> JSON_UNQUOTE(JSON_EXTRACT(a.product_snapshot, '$.productName'))
+                     AND (NOT JSON_CONTAINS_PATH(a.product_snapshot, 'one', '$.genericName')
+                       OR JSON_EXTRACT(JSON_OBJECT('value', p.generic_name), '$.value') <=> JSON_EXTRACT(a.product_snapshot, '$.genericName'))
+                     AND (NOT JSON_CONTAINS_PATH(a.product_snapshot, 'one', '$.aliasName')
+                       OR JSON_EXTRACT(JSON_OBJECT('value', p.alias_name), '$.value') <=> JSON_EXTRACT(a.product_snapshot, '$.aliasName'))
                      AND p.spec_model <=> JSON_UNQUOTE(JSON_EXTRACT(a.product_snapshot, '$.specModel'))
                      AND p.unit <=> JSON_UNQUOTE(JSON_EXTRACT(a.product_snapshot, '$.unit'))
                      AND p.purchase_price <=> CAST(JSON_UNQUOTE(JSON_EXTRACT(a.product_snapshot, '$.purchasePrice')) AS DECIMAL(18,4))

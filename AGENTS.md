@@ -157,6 +157,14 @@ Department requisition entry should first show historical department requisition
 
 ## Verification
 
+Before every Git commit, review the staged diff and run the tests and verification applicable to that commit's changes. Verify the code and files that will be committed. If the staged changes are updated after verification, rerun the checks affected by those updates before committing.
+
+Record the verification in the commit message under a `Verification` heading:
+
+- For each check run, record the exact command and its result. Include the failure details when a check fails.
+- For each applicable check that was not run, record the intended command or manual check and the specific reason it could not run.
+- If no tests apply, explain why and record the checks performed on the staged diff. Report a skipped or failed check as such.
+
 After backend changes, run focused tests when possible:
 
 ```powershell

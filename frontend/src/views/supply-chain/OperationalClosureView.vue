@@ -1915,10 +1915,10 @@ const ocPickingUniqueCodeColSettingsPop = useColSettingsPopover({
      - max-height 让表体成为独立滚动区，表头天然固定。
    ===================================================================== */
 const OCPICKINGREQUISITION_COL_DEFAULTS: ListColumnConfig[] = [
-  { key: 'requisitionNo', label: '申领单号', width: 170, visible: true, weight: 4, minWidth: 130, maxWidth: 250 },
-  { key: 'requisitionCreateTime', label: '申领单创建时间', width: 170, visible: true, weight: 3, minWidth: 130, maxWidth: 210 },
+  { key: 'requisitionNo', label: '申领单号', width: 170, visible: true, weight: 4, minWidth:  160, maxWidth: 250 },
+  { key: 'requisitionCreateTime', label: '申领单创建时间', width: 170, visible: true, weight: 3, minWidth:  160, maxWidth: 210 },
   { key: 'requisitionType', label: '申领类型', width: 120, visible: true, weight: 2, minWidth: 90, maxWidth: 160 },
-  { key: 'partialPickingTime', label: '部分拣配完成时间', width: 170, visible: true, weight: 3, minWidth: 130, maxWidth: 210 },
+  { key: 'partialPickingTime', label: '部分拣配完成时间', width: 170, visible: true, weight: 3, minWidth:  160, maxWidth: 210 },
   { key: 'deptName', label: '科室', width: 140, visible: true, weight: 3, minWidth: 110, maxWidth: 220 },
   { key: 'product', label: '商品', width: 190, visible: true, weight: 6, minWidth: 130, maxWidth: 320 },
   { key: 'applyType', label: '申请类型', width: 150, visible: true, weight: 3, minWidth: 110, maxWidth: 240 },
@@ -2606,7 +2606,7 @@ ref="ocPickingRequisitionColSettingsPopRef"
                   </template>
                   <template #default="{ row }">
                     <span class="ulc-cell-stack">
-                      <strong>{{ row.requisitionNo }}</strong>
+                      <strong class="picking-single-line" :title="String(row.requisitionNo || '')">{{ row.requisitionNo }}</strong>
                       <SpdStatusChip
                         v-if="String(row.status || '') === 'partial_picked'"
                         tone="warning"
@@ -2625,7 +2625,7 @@ ref="ocPickingRequisitionColSettingsPopRef"
                     <span class="ulc-th-text">申领单创建时间</span>
                   </template>
                   <template #default="{ row }">
-                    <span class="ulc-wrap-text">{{ formatDateTime(row.requisitionCreatedAt) }}</span>
+                    <span class="picking-single-line picking-time" :title="formatDateTime(row.requisitionCreatedAt)">{{ formatDateTime(row.requisitionCreatedAt) }}</span>
                   </template>
                 </el-table-column>
                 <el-table-column
@@ -2651,7 +2651,7 @@ ref="ocPickingRequisitionColSettingsPopRef"
                     <span class="ulc-th-text">部分拣配完成时间</span>
                   </template>
                   <template #default="{ row }">
-                    <span class="ulc-wrap-text">{{ formatDateTime(row.partialPickingCompletedAt) }}</span>
+                    <span class="picking-single-line picking-time" :title="formatDateTime(row.partialPickingCompletedAt)">{{ formatDateTime(row.partialPickingCompletedAt) }}</span>
                   </template>
                 </el-table-column>
                 <el-table-column
@@ -2664,7 +2664,7 @@ ref="ocPickingRequisitionColSettingsPopRef"
                     <span class="ulc-th-text">科室</span>
                   </template>
                   <template #default="{ row }">
-                    <span class="ulc-wrap-text">{{ row.deptName }}</span>
+                    <span class="picking-single-line" :title="row.deptName">{{ row.deptName }}</span>
                   </template>
                 </el-table-column>
                 <el-table-column
@@ -2678,8 +2678,8 @@ ref="ocPickingRequisitionColSettingsPopRef"
                   </template>
                   <template #default="{ row }">
                     <span class="ulc-cell-stack">
-                      <strong>{{ row.productName }}</strong>
-                      <span class="muted-cell">{{ row.productCode }}</span>
+                      <strong class="picking-single-line" :title="row.productName">{{ row.productName }}</strong>
+                      <span class="muted-cell picking-single-line" :title="row.productCode">{{ row.productCode }}</span>
                     </span>
                   </template>
                 </el-table-column>
@@ -2695,7 +2695,8 @@ ref="ocPickingRequisitionColSettingsPopRef"
                   <template #default="{ row }">
                     <span class="ulc-cell-stack">
                       <SpdStatusChip :tone="row.itemType === 'quota_package' ? 'primary' : 'info'" :label="itemTypeLabel(row.itemType)" />
-                      <span v-if="row.itemType === 'quota_package'" class="muted-cell">
+                      <span v-if="row.itemType === 'quota_package'" class="muted-cell picking-single-line"
+                        :title="`版本 ${row.templateVersion ?? '历史快照缺失'} · ${row.packageQuantity ?? '-'} / ${row.packageUnit ?? '-'} · 待拣 ${row.remainingPackageCount ?? '-'} 包`">
                         版本 {{ row.templateVersion ?? '历史快照缺失' }} ·
                         {{ row.packageQuantity ?? '-' }} / {{ row.packageUnit ?? '-' }}
                         · 待拣 {{ row.remainingPackageCount ?? '-' }} 包
@@ -7230,6 +7231,18 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
 .picking-panel--loose :deep(.el-table__body td.el-table__cell) { height: 64px !important; padding-block: 5px !important; }
 .picking-panel--requisition .ulc-cell-stack,
 .picking-panel--loose .ulc-cell-stack { gap: 3px; line-height: 1.35; }
+.picking-panel--requisition :deep(.el-table__body td .cell .picking-single-line) {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.picking-panel--requisition .picking-time, .picking-panel--requisition strong.picking-single-line { font-size: var(--spd-font-size-sm); }
+.picking-panel--requisition :deep(.el-table__body td .cell .ulc-cell-stack) { gap: 2px; }
+.picking-panel--requisition :deep(.el-table__body td .cell .muted-cell) { font-size: var(--spd-font-size-sm); }
 .picking-panel--loose .stocktaking-qty-input { text-align: right; font-variant-numeric: tabular-nums; }
 .picking-select { display: inline-flex; align-items: center; gap: 4px; min-height: 26px; padding: 2px 8px; border: 1px solid var(--spd-p-primary-border); border-radius: 4px; }
 .picking-select[aria-pressed='true'] { background: var(--spd-p-primary); color: var(--spd-p-text-on-primary); }

@@ -49,7 +49,8 @@ export async function fetchLooseStock(params: Record<string, string>) {
  * @returns 库存余额列表及汇总信息
  */
 export async function fetchInventoryBalances(params: Record<string, string>) {
-  return getData<PageResult<InventoryBalanceRow>>(
+  const readPage = params.sortBy ? getServerPage : getData
+  return readPage<PageResult<InventoryBalanceRow>>(
     '/inventory/balances',
     { params }
   )

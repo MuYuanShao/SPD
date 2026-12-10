@@ -41,14 +41,6 @@ const warehouseToggles = [
 const productKeyword = ref('')
 const deptResultsOpen = ref(false)
 
-const warehouseTypeOptions = computed(() => {
-  const current = props.form.warehouseType?.trim()
-  if (current && !WAREHOUSE_TYPES.includes(current as (typeof WAREHOUSE_TYPES)[number])) {
-    return [...WAREHOUSE_TYPES, current]
-  }
-  return WAREHOUSE_TYPES
-})
-
 const filteredDepartments = computed(() => {
   if (!props.form.campusName) return []
   const keyword = String(props.form.deptName ?? '').trim().toLowerCase()
@@ -174,7 +166,7 @@ function submit() {
             <span>库房类型 <em>*</em></span>
             <select v-model.trim="form.warehouseType" required>
               <option value="">请选择库房类型</option>
-              <option v-for="type in warehouseTypeOptions" :key="type" :value="type">{{ type }}</option>
+              <option v-for="type in WAREHOUSE_TYPES" :key="type" :value="type">{{ type }}</option>
             </select>
           </label>
           <label class="field-cell">

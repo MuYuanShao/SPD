@@ -359,7 +359,9 @@ public class ReceivingOrderService {
                        ro.warehouse_id AS warehouseId, ro.supplier_id AS supplierId, ro.receiver_id AS receiverId,
                        ro.receiving_status AS receivingStatus, ro.receiving_type AS receivingType,
                        ro.is_agent AS isAgent, w.dept_id AS warehouseDeptId,
-                       w.receiving_enabled AS receivingEnabled, po.order_status AS purchaseOrderStatus,
+                       w.receiving_enabled AS receivingEnabled, w.warehouse_type AS warehouseType,
+                       w.campus_name AS warehouseCampus, w.parent_id AS warehouseParentId,
+                       po.order_status AS purchaseOrderStatus,
                        po.supplier_id AS purchaseSupplierId
                  FROM receiving_order ro
                  JOIN warehouse w ON w.warehouse_id = ro.warehouse_id AND w.deleted = 0 AND w.status = 1
@@ -416,7 +418,7 @@ public class ReceivingOrderService {
             throw new IllegalArgumentException("收货单商品已变化，请刷新后重新审核");
         }
         boolean hasQualifiedInventory = approveReceiving(
-                receivingOrderId, receivingNo, warehouseId, supplierId, order.get("purchaseOrderId"));
+                receivingOrderId, receivingNo, warehouseId, supplierId, order);
         if (!hasQualifiedInventory) {
             String reason = isBlank(request.opinion())
                     ? "全部明细验收不合格"
@@ -486,6 +488,10 @@ public class ReceivingOrderService {
         List<Object> args = new ArrayList<>();
         StringBuilder where = new StringBuilder(" WHERE po.order_status IN ('approved', 'sent') AND s.deleted = 0 AND s.status = 1");
         appendLike(where, args, "CONCAT(po.order_no, ' ', s.supplier_name)", params.get("keyword"));
+        if (!isBlank(params.get("supplierId"))) {
+            where.append(" AND po.supplier_id = ?");
+            args.add(params.get("supplierId").trim());
+        }
         where.append(" AND EXISTS (SELECT 1 FROM purchase_order_item poi WHERE poi.purchase_order_id = po.purchase_order_id AND poi.received_quantity < poi.quantity)");
         Long total = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM purchase_order po JOIN supplier s ON s.supplier_id = po.supplier_id" + where,
                 Long.class, args.toArray());
@@ -508,8 +514,8 @@ public class ReceivingOrderService {
 
     public Map<String, Object> supplierOptions(Map<String, String> params) {
         permissionGuard.require("receiving-order:read");
-        return simpleOptions(params, "supplier", "supplier_id", "supplier_id AS supplierId, supplier_name AS supplierName",
-                "deleted = 0 AND status = 1", "supplier_name", "supplier_name");
+        return simpleOptions(params, "supplier", "supplier_id", "supplier_id AS supplierId, supplier_name AS supplierName, supplier_code AS supplierCode",
+                "deleted = 0 AND status = 1", "CONCAT_WS(' ', supplier_name, supplier_code)", "supplier_name, supplier_id");
     }
 
     public Map<String, Object> productOptions(Map<String, String> params) {
@@ -596,7 +602,8 @@ public class ReceivingOrderService {
     // ===== 私有辅助方法 =====
 
     private boolean approveReceiving(Long receivingOrderId, String receivingNo, Long warehouseId, Long supplierId,
-                                     Object purchaseOrderIdObject) {
+                                     Map<String, Object> order) {
+        Object purchaseOrderIdObject = order.get("purchaseOrderId");
         List<Map<String, Object>> items = jdbcTemplate.queryForList("""
                 SELECT roi.item_id AS itemId, roi.product_id AS productId, roi.production_batch_no AS productionBatchNo,
                        roi.udi_code AS udiCode, roi.purchase_order_item_id AS purchaseOrderItemId,
@@ -630,6 +637,7 @@ public class ReceivingOrderService {
         }
         validateHighValueUdisBeforeInventoryMutation(items);
         validatePurchaseRemainingBeforeInventoryMutation(purchaseOrderIdObject, items);
+        Long receiptWarehouseId = resolveReceiptWarehouse(warehouseId, order);
 
         for (Map<String, Object> item : items.stream().sorted(java.util.Comparator.comparing(item -> !(item.get("purchaseOrderItemId") instanceof Number))).toList()) {
             Long itemId = ((Number) item.get("itemId")).longValue();
@@ -644,10 +652,19 @@ public class ReceivingOrderService {
                 continue;
             }
             CreatedInventoryBatch batch = createInventoryBatch(receivingOrderId, itemId, productId, supplierId, item, latestPrice);
-            Long inventoryEventId = applyInventoryBalance(warehouseId, productId, batch.batchId(), qualifiedQty, receivingOrderId);
+            Long inventoryEventId = applyInventoryBalance(receiptWarehouseId, productId, batch.batchId(), qualifiedQty, receivingOrderId);
             List<InventoryEventCommand.TraceLink> traceLinks = createHighValueTraceCodes(
                     receivingNo, itemId, warehouseId, item, batch, highValueUnitCount);
             support.linkInventoryEventTraceCodes(inventoryEventId, traceLinks);
+            if (!receiptWarehouseId.equals(warehouseId)) {
+                String remark = "收货验收后调拨至目标库房：" + receivingNo;
+                var transferOut = support.consumeSpecificBatchEvent(receiptWarehouseId, productId, batch.batchId(),
+                        qualifiedQty, "warehouse_transfer_out", "receiving_order", receivingOrderId, remark);
+                Long transferIn = support.receiveAvailable(warehouseId, productId, batch.batchId(),
+                        qualifiedQty, "warehouse_transfer_in", "receiving_order", receivingOrderId, remark);
+                support.linkInventoryEventTraceCodes(transferOut.eventId(), traceLinks);
+                support.linkInventoryEventTraceCodes(transferIn, traceLinks);
+            }
             if (previewPrice != null && previewPrice.compareTo(latestPrice) != 0) {
                 writePriceDiffAudit(receivingOrderId, receivingNo, productId, previewPrice, latestPrice);
             }
@@ -823,6 +840,31 @@ public class ReceivingOrderService {
     }
 
     private record CreatedInventoryBatch(Long batchId, String systemBatchNo) {
+    }
+
+    private Long resolveReceiptWarehouse(Long targetId, Map<String, Object> order) {
+        String type = Objects.toString(order.get("warehouseType"), "");
+        if (!type.contains("二级") && !type.contains("三级") && !type.contains("科室库")) {
+            return targetId;
+        }
+
+        var primaryWarehouses = jdbcTemplate.queryForList("""
+                SELECT warehouse_id AS id, warehouse_code AS code
+                  FROM warehouse
+                 WHERE campus_name = ? AND deleted = 0 AND status = 1
+                   AND (warehouse_type = '一级库' OR warehouse_type = '中心库')
+                 ORDER BY warehouse_id FOR SHARE
+                """, order.get("warehouseCampus"));
+        Long parentId = number(order.get("warehouseParentId"));
+        for (var warehouse : primaryWarehouses) {
+            Long id = number(warehouse.get("id"));
+            if (Objects.equals(id, parentId)) return id;
+        }
+        if (primaryWarehouses.size() == 1) return number(primaryWarehouses.get(0).get("id"));
+        for (var warehouse : primaryWarehouses) {
+            if ("WH-CENTER".equals(warehouse.get("code"))) return number(warehouse.get("id"));
+        }
+        throw new IllegalArgumentException("无法确定目标库房所属院区的一级库，请核对库房设置");
     }
 
     private Long applyInventoryBalance(Long warehouseId, Long productId, Long batchId, BigDecimal qualifiedQty, Long receivingOrderId) {

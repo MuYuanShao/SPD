@@ -171,7 +171,7 @@ class WarehouseServiceTest {
 
         private WarehouseUpsertRequest validRequest() {
             return new WarehouseUpsertRequest(
-                    "WH001", "中心库", "中心库",
+                    "WH001", "中心库", "一级库",
                     "主院区", "药剂科", true, "高值耗材", 1, null
             );
         }
@@ -191,6 +191,15 @@ class WarehouseServiceTest {
             Map<String, Object> result = service.createWarehouse(request);
 
             assertThat(result.get("warehouseCode")).isEqualTo("WH001");
+        }
+
+        @Test
+        void rejectsColdStorageAsAWarehouseLevel() {
+            var request = new WarehouseUpsertRequest("WH-COLD", "冷链库", "冷库",
+                    "主院区", null, true, null, 1, null);
+            assertThatThrownBy(() -> service.createWarehouse(request))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("库房类型只能选择一级库、二级库或三级库");
         }
 
         @Test
@@ -253,7 +262,7 @@ class WarehouseServiceTest {
         @DisplayName("participateStats为false时存0")
         void should_store_zero_when_participate_stats_false() {
             WarehouseUpsertRequest request = new WarehouseUpsertRequest(
-                    "WH003", "虚拟库", "虚拟库",
+                    "WH003", "虚拟库", "一级库",
                     "主院区", null, false, null, null, null
             );
 
@@ -272,7 +281,7 @@ class WarehouseServiceTest {
         @DisplayName("创建库房时同步所选商品绑定")
         void should_bind_selected_products_when_creating_warehouse() {
             WarehouseUpsertRequest request = new WarehouseUpsertRequest(
-                    "WH004", "手术耗材库", "中心库",
+                    "WH004", "手术耗材库", "一级库",
                     "主院区", "手术室", true, "耗材", 1,
                     List.of("P001", "P002")
             );
@@ -314,7 +323,7 @@ class WarehouseServiceTest {
         void should_import_warehouse_and_location() throws Exception {
             String csv = """
                     code,name,type,campus,dept,participateStats,statsCategories,locationCode,locationType,capacityLimit,productCode,locationStatus
-                    "WH-001","示例中心库","中心库","主院区","","参与","耗材","A-01","整件位","100","PROD-001","启用"
+                    "WH-001","示例中心库","一级库","主院区","","参与","耗材","A-01","整件位","100","PROD-001","启用"
                     """;
             doReturn(1).when(jdbcTemplate).update(
                     argThat(sql -> ((String) sql).contains("INSERT INTO warehouse (")),
@@ -345,7 +354,7 @@ class WarehouseServiceTest {
         void should_import_only_warehouse_when_location_is_blank() throws Exception {
             String csv = """
                     code,name,type,campus,dept,participateStats,statsCategories,locationCode,locationType,capacityLimit,productCode,locationStatus
-                    "WH-002","示例虚拟库","虚拟库","主院区","","不参与","","","","","",""
+                    "WH-002","示例虚拟库","一级库","主院区","","不参与","","","","","",""
                     """;
             doReturn(1).when(jdbcTemplate).update(anyString(), any(Object[].class));
 

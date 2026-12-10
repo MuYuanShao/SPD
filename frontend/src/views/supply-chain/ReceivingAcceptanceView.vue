@@ -2,6 +2,8 @@
 import { computed, onMounted, reactive, ref, Teleport, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import {
+  AlertTriangle,
+  Check,
   CheckCircle2,
   CopyPlus,
   Eye,
@@ -29,7 +31,6 @@ import StatusMessage from '../../components/common/StatusMessage.vue'
 import type { SpdStatusChipTone } from '../../components/common/SpdStatusChip.vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import { useAuthStore } from '../../stores/auth'
-import { fetchFieldOptions, type FieldOption } from '../../api/fieldOptions'
 import { useReceivingOrderCreateActions } from '../../composables/useReceivingOrderCreateActions'
 import { useReceivingOrderDetail } from '../../composables/useReceivingOrderDetail'
 import { useReceivingOrderForm } from '../../composables/useReceivingOrderForm'
@@ -79,109 +80,17 @@ function createEmptyItemDraft(): ItemDraft {
   }
 }
 
-const itemDialogVisible = ref(false)
-const itemDialogMode = ref<'create' | 'edit' | 'copy'>('create')
-const editingItemIndex = ref<number | null>(null)
-const itemDraft = reactive<ItemDraft>(createEmptyItemDraft())
-const itemDialogError = ref('')
-
 function getProductName(code: string) {
   if (!code) return '-'
   const product = products.value.find((item) => item.productCode === code)
   return product?.productName || code
 }
 
-function openEditItemDialog(index: number) {
-  const source = form.items[index]
-  if (!source) return
-  itemDialogMode.value = 'edit'
-  editingItemIndex.value = index
-  Object.assign(itemDraft, {
-    productCode: source.productCode || '',
-    purchaseOrderItemId: source.purchaseOrderItemId,
-    productionBatchNo: source.productionBatchNo || '',
-    udiCode: source.udiCode || '',
-    productionDate: source.productionDate || '',
-    expireDate: source.expireDate || '',
-    quantity: Number(source.quantity || 0),
-    qualifiedQuantity: Number(source.qualifiedQuantity || 0),
-    unqualifiedQuantity: Number(source.unqualifiedQuantity || 0)
-  })
-  itemDialogError.value = ''
-  itemDialogVisible.value = true
-}
-
-function openCopyItemDialog(index: number) {
-  const source = form.items[index]
-  if (!source) return
-  itemDialogMode.value = 'copy'
-  editingItemIndex.value = null
-  Object.assign(itemDraft, {
-    productCode: source.productCode || '',
-    purchaseOrderItemId: source.purchaseOrderItemId,
-    productionBatchNo: '',
-    udiCode: '',
-    productionDate: '',
-    expireDate: '',
-    quantity: Number(source.quantity || 0) || 1,
-    qualifiedQuantity: Number(source.qualifiedQuantity || 0) || 1,
-    unqualifiedQuantity: 0
-  })
-  itemDialogError.value = ''
-  itemDialogVisible.value = true
-}
-
-function closeItemDialog() {
-  itemDialogVisible.value = false
-  itemDialogError.value = ''
-  editingItemIndex.value = null
-}
-
-function saveItemDialog() {
-  if (!itemDraft.productCode) {
-    itemDialogError.value = '请选择商品'
-    return
-  }
-  const quantity = Number(itemDraft.quantity || 0)
-  const qualifiedQuantity = Number(itemDraft.qualifiedQuantity || 0)
-  const unqualifiedQuantity = Number(itemDraft.unqualifiedQuantity || 0)
-  if (quantity <= 0) {
-    itemDialogError.value = '收货数量必须大于 0'
-    return
-  }
-  if (qualifiedQuantity + unqualifiedQuantity !== quantity) {
-    itemDialogError.value = '合格数量 + 不合格数量 必须等于收货数量'
-    return
-  }
-  const next: ItemDraft = {
-    productCode: itemDraft.productCode,
-    purchaseOrderItemId: itemDraft.purchaseOrderItemId,
-    productionBatchNo: itemDraft.productionBatchNo.trim(),
-    udiCode: itemDraft.udiCode.trim(),
-    productionDate: itemDraft.productionDate,
-    expireDate: itemDraft.expireDate,
-    quantity,
-    qualifiedQuantity,
-    unqualifiedQuantity
-  }
-  if (itemDialogMode.value === 'edit' && editingItemIndex.value !== null) {
-    form.items.splice(editingItemIndex.value, 1, next)
-  } else {
-    form.items.push(next)
-  }
-  closeItemDialog()
-}
-
 const rows = ref<ReceivingOrderRow[]>([])
-const purchaseOrders = ref<ReceivingOptionRow[]>([])
 const warehouses = ref<ReceivingOptionRow[]>([])
 const products = ref<ReceivingOptionRow[]>([])
 const suppliers = ref<SupplierOption[]>([])
 const summary = ref<Record<string, number>>({})
-const receivingTypeOptions = ref<FieldOption[]>([
-  { optionId: -1, fieldKey: 'receiving_type', fieldLabel: '收货类型', optionLabel: '正常收货', optionValue: 'normal', sortOrder: 1, status: 1 },
-  { optionId: -2, fieldKey: 'receiving_type', fieldLabel: '收货类型', optionLabel: '代理商直送', optionValue: 'agent', sortOrder: 2, status: 1 }
-])
 const authStore = useAuthStore()
 const optionsLoaded = ref(false)
 const optionsLoading = ref(false)
@@ -191,26 +100,20 @@ const canCreate = computed(() => authStore.hasPermission('receiving-order:create
 const canUpdate = computed(() => authStore.hasPermission('receiving-order:update'))
 const canApprove = computed(() => authStore.hasPermission('receiving-order:approve'))
 const canReject = computed(() => authStore.hasPermission('receiving-order:reject'))
-const quantityMismatch = computed(() => form.items.some((item) =>
-  Number(item.qualifiedQuantity || 0) + Number(item.unqualifiedQuantity || 0) !== Number(item.quantity || 0)
+const quantityMismatch = computed(() => form.items.some(item =>
+  !Number.isInteger(item.quantity) || item.quantity < 1 ||
+  !Number.isInteger(item.qualifiedQuantity) || item.qualifiedQuantity < 0 ||
+  !Number.isInteger(item.unqualifiedQuantity) || item.unqualifiedQuantity < 0 ||
+  item.qualifiedQuantity + item.unqualifiedQuantity !== item.quantity
 ))
-
-async function loadReceivingTypeOptions() {
-  try {
-    const options = await fetchFieldOptions('receiving_type')
-    receivingTypeOptions.value = options.filter((item) => item.status === 1 && ['normal', 'agent'].includes(item.optionValue))
-  } catch {
-    receivingTypeOptions.value = [
-      { optionId: -1, fieldKey: 'receiving_type', fieldLabel: '收货类型', optionLabel: '正常收货', optionValue: 'normal', sortOrder: 1, status: 1 },
-      { optionId: -2, fieldKey: 'receiving_type', fieldLabel: '收货类型', optionLabel: '代理商直送', optionValue: 'agent', sortOrder: 2, status: 1 }
-    ]
-  }
-}
 const loading = ref(true)
 const listError = ref('')
 const hasAppliedFilters = ref(false)
 let listRequestId = 0
-const message = ref('')
+const auditTarget = ref<ReceivingOrderRow | null>(null)
+const auditOpen = ref(false)
+const auditError = ref('')
+const auditSubmitting = computed(() => !!auditTarget.value && actionLoadingNo.value === `${auditTarget.value.receivingNo}:approve`)
 const showCreateModal = ref(false)
 const editingReceivingNo = ref('')
 const actionLoadingNo = ref('')
@@ -235,8 +138,10 @@ const {
   supplierSearchQuery,
   showSupplierDropdown,
   filteredSuppliers,
+  supplierSearchLoading,
+  supplierSearchError,
+  searchSuppliers,
   createTotals,
-  currentCreateTime,
   selectSupplier,
   clearSupplier,
   resetForm,
@@ -245,8 +150,7 @@ const {
   closeSupplierDropdown,
   addItem,
   removeItem,
-  syncQualifiedQuantity,
-  syncUnqualifiedQuantity
+  syncQualifiedQuantity
 } = useReceivingOrderForm({ suppliers, showCreateModal, editingReceivingNo })
 const {
   detail,
@@ -262,7 +166,7 @@ const {
 const { currentPage, pageSize, totalItems, changePage, changePageSize, searchOrders } =
   useReceivingOrderPagination({ reload: loadData })
 
-const { submitting, fillFromPurchaseOrder, submitCreate, submitCreateAndContinue, openEditModal: openEditForm } =
+const { submitting, submitCreate, submitCreateAndContinue, openEditModal: openEditForm } =
   useReceivingOrderCreateActions({
     form,
     supplierSearchQuery,
@@ -337,8 +241,7 @@ async function ensureOptions() {
   if (optionsLoaded.value || optionsLoading.value) return
   optionsLoading.value = true
   try {
-    const [optionData] = await Promise.all([fetchReceivingOptions(), loadReceivingTypeOptions()])
-    purchaseOrders.value = optionData.purchaseOrders
+    const optionData = await fetchReceivingOptions()
     warehouses.value = optionData.warehouses
     products.value = optionData.products
     suppliers.value = optionData.suppliers
@@ -360,10 +263,9 @@ async function openEditModal(row: ReceivingOrderRow) {
   await openEditForm(row)
 }
 
-function changeSourceType() {
-  form.items.forEach(item => { item.purchaseOrderItemId = undefined })
-  form.purchaseOrderNo = ''
-  clearSupplier()
+function onSupplierFocusOut(event: FocusEvent) {
+  const wrapper = event.currentTarget as HTMLElement
+  if (!(event.relatedTarget instanceof Node) || !wrapper.contains(event.relatedTarget)) closeSupplierDropdown()
 }
 
 watch(() => form.items, () => {
@@ -478,7 +380,9 @@ function deleteSelectedItems() {
 function copySelectedItems() {
   const firstIndex = selectedItemIndexes.value[0]
   if (typeof firstIndex !== 'number') return
-  openCopyItemDialog(firstIndex)
+  const source = form.items[firstIndex]
+  if (!source) return
+  form.items.push({ ...createEmptyItemDraft(), productCode: source.productCode, purchaseOrderItemId: source.purchaseOrderItemId })
   selectedItemIndexes.value = []
 }
 
@@ -496,11 +400,7 @@ function scanProduct() {
     scanCode.value = ''
     return
   }
-  itemDialogMode.value = 'create'
-  editingItemIndex.value = null
-  Object.assign(itemDraft, createEmptyItemDraft(), { productCode: code })
-  itemDialogError.value = ''
-  itemDialogVisible.value = true
+  form.items.push({ ...createEmptyItemDraft(), productCode: code })
   scanCode.value = ''
 }
 
@@ -520,22 +420,50 @@ async function switchTab(tab: ReceivingTab) {
   await loadData()
 }
 
-async function runAction(row: ReceivingOrderRow, action: string) {
-  actionLoadingNo.value = `${row.receivingNo}:${action}`
-  notify.success('')
+function openAudit(row: ReceivingOrderRow) {
+  if (actionLoadingNo.value) return
+  auditTarget.value = row
+  auditError.value = ''
+  auditOpen.value = true
+}
+
+async function confirmAudit() {
+  const row = auditTarget.value
+  if (!row || actionLoadingNo.value) return
+  actionLoadingNo.value = `${row.receivingNo}:approve`
+  auditError.value = ''
   try {
-    const opinion = action === 'reject'
-      ? (await ElMessageBox.prompt('请填写拒收原因', `拒收 ${row.receivingNo}`, { inputPattern: /\S+/, inputErrorMessage: '拒收原因不能为空', confirmButtonText: '确认拒收', cancelButtonText: '取消' })).value
-      : (await ElMessageBox.confirm('审核后仅合格数量入库；若全部不合格，系统将自动整单拒收。', `审核 ${row.receivingNo}`, { confirmButtonText: '确认审核', cancelButtonText: '取消', type: 'warning' }), '验收通过')
-    const result = await updateReceivingAction(row.receivingNo, action, opinion)
-    message.value =
-      result.status === 'approved'
-        ? `${row.receivingNo} 已审核入库，系统批次和库存余额已生成`
-        : `${row.receivingNo} 已拒收`
+    const result = await updateReceivingAction(row.receivingNo, 'approve', '验收通过')
+    if (result.status === 'approved') {
+      notify.success(`${row.receivingNo} 已审核入库`)
+    } else if (result.status === 'rejected') {
+      notify.success(`${row.receivingNo} 已整单拒收`)
+    } else {
+      notify.success(`${row.receivingNo} 本级审核通过，等待后续审核`)
+    }
+    auditOpen.value = false
     await loadData()
   } catch (error) {
-    if (error === 'cancel' || error === 'close') return
-    message.value = error instanceof Error ? error.message : `${row.receivingNo} 操作失败`
+    auditError.value = error instanceof Error ? error.message : '审核失败，请重试'
+  } finally {
+    actionLoadingNo.value = ''
+  }
+}
+
+async function rejectReceiving(row: ReceivingOrderRow) {
+  if (actionLoadingNo.value) return
+  actionLoadingNo.value = `${row.receivingNo}:reject`
+  try {
+    const { value } = await ElMessageBox.prompt('请填写拒收原因', `拒收 ${row.receivingNo}`, {
+      inputPattern: /\S+/, inputErrorMessage: '拒收原因不能为空', confirmButtonText: '确认拒收', cancelButtonText: '取消'
+    })
+    await updateReceivingAction(row.receivingNo, 'reject', value)
+    notify.success(`${row.receivingNo} 已拒收`)
+    await loadData()
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') {
+      notify.error(error instanceof Error ? error.message : `${row.receivingNo} 操作失败`)
+    }
   } finally {
     actionLoadingNo.value = ''
   }
@@ -879,11 +807,11 @@ ref="receivingListColSettingsPopRef"
                     修改</button>
                 <button v-if="canApprove && row.receivingStatus === 'draft'"
                     :disabled="Boolean(actionLoadingNo)"
-                    @click="runAction(row, 'approve')" class="ulc-action" type="button"><CheckCircle2 :size="15" />
+                    @click="openAudit(row)" class="ulc-action" type="button"><CheckCircle2 :size="15" />
                     {{ actionLoadingNo === `${row.receivingNo}:approve` ? '处理中' : '审核入库' }}</button>
                 <button v-if="canReject && row.receivingStatus === 'draft'"
                     :disabled="Boolean(actionLoadingNo)"
-                    @click="runAction(row, 'reject')" class="ulc-action" type="button"><XCircle :size="15" />
+                    @click="rejectReceiving(row)" class="ulc-action" type="button"><XCircle :size="15" />
                     {{ actionLoadingNo === `${row.receivingNo}:reject` ? '处理中' : '拒收' }}</button>
               </div>
               </template>
@@ -905,6 +833,37 @@ ref="receivingListColSettingsPopRef"
       </MdDataTableCard>
     </section>
 
+    <el-dialog v-model="auditOpen" title="确认审核收货单？" width="min(480px, calc(100vw - 32px))"
+      class="receiving-audit-dialog" append-to-body align-center
+      :show-close="!auditSubmitting" :close-on-click-modal="false" :close-on-press-escape="!auditSubmitting">
+      <template #header="{ titleId }">
+        <div class="receiving-audit-heading">
+          <span>收货验收</span>
+          <h3 :id="titleId">确认审核收货单？</h3>
+        </div>
+      </template>
+      <div v-if="auditTarget" class="receiving-audit-content">
+        <code>{{ auditTarget.receivingNo }}</code>
+        <div class="receiving-audit-warning">
+          <AlertTriangle :size="18" aria-hidden="true" />
+          <div>
+            <strong>审核后仅合格数量入库</strong>
+            <p>若全部不合格，系统将自动整单拒收，该收货单不可再次提交。</p>
+          </div>
+        </div>
+        <p>审核完成后，可在「收货验收 → 已验收」中查看结果。</p>
+        <StatusMessage v-if="auditError" :message="auditError" tone="error" />
+      </div>
+      <template #footer>
+        <div class="receiving-audit-actions">
+          <SpdButton label="取消" tone="neutral" :disabled="auditSubmitting" @click="auditOpen = false" />
+          <SpdButton label="确认审核" tone="primary" :loading="auditSubmitting" :disabled="auditSubmitting" @click="confirmAudit">
+            <template #icon><Check :size="17" /></template>
+          </SpdButton>
+        </div>
+      </template>
+    </el-dialog>
+
     <Teleport to="body">
     <div v-if="showCreateModal" class="modal-mask receiving-modal-mask" :inert="supplierPickerOpen" @click.self="confirmCloseCreateModal">
       <section class="supplier-modal purchase-modal receiving-create-modal" role="dialog" aria-modal="true" aria-labelledby="receiving-create-title" @keydown.esc="confirmCloseCreateModal">
@@ -916,14 +875,7 @@ ref="receivingListColSettingsPopRef"
         </div>
 
         <div class="receiving-create-body">
-          <div class="receiving-form-grid" :class="{ 'receiving-form-grid--temporary': form.sourceType === 'temporary' }">
-            <label class="required">
-              <span>收货来源</span>
-              <el-select v-model="form.sourceType" popper-class="spd-select-popper" @change="changeSourceType">
-                <el-option label="采购订单收货" value="purchase_order" />
-                <el-option label="临时收货" value="temporary" />
-              </el-select>
-            </label>
+          <div class="receiving-form-grid receiving-entry-fields">
             <label class="required">
               <span>收货库房</span>
               <el-select v-model="form.warehouseCode" popper-class="spd-select-popper" placeholder="请选择收货库房">
@@ -933,40 +885,27 @@ ref="receivingListColSettingsPopRef"
             </label>
             <label class="required supplier-field">
               <span>配送商</span>
-              <div class="supplier-select-wrapper">
-                <input v-model="supplierSearchQuery" :disabled="form.sourceType === 'purchase_order'" placeholder="输入供应商名称搜索" @focus="showSupplierDropdown = true" @blur="closeSupplierDropdown()" />
-                <button v-if="form.supplierName" type="button" class="supplier-clear" @click="clearSupplier">&times;</button>
-                <ul v-if="showSupplierDropdown && filteredSuppliers.length" class="supplier-dropdown">
-                  <li v-for="s in filteredSuppliers" :key="s.supplierName"
-                    :class="{ active: s.supplierName === form.supplierName }"
-                    @mousedown.prevent="selectSupplier(s.supplierName)">
-                    {{ s.supplierName }}
+              <div class="supplier-select-wrapper" @focusout="onSupplierFocusOut">
+                <input v-model="supplierSearchQuery" :disabled="!!form.purchaseOrderNo" placeholder="输入供应商名称或编码"
+                  :aria-expanded="showSupplierDropdown" aria-controls="receiving-supplier-results"
+                  @focus="searchSuppliers('')" @input="searchSuppliers(($event.target as HTMLInputElement).value)"
+                  @keydown.esc.stop="closeSupplierDropdown" />
+                <button v-if="form.supplierName && !form.purchaseOrderNo" type="button" class="supplier-clear" aria-label="清除配送商" @click="clearSupplier">&times;</button>
+                <ul v-if="showSupplierDropdown" id="receiving-supplier-results" class="supplier-dropdown">
+                  <li v-if="supplierSearchError" class="supplier-search-status" role="alert">{{ supplierSearchError }}</li>
+                  <li v-else-if="supplierSearchLoading" class="supplier-search-status" role="status">正在查询…</li>
+                  <li v-else-if="!filteredSuppliers.length" class="supplier-search-status">未找到匹配的供应商</li>
+                  <li v-for="supplier in filteredSuppliers" v-else :key="supplier.supplierId">
+                    <button type="button" class="supplier-search-option" @mousedown.prevent @click="selectSupplier(supplier)">
+                      <span>{{ supplier.supplierName }}</span><small v-if="supplier.supplierCode">{{ supplier.supplierCode }}</small>
+                    </button>
                   </li>
                 </ul>
               </div>
             </label>
-            <label v-if="form.sourceType === 'purchase_order'" class="receiving-order-field">
-              <span>采购订单</span>
-              <el-select v-model="form.purchaseOrderNo" popper-class="spd-select-popper" data-testid="receiving-purchase-order" placeholder="请选择采购订单" @change="fillFromPurchaseOrder">
-                <el-option label="" value="" />
-                <el-option
-                  v-for="order in purchaseOrders"
-                  :key="order.orderNo"
-                  :label="`${order.orderNo} · ${order.supplierName}`"
-                  :value="order.orderNo"
-                />
-              </el-select>
-            </label>
-            <label class="receiving-type-field">
-              <span>收货类型</span>
-              <el-select v-model="form.receivingType" popper-class="spd-select-popper" placeholder="请选择收货类型">
-                <el-option label="" value="" />
-                <el-option v-for="option in receivingTypeOptions" :key="option.optionId" :label="option.optionLabel" :value="option.optionValue" />
-              </el-select>
-            </label>
-            <label class="receiving-remark-field">
-              <span>备注</span>
-              <input v-model="form.remark" placeholder="填写本次收货备注" />
+            <label v-if="editingReceivingNo && form.purchaseOrderNo">
+              <span>关联采购订单</span>
+              <input :value="form.purchaseOrderNo" readonly />
             </label>
           </div>
 
@@ -1014,19 +953,15 @@ ref="receivingListColSettingsPopRef"
                     </label></td>
                     <td :class="{ 'text-muted': !item.productCode }">{{ item.productCode || '—' }}</td>
                     <td :class="{ 'text-muted': !item.productCode }">{{ getProductName(item.productCode) }}</td>
-                    <td :class="{ 'text-muted': !item.productionBatchNo }">{{ item.productionBatchNo || '-' }}</td>
-                    <td :class="{ 'text-muted': !item.udiCode }">{{ item.udiCode || '-' }}</td>
-                    <td :class="{ 'text-muted': !item.productionDate }">{{ item.productionDate || '-' }}</td>
-                    <td :class="{ 'text-muted': !item.expireDate }">{{ item.expireDate || '-' }}</td>
-                    <td class="num-cell">{{ Number(item.quantity || 0).toString() }}</td>
-                    <td class="num-cell">{{ Number(item.qualifiedQuantity || 0).toString() }}</td>
-                    <td class="num-cell">{{ Number(item.unqualifiedQuantity || 0).toString() }}</td>
+                    <td><input v-model.trim="item.productionBatchNo" :aria-label="`生产批号 ${index + 1}`" /></td>
+                    <td><input v-model.trim="item.udiCode" :aria-label="`UDI ${index + 1}`" /></td>
+                    <td><input v-model="item.productionDate" type="date" :aria-label="`生产日期 ${index + 1}`" /></td>
+                    <td><input v-model="item.expireDate" type="date" :aria-label="`失效日期 ${index + 1}`" /></td>
+                    <td class="num-cell"><input v-integer-quantity v-model.number="item.quantity" type="number" min="1" :aria-label="`收货数量 ${index + 1}`" @input="syncQualifiedQuantity(index)" /></td>
+                    <td class="num-cell"><input :value="item.qualifiedQuantity" type="number" readonly :aria-label="`合格数量 ${index + 1}`" /></td>
+                    <td class="num-cell"><input v-integer-quantity v-model.number="item.unqualifiedQuantity" type="number" min="0" :aria-label="`不合格数量 ${index + 1}`" @input="syncQualifiedQuantity(index)" /></td>
                     <td class="op-col">
                       <div class="row-op-group">
-                        <button type="button" class="op-link" title="编辑明细" @click="openEditItemDialog(index)">
-                          <Pencil :size="14" />
-                          <span>编辑</span>
-                        </button>
                         <button type="button" class="op-link danger" title="删除" @click="removeReceivingItem(index)">
                           <Trash2 :size="14" />
                           <span>删除</span>
@@ -1039,7 +974,7 @@ ref="receivingListColSettingsPopRef"
                       <div class="empty-detail">
                         <Package :size="22" aria-hidden="true" />
                         <strong>暂无收货明细</strong>
-                        <p>{{ form.sourceType === 'purchase_order' ? '选择采购订单可自动带入明细。' : '从配送商目录选择商品，或扫描商品码添加。' }}</p>
+                        <p>{{ form.sourceType === 'purchase_order' ? '从关联采购订单选择可收货商品。' : '从配送商目录选择商品，或扫描商品码添加。' }}</p>
                         <SpdButton label="新增明细" tone="primary" variant="ghost" @click="openSupplierPicker">
                           <template #icon><Plus :size="15" /></template>
                         </SpdButton>
@@ -1049,7 +984,7 @@ ref="receivingListColSettingsPopRef"
                 </tbody>
               </table>
             </div>
-            <StatusMessage v-if="quantityMismatch" message="每条明细的合格数量与不合格数量之和必须等于收货数量" tone="error" />
+            <StatusMessage v-if="quantityMismatch" message="请输入有效整数，合格数量与不合格数量之和必须等于收货数量" tone="error" />
           </section>
         </div>
 
@@ -1126,74 +1061,6 @@ ref="receivingListColSettingsPopRef"
           </footer>
         </section>
       </div>
-    </Teleport>
-
-    <Teleport to="body">
-    <div v-if="showCreateModal && itemDialogVisible" class="modal-mask item-dialog-mask" @click.self="closeItemDialog">
-      <section class="supplier-modal purchase-modal item-dialog" role="dialog" aria-modal="true" aria-labelledby="item-dialog-title" @keydown.esc="closeItemDialog">
-        <div class="item-dialog-titlebar">
-          <strong id="item-dialog-title">
-            {{ itemDialogMode === 'edit' ? '编辑收货明细' : itemDialogMode === 'copy' ? '复制收货明细' : '新增收货明细' }}
-          </strong>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" @click="closeItemDialog">
-            <template #icon><X :size="18" /></template>
-          </SpdButton>
-        </div>
-        <div class="item-dialog-body">
-          <div class="item-form-grid">
-            <label class="required">
-              <span>商品</span>
-              <el-select v-model="itemDraft.productCode" popper-class="spd-select-popper" placeholder="请选择商品" @change="itemDraft.purchaseOrderItemId = undefined">
-                <el-option label="" value="" />
-                <el-option
-                  v-for="product in products"
-                  :key="product.productCode"
-                  :label="`${product.productName} (${product.productCode})`"
-                  :value="product.productCode"
-                />
-              </el-select>
-            </label>
-            <label>
-              <span>生产批号</span>
-              <input v-model="itemDraft.productionBatchNo" placeholder="填写生产批号" />
-            </label>
-            <label>
-              <span>UDI</span>
-              <input v-model.trim="itemDraft.udiCode" placeholder="录入 UDI（独立于唯一码）" />
-            </label>
-            <label>
-              <span>生产日期</span>
-              <input v-model="itemDraft.productionDate" type="date" />
-            </label>
-            <label>
-              <span>失效日期</span>
-              <input v-model="itemDraft.expireDate" type="date" />
-            </label>
-            <label class="required">
-              <span>收货数量</span>
-              <input v-integer-quantity v-model.number="itemDraft.quantity" type="number" min="1" />
-            </label>
-            <label class="required">
-              <span>合格数量</span>
-              <input v-integer-quantity v-model.number="itemDraft.qualifiedQuantity" type="number" min="0" />
-            </label>
-            <label>
-              <span>不合格数量</span>
-              <input v-integer-quantity v-model.number="itemDraft.unqualifiedQuantity" type="number" min="0" />
-            </label>
-          </div>
-          <StatusMessage v-if="itemDialogError" :message="itemDialogError" tone="error" />
-        </div>
-        <div class="item-dialog-footer">
-          <SpdButton label="取消" tone="neutral" @click="closeItemDialog">
-            <template #icon><X :size="16" /></template>
-          </SpdButton>
-          <SpdButton label="保存明细" tone="success" @click="saveItemDialog">
-            <template #icon><Save :size="16" /></template>
-          </SpdButton>
-        </div>
-      </section>
-    </div>
     </Teleport>
 
     <Teleport to="body">
@@ -1310,6 +1177,22 @@ ref="receivingListColSettingsPopRef"
 </template>
 
 <style scoped>
+.receiving-audit-heading { display: grid; gap: 6px; }
+.receiving-audit-heading span { color: var(--spd-p-primary); font-size: var(--spd-font-size-sm); font-weight: 700; }
+.receiving-audit-heading h3 { margin: 0; color: var(--spd-p-text-strong); font-size: 1.125rem; }
+.receiving-audit-content { display: grid; gap: 12px; }
+.receiving-audit-content code { justify-self: start; padding: 5px 9px; border-radius: 5px; background: var(--spd-p-bg-muted); color: var(--spd-p-text-secondary); overflow-wrap: anywhere; }
+.receiving-audit-content p { margin: 0; color: var(--spd-p-text-muted); line-height: 1.5; }
+.receiving-audit-warning { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--spd-p-warning-border); border-radius: 8px; background: var(--spd-p-warning-bg); color: var(--spd-p-warning-strong); }
+.receiving-audit-warning svg { flex-shrink: 0; }
+.receiving-audit-warning p { margin-top: 4px; color: inherit; }
+.receiving-audit-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.receiving-audit-actions :deep(.spd-btn) { min-width: 88px; }
+
+.supplier-dropdown li:has(.supplier-search-option) { padding: 0; }
+.supplier-search-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 7px 10px; border: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.supplier-search-option small, .supplier-search-status { color: var(--spd-p-text-muted); }
+
 .modal-mask.receiving-supplier-picker-mask { z-index: 100000 !important; padding: 16px; }
 .supplier-modal.receiving-supplier-picker { width: min(980px, 100%); max-height: 92dvh; display: flex; flex-direction: column; gap: 12px; padding: 16px; }
 .receiving-supplier-picker header, .receiving-supplier-picker footer, .receiving-picker-search { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
@@ -1512,9 +1395,22 @@ ref="receivingListColSettingsPopRef"
   min-height: 34px;
 }
 
-.receiving-form-grid--temporary .receiving-type-field {
-  grid-column: 2;
+.receiving-create-modal .receiving-entry-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.receiving-create-modal .sheet-scroll td > input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  min-height: 32px;
+  padding-inline: 4px;
+  border: 1px solid var(--spd-p-field-border);
+  border-radius: 4px;
+  background: var(--spd-p-field-bg);
+  color: var(--spd-p-field-text);
+  font: inherit;
 }
+.receiving-create-modal .sheet-scroll td > input[type='date'] { min-width: 118px; }
+.receiving-create-modal .sheet-scroll td > input[type='number'] { min-width: 55px; text-align: end; }
+.receiving-create-modal .sheet-scroll td > input:focus { outline: 2px solid var(--spd-p-primary); outline-offset: -1px; }
 
 .receiving-entry-toolbar {
   --spd-p-field-height: 34px;
@@ -1550,7 +1446,7 @@ ref="receivingListColSettingsPopRef"
 
 .receiving-create-modal .sheet-scroll table {
   width: 100%;
-  min-width: 0;
+  min-width: 960px;
 }
 
 .receiving-create-modal .sheet-scroll :is(th, td) {
@@ -1627,12 +1523,10 @@ ref="receivingListColSettingsPopRef"
 
 @media (max-width: 1000px) {
   .receiving-filters :deep(.spd-filter-bar__fields) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .receiving-create-modal .sheet-scroll table { min-width: 865px; }
 }
 
 @media (max-width: 720px) {
   .receiving-create-modal .receiving-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .receiving-form-grid--temporary .receiving-type-field { grid-column: auto; }
   .receiving-create-modal .barcode-field { margin-inline-start: 0; grid-template-columns: auto minmax(0, 1fr); }
 }
 
@@ -1750,141 +1644,10 @@ ref="receivingListColSettingsPopRef"
   color: var(--spd-p-text-muted);
 }
 
-/* ============================================================
- * 【下拉浮层不被弹窗盖住】层级兜底
- * ------------------------------------------------------------
- * 全局 tokens 已经把浮层抬到 --spd-popper-z（100200），
- * 弹窗遮罩档位上限 --spd-modal-z-max（100099），理论上一层高于一层。
- *
- * 但本页是**父子两层弹窗叠加**（新增收货单 → 新增收货明细），
- * 子弹窗的遮罩也是 BaseModal（同样落在 99999~100099 档位内）。
- * 为了让「子弹窗里的商品下拉」稳定浮在**子弹窗自身遮罩**之上，
- * 这里给本页的 select popper 再加一条**同值兜底**（用 :global 逃出 scoped，
- * 因为 popper 被 teleport 到 body，不带本页的 data-v 标记）：
- *   - 层级与全局令牌一致（100200），不改变体系，只是显式声明本页也遵守；
- *   - 显式 position: fixed 不改（Element 的 absolute 定位依赖 body 作为
- *     包含块，改成 fixed 会让定位偏移）。
- * ============================================================ */
+/* 收货库房选择浮层使用全站弹窗层级。 */
 :global(body > .el-select-dropdown.spd-select-popper),
 :global(body > .el-popper.spd-select-popper) {
   z-index: var(--spd-popper-z, 100200) !important;
-}
-
-/* 子弹窗（新增/编辑/复制收货明细）里的表单控件：
-   .item-form-grid 是本页 scoped 元素，其内部是 Element 控件，
-   补上「单层描边 + 34px 字段高度」的收口，
-   消除与原生 input 并排时的高度 / 边框不一致。 */
-.item-form-grid .el-select {
-  width: 100%;
-  border: 0 !important;
-  background: transparent !important;
-  box-shadow: none !important;
-}
-
-.item-form-grid .el-select__wrapper {
-  width: 100%;
-  height: var(--spd-p-field-height, 34px) !important;
-  min-height: var(--spd-p-field-height, 34px) !important;
-  max-height: var(--spd-p-field-height, 34px) !important;
-}
-
-.item-form-grid .el-select__input {
-  border: 0 !important;
-  border-radius: 0 !important;
-  background: transparent !important;
-  box-shadow: none !important;
-}
-
-/* 必填星号：统一红色加粗（与全站弹窗标准一致） */
-.item-form-grid label.required > span::before {
-  content: "*";
-  color: var(--spd-p-danger-strong);
-  font-weight: 700;
-  margin-right: 2px;
-}
-
-/* ---------- 数字列：居中 + 等宽数字 ----------
-   与统一列表标准一致：金额 / 数量类单元格与普通列一样**居中**，
-   数字使用等宽字体便于纵向比对。
-   具体样式统一由 styles/list/unified-list.css 的 .ulc-number 提供，
-   这里不再重复定义，避免各页面出现不同的对齐口径。 */
-
-/* ---------- 明细编辑子弹窗（新增 / 编辑 / 复制收货明细） ----------
-   共享样式表 styles/components/modal.css 里有一条全局规则：
-     .supplier-modal, .purchase-modal, ... {
-       width: min(1280px, calc(100vw - 64px)) !important;
-       max-height: min(60vh, calc(100vh - 48px)) !important;
-       ...
-     }
-   它带 !important，会盖掉 styles/supply-chain/receiving-acceptance.css 里
-   为本子弹窗准备的 width: min(720px, ...)，导致子弹窗被拉成整屏宽：
-   两列表单被撑到 1280px，标签与输入框之间出现巨大空档，右侧留白，
-   视觉上完全不像一个「明细编辑」弹窗。
-
-   共享样式表不属于本页的改动范围，因此在这里用本页 scoped 样式把子弹窗
-   拉回既定规格（720px / 90vh），只影响本页，不影响其他弹窗。 */
-.item-dialog {
-  width: min(720px, calc(100vw - 32px)) !important;
-  max-height: min(720px, 90vh) !important;
-  /* 与正文区同色，避免头部渐变与白色正文之间出现色带割裂 */
-  background: var(--spd-p-bg) !important;
-}
-
-/* 标题栏：改用平台统一的「弱渐变 + 底部描边」观感，
-   避免共享的 --spd-p-info-bg → --spd-p-danger-bg 渐变在浅色方案下
-   近乎纯白、标题文字看起来像没渲染出来。 */
-.item-dialog-titlebar {
-  background: var(--spd-p-bg-subtle) !important;
-  border-bottom: 1px solid var(--spd-p-border) !important;
-}
-
-/* 关闭按钮：共享样式只写了 .item-dialog-titlebar .btn-icon，
-   但 SpdButton 渲染出来的类名是 .spd-btn--icon-only，原规则从未命中，
-   关闭按钮一直是无背景的 ghost 态，在浅色标题栏上几乎看不见。
-   这里补一条命中 SpdButton 实际类名的规则，用 token 描边 + 文字色。 */
-.item-dialog-titlebar .spd-btn--icon-only {
-  background: var(--spd-p-bg) !important;
-  border: 1px solid var(--spd-p-border) !important;
-  color: var(--spd-p-text-secondary) !important;
-}
-
-.item-dialog-titlebar .spd-btn--icon-only:hover {
-  border-color: var(--spd-p-primary) !important;
-  color: var(--spd-p-primary) !important;
-}
-
-/* 表单栅格：弹窗收窄到 720px 后，两列各约 320px，
-   88px 固定标签列会把输入框压得过窄，这里压缩标签列并让标签左对齐，
-   与全站筛选栏 / 表单栅格的「标签在上、控件在下」之外的双列表单保持一致。 */
-.item-form-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 16px;
-}
-
-.item-form-grid label {
-  grid-template-columns: 72px minmax(0, 1fr);
-  gap: 8px;
-}
-
-.item-form-grid label > span {
-  text-align: left;
-}
-
-/* 控件高度对齐全站标准 --spd-p-field-height（34px） */
-.item-form-grid input,
-.item-form-grid select {
-  height: var(--spd-p-field-height, 34px);
-  min-height: var(--spd-p-field-height, 34px);
-  background: var(--spd-p-bg);
-  color: var(--spd-p-text);
-  border-color: var(--spd-p-border);
-}
-
-/* 底部操作条：与正文同底色，仅用一条顶部描边分隔，
-   避免共享的 --md-bg-muted 灰底在三种配色方案下与正文割裂。 */
-.item-dialog-footer {
-  background: var(--spd-p-bg) !important;
-  border-top: 1px solid var(--spd-p-border) !important;
 }
 
 /* ============================================================

@@ -16,6 +16,8 @@ class InventoryTransactionTypeTest {
                 .isEqualTo(InventoryTransactionType.QUOTA_UNPACK);
         assertThat(InventoryTransactionType.fromEvent("high_value_billing_deduct", "中心库", -1))
                 .isEqualTo(InventoryTransactionType.PRIMARY_OUT);
+        assertThat(InventoryTransactionType.fromEvent("warehouse_transfer_out", "一级库", -10))
+                .isEqualTo(InventoryTransactionType.PRIMARY_OUT);
         assertThat(InventoryTransactionType.fromEvent("warehouse_transfer_in", "二级库", 10))
                 .isEqualTo(InventoryTransactionType.SECONDARY_IN);
         assertThat(InventoryTransactionType.fromEvent("warehouse_transfer_out", "三级库", -10))

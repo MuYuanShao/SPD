@@ -2410,7 +2410,7 @@ test('科室申领从历史列表进入当前科室目录并按申领模式折�
   await expect(looseRow.getByRole('spinbutton', { name: '申领数量' })).toHaveValue('1')
 })
 
-test('收货验收按需加载选项并正确联动采购与临时来源', async ({ page }) => {
+test('收货验收按需加载选项且无需关联采购订单', async ({ page }) => {
   let optionCalls = 0
   page.on('request', request => {
     if (request.url().includes('/api/receiving-orders/options/')) optionCalls += 1
@@ -2428,12 +2428,11 @@ test('收货验收按需加载选项并正确联动采购与临时来源', async
   await expect(dialog.getByText('暂无收货明细')).toBeVisible()
   await expect(dialog.getByRole('columnheader')).toHaveCount(11)
   expect((await dialog.boundingBox())?.width).toBeLessThanOrEqual(1180)
-  await expect.poll(() => optionCalls).toBeGreaterThanOrEqual(4)
+  await expect.poll(() => optionCalls).toBeGreaterThanOrEqual(3)
   await expect(dialog.getByRole('button', { name: '删除勾选' })).toBeDisabled()
   await expect(dialog.getByRole('button', { name: '复制细单' })).toBeDisabled()
 
-  await dialog.getByLabel('收货来源').press('Enter')
-  await page.getByRole('option', { name: '临时收货' }).click()
+  await expect(dialog.getByLabel('收货来源')).toHaveCount(0)
   await expect(dialog.getByLabel('配送商')).toBeEnabled()
   await expect(dialog.getByTestId('receiving-purchase-order')).toHaveCount(0)
 
@@ -2614,9 +2613,8 @@ test('收货两处新增明细均支持配送商目录搜索、全选和批量�
   await login(page)
   await page.getByRole('button', { name: '新增收货', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '新增收货单' })
-  await dialog.getByLabel('收货来源').press('Enter')
-  await page.getByRole('option', { name: '临时收货' }).click()
-  await dialog.getByPlaceholder('输入供应商名称搜索').fill('测试配送商17')
+  await expect(dialog.getByLabel('收货来源')).toHaveCount(0)
+  await dialog.getByPlaceholder('输入供应商名称或编码').fill('测试配送商17')
   await dialog.getByText('测试配送商17', { exact: true }).click()
 
   const picker = page.getByRole('dialog', { name: '配送商商品目录' })
@@ -2636,4 +2634,114 @@ test('收货两处新增明细均支持配送商目录搜索、全选和批量�
   await picker.getByRole('button', { name: '加入收货明细' }).click()
   await expect(dialog.getByRole('row').filter({ hasText: '测试纱布' })).toBeVisible()
   await expect(dialog.getByRole('row').filter({ hasText: '测试针筒' })).toBeVisible()
+})
+
+test('新增收货表内填写批号、UDI、日期及数量并直接保存', async ({ page }) => {
+  const items = [{ productCode: 'RC-INLINE-01', productName: '测试收货商品' }]
+  const supplier = { supplierId: 79, supplierName: '回归配送商七十九', supplierCode: 'S-MOCK-79' }
+  const response = (rows: object[]) => ({ code: 0, data: { rows, total: rows.length, page: 1, size: 50 } })
+  await page.route('**/api/receiving-orders/options/suppliers?*', route => route.fulfill({ json: response([supplier]) }))
+  await page.route('**/api/receiving-orders/options/warehouses?*', route => route.fulfill({ json: response([{ warehouseCode: 'W79', warehouseName: '回归库房' }]) }))
+  await page.route('**/api/receiving-orders/options/products?*', route => route.fulfill({ json: response(items) }))
+  await page.route(url => url.pathname === '/api/receiving-orders', route => route.fulfill({
+    json: route.request().method() === 'POST' ? { code: 0, data: { receivingNo: 'RK-INLINE-79' } } : response([])
+  }))
+  await page.goto('/features/receiving-acceptance')
+  await login(page)
+  await page.getByRole('button', { name: '新增收货', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '新增收货单' })
+  await expect(dialog.getByLabel('收货来源')).toHaveCount(0)
+  await expect(dialog.getByTestId('receiving-purchase-order')).toHaveCount(0)
+  await dialog.getByLabel('收货库房').press('Enter')
+  await page.getByRole('option', { name: '回归库房' }).click()
+  await dialog.getByPlaceholder('输入供应商名称或编码').fill('七十')
+  await dialog.getByRole('button', { name: /回归配送商七十九/ }).click()
+  await dialog.locator('.receiving-entry-toolbar').getByRole('button', { name: '新增明细' }).click()
+  const picker = page.getByRole('dialog', { name: '配送商商品目录' })
+  await picker.getByRole('checkbox', { name: '选择商品 RC-INLINE-01' }).check()
+  await picker.getByRole('button', { name: '加入收货明细' }).click()
+  await dialog.getByLabel('生产批号 1').fill('B-79')
+  await dialog.getByLabel('UDI 1').fill('UDI-79')
+  await dialog.getByLabel('生产日期 1').fill('2026-12-01')
+  await dialog.getByLabel('失效日期 1').fill('2027-12-01')
+  const qualified = dialog.getByLabel('合格数量 1', { exact: true })
+  await expect(qualified).not.toBeEditable()
+  await dialog.getByLabel('收货数量 1').fill('11')
+  await expect(qualified).toHaveValue('11')
+  await dialog.getByLabel('不合格数量 1').fill('1')
+  await expect(qualified).toHaveValue('10')
+  await dialog.getByLabel('收货数量 1').fill('5')
+  await expect(qualified).toHaveValue('4')
+  const saved = page.waitForRequest(request => new URL(request.url()).pathname === '/api/receiving-orders' && request.method() === 'POST')
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  expect((await saved).postDataJSON()).toMatchObject({
+    sourceType: 'temporary', purchaseOrderNo: '', supplierId: 79, warehouseCode: 'W79',
+    items: [{ productCode: 'RC-INLINE-01', productionBatchNo: 'B-79', udiCode: 'UDI-79',
+      productionDate: '2026-12-01', expireDate: '2027-12-01', quantity: 5, qualifiedQuantity: 4, unqualifiedQuantity: 1 }]
+  })
+})
+
+test('收货审核确认弹窗支持取消并更新验收状态', async ({ page }) => {
+  const receivingNo = 'RK-MOCK-AUDIT'
+  let approved = false
+  let requests = 0
+  await page.route('**/api/receiving-orders?*', route => {
+    const completed = new URL(route.request().url()).searchParams.get('statusGroup') === 'completed'
+    const rows = completed === approved
+      ? [{ receivingOrderId: 1, receivingNo, receivingStatus: approved ? 'approved' : 'draft', receiveQuantity: 2 }]
+      : []
+    return route.fulfill({ json: { code: 0, data: {
+      rows, total: rows.length, page: 1, size: 20, summary: { draftCount: +!approved, completedCount: +approved }
+    } } })
+  })
+  await page.route(`**/api/receiving-orders/${receivingNo}/approve`, route => {
+    requests++
+    approved = true
+    expect(route.request().postDataJSON()).toMatchObject({ action: 'approve' })
+    return route.fulfill({ json: { code: 0, data: { receivingNo, status: 'approved' } } })
+  })
+  await page.goto('/features/receiving-acceptance')
+  await login(page)
+  const auditButton = page.getByRole('row').filter({ hasText: receivingNo }).getByRole('button', { name: '审核入库' })
+  const dialog = page.getByRole('dialog', { name: '确认审核收货单？', exact: true })
+  await auditButton.click()
+  await expect(dialog.getByText(receivingNo, { exact: true })).toBeVisible()
+  await expect(dialog.getByText('审核后仅合格数量入库')).toBeVisible()
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  expect(requests).toBe(0)
+  await auditButton.click()
+  await dialog.getByRole('button', { name: '确认审核', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByRole('row').filter({ hasText: receivingNo })).toHaveCount(0)
+  await page.getByRole('tab', { name: /已验收.*1/ }).click()
+  await expect(page.getByRole('row').filter({ hasText: receivingNo })).toBeVisible()
+  expect(requests).toBe(1)
+})
+
+test('库存汇总点击表头按数量升降序查询', async ({ page }) => {
+  await page.goto('/features/inventory-management')
+  await login(page)
+  await page.getByLabel('库房', { exact: true }).fill('骨科二级库')
+  await page.getByRole('button', { name: '查询', exact: true }).click()
+  const header = page.getByRole('columnheader', { name: /^数量/ })
+  for (const direction of ['asc', 'desc']) {
+    const sorted = page.waitForResponse(response => {
+      const url = new URL(response.url())
+      return url.pathname === '/api/inventory/balances' && url.searchParams.get('sortBy') === 'qty'
+        && url.searchParams.get('sortDirection') === direction
+    }, { timeout: 6000 })
+    await header.getByText('数量', { exact: true }).click()
+    const response = await sorted
+    const url = new URL(response.url())
+    expect(url.searchParams.get('page')).toBe('1')
+    expect(url.searchParams.get('warehouseName')).toBe('骨科二级库')
+    const body = await response.json()
+    expect(body.code).toBe(0)
+    const quantities = body.data.rows.map((row: { qty: number }) => Number(row.qty))
+    expect(quantities).toEqual([...quantities].sort((a, b) => direction === 'asc' ? a - b : b - a))
+    await expect(header).toHaveAttribute('aria-sort', direction === 'asc' ? 'ascending' : 'descending')
+    const rows = body.data.rows as { productCode: string }[]
+    if (rows.length) await expect(listRows(page).first()).toContainText(rows[0].productCode)
+  }
 })

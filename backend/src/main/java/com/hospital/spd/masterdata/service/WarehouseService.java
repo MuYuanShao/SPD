@@ -260,7 +260,7 @@ public class WarehouseService {
             if (cells.length < 4 || isBlank(cells[0]) || isBlank(cells[1])) {
                 continue;
             }
-            String warehouseType = defaultText(cells, 2, "中心库");
+            String warehouseType = defaultText(cells, 2, "一级库");
             String campusName = defaultText(cells, 3, "");
             Long deptId = findIdByName("sys_dept", "dept_id", "dept_name", defaultText(cells, 4, ""));
             validateWarehouseSetup(cells[0], warehouseType, campusName, deptId);
@@ -660,6 +660,9 @@ public class WarehouseService {
     }
 
     private void validateWarehouseSetup(String code, String type, String campusName, Long deptId) {
+        if (!List.of("一级库", "二级库", "三级库").contains(type.trim())) {
+            throw new IllegalArgumentException("库房类型只能选择一级库、二级库或三级库");
+        }
         WarehouseDepartmentPolicy.requireActiveCampus(jdbcTemplate, campusName);
         if (WarehouseDepartmentPolicy.requiresDepartment(type)) {
             WarehouseDepartmentPolicy.requireReceivingWarehouseSetup(jdbcTemplate, deptId, campusName.trim(), code.trim());

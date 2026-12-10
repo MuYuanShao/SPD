@@ -58,6 +58,7 @@ export interface ReceivingOptionRow {
 export interface SupplierOption {
   supplierId: number
   supplierName: string
+  supplierCode?: string
 }
 
 export interface ReceivingOrderDetail {
@@ -128,14 +129,17 @@ export function fetchReceivingSupplierProducts(params: { supplierId: number; pur
   return getServerPage<PageResult<ReceivingOptionRow & { productCode: string }>>('/receiving-orders/options/products', { params })
 }
 
+export function searchReceivingSuppliers(keyword: string) {
+  return getServerPage<PageResult<SupplierOption>>('/receiving-orders/options/suppliers', { params: { keyword, page: 1, size: 50 } })
+}
+
 export async function fetchReceivingOptions() {
-  const [purchaseOrders, warehouses, products, suppliers] = await Promise.all([
-    getData<PageResult<ReceivingOptionRow>>('/receiving-orders/options/purchase-orders', { params: { page: 1, size: 200 } }),
+  const [warehouses, products, suppliers] = await Promise.all([
     getData<PageResult<ReceivingOptionRow>>('/receiving-orders/options/warehouses', { params: { page: 1, size: 200 } }),
     getData<PageResult<ReceivingOptionRow>>('/receiving-orders/options/products', { params: { page: 1, size: 200 } }),
     getData<PageResult<SupplierOption>>('/receiving-orders/options/suppliers', { params: { page: 1, size: 200 } })
   ])
-  return { purchaseOrders: purchaseOrders.rows, warehouses: warehouses.rows, products: products.rows, suppliers: suppliers.rows }
+  return { warehouses: warehouses.rows, products: products.rows, suppliers: suppliers.rows }
 }
 
 export async function fetchReceivingOrderItems(receivingNo: string, params: { page: number; size: number; keyword?: string }) {

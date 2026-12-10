@@ -312,8 +312,8 @@ function searchLooseStock() {
 const balanceSort = ref<{ prop: string, order: 'ascending' | 'descending' }>()
 let balanceRequest = 0
 
-function changeBalanceSort(sort: { prop: string, order: 'ascending' | 'descending' }) {
-  balanceSort.value = sort
+function changeBalanceSort({ prop, order }: { prop: string; order: 'ascending' | 'descending' | null }) {
+  balanceSort.value = prop && order ? { prop, order } : undefined
   inventoryPagination.balances.page = 1
   return loadData()
 }
@@ -819,7 +819,7 @@ ref="invBalanceColSettingsPopRef"
               @sort-change="changeBalanceSort"
               border
               stripe
-              class="ulc-table is-sticky"
+              class="ulc-table is-sticky inventory-balance-sort-table"
               :max-height="fillHeightInvBalance.maxHeight"
               style="width: 100%"
               :empty-text="'暂无库存汇总数据'"
@@ -2332,6 +2332,37 @@ ref="invPriceAdjustColSettingsPopRef"
 </template>
 
 <style scoped>
+.inventory-balance-sort-table :deep(th.is-sortable > .cell) {
+  position: relative;
+  padding-inline: 16px;
+}
+.inventory-balance-sort-table :deep(th.is-sortable:hover),
+.inventory-balance-sort-table :deep(th.is-sortable:is(.ascending, .descending, [aria-sort='ascending'], [aria-sort='descending'])) {
+  box-shadow: inset 0 0 0 100vmax rgb(255 255 255 / 12%);
+}
+.inventory-balance-sort-table :deep(.caret-wrapper) {
+  position: absolute;
+  inset-inline-end: 4px;
+  top: 50%;
+  width: 10px;
+  transform: translateY(-50%);
+}
+.inventory-balance-sort-table :deep(.caret-wrapper:focus-visible) {
+  outline: 2px solid currentColor;
+}
+.inventory-balance-sort-table :deep(.sort-caret) {
+  inset-inline-start: 1px;
+  opacity: .6;
+}
+.inventory-balance-sort-table :deep(.sort-caret.ascending) { border-bottom-color: currentColor; }
+.inventory-balance-sort-table :deep(.sort-caret.descending) { border-top-color: currentColor; }
+.inventory-balance-sort-table :deep(th.ascending .sort-caret.ascending),
+.inventory-balance-sort-table :deep(th.descending .sort-caret.descending),
+.inventory-balance-sort-table :deep(th[aria-sort='ascending'] .sort-caret.ascending),
+.inventory-balance-sort-table :deep(th[aria-sort='descending'] .sort-caret.descending) {
+  opacity: 1;
+}
+
 .stocktake-list-note { margin-inline-end:auto; color:var(--spd-p-text-muted); }
 .stocktaking-workspace :deep(.el-table__row) { height:56px; }
 .stocktaking-workspace :deep(.ulc-actions) { flex-wrap:nowrap !important; gap:5px; }

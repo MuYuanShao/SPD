@@ -71,7 +71,7 @@ const templates: Record<ExchangeKind, { fileName: string; rows: Record<string, u
     rows: [{
       code: 'WH-001',
       name: '示例中心库',
-      type: '中心库',
+      type: '一级库',
       campus: '主院区',
       dept: '骨科',
       participateStats: '参与',

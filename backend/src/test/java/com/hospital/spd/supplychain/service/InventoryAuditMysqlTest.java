@@ -545,6 +545,45 @@ class InventoryAuditMysqlTest {
         assertThatThrownBy(() -> receiving.create(overflow)).hasMessageContaining("超过");
     }
 
+    @Test void secondaryReceivingStockInAndTransferAreRecordedForTheSameBatch() {
+        sharedSettlement();
+        long supplier = id("SELECT supplier_id FROM supplier WHERE supplier_code = ?", code);
+        jdbc.update("""
+                INSERT INTO warehouse (warehouse_code, warehouse_name, warehouse_type, campus_name, parent_id, receiving_enabled)
+                VALUES (?, ?, '二级库', '审核测试院区', ?, 1)
+                """, code + "-SECONDARY", code + "-SECONDARY", warehouseId);
+        long target = id("SELECT warehouse_id FROM warehouse WHERE warehouse_code = ?", code + "-SECONDARY");
+        var item = new com.hospital.spd.supplychain.ReceivingItemRequest(code, "IN-BATCH", null,
+                java.time.LocalDate.now().minusDays(2).toString(), java.time.LocalDate.now().plusYears(1).toString(),
+                BigDecimal.TEN, new BigDecimal("9"), BigDecimal.ONE);
+        var request = new com.hospital.spd.supplychain.ReceivingOrderRequest("temporary", null, supplier, null,
+                code + "-SECONDARY", null, "normal", false, null, List.of(item));
+        String no = (String) receiving.create(request).get("receivingNo");
+        long receipt = id("SELECT receiving_order_id FROM receiving_order WHERE receiving_no = ?", no);
+
+        assertThat(id("SELECT COUNT(*) FROM inventory_event WHERE source_biz_type='receiving_order' AND source_biz_id=?", receipt)).isZero();
+        assertThat(receiving.action(no, new com.hospital.spd.supplychain.ReceivingActionRequest("approve", "验收测试")))
+                .containsEntry("status", "approved");
+
+        var flows = jdbc.queryForList("""
+                SELECT warehouse_id, batch_id, transaction_type_code, qty_change, qty_after
+                  FROM inventory_event WHERE source_biz_type='receiving_order' AND source_biz_id=?
+                 ORDER BY event_id
+                """, receipt);
+        assertThat(flows).extracting(row -> row.get("transaction_type_code"))
+                .containsExactly("receiving_in", "primary_out", "secondary_in");
+        assertThat(flows).extracting(row -> ((Number) row.get("warehouse_id")).longValue())
+                .containsExactly(warehouseId, warehouseId, target);
+        assertThat(flows).extracting(row -> ((BigDecimal) row.get("qty_change")).intValueExact())
+                .containsExactly(9, -9, 9);
+        long receiptBatch = ((Number) flows.get(0).get("batch_id")).longValue();
+        assertThat(flows).allMatch(row -> ((Number) row.get("batch_id")).longValue() == receiptBatch);
+        assertThat(jdbc.queryForObject("SELECT COALESCE(SUM(available_qty), 0) FROM inventory_balance WHERE warehouse_id=? AND batch_id=?",
+                BigDecimal.class, warehouseId, receiptBatch)).isEqualByComparingTo("0");
+        assertThat(jdbc.queryForObject("SELECT COALESCE(SUM(available_qty), 0) FROM inventory_balance WHERE warehouse_id=? AND batch_id=?",
+                BigDecimal.class, target, receiptBatch)).isEqualByComparingTo("9");
+    }
+
     @Test void expiredRejectedDeliveryCanBeRecordedButAcceptedStockCannot() {
         sharedSettlement();
         long supplier = id("SELECT supplier_id FROM supplier WHERE supplier_code = ?", code);

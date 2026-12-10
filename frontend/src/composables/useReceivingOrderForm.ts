@@ -1,5 +1,5 @@
 import { computed, reactive, ref, type Ref } from 'vue'
-import type { SupplierOption } from '../api/receivingOrders'
+import { searchReceivingSuppliers, type SupplierOption } from '../api/receivingOrders'
 
 function createEmptyReceivingItem() {
   return {
@@ -23,7 +23,7 @@ export function useReceivingOrderForm(options: {
   const supplierSearchQuery = ref('')
   const showSupplierDropdown = ref(false)
   const form = reactive({
-    sourceType: 'purchase_order' as 'purchase_order' | 'temporary',
+    sourceType: 'temporary' as 'purchase_order' | 'temporary',
     purchaseOrderNo: '',
     supplierId: undefined as number | undefined,
     supplierName: '',
@@ -35,11 +35,26 @@ export function useReceivingOrderForm(options: {
     items: [createEmptyReceivingItem()]
   })
 
-  const filteredSuppliers = computed(() => {
-    const query = supplierSearchQuery.value.trim().toLowerCase()
-    if (!query) return options.suppliers.value
-    return options.suppliers.value.filter((supplier) => supplier.supplierName.toLowerCase().includes(query))
-  })
+  const filteredSuppliers = ref<SupplierOption[]>([])
+  const supplierSearchLoading = ref(false)
+  const supplierSearchError = ref('')
+  let supplierRequest = 0
+
+  async function searchSuppliers(keyword: string) {
+    const request = ++supplierRequest
+    showSupplierDropdown.value = true
+    supplierSearchError.value = ''
+    supplierSearchLoading.value = true
+    filteredSuppliers.value = keyword ? [] : options.suppliers.value.slice(0, 50)
+    try {
+      const result = await searchReceivingSuppliers(keyword.trim())
+      if (request === supplierRequest) filteredSuppliers.value = result.rows
+    } catch (error) {
+      if (request === supplierRequest) supplierSearchError.value = error instanceof Error ? error.message : '配送商查询失败'
+    } finally {
+      if (request === supplierRequest) supplierSearchLoading.value = false
+    }
+  }
 
   const createTotals = computed(() =>
     form.items.reduce(
@@ -54,22 +69,22 @@ export function useReceivingOrderForm(options: {
 
   const currentCreateTime = computed(() => new Date().toLocaleString('zh-CN', { hour12: false }))
 
-  function selectSupplier(name: string) {
-    const supplier = options.suppliers.value.find((item) => item.supplierName === name)
-    form.supplierId = supplier?.supplierId
-    form.supplierName = name
-    supplierSearchQuery.value = name
-    showSupplierDropdown.value = false
+  function selectSupplier(supplier: SupplierOption) {
+    form.supplierId = supplier.supplierId
+    form.supplierName = supplier.supplierName
+    supplierSearchQuery.value = supplier.supplierName
+    closeSupplierDropdown()
   }
 
   function clearSupplier() {
     form.supplierName = ''
     form.supplierId = undefined
     supplierSearchQuery.value = ''
+    closeSupplierDropdown()
   }
 
   function resetForm() {
-    form.sourceType = 'purchase_order'
+    form.sourceType = 'temporary'
     form.purchaseOrderNo = ''
     form.supplierId = undefined
     form.supplierName = ''
@@ -90,14 +105,15 @@ export function useReceivingOrderForm(options: {
 
   function closeCreateModal() {
     options.showCreateModal.value = false
-    showSupplierDropdown.value = false
+    closeSupplierDropdown()
     options.editingReceivingNo.value = ''
   }
 
   function closeSupplierDropdown() {
-    setTimeout(() => {
-      showSupplierDropdown.value = false
-    }, 200)
+    supplierRequest++
+    supplierSearchLoading.value = false
+    showSupplierDropdown.value = false
+    supplierSearchQuery.value = form.supplierName
   }
 
   function addItem() {
@@ -105,25 +121,13 @@ export function useReceivingOrderForm(options: {
   }
 
   function removeItem(index: number) {
-    if (form.items.length > 1) {
-      form.items.splice(index, 1)
-    }
+    form.items.splice(index, 1)
   }
 
   function syncQualifiedQuantity(index: number) {
     const item = form.items[index]
     if (!item) return
-    const quantity = Number(item.quantity || 0)
-    item.qualifiedQuantity = quantity
-    item.unqualifiedQuantity = 0
-  }
-
-  function syncUnqualifiedQuantity(index: number) {
-    const item = form.items[index]
-    if (!item) return
-    const quantity = Number(item.quantity || 0)
-    const qualifiedQuantity = Number(item.qualifiedQuantity || 0)
-    item.unqualifiedQuantity = Math.max(quantity - qualifiedQuantity, 0)
+    item.qualifiedQuantity = Math.max(Number(item.quantity || 0) - Number(item.unqualifiedQuantity || 0), 0)
   }
 
   return {
@@ -131,6 +135,9 @@ export function useReceivingOrderForm(options: {
     supplierSearchQuery,
     showSupplierDropdown,
     filteredSuppliers,
+    supplierSearchLoading,
+    supplierSearchError,
+    searchSuppliers,
     createTotals,
     currentCreateTime,
     selectSupplier,
@@ -141,7 +148,6 @@ export function useReceivingOrderForm(options: {
     closeSupplierDropdown,
     addItem,
     removeItem,
-    syncQualifiedQuantity,
-    syncUnqualifiedQuantity
+    syncQualifiedQuantity
   }
 }

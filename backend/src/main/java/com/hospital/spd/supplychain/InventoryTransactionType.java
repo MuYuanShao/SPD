@@ -35,6 +35,8 @@ public enum InventoryTransactionType {
         if ("batch_price_adjustment".equals(eventType)) return BATCH_PRICE_ADJUSTMENT;
         if ("supplier_return_out".equals(eventType)) return SUPPLIER_RETURN_OUT;
         if ("purchase_receive_in".equals(eventType)) return RECEIVING_IN;
+        if ("warehouse_transfer_out".equals(eventType) && warehouseType != null
+                && (warehouseType.contains("一级") || warehouseType.contains("中心"))) return PRIMARY_OUT;
         if ("quota_pack_out".equals(eventType)) return QUOTA_PACK_IN;
         if ("quota_unpack_in".equals(eventType) || "quota_terminate_in".equals(eventType)) return QUOTA_UNPACK;
         if ("high_value_billing_deduct".equals(eventType) || "department_consumption_out".equals(eventType)

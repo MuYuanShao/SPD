@@ -2,7 +2,6 @@ import type { Ref } from 'vue'
 import { ref } from 'vue'
 import {
   createReceivingOrder,
-  fetchPurchaseOrderReceivingItems,
   fetchReceivingOrderDetail,
   updateReceivingOrder,
   type ReceivingOrderRow
@@ -44,26 +43,6 @@ export function useReceivingOrderCreateActions(options: {
 }) {
   const submitting = ref(false)
   const notify: UseNotify = options.notify ?? useNotify()
-
-  async function fillFromPurchaseOrder() {
-    if (options.form.sourceType !== 'purchase_order' || !options.form.purchaseOrderNo) return
-    const data = await fetchPurchaseOrderReceivingItems(options.form.purchaseOrderNo)
-    const supplierName = String(data.order.supplierName ?? '')
-    options.form.supplierName = supplierName
-    options.form.supplierId = Number(data.order.supplierId)
-    options.supplierSearchQuery.value = supplierName
-    options.form.items = data.items.map((item) => ({
-      purchaseOrderItemId: Number(item.purchaseOrderItemId) || undefined,
-      productCode: String(item.productCode ?? ''),
-      productionBatchNo: '',
-      udiCode: '',
-      productionDate: '',
-      expireDate: '',
-      quantity: Number(item.pendingQuantity ?? 1),
-      qualifiedQuantity: Number(item.pendingQuantity ?? 1),
-      unqualifiedQuantity: 0
-    }))
-  }
 
   async function submitCreate() {
     if (submitting.value) return
@@ -146,7 +125,6 @@ export function useReceivingOrderCreateActions(options: {
 
   return {
     submitting,
-    fillFromPurchaseOrder,
     submitCreate,
     submitCreateAndContinue,
     openEditModal

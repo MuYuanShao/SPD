@@ -550,6 +550,36 @@ class ReceivingOrderServiceTest {
         }
 
         @Test
+        void secondaryReceiptRecordsPrimaryStockInThenTransfersTheSameBatch() {
+            when(jdbcTemplate.queryForMap(anyString(), eq("RK-SECONDARY"))).thenReturn(Map.of(
+                    "receivingOrderId", 100L, "warehouseId", 20L, "supplierId", 1L, "receivingStatus", "draft",
+                    "warehouseType", "二级库", "warehouseCampus", "主院区", "warehouseParentId", 10L));
+            when(jdbcTemplate.queryForList(contains("roi.item_id AS itemId"), eq(1L), eq(100L))).thenReturn(List.of(Map.of(
+                    "itemId", 1L, "productId", 30L, "quantity", BigDecimal.TEN, "qualifiedQuantity", BigDecimal.ONE,
+                    "productionDate", Date.valueOf(LocalDate.now().minusDays(1)), "expireDate", Date.valueOf(LocalDate.now().plusYears(1)),
+                    "latestCatalogPrice", BigDecimal.ONE)));
+            when(jdbcTemplate.queryForList(contains("warehouse_id AS id, warehouse_code AS code"), eq("主院区")))
+                    .thenReturn(List.of(Map.of("id", 10L, "code", "WH-PARENT"), Map.of("id", 11L, "code", "WH-CENTER")));
+            when(support.nextNo(DocumentKind.INVENTORY_BATCH)).thenReturn("PC-SECONDARY");
+            PurchaseOrderServiceTest.mockKeyHolderInsert(jdbcTemplate, 300L);
+            doReturn(1).when(jdbcTemplate).update(anyString(), any(Object[].class));
+            when(support.consumeSpecificBatchEvent(eq(10L), eq(30L), eq(300L), eq(BigDecimal.ONE),
+                    eq("warehouse_transfer_out"), eq("receiving_order"), eq(100L), anyString()))
+                    .thenReturn(new SupplyChainSupport.InventoryDeductionEvent(null, 201L));
+
+            var result = service.action("RK-SECONDARY", new ReceivingActionRequest("approve", "验收合格"));
+
+            assertThat(result).containsEntry("status", "approved");
+            var sequence = inOrder(support);
+            sequence.verify(support).receiveAvailable(eq(10L), eq(30L), eq(300L), eq(BigDecimal.ONE),
+                    eq("purchase_receive_in"), eq("receiving_order"), eq(100L), anyString());
+            sequence.verify(support).consumeSpecificBatchEvent(eq(10L), eq(30L), eq(300L), eq(BigDecimal.ONE),
+                    eq("warehouse_transfer_out"), eq("receiving_order"), eq(100L), anyString());
+            sequence.verify(support).receiveAvailable(eq(20L), eq(30L), eq(300L), eq(BigDecimal.ONE),
+                    eq("warehouse_transfer_in"), eq("receiving_order"), eq(100L), anyString());
+        }
+
+        @Test
         @DisplayName("approve：最新剩余量不足时在任何库存写入前整体拒绝")
         void shouldRejectConcurrentOverReceiptBeforeInventoryMutation() {
             when(jdbcTemplate.queryForMap(anyString(), anyString())).thenReturn(

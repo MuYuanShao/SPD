@@ -1355,6 +1355,7 @@ ref="invCodeStockColSettingsPopRef"
               :data="codeStockRows"
               border
               stripe
+              scrollbar-always-on
               class="ulc-table is-sticky"
               :max-height="fillHeightInvCodeStock.maxHeight"
               style="width: 100%"

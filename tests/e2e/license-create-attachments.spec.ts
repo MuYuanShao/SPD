@@ -102,13 +102,15 @@ for (const label of ['商品证照', '供应商证照', '厂家证照', '合同�
     }
     await row.getByRole('button', { name: '附件', exact: true }).click()
     await expect(page.locator('.la-attachment-items li')).toHaveCount(2)
-    await page.locator('.la-attachment-items li').filter({ hasText: 'scan.png' }).getByRole('button', { name: '预览', exact: true }).click()
-    await expect(page.locator('.la-attachment-preview img')).toHaveAttribute('src', /^blob:/)
-    await expect(page.locator('.la-attachment-item.la-active')).toContainText('scan.png')
-    await page.getByRole('button', { name: '原始大小' }).click()
-    await expect(page.locator('.la-current-preview')).toHaveClass(/la-original/)
-    await page.getByRole('button', { name: '适应窗口' }).click()
-    await expect(page.locator('.la-current-preview')).not.toHaveClass(/la-original/)
+    const thumbnail = page.getByRole('button', { name: '放大 scan.png' })
+    await expect(thumbnail.getByRole('img')).toHaveAttribute('src', /^blob:/)
+    await thumbnail.click()
+    const viewer = page.getByRole('dialog', { name: '附件图片大图' })
+    await expect(viewer.getByRole('img', { name: 'scan.png' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(viewer).toBeHidden()
+    await page.locator('.la-attachment-items li').filter({ hasText: 'certificate.pdf' }).getByRole('button', { name: '预览', exact: true }).click()
+    await expect(page.locator('.la-current-preview iframe')).toHaveAttribute('src', /^blob:/)
   })
 }
 

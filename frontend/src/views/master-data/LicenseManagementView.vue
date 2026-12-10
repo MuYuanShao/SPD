@@ -128,7 +128,10 @@ const previewBlobUrl = ref('')
 const previewContentType = ref('')
 const previewName = ref('')
 const activeAttachmentId = ref<number>()
-const fitPreview = ref(true)
+const attachmentImages = ref<Record<number, string | null>>({})
+const imageViewer = ref<HTMLDialogElement | null>(null)
+const enlargedImage = ref<{ url: string; name: string } | null>(null)
+let attachmentRequest = 0
 const activeAttachment = computed(() => attachments.value.find(item => item.id === activeAttachmentId.value))
 const previewing = ref(false)
 let previewRequest = 0
@@ -351,15 +354,53 @@ async function openAttachments(row: LicenseRow) {
   await loadAttachments()
 }
 
+function clearAttachmentImages() {
+  attachmentRequest += 1
+  imageViewer.value?.close()
+  enlargedImage.value = null
+  Object.values(attachmentImages.value).forEach(url => { if (url) URL.revokeObjectURL(url) })
+  attachmentImages.value = {}
+}
+
+function closeAttachments() {
+  showAttachmentModal.value = false
+  clearAttachmentImages()
+  closePreview()
+}
+
+function isImageAttachment(item: LicenseAttachment) {
+  return item.fileType?.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(item.fileName)
+}
+
+function enlargeAttachment(item: LicenseAttachment) {
+  const url = attachmentImages.value[item.id]
+  if (!url || !imageViewer.value) return
+  enlargedImage.value = { url, name: item.fileName }
+  imageViewer.value.showModal()
+}
+
 async function loadAttachments() {
   if (!attachmentLicense.value) return
+  clearAttachmentImages()
+  const request = attachmentRequest
   attachmentsLoading.value = true
   try {
-    attachments.value = await fetchLicenseAttachments(attachmentLicense.value.id)
-  } catch (err) {
-    notify.error(err instanceof Error ? err.message : '附件加载失败')
-  } finally {
+    const items = await fetchLicenseAttachments(attachmentLicense.value.id)
+    if (request !== attachmentRequest) return
+    attachments.value = items
     attachmentsLoading.value = false
+    await Promise.all(items.filter(isImageAttachment).map(async item => {
+      try {
+        const { blob } = await fetchLicenseAttachmentBlob(item.id)
+        if (request === attachmentRequest) attachmentImages.value[item.id] = URL.createObjectURL(blob)
+      } catch {
+        if (request === attachmentRequest) attachmentImages.value[item.id] = null
+      }
+    }))
+  } catch (err) {
+    if (request === attachmentRequest) notify.error(err instanceof Error ? err.message : '附件加载失败')
+  } finally {
+    if (request === attachmentRequest) attachmentsLoading.value = false
   }
 }
 
@@ -367,10 +408,11 @@ async function handleUpload(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   if (!file || !attachmentLicense.value) return
+  const licenseId = attachmentLicense.value.id
   try {
-    await uploadLicenseAttachment(attachmentLicense.value.id, file)
+    await uploadLicenseAttachment(licenseId, file)
     input.value = ''
-    await loadAttachments()
+    if (showAttachmentModal.value && attachmentLicense.value.id === licenseId) await loadAttachments()
     await loadList()
   } catch (err) {
     notify.error(err instanceof Error ? err.message : '附件上传失败')
@@ -388,7 +430,6 @@ async function previewAttachment(attachment: LicenseAttachment, revision?: numbe
     previewContentType.value = contentType
     previewName.value = attachment.fileName
     activeAttachmentId.value = attachment.id
-    fitPreview.value = true
   } catch (err) {
     if (request === previewRequest) notify.error(err instanceof Error ? err.message : '附件预览失败')
   } finally {
@@ -517,6 +558,7 @@ function formatListDateTime(value: unknown) {
 
 onMounted(loadList)
 onUnmounted(closePreview)
+onUnmounted(clearAttachmentImages)
 </script>
 
 <template>
@@ -1049,7 +1091,7 @@ ref="licenseColSettingsPopRef"
 
     <!-- 附件阅览 -->
     <Teleport to="body">
-    <div v-if="showAttachmentModal" class="attachment-preview-mask" @click.self="closePreview(); showAttachmentModal = false">
+    <div v-if="showAttachmentModal" class="attachment-preview-mask" @click.self="closeAttachments">
       <section class="license-attachment-dialog" role="dialog" aria-modal="true">
         <header class="la-dialog-header">
           <div class="la-dialog-title">
@@ -1062,11 +1104,11 @@ ref="licenseColSettingsPopRef"
                 <input type="file" hidden accept=".pdf,.png,.jpg,.jpeg,.gif,.webp" @change="handleUpload" />
               </label>
             </div>
-          <SpdButton label="" tone="primary" aria-label="关闭" @click="closePreview(); showAttachmentModal = false">
+          <SpdButton label="" tone="primary" aria-label="关闭" @click="closeAttachments">
           <template #icon><X :size="18" /></template>
         </SpdButton>
         </header>
-        <div class="la-dialog-body">
+        <div class="la-dialog-body la-gallery-body" :class="{ 'la-with-document': activeAttachment }">
           <div class="la-attachment-list">
             <strong class="la-attachment-count">附件 {{ attachments.length }} 个</strong>
             <p v-if="attachmentLicense?.sourceSystem === 'MCP-UI'">来源证照由MCP下发并经院内审批生效，变更请在MCP-UI发起。</p>
@@ -1074,12 +1116,19 @@ ref="licenseColSettingsPopRef"
             <p v-else-if="!attachments.length" class="approval-empty">暂无附件，请上传证照扫描件</p>
             <ul v-else class="la-attachment-items">
               <li v-for="item in attachments" :key="item.id" class="la-attachment-item" :class="{ 'la-active': item.id === activeAttachmentId }">
+                <button v-if="attachmentImages[item.id]" type="button" class="la-image-thumbnail"
+                  :aria-label="`放大 ${item.fileName}`" @click="enlargeAttachment(item)">
+                  <img :src="attachmentImages[item.id] ?? undefined" :alt="item.fileName" />
+                </button>
+                <p v-else-if="isImageAttachment(item)" class="la-image-status" role="status">
+                  {{ attachmentImages[item.id] === null ? '图片加载失败，可下载查看' : '正在加载图片…' }}
+                </p>
                 <div class="la-attachment-info">
                   <strong>{{ attachmentDisplayNames.get(item.id) }}</strong>
                   <span>{{ item.createTime }} · {{ item.size >= 1048576 ? `${(item.size / 1048576).toFixed(1)} MB` : `${(item.size / 1024).toFixed(1)} KB` }}</span>
                 </div>
                 <div class="la-attachment-actions">
-                  <SpdButton label="预览" :aria-pressed="item.id === activeAttachmentId" :disabled="previewing" @click="previewAttachment(item)">
+                  <SpdButton v-if="!isImageAttachment(item)" label="预览" :aria-pressed="item.id === activeAttachmentId" :disabled="previewing" @click="previewAttachment(item)">
           <template #icon><Eye :size="14" /></template>
         </SpdButton>
                   <SpdButton label="下载" @click="downloadAttachment(item)">
@@ -1089,24 +1138,26 @@ ref="licenseColSettingsPopRef"
               </li>
             </ul>
           </div>
-          <div class="la-attachment-preview la-current-preview" :class="{ 'la-original': !fitPreview }">
+          <div v-if="activeAttachment" class="la-attachment-preview la-current-preview">
             <div v-if="activeAttachment" class="la-preview-tools">
               <span>{{ attachmentDisplayNames.get(activeAttachment.id) }}</span>
-              <SpdButton v-if="previewContentType.startsWith('image/')" :label="fitPreview ? '原始大小' : '适应窗口'"
-                @click="fitPreview = !fitPreview" />
               <SpdButton label="下载" @click="downloadAttachment(activeAttachment)" />
+              <SpdButton label="关闭预览" @click="closePreview" />
             </div>
             <template v-if="previewBlobUrl">
               <img v-if="previewContentType.startsWith('image/')" :src="previewBlobUrl" :alt="previewName" />
               <iframe v-else-if="previewContentType.includes('pdf')" :src="previewBlobUrl" :title="previewName" />
               <p v-else class="approval-empty">该文件类型不支持在线预览，请下载后查看：{{ previewName }}</p>
             </template>
-            <div v-else class="la-preview-placeholder">
-              <Eye :size="40" />
-              <p>点击附件的「预览」查看文件</p>
-            </div>
           </div>
         </div>
+        <dialog ref="imageViewer" class="la-image-viewer" aria-label="附件图片大图"
+          @click.self="imageViewer?.close()">
+          <div v-if="enlargedImage" class="la-image-viewer-content">
+            <SpdButton label="关闭大图" @click="imageViewer?.close()" />
+            <img :src="enlargedImage.url" :alt="enlargedImage.name" />
+          </div>
+        </dialog>
       </section>
     </div>
     </Teleport>
@@ -2200,8 +2251,48 @@ body .license-form-dialog .lf-field input[readonly] { background: var(--spd-p-bg
 .la-preview-tools { display: flex; align-items: center; gap: 8px; width: 100%; flex-wrap: wrap; }
 .la-preview-tools span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .la-current-preview img, .la-current-preview iframe { flex: 1; min-height: 0; }
-.la-current-preview.la-original { align-items: flex-start; }
-.la-current-preview.la-original img { flex: none; width: auto; height: auto; max-width: none; max-height: none; }
+.la-gallery-body { overflow: auto; }
+.la-gallery-body:not(.la-with-document) { grid-template-columns: minmax(0, 1fr); }
+.la-gallery-body .la-attachment-list { padding: 12px; }
+.la-gallery-body .la-attachment-items {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr));
+  gap: 10px;
+}
+.la-gallery-body .la-attachment-item {
+  display: grid;
+  align-content: start;
+  padding: 10px;
+  border: 1px solid var(--spd-p-border);
+  border-radius: 8px;
+}
+.la-gallery-body .la-current-preview { min-height: min(55vh, 520px); }
+.la-image-thumbnail, .la-image-status {
+  width: 100%;
+  height: 150px;
+  margin: 0;
+  border: 1px solid var(--spd-p-border);
+  border-radius: 6px;
+  background: var(--spd-p-bg-muted);
+}
+.la-image-thumbnail { cursor: zoom-in; }
+.la-image-thumbnail img { width: 100%; height: 100%; object-fit: contain; }
+.la-image-status { display: grid; place-items: center; color: var(--spd-p-text-secondary); }
+.la-image-viewer {
+  max-width: 94vw;
+  max-height: 94vh;
+  padding: 12px;
+  border: 1px solid var(--spd-p-border);
+  border-radius: 8px;
+  background: var(--spd-p-bg);
+}
+.la-image-viewer::backdrop { background: rgb(0 0 0 / 70%); }
+.la-image-viewer-content { display: grid; gap: 8px; justify-items: end; }
+.la-image-viewer-content img {
+  width: min(85vw, 1400px);
+  height: 78vh;
+  object-fit: contain;
+}
 .lh-empty { min-height: 220px; display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; }
 .lh-empty svg { width: 44px; height: 44px; padding: 10px; border-radius: 50%; background: var(--spd-p-primary-bg); color: var(--spd-p-primary); }
 .lh-empty p { max-width: 440px; margin: 0; color: var(--spd-p-text-secondary); }

@@ -17,6 +17,7 @@ import java.util.stream.IntStream;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
@@ -77,14 +78,24 @@ class OperationalClosureReadModelTest {
     void shouldReturnPagedRows() {
         when(jdbcTemplate.queryForList(contains("shortage_replenishment_task"), eq(10), eq(10)))
                 .thenReturn(List.of(Map.of("bizNo", "QH001")));
-        when(jdbcTemplate.queryForObject(anyString(), eq(Long.class))).thenReturn(1L);
+        when(jdbcTemplate.queryForObject(contains("shortage_replenishment_task"), eq(Long.class), any(Object[].class)))
+                .thenReturn(1L);
 
         Map<String, Object> page = readModel.list("shortage", Map.of("page", "2", "size", "10"));
 
         assertThat(rows(page)).containsExactly(Map.of("bizNo", "QH001"));
         assertThat(page).containsEntry("total", 1L);
         verify(jdbcTemplate).queryForList(
-                contains("ORDER BY create_time DESC, task_id DESC LIMIT ? OFFSET ?"), eq(10), eq(10));
+                contains("ORDER BY task.create_time DESC, task.task_id DESC LIMIT ? OFFSET ?"), eq(10), eq(10));
+    }
+
+    @Test
+    void filtersShortageRowsAndCountByDepartmentAndPeriod() {
+        readModel.list("shortage", Map.of("deptName", "手术室", "periodDays", "15"));
+
+        String filters = "AND task.dept_name = ? AND task.period_days = ?";
+        verify(jdbcTemplate).queryForObject(contains(filters), eq(Long.class), eq("手术室"), eq(15));
+        verify(jdbcTemplate).queryForList(contains(filters), eq("手术室"), eq(15), anyInt(), anyInt());
     }
 
     @Test

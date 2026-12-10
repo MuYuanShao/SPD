@@ -1948,6 +1948,7 @@ test('召回与隔离组合查询并在拣配配送确认召回签收', async ({
 })
 
 test('反消耗确认使用选中原单并在红冲台账展示结果', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 })
   await page.route('**/api/system-notices/login-delivery?*', route => route.fulfill({ json: { code: 0, data: null } }))
   let attempts = 0
   await page.route('**/api/operational-closure/lists/consumption?*', route => route.fulfill({
@@ -1984,6 +1985,15 @@ test('反消耗确认使用选中原单并在红冲台账展示结果', async ({
   await page.goto('/features/department-consumption')
   await login(page)
   const blocked = page.getByRole('row').filter({ hasText: 'XH-A' })
+  const registration = page.locator('.consumption-entry-card')
+  const history = page.locator('.consumption-history-card')
+  await expect(registration.getByRole('heading', { name: '消耗登记' })).toBeVisible()
+  await expect(history.getByRole('heading', { name: '消耗记录' })).toBeVisible()
+  await expect(history.getByRole('columnheader', { name: '成本金额' })).toBeVisible()
+  await expect(history.locator('.md-table-card .md-pagination')).toBeVisible()
+  const registrationBox = await registration.boundingBox()
+  const historyBox = await history.boundingBox()
+  expect(historyBox!.y - registrationBox!.y - registrationBox!.height).toBeLessThanOrEqual(24)
   await expect(blocked).toContainText('关联结算单已开始审批')
   await expect(blocked.getByRole('button', { name: '反消耗', exact: true })).toHaveCount(0)
   const reverse = page.getByRole('row').filter({ hasText: 'XH-B' }).getByRole('button', { name: '反消耗', exact: true })
@@ -2818,5 +2828,38 @@ test('库存汇总点击表头按数量升降序查询', async ({ page }) => {
     await expect(header).toHaveAttribute('aria-sort', direction === 'asc' ? 'ascending' : 'descending')
     const rows = body.data.rows as { productCode: string }[]
     if (rows.length) await expect(listRows(page).first()).toContainText(rows[0].productCode)
+  }
+})
+
+test('唯一码库存明细悬停时滚动条与单元格位置稳定', async ({ page }) => {
+  await page.setViewportSize({ width: 1250, height: 860 })
+  await page.route('**/api/inventory/unique-code-stock?*', route => route.fulfill({
+    json: { code: 0, data: {
+      rows: Array.from({ length: 20 }, (_, index) => ({
+        productCode: 'P-01', productName: '测试耗材', warehouseName: 'SPD中心库',
+        uniqueCode: `UID-SMOKE-${String(index).padStart(4, '0')}`, unitPrice: 10, qty: 1, amount: 10
+      })),
+      total: 20, page: 1, size: 20
+    } }
+  }))
+  await page.goto('/features/inventory-management')
+  await login(page)
+  await page.getByText('唯一码查询', { exact: true }).click()
+  const table = page.locator('.inventory-workspace .el-table')
+  const cell = table.getByRole('cell', { name: '测试耗材', exact: true }).first()
+  await expect(cell).toBeVisible()
+  const horizontal = table.locator('.el-scrollbar__bar.is-horizontal')
+  const vertical = table.locator('.el-scrollbar__bar.is-vertical')
+  const cancelHover = page.getByText('唯一码查询', { exact: true })
+  await cancelHover.hover()
+  await expect(horizontal).toBeVisible()
+  await expect(vertical).toBeVisible()
+  const initial = await cell.boundingBox()
+  for (let round = 0; round < 3; round += 1) {
+    await cell.hover()
+    await expect(horizontal).toBeVisible()
+    await expect(vertical).toBeVisible()
+    expect(await cell.boundingBox()).toEqual(initial)
+    await cancelHover.hover()
   }
 })

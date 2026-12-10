@@ -164,6 +164,7 @@ const linkedWarehouses = ref<DepartmentWarehouseRelation[]>([])
 const summary = ref<Record<string, number>>({})
 const analysisDialogOpen = ref(false)
 const replenishmentDetail = ref<Record<string, unknown> | null>(null)
+const appliedReplenishmentFilters = ref<Record<string, string>>({})
 const analysisLoading = ref(false)
 const analysisError = ref('')
 const analysisMeta = ref<Record<string, unknown> | null>(null)
@@ -565,14 +566,17 @@ async function loadData() {
       recallPage ? fetchServerPagedClosureList('recall', {
         ...appliedRecallHistoryFilters.value, page: String(currentPage.value), size: String(pageSize.value)
       }) : requestedType === 'delivery' ? null
-        : fetchClosureList(requestedType, { page: String(currentPage.value), size: String(pageSize.value) })
+        : fetchClosureList(requestedType, {
+            ...(requestedType === 'shortage' ? appliedReplenishmentFilters.value : {}),
+            page: String(currentPage.value), size: String(pageSize.value)
+          })
     ])
     if (!isCurrent()) return
     summary.value = overview.summary
     options.value = optionData
     rows.value = listData?.rows ?? []
     totalItems.value = listData?.total ?? 0
-    if (!form.deptName && optionData.departments[0]) form.deptName = optionData.departments[0].deptName
+    if (requestedType !== 'shortage' && !form.deptName && optionData.departments[0]) form.deptName = optionData.departments[0].deptName
     if (type.value === 'consumption' && !form.deptCode) {
       const department = optionData.departments.find(item => item.deptName === form.deptName) || optionData.departments[0]
       form.deptCode = department?.deptCode || ''
@@ -589,7 +593,8 @@ async function loadData() {
     if (type.value === 'delivery') {
       // 拣配配送只允许选择一级库（中心库），展示一级库库存
       if (!primaryWarehouses.value.some(item => item.warehouseName === form.warehouseName)) {
-        form.warehouseName = primaryWarehouses.value[0]?.warehouseName || ''
+        form.warehouseName = primaryWarehouses.value.find(item => item.warehouseName === 'SPD中心库')?.warehouseName
+          || primaryWarehouses.value[0]?.warehouseName || ''
       }
       await loadPickingRequisitions(isCurrent)
     }
@@ -715,6 +720,13 @@ function applyFilterBarFilters() {
     applyRecallHistoryFilters()
     return
   }
+  if (type.value === 'shortage') {
+    if (loading.value) return
+    appliedReplenishmentFilters.value = {
+      deptName: form.deptName,
+      periodDays: String(effectiveReplenishmentDays.value)
+    }
+  }
   // 补货任务 / 科室申领 / 科室消耗 / 冷链 / PDA 等页面：列表范围由服务端按
   // 当前登录人权限限定，查询动作即重新拉取当前列表与选项数据。
   currentPage.value = 1
@@ -739,6 +751,7 @@ function resetFilterBarFilters() {
   // replenishmentDays 是 number | 'custom'，temperature 是 number，
   // 二者都不能赋空串（否则筛选永远带着非法值去查询）。
   form.replenishmentDays = 7
+  if (type.value === 'shortage') appliedReplenishmentFilters.value = {}
   form.deviceNo = ''
   form.temperature = 9
   // recallBatchNo 是独立的 ref，不在 form 里
@@ -819,7 +832,6 @@ async function loadPickingRequisitions(isCurrent = () => type.value === 'deliver
     pickingPackageRows.value = []
     pickingUniqueCodeRows.value = []
     pickingLooseRows.value = []
-    if (appliedPickingFilters.value.deptCode) form.warehouseName = ''
   } else if (selectedPickingItemId.value) {
     await loadPickingSources()
   }
@@ -1936,7 +1948,6 @@ const ocPickingRequisitionCols = useListColumns({
 })
 
 const ocPickingRequisitionTableRef = ocPickingRequisitionCols.tableRef
-const fillHeightOcPickingRequisition = useFillHeightTable({ tableRef: ocPickingRequisitionTableRef })
 const isOcPickingRequisitionColVisible = (key: string) => ocPickingRequisitionCols.isColumnVisible(key)
 const ocPickingRequisitionColBinding = (key: string) => ocPickingRequisitionCols.columnBinding(key)
 
@@ -2059,14 +2070,9 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
 </script>
 
 <template><section class="purchase-page closure-page spd-unified-list" :class="{ 'consumption-saas-page': type === 'consumption', 'delivery-acceptance-page': type === 'delivery', 'shortage-task-page': type === 'shortage', 'pda-offline-page': type === 'pda', 'recall-isolation-page': isRecallPage, 'finance-settlement-page': type === 'settlement' || type === 'red-flush', 'high-value-operation-page': type === 'high-value' }">
-    <!-- 补货任务 / 拣配配送：页头复用 MdPageHeader，与采购/库存等页面完全一致 -->
-    <MdPageHeader
-      v-if="type === 'shortage'"
-      crumb="供应链业务"
-      :title="title"
-      :loading="loading"
-      @refresh="loadData"
-    />
+    <h2 v-if="type === 'shortage'" class="replenishment-page-title">
+      {{ pageCode === 'replenishment-task' ? '补货任务' : title }}
+    </h2>
 
     <MdPageHeader
       v-else-if="type === 'delivery'"
@@ -2076,13 +2082,14 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
       @refresh="refreshDeliveryTab"
     />
 
-    <MdPageHeader
-      v-else-if="type === 'consumption'"
-      crumb="供应链业务"
-      :title="title"
-      :loading="loading"
-      @refresh="loadData"
-    />
+    <header v-else-if="type === 'consumption'" class="consumption-page-heading">
+      <h2>科室消耗</h2>
+      <span class="md-chip primary" role="status">共 {{ totalItems }} 条</span>
+      <span class="consumption-live-badge"><span aria-hidden="true"></span>实时库存校验</span>
+      <SpdButton v-if="hasActionButtons" label="登记消耗" tone="primary" @click="runAction('consumption')">
+        <template #icon><PackageCheck :size="18" aria-hidden="true" /></template>
+      </SpdButton>
+    </header>
 
     <template v-else-if="type === 'pda' || isRecallPage">
       <MdPageHeader
@@ -2197,18 +2204,10 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
       <!-- 动作条：左侧「业务动作 / 消耗登记 / 拣配出库」分区标题，
            右侧本区的动作按钮（智能补货分析 / 提交申领 / 确认拣配出库 / 登记消耗 / 冷链异常）。
            两者同一行，flex space-between 左右分列（用户诉求：不要单独一行）。 -->
-      <div v-if="type !== 'shortage'" class="spd-action-bar">
+      <div v-if="type !== 'shortage' && type !== 'consumption'" class="spd-action-bar">
         <div class="spd-action-bar__main">
-          <div class="section-title" :class="{ 'consumption-section-title': type === 'consumption', 'delivery-section-title': type === 'delivery' }">
-            <template v-if="type === 'consumption'">
-              <i class="consumption-section-icon"><ScanLine :size="20" /></i>
-              <div>
-                <h3>消耗登记</h3>
-                <p class="consumption-section-description">扫描追溯码定位耗材，系统将实时校验科室库房库存</p>
-              </div>
-              <span class="consumption-live-badge"><span></span>实时库存校验</span>
-            </template>
-            <template v-else-if="type === 'delivery'">
+          <div class="section-title" :class="{ 'delivery-section-title': type === 'delivery' }">
+            <template v-if="type === 'delivery'">
               <Truck :size="20" />
               <div>
                 <h3>拣配出库</h3>
@@ -2219,7 +2218,6 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
               <h3>{{ type === 'pda' ? '离线补传条件' : '业务动作' }}</h3>
             </template>
           </div>
-          <span v-if="type === 'consumption'" class="consumption-action-hint">登记后将同步扣减所选科室库房库存，并写入追溯记录</span>
         </div>
         <!-- 右侧动作区：仅在确有按钮时渲染，避免出现空的有边框容器 -->
         <div v-if="hasActionButtons" class="spd-action-bar__aside">
@@ -2235,15 +2233,16 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
           <SpdButton label="确认拣配出库" tone="primary" v-if="type === 'delivery'" :disabled="deliverySubmitting || loading || !selectedPickingItemId || Boolean(pickingLooseStatus)" @click="runAction('delivery')">
             <template #icon><Truck :size="18" /></template>
           </SpdButton>
-          <SpdButton label="登记消耗" tone="primary" v-if="type === 'consumption'" @click="runAction('consumption')">
-            <template #icon><PackageCheck :size="18" /></template>
-          </SpdButton>
           <SpdButton label="冷链异常" tone="primary" v-if="type === 'risk' && !isRecallPage" @click="runAction('cold')">
             <template #icon><AlertTriangle :size="18" /></template>
           </SpdButton>
         </div>
       </div>
-      <SpdFilterBar :role="type === 'delivery' ? 'search' : undefined" :aria-label="type === 'delivery' ? '待拣配申领查询' : undefined" :class="{ 'consumption-form-grid': type === 'consumption', 'oc-four-fields': type === 'delivery' || type === 'consumption', 'oc-three-fields': type === 'pda' }" @submit="applyFilterBarFilters" @reset="resetFilterBarFilters">
+      <div v-if="type === 'consumption'" class="consumption-card-heading">
+        <h3>消耗登记</h3>
+        <small>扫码定位耗材，实时校验科室库房库存</small>
+      </div>
+      <SpdFilterBar :role="type === 'delivery' || type === 'shortage' ? 'search' : undefined" :aria-label="type === 'delivery' ? '待拣配申领查询' : type === 'shortage' ? '补货任务查询' : undefined" :class="{ 'consumption-form-grid': type === 'consumption', 'oc-four-fields': type === 'delivery' || type === 'consumption', 'oc-three-fields': type === 'pda' || type === 'shortage' }" @submit="applyFilterBarFilters" @reset="resetFilterBarFilters">
         <label v-if="isRecallPage">
           <span>召回范围</span>
           <select v-model="recallScope" @change="applyRecallScope">
@@ -2260,17 +2259,18 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
           <select v-else-if="type === 'consumption'" v-model="form.deptCode">
             <option v-for="item in options.departments" :key="item.deptCode" :value="item.deptCode">{{ item.deptName }}（{{ item.deptCode }}）</option>
           </select>
-          <select v-else v-model="form.deptName">
+          <select v-else v-model="form.deptName" aria-label="科室">
             <option v-if="type === 'shortage'" value="">全院</option>
             <option v-for="item in options.departments" :key="item.deptName" :value="item.deptName">{{ item.deptName }}</option>
           </select>
         </label>
         <label v-if="!isRecallPage || recallScope !== 'all'">
-          <span>库房</span>
+          <span>{{ type === 'shortage' ? '分析库房' : '库房' }}</span>
           <select v-if="type === 'consumption'" v-model="form.warehouseId">
             <option v-for="item in warehouseChoices" :key="item.warehouseId" :value="item.warehouseId">{{ item.warehouseName }}</option>
           </select>
           <select v-else v-model="form.warehouseName">
+            <option v-if="type === 'shortage' && !warehouseChoices.length" value="">{{ form.deptName ? '未关联库房' : '全部库房' }}</option>
             <option v-for="item in warehouseChoices" :key="item.warehouseName" :value="item.warehouseName">{{ item.warehouseName }}</option>
           </select>
         </label>
@@ -2283,13 +2283,13 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
           </select>
         </label>
         <template v-if="type === 'consumption'">
-          <label class="wide-field">
+          <label class="consumption-scan-field">
             <span>扫码识别耗材</span>
             <div class="consumption-code-search">
               <input
                 v-model.trim="consumptionQueryCode"
                 @input="consumptionResolved = null"
-                placeholder="扫码或输入定数包码、UDI、唯一码，点击「定位」识别商品"
+                placeholder="扫码或输入定数包码、UDI、唯一码"
                 @keyup.enter="resolveConsumption"
               />
               <!-- 这里刻意不叫「查询」：本按钮只做「按码定位耗材」，
@@ -2301,7 +2301,7 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
               </SpdButton>
             </div>
           </label>
-          <label v-if="consumptionResolved" class="wide-field">
+          <label v-if="consumptionResolved" class="wide-field consumption-resolved-field">
             <span>已识别耗材</span>
             <div class="consumption-resolved">
               <strong>{{ consumptionResolved.productCode }} / {{ consumptionResolved.productName }}</strong>
@@ -2335,6 +2335,10 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
           <span>高值唯一码</span>
           <input v-model.trim="form.uniqueCodes" placeholder="扫描或输入唯一码；多码用逗号分隔" />
         </label>
+        <div v-if="type === 'consumption'" class="consumption-filter-actions">
+          <SpdButton label="重置" tone="neutral" @click="resetFilterBarFilters" />
+          <SpdButton label="查询" tone="primary" :loading="loading" @click="applyFilterBarFilters" />
+        </div>
         <template v-if="type === 'delivery'">
           <label><span>审批开始日期</span><input v-model="pickingFilters.dateFrom" class="md-input" type="date" :max="pickingFilters.dateTo || undefined" /></label>
             <label><span>审批结束日期</span><input v-model="pickingFilters.dateTo" class="md-input" type="date" :min="pickingFilters.dateFrom || undefined" /></label>
@@ -2349,7 +2353,7 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
         </template>
         <template v-if="type === 'shortage' || type === 'delivery'" #actions>
           <SpdButton label="重置" type="button" tone="neutral" @click="resetFilterBarFilters" />
-          <SpdButton label="查询" tone="primary" type="button" @click="applyFilterBarFilters" />
+          <SpdButton label="查询" tone="primary" type="button" :loading="type === 'shortage' && loading" @click="applyFilterBarFilters" />
         </template>
       </SpdFilterBar>
 
@@ -2560,7 +2564,7 @@ ref="ocRecallInventoryColSettingsPopRef"
             <div class="picking-card-heading">
               <h3>待拣配申领单</h3>
               <span class="md-chip primary">共 {{ pickingTotal }} 条</span>
-              <small>仅显示未完成拣配的申领单</small>
+              <small>按审批时间倒序 · 仅显示未完成拣配的申领单</small>
             </div>
             <div class="ulc-col-settings">
               <SpdButton label="列设置" tone="neutral" ref="ocPickingRequisitionColSettingsAnchorRef"
@@ -2590,7 +2594,7 @@ ref="ocPickingRequisitionColSettingsPopRef"
                 border
                 stripe
                 class="ulc-table is-sticky"
-                :max-height="Math.max(300, fillHeightOcPickingRequisition.maxHeight)"
+                :max-height="420"
                 style="width: 100%"
                 :empty-text="'暂无待拣配申领单'"
                 @header-dragend="(width: number, oldWidth: number, column: any) => ocPickingRequisitionCols.handleHeaderDragEnd(width, oldWidth, column)"
@@ -3198,7 +3202,7 @@ ref="ocPickingLooseColSettingsPopRef"
                 </template>
               </el-table>
             </div>
-            <template #pagination>
+            <template v-if="pickingDetailTotal > pickingDetailSize" #pagination>
               <MdPagination
                 aria-label="拣配库存明细分页"
                 :page="pickingDetailPage"
@@ -3518,18 +3522,9 @@ ref="ocRecallQueueColSettingsPopRef"
     </section>
 
     <section v-if="type !== 'high-value' && type !== 'delivery'" class="hospital-catalog-panel" :class="{ 'consumption-history-card': type === 'consumption', 'finance-detail-card': type === 'settlement', 'shortage-list-panel': type === 'shortage' }">
-      <div v-if="type !== 'settlement' && type !== 'shortage'" class="section-title" :class="{ 'consumption-section-title': type === 'consumption' }">
-        <template v-if="type === 'consumption'">
-          <i class="consumption-section-icon is-history"><History :size="20" /></i>
-          <div>
-            <h3>消耗记录</h3>
-            <p class="consumption-section-description">按时间倒序展示登记、反消耗及红冲结果。成本金额保留原批次口径，供应商结算金额请查看结算对账。</p>
-          </div>
-        </template>
-        <template v-else>
+      <div v-if="type !== 'settlement' && type !== 'shortage' && type !== 'consumption'" class="section-title">
           <History :size="20" />
           <h3>{{ isRecallPage ? '召回与隔离记录' : type === 'pda' ? '离线单据' : '业务单据' }}</h3>
-        </template>
       </div>
       <div v-if="type === 'settlement'" class="settlement-query">
         <header class="settlement-page-heading">
@@ -4310,14 +4305,21 @@ ref="ocRecallHistoryColSettingsPopRef"
       <div v-else>
         <MdDataTableCard>
           <template #toolbar>
+            <div v-if="type === 'consumption'" class="consumption-card-heading">
+              <h3>消耗记录</h3>
+              <small>按时间倒序展示登记、反消耗和红冲结果</small>
+            </div>
             <div v-if="type === 'shortage'" class="replenishment-list-meta">
-              <h3>{{ title }}</h3>
-              <span class="md-chip primary">共 {{ totalItems }} 条</span>
-              <small>周期 {{ effectiveReplenishmentDays }} 天</small>
+              <h3>任务列表</h3>
+              <span class="md-chip primary" role="status">{{ loading ? '查询中' : `共 ${totalItems} 条` }}</span>
+              <small class="replenishment-query-scope">
+                <span class="replenishment-scope-label">已应用范围</span>{{ appliedReplenishmentFilters.deptName || '全院' }} ·
+                {{ appliedReplenishmentFilters.periodDays ? `周期 ${appliedReplenishmentFilters.periodDays} 天` : '全部周期' }}
+              </small>
             </div>
             <div class="ulc-col-settings">
-              <SpdButton v-if="type === 'shortage'" label="智能补货分析" tone="primary"
-                :disabled="analysisLoading" @click="openSmartAnalysis" />
+              <SpdButton v-if="type === 'shortage'" class="replenishment-analysis-trigger" label="智能补货分析" tone="primary"
+                :disabled="analysisLoading || loading" @click="openSmartAnalysis" />
               <SpdButton label="列设置" tone="neutral" ref="ocClosureDocColSettingsAnchorRef"
 
 
@@ -4346,7 +4348,7 @@ ref="ocClosureDocColSettingsPopRef"
               border
               stripe
               class="ulc-table is-sticky"
-              :max-height="fillHeightOcClosureDoc.maxHeight"
+              :max-height="type === 'consumption' ? 480 : fillHeightOcClosureDoc.maxHeight"
               style="width: 100%"
               :empty-text="'暂无业务单据'"
               @header-dragend="(width: number, oldWidth: number, column: any) => ocClosureDocCols.handleHeaderDragEnd(width, oldWidth, column)"
@@ -4361,7 +4363,7 @@ ref="ocClosureDocColSettingsPopRef"
                   <span class="ulc-th-text">{{ type === 'consumption' ? '消耗单号' : '单据号' }}</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-wrap-text">{{ row.bizNo }}</span>
+                  <span class="ulc-wrap-text" :class="{ 'replenishment-document-no': type === 'shortage' }">{{ row.bizNo }}</span>
                 </template>
               </el-table-column>
               <el-table-column
@@ -4380,11 +4382,11 @@ ref="ocClosureDocColSettingsPopRef"
               <el-table-column
                 column-key="deptWarehouse"
                 v-if="isOcClosureDocColVisible('deptWarehouse')"
-                :label="type === 'consumption' ? '科室' : '来源/科室'"
+                :label="type === 'consumption' || type === 'shortage' ? '科室' : '来源/科室'"
                 v-bind="ocClosureDocColBinding('deptWarehouse')"
               >
                 <template #header>
-                  <span class="ulc-th-text">{{ type === 'consumption' ? '科室' : '来源/科室' }}</span>
+                  <span class="ulc-th-text">{{ type === 'consumption' || type === 'shortage' ? '科室' : '来源/科室' }}</span>
                 </template>
                 <template #default="{ row }">
                   <template v-if="type === 'consumption'">{{ row.deptName || '—' }}</template>
@@ -4424,17 +4426,20 @@ ref="ocClosureDocColSettingsPopRef"
               <el-table-column
                 column-key="quantity"
                 v-if="isOcClosureDocColVisible('quantity')"
-                :label="type === 'consumption' ? '数量' : '数量/金额'"
+                :label="type === 'shortage' ? '补货数量' : type === 'consumption' ? '数量' : '数量/金额'"
                 v-bind="ocClosureDocColBinding('quantity')"
+                :align="type === 'consumption' ? 'right' : undefined"
               >
                 <template #header>
-                  <span class="ulc-th-text">{{ type === 'consumption' ? '数量' : '数量/金额' }}</span>
+                  <span class="ulc-th-text">{{ type === 'shortage' ? '补货数量' : type === 'consumption' ? '数量' : '数量/金额' }}</span>
                 </template>
                 <template #default="{ row }">
                   <template v-if="type === 'shortage'">
-                    <span class="ulc-cell-stack">
+                    <span class="ulc-cell-stack replenishment-quantity">
                       <strong>{{ row.quantity ?? '—' }}</strong>
-                      <span class="muted-cell replenishment-quantity-note">周期 {{ row.periodDays ?? '—' }} 天 · 建议 {{ row.formulaReplenishQty ?? '—' }}{{ Number(row.manualAdjusted) === 1 ? ' · 人工调整' : '' }}</span>
+                      <span class="replenishment-quantity-note"
+                        :title="`周期 ${row.periodDays ?? '—'} 天 · 建议 ${row.formulaReplenishQty ?? '—'}${Number(row.manualAdjusted) === 1 ? ' · 人工调整' : ''}`"
+                      >周期 {{ row.periodDays ?? '—' }} 天 · 建议 {{ row.formulaReplenishQty ?? '—' }}{{ Number(row.manualAdjusted) === 1 ? ' · 人工调整' : '' }}</span>
                     </span>
                   </template>
                   <template v-else-if="type === 'consumption'"><span class="oc-numeric">{{ row.quantity ?? '—' }}</span></template>
@@ -4468,11 +4473,11 @@ ref="ocClosureDocColSettingsPopRef"
               <el-table-column
                 column-key="createTime"
                 v-if="isOcClosureDocColVisible('createTime')"
-                label="时间"
+                :label="type === 'shortage' ? '创建时间' : '时间'"
                 v-bind="ocClosureDocColBinding('createTime')"
               >
                 <template #header>
-                  <span class="ulc-th-text">时间</span>
+                  <span class="ulc-th-text">{{ type === 'shortage' ? '创建时间' : '时间' }}</span>
                 </template>
                 <template #default="{ row }">
                   <span class="ulc-wrap-text">{{ row.createTime || '-' }}</span>
@@ -4493,7 +4498,7 @@ ref="ocClosureDocColSettingsPopRef"
                   <div class="ulc-actions">
                     <span v-if="type === 'consumption' && row.reverseBlockedReason && auth.hasPermission('reverse-consumption:write')">{{ row.reverseBlockedReason }}</span>
                     <button v-else-if="type === 'consumption' && row.status === 'confirmed' && auth.hasPermission('reverse-consumption:write')"
-                      class="ulc-action" type="button" :disabled="reversingConsumption" @click="confirmConsumptionReversal(row)">
+                      class="ulc-action is-danger" type="button" :disabled="reversingConsumption" @click="confirmConsumptionReversal(row)">
                       <RotateCcw :size="15" />
                       反消耗
                     </button>
@@ -4503,7 +4508,7 @@ ref="ocClosureDocColSettingsPopRef"
                     <button v-if="type === 'requisition' && row.status === 'pending_approval'" class="ulc-action" type="button" @click="runAction('rejectRequisition', row)">
                       驳回
                     </button>
-                    <button v-if="type === 'shortage'" class="ulc-action" type="button" @click="replenishmentDetail = row">查看联动</button>
+                    <button v-if="type === 'shortage'" class="replenishment-detail-link" type="button" @click="replenishmentDetail = row">查看联动</button>
                     <span v-else-if="type !== 'consumption'">已联动</span>
                   </div>
                 </template>
@@ -4515,13 +4520,29 @@ ref="ocClosureDocColSettingsPopRef"
                   <small>PDA 暂存的业务单据补传后，可在这里核对。</small>
                   <SpdButton label="开始离线补传" tone="neutral" @click="runAction('pda')" />
                 </div>
+                <div v-else-if="type === 'shortage'" class="replenishment-task-empty">
+                  <span>{{ loading ? '正在查询补货任务…' : '暂无符合条件的补货任务' }}</span>
+                  <SpdButton v-if="!loading && appliedReplenishmentFilters.periodDays"
+                    label="清除筛选" tone="neutral" @click="resetFilterBarFilters" />
+                </div>
                 <MdEmptyState v-else text="暂无业务单据" />
               </template>
             </el-table>
           </div>
+          <template v-if="type === 'shortage' || type === 'consumption'" #pagination>
+            <MdPagination
+              :page="currentPage"
+              :total-pages="Math.max(1, Math.ceil(totalItems / Math.max(pageSize, 1)))"
+              :total="totalItems"
+              :size="pageSize"
+              :loading="loading"
+              @update:page="changePage"
+              @update:size="changePageSize"
+            />
+          </template>
         </MdDataTableCard>
       </div>
-      <div class="oc-closure-pagination">
+      <div v-if="type !== 'shortage' && type !== 'consumption'" class="oc-closure-pagination">
         <MdPagination
           v-if="type !== 'pda' || totalItems > 0"
           :page="currentPage"
@@ -4552,31 +4573,31 @@ ref="ocClosureDocColSettingsPopRef"
 
     <ElDialog :model-value="Boolean(replenishmentDetail)" title="补货任务联动" append-to-body width="min(620px, 94vw)"
       @update:model-value="value => { if (!value) replenishmentDetail = null }">
-      <dl v-if="replenishmentDetail" class="recall-detail-grid">
+      <dl v-if="replenishmentDetail" class="recall-detail-grid replenishment-detail-grid">
         <div><dt>任务单号</dt><dd>{{ replenishmentDetail.bizNo || '—' }}</dd></div>
         <div><dt>科室</dt><dd>{{ replenishmentDetail.deptName || '—' }}</dd></div>
-        <div><dt>商品</dt><dd>{{ replenishmentDetail.productName || '—' }}（{{ replenishmentDetail.productCode || '—' }}）</dd></div>
+        <div class="replenishment-detail-wide"><dt>商品</dt><dd>{{ replenishmentDetail.productName || '—' }}（{{ replenishmentDetail.productCode || '—' }}）</dd></div>
+        <div><dt>补货周期</dt><dd>{{ replenishmentDetail.periodDays == null ? '—' : `${replenishmentDetail.periodDays} 天` }}</dd></div>
+        <div><dt>状态</dt><dd><SpdStatusChip tone="warning" dot :label="formatStatusText(replenishmentDetail.status)" /></dd></div>
         <div><dt>周期出库量</dt><dd>{{ replenishmentDetail.periodIssueQty ?? '—' }}</dd></div>
         <div><dt>分析时库存</dt><dd>{{ replenishmentDetail.currentQty ?? '—' }}</dd></div>
         <div><dt>建议补货</dt><dd>{{ replenishmentDetail.formulaReplenishQty ?? '—' }}</dd></div>
-        <div><dt>任务数量</dt><dd>{{ replenishmentDetail.quantity ?? '—' }}</dd></div>
-        <div><dt>计算方式</dt><dd>{{ replenishmentDetail.formulaText || '—' }}</dd></div>
+        <div class="replenishment-detail-quantity"><dt>任务数量</dt><dd>{{ replenishmentDetail.quantity ?? '—' }}</dd></div>
+        <div class="replenishment-detail-wide"><dt>计算方式</dt><dd>{{ replenishmentDetail.formulaText || '—' }}</dd></div>
       </dl>
       <template #footer><SpdButton label="关闭" tone="neutral" @click="replenishmentDetail = null" /></template>
     </ElDialog>
 
-    <div v-if="analysisDialogOpen" class="attachment-preview-mask" @click.self="analysisDialogOpen = false">
-      <section class="supplier-dialog replenishment-analysis-dialog" role="dialog" aria-modal="true" aria-labelledby="replenishment-analysis-title">
-        <header>
+    <ElDialog v-model="analysisDialogOpen" class="replenishment-analysis-dialog" title="智能补货分析"
+      width="min(1180px, calc(100vw - 32px))" align-center append-to-body destroy-on-close>
+      <template #header="{ titleId }">
+        <div class="replenishment-analysis-heading">
           <div>
             <p>{{ analysisMeta?.deptName || form.deptName || '全院' }} / {{ analysisMeta?.warehouseName || form.warehouseName || '全部库房' }}</p>
-            <h3 id="replenishment-analysis-title">智能补货分析</h3>
+            <h3 :id="titleId">智能补货分析</h3>
           </div>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" @click="analysisDialogOpen = false">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-        </header>
-
+        </div>
+      </template>
         <dl class="analysis-summary replenishment-analysis-meta">
           <div><dt>分析周期</dt><dd>{{ analysisMeta?.selectedPeriodDays || effectiveReplenishmentDays }} 天</dd></div>
           <div><dt>计算公式</dt><dd>周期内科室出库数量 − 当前库房库存</dd></div>
@@ -4585,7 +4606,9 @@ ref="ocClosureDocColSettingsPopRef"
         <div v-if="analysisError" class="replenishment-analysis-error" role="alert">
           <AlertTriangle :size="18" aria-hidden="true" />
           <span>{{ analysisError }}</span>
-          <SpdButton label="重试" tone="neutral" :disabled="analysisLoading" @click="openSmartAnalysis" />
+          <SpdButton label="重试" tone="neutral" :disabled="analysisLoading" @click="openSmartAnalysis">
+            <template #icon><RefreshCw :size="15" aria-hidden="true" /></template>
+          </SpdButton>
         </div>
 
                 <MdDataTableCard>
@@ -4761,20 +4784,23 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
               <template #empty>
                 <div class="replenishment-analysis-empty" role="status">
                   <ClipboardCheck :size="24" aria-hidden="true" />
-                  <strong>{{ analysisLoading ? '正在分析补货需求…' : analysisError ? '暂无法显示补货建议' : '暂无补货建议' }}</strong>
-                  <small v-if="!analysisLoading && !analysisError">当前范围内没有周期出库量大于库存的商品。</small>
+                  <strong>{{ analysisLoading ? '正在分析补货需求…' : '暂无补货建议' }}</strong>
+                  <small v-if="!analysisLoading">{{ analysisError ? '分析结果未能加载，可重新分析。' : '当前范围内没有周期出库量大于库存的商品。' }}</small>
                 </div>
               </template>
             </el-table>
           </div>
         </MdDataTableCard>
-        <footer class="replenishment-analysis-footer">
+      <template #footer>
+        <div class="replenishment-analysis-footer">
           <small>仅显示周期出库量大于当前库存的商品。</small>
           <SpdButton label="关闭" tone="neutral" @click="analysisDialogOpen = false" />
-          <SpdButton label="重新分析" tone="primary" :loading="analysisLoading" @click="openSmartAnalysis" />
-        </footer>
-      </section>
-    </div>
+          <SpdButton label="重新分析" tone="primary" :loading="analysisLoading" @click="openSmartAnalysis">
+            <template #icon><RefreshCw :size="16" aria-hidden="true" /></template>
+          </SpdButton>
+        </div>
+      </template>
+    </ElDialog>
 
     <ElDialog v-model="packageDetailOpen" title="定数包明细" width="min(960px, 94vw)"
       :show-close="false" destroy-on-close append-to-body>
@@ -5151,7 +5177,7 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
 
 /* 筛选栏与下方列表卡片之间保留可见间距（不贴边）。 */
 .delivery-acceptance-page > .delivery-workspace-card > .spd-filter-bar {
-  margin-bottom: 0;
+  margin-bottom: 0 !important;
 }
 
 /* 页签条不再自带分隔线 —— 它上方的筛选栏、下方的列表卡片
@@ -5227,16 +5253,17 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   flex-direction: column;
   grid-template-columns: none;
   gap: 12px;
+  margin-top: 0;
   /* 唯一的列表吃掉页面剩余高度，表格体成为独立滚动区。 */
-  flex: 1 1 auto;
+  flex: 0 0 auto !important;
   min-height: 0;
-  overflow: hidden;
+  overflow: visible;
 }
 
 /* ---- 主列表（待拣配申领单）：占满 ---- */
 .delivery-acceptance-page .picking-panel--requisition {
-  flex: 1 1 100%;
-  min-height: 220px;
+  flex: 0 0 auto;
+  min-height: 0;
 }
 
 /* ---- 弹窗内的货源明细面板（散货 / 定数包 / 唯一码） ---- */
@@ -5250,6 +5277,16 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
    表格就停在内容高度、面板下方留下大片死区。 */
 .delivery-acceptance-page .picking-panel > .md-table-card {
   flex: 1 1 auto;
+  min-height: 0;
+}
+
+.delivery-acceptance-page :is(.picking-panel--requisition, .picking-panel--loose) > :deep(.md-table-card) {
+  flex: 0 0 auto !important;
+  min-height: 0 !important;
+}
+
+.delivery-acceptance-page .picking-panel--loose {
+  flex: 0 0 auto;
   min-height: 0;
 }
 
@@ -6794,8 +6831,35 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
 
 /* ---------- 页面外壳 ---------- */
 .shortage-task-page {
-  gap: 14px !important;
+  gap: 16px !important;
   padding: 16px 20px 24px;
+  justify-content: flex-start;
+  align-content: start;
+}
+
+.shortage-task-page > .replenishment-page-title {
+  display: block;
+  flex: none;
+  margin: 0;
+  color: var(--spd-p-text-strong);
+  font-size: var(--spd-font-size-2xl);
+  line-height: 1.3;
+}
+
+.shortage-task-page > .hospital-catalog-panel:is(.shortage-filter-panel, .shortage-list-panel),
+.shortage-list-panel :deep(.md-table-card),
+.shortage-list-panel :deep(.md-table-wrap) {
+  flex: 0 0 auto !important;
+  min-height: 0 !important;
+}
+
+.shortage-list-panel :deep(.md-table-toolbar) {
+  padding: 10px 16px;
+}
+
+.shortage-list-panel :deep(.md-pagination) {
+  border-top: 1px solid var(--spd-p-border);
+  padding: 8px 16px;
 }
 
 /* 面包屑在 md 体系里由 MdPageHeader 承担，这里隐藏（仅兜底） */
@@ -7156,21 +7220,90 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
 .replenishment-list-meta h3 { margin: 0; font-size: inherit; }
 .replenishment-list-meta small,
 .replenishment-analysis-footer small { color: var(--spd-p-text-secondary); }
-.replenishment-quantity-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.shortage-task-page .shortage-list-panel :deep(.el-table__body td.el-table__cell) {
-  height: 64px;
-  padding-block: 6px;
+.replenishment-query-scope { overflow-wrap: anywhere; }
+.replenishment-scope-label { margin-inline-end: 8px; }
+.replenishment-document-no { font-weight: 700; font-variant-numeric: tabular-nums; }
+.replenishment-analysis-trigger.spd-btn {
+  color: var(--spd-p-primary);
+  border-color: var(--spd-p-primary-border);
+  background: var(--spd-p-primary-bg);
 }
-.replenishment-analysis-dialog {
-  width: min(1180px, calc(100vw - 32px)) !important;
-  max-height: 92dvh !important;
-  overflow-y: auto;
-}
-.replenishment-analysis-dialog .replenishment-analysis-meta {
+.replenishment-task-empty {
   display: grid;
-  grid-template-columns: 1fr 2fr 1fr;
+  justify-items: center;
+  gap: 8px;
+  padding: 20px;
+  color: var(--spd-p-text-secondary);
+}
+.replenishment-detail-grid > div {
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--spd-p-border-subtle);
+  border-radius: 6px;
+}
+.replenishment-detail-wide { grid-column: 1 / -1; }
+.replenishment-detail-quantity {
+  background: var(--spd-p-primary-bg);
+  font-weight: 700;
+}
+.replenishment-quantity { gap: 3px; line-height: 1.35; }
+.replenishment-quantity strong { font-variant-numeric: tabular-nums; }
+.replenishment-quantity-note {
+  display: block;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-xs);
+}
+.replenishment-detail-link {
+  border: 0;
+  background: transparent;
+  color: var(--spd-p-primary);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+  min-height: 32px;
+}
+.replenishment-detail-link:hover { text-decoration: underline; }
+.replenishment-detail-link:focus-visible { outline: 2px solid var(--spd-p-primary); outline-offset: 2px; }
+.shortage-task-page .shortage-list-panel :deep(.el-table__body td.el-table__cell) {
+  height: 64px !important;
+  padding-block: 6px !important;
+}
+:global(.el-dialog.replenishment-analysis-dialog) {
+  --el-dialog-padding-primary: 0px;
+  display: flex;
+  flex-direction: column;
+  max-height: 92dvh;
+  min-width: 0;
+}
+:global(.replenishment-analysis-dialog > .el-dialog__header) {
+  padding: 14px 16px;
+  padding-inline-end: 52px;
+  border-bottom: 1px solid var(--spd-p-border-subtle);
+}
+:global(.replenishment-analysis-dialog > .el-dialog__body) {
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 16px;
+}
+.replenishment-analysis-heading p,
+.replenishment-analysis-heading h3 { margin: 0; }
+.replenishment-analysis-heading p {
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+  margin-bottom: 4px;
+}
+.replenishment-analysis-heading h3 {
+  color: var(--spd-p-text-strong);
+  font-size: var(--spd-font-size-xl);
+}
+.replenishment-analysis-meta {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0;
-  margin: 12px 16px;
+  margin: 0 0 12px;
   padding: 0;
   border: 1px solid var(--spd-p-border-subtle);
   border-radius: 8px;
@@ -7180,7 +7313,8 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
 .replenishment-analysis-meta dt { color: var(--spd-p-text-secondary); font-size: var(--spd-font-size-sm); }
 .replenishment-analysis-meta dd { margin: 4px 0 0; font-weight: 600; }
 .replenishment-analysis-error {
-  margin: 0 16px 12px;
+  margin: 0 0 12px;
+  min-height: 44px;
   padding: 6px 10px;
   border: 1px solid var(--spd-p-danger-border);
   border-radius: 8px;
@@ -7203,7 +7337,7 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   border-top: 1px solid var(--spd-p-border-subtle);
 }
 @media (max-width: 600px) {
-  .replenishment-analysis-dialog .replenishment-analysis-meta { grid-template-columns: 1fr; }
+  .replenishment-analysis-meta { grid-template-columns: 1fr; }
   .replenishment-analysis-meta div + div { border-inline-start: 0; border-top: 1px solid var(--spd-p-border-subtle); }
 }
 
@@ -7246,5 +7380,70 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
 .picking-panel--loose .stocktaking-qty-input { text-align: right; font-variant-numeric: tabular-nums; }
 .picking-select { display: inline-flex; align-items: center; gap: 4px; min-height: 26px; padding: 2px 8px; border: 1px solid var(--spd-p-primary-border); border-radius: 4px; }
 .picking-select[aria-pressed='true'] { background: var(--spd-p-primary); color: var(--spd-p-text-on-primary); }
+
+.consumption-saas-page { justify-content: flex-start; }
+.consumption-page-heading,
+.consumption-card-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.consumption-page-heading h2,
+.consumption-card-heading h3 {
+  margin: 0;
+  color: var(--spd-p-text-strong);
+}
+.consumption-page-heading h2 { font-size: var(--spd-font-size-xl); }
+.consumption-card-heading h3 { font-size: var(--spd-font-size-base); }
+.consumption-card-heading small { color: var(--spd-p-text-secondary); }
+
+.consumption-saas-page > .hospital-catalog-panel:is(.consumption-entry-card, .consumption-history-card),
+.consumption-history-card :deep(.md-table-card),
+.consumption-history-card :deep(.md-table-wrap) {
+  flex: 0 0 auto !important;
+  min-height: 0 !important;
+}
+.consumption-saas-page > .hospital-catalog-panel.consumption-entry-card {
+  gap: 0;
+  border: 1px solid var(--spd-p-border) !important;
+  border-radius: 8px !important;
+  background: var(--spd-p-bg) !important;
+}
+.consumption-entry-card > .consumption-card-heading {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--spd-p-border);
+}
+.consumption-saas-page .consumption-entry-card > .consumption-form-grid {
+  margin: 0;
+  border: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+.consumption-form-grid :deep(.spd-filter-bar__fields) { gap: 12px 16px; }
+.consumption-form-grid :deep(.spd-filter-bar__actions) { display: none !important; }
+.consumption-form-grid .consumption-code-search { gap: 6px; }
+.consumption-scan-field { grid-column: span 1; }
+.consumption-resolved-field { order: 1; grid-column: 1 / -1; }
+.consumption-filter-actions {
+  grid-column: span 2;
+  align-self: end;
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.consumption-history-card :deep(.md-table-toolbar-main) { flex: 1; justify-content: space-between; }
+.consumption-history-card :deep(.md-pagination) { border-top: 1px solid var(--spd-p-border); }
+.consumption-history-card :deep(.el-table__body td.el-table__cell) {
+  height: 52px !important;
+  padding-block: 4px !important;
+}
+@media (max-width: 520px) {
+  .consumption-saas-page .consumption-form-grid :deep(.spd-filter-bar__fields) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .consumption-form-grid :is(.oc-unique-code, .consumption-filter-actions) { grid-column: 1 / -1; }
+}
 
 </style>

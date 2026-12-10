@@ -181,20 +181,10 @@ public class OperationalClosureReadModel {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Map<String, Object> list(String type, Map<String, String> params) {
         PageRequest pageReq = PageRequest.from(params);
-        if (!requisitionAccess.isUnrestricted() && List.of("shortage", "consumption").contains(type)) {
-            return scopedDepartmentRecords(type, pageReq);
+        if ("shortage".equals(type) || ("consumption".equals(type) && !requisitionAccess.isUnrestricted())) {
+            return scopedDepartmentRecords(type, pageReq, params);
         }
         return switch (type) {
-            case "shortage" -> PageResponse.of(jdbcTemplate.queryForList("""
-                    SELECT task_no AS bizNo, dept_name AS deptName, product_code AS productCode, product_name AS productName,
-                           min_qty AS minQty, current_qty AS currentQty, replenish_qty AS quantity,
-                           period_days AS periodDays, period_issue_qty AS periodIssueQty,
-                           avg_daily_issue_qty AS avgDailyIssueQty,
-                           formula_replenish_qty AS formulaReplenishQty,
-                           manual_adjusted AS manualAdjusted, formula_text AS formulaText, status,
-                           DATE_FORMAT(create_time, '%Y-%m-%d %H:%i') AS createTime
-                      FROM shortage_replenishment_task ORDER BY create_time DESC, task_id DESC LIMIT ? OFFSET ?
-                    """, pageReq.size(), pageReq.offset()), countLong("shortage_replenishment_task", "1 = 1"), pageReq);
             case "delivery" -> deliveryRecords(params, pageReq);
             case "requisition" -> requisitionRecords(params, pageReq);
             case "consumption" -> PageResponse.of(jdbcTemplate.queryForList("""
@@ -405,14 +395,14 @@ public class OperationalClosureReadModel {
         }
     }
 
-    private Map<String, Object> scopedDepartmentRecords(String type, PageRequest page) {
+    private Map<String, Object> scopedDepartmentRecords(String type, PageRequest page, Map<String, String> params) {
         String select;
         String from;
         String dept;
         String owner;
         String order;
         if ("shortage".equals(type)) {
-            select = "task.task_no AS bizNo, task.dept_name AS deptName, task.product_code AS productCode, task.product_name AS productName, task.replenish_qty AS quantity, task.min_qty AS minQty, task.current_qty AS currentQty, task.period_days AS periodDays, task.period_issue_qty AS periodIssueQty, task.avg_daily_issue_qty AS avgDailyIssueQty, task.formula_replenish_qty AS formulaReplenishQty, task.manual_adjusted AS manualAdjusted, task.formula_text AS formulaText, task.status, task.create_time AS createTime";
+            select = "task.task_no AS bizNo, task.dept_name AS deptName, task.product_code AS productCode, task.product_name AS productName, task.replenish_qty AS quantity, task.min_qty AS minQty, task.current_qty AS currentQty, task.period_days AS periodDays, task.period_issue_qty AS periodIssueQty, task.avg_daily_issue_qty AS avgDailyIssueQty, task.formula_replenish_qty AS formulaReplenishQty, task.manual_adjusted AS manualAdjusted, task.formula_text AS formulaText, task.status, DATE_FORMAT(task.create_time, '%Y-%m-%d %H:%i') AS createTime";
             from = " FROM shortage_replenishment_task task";
             dept = "(SELECT CASE WHEN COUNT(*) = 1 THEN MIN(d.dept_id) ELSE NULL END FROM sys_dept d WHERE d.dept_name = task.dept_name AND d.deleted = 0)";
             owner = null; order = "task.create_time DESC, task.task_id DESC";
@@ -435,7 +425,19 @@ public class OperationalClosureReadModel {
         }
         StringBuilder where = new StringBuilder(" WHERE 1 = 1");
         List<Object> args = new ArrayList<>();
-        requisitionAccess.appendScope(where, args, dept, owner);
+        if ("shortage".equals(type)) {
+            String deptName = params.getOrDefault("deptName", "").trim();
+            String periodDays = params.getOrDefault("periodDays", "").trim();
+            if (!deptName.isEmpty()) {
+                where.append(" AND task.dept_name = ?");
+                args.add(deptName);
+            }
+            if (!periodDays.isEmpty()) {
+                where.append(" AND task.period_days = ?");
+                args.add(Integer.parseInt(periodDays));
+            }
+        }
+        if (!requisitionAccess.isUnrestricted()) requisitionAccess.appendScope(where, args, dept, owner);
         Long total = jdbcTemplate.queryForObject("SELECT COUNT(*) " + from + where, Long.class, args.toArray());
         args.add(page.size()); args.add(page.offset());
         return PageResponse.of(jdbcTemplate.queryForList("SELECT " + select + from + where + " ORDER BY " + order + " LIMIT ? OFFSET ?", args.toArray()), total == null ? 0 : total, page);

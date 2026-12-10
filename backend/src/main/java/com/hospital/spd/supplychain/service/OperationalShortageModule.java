@@ -173,7 +173,7 @@ public class OperationalShortageModule {
                   LEFT JOIN sys_dept d ON d.dept_id = w.dept_id AND d.deleted = 0
                   JOIN product p ON p.product_id = ie.product_id
                 """ + where + """
-                 GROUP BY d.dept_name, w.warehouse_name, p.product_id, p.product_code, p.product_name
+                 GROUP BY d.dept_name, w.warehouse_id, w.warehouse_name, p.product_id, p.product_code, p.product_name
                  ORDER BY issue30 DESC, p.product_name
                 """, args.toArray());
     }

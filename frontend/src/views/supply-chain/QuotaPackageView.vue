@@ -166,20 +166,33 @@ const receivingNo = ref('')
 const allocateQty = ref<number | null>(null)
 const looseStockRows = ref<Record<string, unknown>[]>([])
 const receivingAllocations = ref<Record<string, unknown>[]>([])
+const searchedReceivingNo = ref('')
+const receivingStockLoading = ref(false)
+const allocatingReceivingStock = ref(false)
+const canAllocateReceivingStock = computed(() => Boolean(
+  allocateTaskNo.value && searchedReceivingNo.value && searchedReceivingNo.value === receivingNo.value.trim()
+  && looseStockRows.value.length && !receivingStockLoading.value && !allocatingReceivingStock.value
+))
 
 async function searchReceivingLooseStock() {
+  if (receivingStockLoading.value) return
   const no = receivingNo.value.trim()
   if (!no) {
     notifyError('请输入验收单号', 'warning')
     return
   }
+  receivingStockLoading.value = true
+  looseStockRows.value = []
+  searchedReceivingNo.value = ''
   try {
-    looseStockRows.value = await fetchReceivingLooseStock(no)
-    if (!looseStockRows.value.length) {
-      notifyError('该验收单没有可分配的散货库存', 'warning')
-    }
+    const rows = await fetchReceivingLooseStock(no)
+    if (no !== receivingNo.value.trim()) return
+    looseStockRows.value = rows
+    searchedReceivingNo.value = no
   } catch (error: any) {
     notifyError(error?.response?.data?.message || error?.message || '验收单散货查询失败')
+  } finally {
+    receivingStockLoading.value = false
   }
 }
 
@@ -200,6 +213,8 @@ async function doAllocateFromReceiving(full: boolean) {
     notifyError('请先选择打包任务并输入验收单号', 'warning')
     return
   }
+  if (!canAllocateReceivingStock.value) return
+  allocatingReceivingStock.value = true
   try {
     const result = await allocatePackingTaskFromReceiving(allocateTaskNo.value, {
       receivingNo: receivingNo.value.trim(),
@@ -216,6 +231,8 @@ async function doAllocateFromReceiving(full: boolean) {
     await loadData()
   } catch (error: any) {
     notifyError(error?.response?.data?.message || error?.message || '按验收单分配失败')
+  } finally {
+    allocatingReceivingStock.value = false
   }
 }
 
@@ -1614,14 +1631,12 @@ ref="quotaTemplateColSettingsPopRef"
               </span>
               <h3 class="pt-card-header-title">按验收单分配散货</h3>
             </div>
-            <div class="pt-card-header-desc-inline">
-              分配数量需为每包数量的整数倍（自动增加打包数量）；部分分配后验收单剩余量保持散货库存
-            </div>
           </div>
-          <div v-if="authStore.hasPermission('quota-packing-task:create')" class="pt-form-grid pt-form-grid-3">
+          <div v-if="authStore.hasPermission('quota-packing-task:create')" class="pt-form-grid pt-form-grid-3 pt-allocation-form">
             <label class="pt-form-field">
               <span class="pt-form-label">打包任务</span>
-              <el-select v-model="allocateTaskNo" popper-class="spd-select-popper" placeholder="请选择待确认打包任务">
+              <el-select v-model="allocateTaskNo" aria-label="打包任务" :disabled="allocatingReceivingStock"
+                popper-class="spd-select-popper" placeholder="请选择待确认打包任务">
                 <el-option
                   v-for="task in tasks"
                   :key="task.taskNo"
@@ -1636,6 +1651,8 @@ ref="quotaTemplateColSettingsPopRef"
                 v-model.trim="receivingNo"
                 placeholder="输入验收单号"
                 class="pt-input"
+                :disabled="allocatingReceivingStock"
+                @input="looseStockRows = []; searchedReceivingNo = ''"
                 @keydown.enter.prevent="searchReceivingLooseStock"
               />
             </label>
@@ -1647,17 +1664,22 @@ ref="quotaTemplateColSettingsPopRef"
                 min="0"
                 placeholder="留空为全部"
                 class="pt-input"
+                aria-describedby="packing-allocation-hint"
+                :disabled="allocatingReceivingStock"
               />
             </label>
             <div class="pt-form-actions">
-              <SpdButton label="查询散货" tone="primary" @click="searchReceivingLooseStock">
-          <template #icon><Search :size="14" /></template>
-        </SpdButton>
-              <SpdButton label="分配" tone="primary" :disabled="!allocateTaskNo || !receivingNo || !looseStockRows.length"
-                @click="doAllocateFromReceiving(false)"></SpdButton>
-              <SpdButton label="全部打包分配" tone="primary" :disabled="!allocateTaskNo || !receivingNo || !looseStockRows.length"
-                @click="doAllocateFromReceiving(true)"></SpdButton>
+              <SpdButton label="查询散货" tone="neutral" :loading="receivingStockLoading"
+                :disabled="allocatingReceivingStock" @click="searchReceivingLooseStock">
+                <template #icon><Search :size="14" aria-hidden="true" /></template>
+              </SpdButton>
+              <SpdButton label="分配" tone="primary" :disabled="!canAllocateReceivingStock" @click="doAllocateFromReceiving(false)" />
+              <SpdButton label="全部打包分配" tone="neutral" :disabled="!canAllocateReceivingStock" @click="doAllocateFromReceiving(true)" />
             </div>
+            <p id="packing-allocation-hint" class="pt-allocation-hint">分配量须为每包数量的整数倍，剩余量继续作为散货库存。</p>
+            <p v-if="searchedReceivingNo && !looseStockRows.length" class="pt-allocation-hint" role="status">
+              该验收单没有可分配的散货库存
+            </p>
           </div>
 
           <!-- 散货批次 -->
@@ -2034,23 +2056,9 @@ ref="quotaReceivingAllocColSettingsPopRef"
             <span>{{ packingFeedback }}</span>
           </div>
 
-          <!-- 列表标题条 -->
-          <div class="pt-card-header pt-card-header-list">
-            <div class="pt-card-header-left">
-              <span class="pt-card-header-icon">
-                <PackageCheck :size="14" />
-              </span>
-              <span class="pt-card-header-title">打包任务列表</span>
-              <span class="pt-card-header-desc">待确认与已确认的打包任务，支持确认、重算、取消、终止、预占明细</span>
-            </div>
-            <div class="pt-card-header-right">
-              <span class="pt-chip">共 {{ quotaPagination.tasks.total }} 条</span>
-            </div>
-          </div>
-
-          <!-- 表格 -->
-                    <MdDataTableCard>
+          <MdDataTableCard :meta-count="`共 ${quotaPagination.tasks.total} 条`">
             <template #toolbar>
+            <h3 class="pt-card-header-title">打包任务列表</h3>
             <div class="ulc-col-settings">
               <SpdButton label="列设置" tone="neutral" ref="quotaPackingTaskColSettingsAnchorRef"
                
@@ -2237,7 +2245,7 @@ ref="quotaPackingTaskColSettingsPopRef"
                     <span class="ulc-th-text">操作</span>
                   </template>
                   <template #default="{ row }">
-                  <div class="ulc-actions">
+                  <div class="ulc-actions pt-task-actions">
                     <button v-if="row.status === 'pending_confirm' && authStore.hasPermission('quota-packing-task:confirm')"
                         @click="approveTask(row)" class="ulc-action is-success" type="button"><CheckCircle2 :size="13" />
                         确认</button>
@@ -2997,56 +3005,6 @@ ref="quotaSnapshotColSettingsPopRef"
           <span>{{ packingFeedback }}</span>
         </div>
 
-        <div class="saf-toolbar">
-          <div class="saf-toolbar-lead">
-            <span class="saf-toolbar-icon"><ShieldCheck :size="18" /></span>
-            <div class="saf-toolbar-text">
-              <h3>定数安全量</h3>
-              <p>按科室与商品维护定数包上下限，用于补货触发判断</p>
-            </div>
-          </div>
-          <div class="saf-toolbar-actions">
-            <SpdButton label="新增维护" tone="primary" v-if="authStore.hasPermission('quota-safety-stock:write')"
-             
-             
-              @click="openSafetyDialog()">
-          <template #icon><Plus :size="16" /></template>
-        </SpdButton>
-            <SpdButton tone="primary" v-if="authStore.hasPermission('quota-safety-stock:write')"
-             
-             
-              :disabled="safetyImporting"
-              @click="triggerSafetyImport">
-          <template #icon><Upload :size="16" /></template>
-          {{ safetyImporting ? '导入中' : '导入' }}
-        </SpdButton>
-            <details class="saf-import">
-              <summary class="saf-btn">
-                <FileDown :size="16" />
-                导入模板
-              </summary>
-              <div class="saf-import-menu">
-                <SpdButton label="下载导入模板" tone="neutral" @click="downloadSafetyImportFile">
-                  <template #icon><FileDown :size="16" /></template>
-                </SpdButton>
-              </div>
-            </details>
-            <SpdButton label="导出" tone="neutral" @click="exportSafetyRows">
-          <template #icon><Download :size="16" /></template>
-        </SpdButton>
-            <input
-              ref="safetyImportInput"
-              class="saf-file-input"
-              type="file"
-              accept=".csv,text/csv"
-              @change="handleSafetyImport"
-            />
-          </div>
-          <div class="saf-toolbar-info">
-            <span class="saf-chip">共 {{ quotaPagination.safety.total }} 条</span>
-          </div>
-        </div>
-
         <div class="saf-filter">
           <label class="saf-field">
             <span>科室名称</span>
@@ -3070,8 +3028,27 @@ ref="quotaSnapshotColSettingsPopRef"
           </div>
         </div>
 
-                <MdDataTableCard>
+        <MdDataTableCard>
           <template #toolbar>
+            <SpdButton v-if="authStore.hasPermission('quota-safety-stock:write')" label="新增维护" tone="primary" @click="openSafetyDialog()">
+              <template #icon><Plus :size="16" /></template>
+            </SpdButton>
+            <SpdButton v-if="authStore.hasPermission('quota-safety-stock:write')" tone="primary" :disabled="safetyImporting" @click="triggerSafetyImport">
+              <template #icon><Upload :size="16" /></template>
+              {{ safetyImporting ? '导入中' : '导入' }}
+            </SpdButton>
+            <details class="saf-import">
+              <summary class="saf-btn"><FileDown :size="16" /> 导入模板</summary>
+              <div class="saf-import-menu">
+                <SpdButton label="下载导入模板" tone="neutral" @click="downloadSafetyImportFile">
+                  <template #icon><FileDown :size="16" /></template>
+                </SpdButton>
+              </div>
+            </details>
+            <SpdButton label="导出" tone="neutral" @click="exportSafetyRows">
+              <template #icon><Download :size="16" /></template>
+            </SpdButton>
+            <input ref="safetyImportInput" class="saf-file-input" type="file" accept=".csv,text/csv" @change="handleSafetyImport" />
           <div class="ulc-col-settings">
             <SpdButton label="列设置" tone="neutral" ref="quotaSafetyColSettingsAnchorRef"
              
@@ -3331,90 +3308,94 @@ ref="quotaSafetyColSettingsPopRef"
           <div class="qtd-dialog-title">
             <p>定数包模板维护</p>
             <h3>{{ templateDialogMode === 'create' ? '新增定数包模板' : '修改定数包模板' }}</h3>
-            <small>选择商品后自动回填模板名称。包内数量决定每包可申领的数量。</small>
           </div>
         </header>
       </template>
         <div class="qtd-dialog-body">
-          <div class="qtd-form-grid">
-            <label class="qtd-field">
-              <span>模板编码</span>
-              <input
-                v-model="templateForm.templateCode" aria-label="模板编码"
-                readonly
-                :placeholder="templateDialogMode === 'create' ? '商品编码 + 001 起自动生成' : ''"
-              />
-              <small>新增时由系统生成，保存后不可修改</small>
-            </label>
-            <label class="qtd-field">
-              <span>模板名称</span>
-              <input
-                readonly
-                :value="selectedProductInfo?.productName || ''"
-                placeholder="选择商品后自动回填" aria-label="模板名称"
-              />
-              <small>沿用所选商品的名称</small>
-            </label>
-            <div class="qtd-field qtd-field-wide">
+          <section class="qtd-section" aria-labelledby="quota-template-product-title">
+            <h4 id="quota-template-product-title">目录商品</h4>
+            <div class="qtd-field">
               <label for="quota-template-product">商品编码 <b aria-hidden="true">*</b></label>
               <div class="qtd-input-with-btn">
-                <input id="quota-template-product" v-model="templateForm.productCode" readonly aria-label="商品编码" aria-required="true" placeholder="点击右侧按钮选择已启用定数管理的商品" />
-                <SpdButton label="" tone="primary" icon-only title="选择商品" aria-label="选择商品" @click="openProductSelector">
-          <template #icon><Search :size="16" /></template>
-        </SpdButton>
+                <input id="quota-template-product" v-model="templateForm.productCode" readonly aria-label="商品编码"
+                  aria-required="true" :aria-invalid="templateError === '请选择商品' || undefined"
+                  :aria-describedby="templateError === '请选择商品' ? 'quota-template-error' : 'quota-template-product-hint'"
+                  placeholder="请选择医院目录商品" />
+                <SpdButton :label="selectedProductInfo ? '更换商品' : '选择商品'" tone="primary" title="选择商品" @click="openProductSelector">
+                  <template #icon><Search :size="16" aria-hidden="true" /></template>
+                </SpdButton>
               </div>
-              <small>仅可选择已启用定数管理的医院目录商品</small>
+              <small id="quota-template-product-hint">仅显示已启用定数管理的商品</small>
             </div>
-
-            <template v-if="selectedProductInfo">
+            <div v-if="selectedProductInfo" class="qtd-form-grid qtd-catalog-details">
               <label class="qtd-field">
                 <span>商品名称</span>
                 <input :value="selectedProductInfo.productName" readonly />
               </label>
               <label class="qtd-field">
                 <span>规格型号</span>
-                <input :value="selectedProductInfo.specModel" readonly />
+                <input :value="selectedProductInfo.specModel || '—'" readonly />
               </label>
               <label class="qtd-field">
                 <span>品牌</span>
-                <input :value="selectedProductInfo.brand || '-'" readonly />
+                <input :value="selectedProductInfo.brand || '—'" readonly />
               </label>
               <label class="qtd-field">
                 <span>生产厂家</span>
-                <input :value="selectedProductInfo.manufacturerName" readonly />
-              </label>
-              <label class="qtd-field">
-                <span>套包参考单价</span>
-                <input :value="templateReferencePrice" readonly />
-                <small>目录基本单位价 × 包内数量</small>
+                <input :value="selectedProductInfo.manufacturerName || '—'" readonly />
               </label>
               <label class="qtd-field">
                 <span>基本单位</span>
-                <input :value="selectedProductInfo.unit" readonly />
+                <input :value="selectedProductInfo.unit || '—'" readonly />
               </label>
               <label class="qtd-field">
                 <span>中包装数量</span>
-                <input :value="selectedProductInfo.middlePackageQty || '-'" readonly />
+                <input :value="selectedProductInfo.middlePackageQty ?? '—'" readonly />
               </label>
-            </template>
-
-            <label class="qtd-field">
-              <span>包内数量 <b aria-hidden="true">*</b></span>
-              <input v-integer-quantity v-model.number="templateForm.quantity" type="number" min="1" required />
-              <small>每包包含的基本单位数量</small>
-            </label>
-            <label class="qtd-field">
-              <span>套包单位</span>
-              <input value="包" readonly />
-              <small>定数包的计量单位为「包」</small>
-            </label>
-          </div>
-          <p v-if="templateError" class="qtd-error" role="alert">{{ templateError }}</p>
+            </div>
+          </section>
+          <section class="qtd-section" aria-labelledby="quota-template-config-title">
+            <h4 id="quota-template-config-title">套包配置</h4>
+            <div class="qtd-form-grid">
+              <label class="qtd-field">
+                <span>模板编码</span>
+                <input
+                  v-model="templateForm.templateCode" aria-label="模板编码"
+                  readonly
+                  :placeholder="templateDialogMode === 'create' ? '商品编码 + 001 起自动生成' : ''"
+                />
+              </label>
+              <label class="qtd-field">
+                <span>模板名称</span>
+                <input
+                  readonly
+                  :value="selectedProductInfo?.productName || ''"
+                  placeholder="选择商品后自动回填" aria-label="模板名称"
+                />
+              </label>
+              <label class="qtd-field">
+                <span>包内数量 <b aria-hidden="true">*</b></span>
+                <input v-integer-quantity v-model.number="templateForm.quantity" type="number" min="1" required
+                  aria-label="包内数量" :aria-invalid="templateError === '包内数量必须为正整数' || undefined"
+                  :aria-describedby="templateError === '包内数量必须为正整数' ? 'quota-template-error' : 'quota-template-quantity-hint'" />
+                <small id="quota-template-quantity-hint">每包包含的基本单位数量</small>
+              </label>
+              <label class="qtd-field">
+                <span>套包单位</span>
+                <input value="包" readonly />
+              </label>
+              <div v-if="selectedProductInfo" class="qtd-reference-price">
+                <div><strong>套包参考单价</strong><small>目录基本单位价 × 包内数量</small></div>
+                <output>{{ templateReferencePrice }}</output>
+              </div>
+            </div>
+          </section>
+          <p v-if="templateError" id="quota-template-error" class="qtd-error" role="alert">{{ templateError }}</p>
         </div>
         <template #footer>
           <div class="qtd-dialog-actions">
             <SpdButton label="取消" tone="neutral" @click="templateDialogOpen = false"></SpdButton>
-            <SpdButton label="保存" tone="success" @click="submitTemplate">
+            <SpdButton label="保存" tone="primary" @click="submitTemplate">
           <template #icon><Save :size="16" /></template>
         </SpdButton>
           </div>
@@ -3603,33 +3584,6 @@ ref="quotaSafetyColSettingsPopRef"
   color: var(--pt-text);
 }
 
-.pt-card-header-desc {
-  color: var(--pt-text-tertiary);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 400;
-  line-height: var(--spd-lh-base);
-}
-
-.pt-card-header-desc-inline {
-  color: var(--pt-text-tertiary);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 400;
-  line-height: var(--spd-lh-base);
-  flex: 0 1 auto;
-  text-align: right;
-}
-
-.pt-card-header-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex: 0 0 auto;
-}
-
-.pt-card-header-list {
-  background: var(--pt-bg-muted);
-}
-
 /* ===== Form grid ===== */
 .pt-form-grid {
   display: grid;
@@ -3642,7 +3596,37 @@ ref="quotaSafetyColSettingsPopRef"
 }
 
 .pt-form-grid-3 {
-  grid-template-columns: repeat(3, minmax(160px, 1fr)) auto;
+  grid-template-columns: minmax(200px, 1.4fr) minmax(145px, 1fr) minmax(115px, .65fr) auto;
+}
+
+.pt-allocation-form {
+  row-gap: 8px;
+  padding-block: 12px;
+  background: var(--pt-bg-card);
+}
+
+.pt-allocation-hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--pt-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+
+.pt-task-actions.ulc-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, max-content));
+  justify-content: center;
+  gap: 4px;
+}
+
+.pt-task-actions .ulc-action {
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.pt-task-actions .ulc-action:last-child {
+  grid-column: 1 / -1;
+  justify-self: center;
 }
 
 .pt-form-field {
@@ -4145,9 +4129,6 @@ ref="quotaSafetyColSettingsPopRef"
     grid-template-columns: 1fr !important;
   }
 
-  .pt-card-header-desc-inline {
-    display: none;
-  }
 }
 
 /* =====================================================================
@@ -6298,77 +6279,6 @@ th.snp-col-num {
   flex: 0 0 auto;
 }
 
-/* ---------- 工具条 ---------- */
-.saf-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--saf-border-soft);
-}
-
-.saf-toolbar-lead {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  margin-right: auto;
-}
-
-.saf-toolbar-icon {
-  display: grid;
-  place-items: center;
-  flex: 0 0 34px;
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--saf-primary) 10%, var(--spd-p-bg));
-  color: var(--saf-primary);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--saf-primary) 14%, transparent);
-}
-
-.saf-toolbar-text h3 {
-  margin: 0;
-  color: var(--saf-text);
-  font-size: var(--spd-font-size-lg);
-  font-weight: 700;
-  line-height: var(--spd-lh-tight);
-}
-
-.saf-toolbar-text p {
-  margin: 2px 0 0;
-  color: var(--saf-text-3);
-  font-size: var(--spd-font-size-sm);
-  line-height: var(--spd-lh-base);
-}
-
-.saf-toolbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.saf-toolbar-info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.saf-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 10px;
-  border: 1px solid var(--saf-border-soft);
-  border-radius: 999px;
-  background: var(--saf-head);
-  color: var(--saf-text-2);
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
 /* ---------- 筛选条 ---------- */
 .saf-filter {
   display: grid;
@@ -6794,9 +6704,6 @@ th.snp-col-num {
     grid-template-columns: 1fr;
   }
 
-  .saf-toolbar-lead {
-    margin-right: 0;
-  }
 }
 
 /* ============================================================
@@ -6823,14 +6730,34 @@ th.snp-col-num {
   padding-right: 28px;
 }
 
+.qtd-dialog-body {
+  display: grid;
+  gap: 12px;
+}
+
+.qtd-section {
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--spd-p-border);
+  border-radius: 8px;
+}
+
+.qtd-section h4 {
+  margin: 0;
+  color: var(--spd-p-text-strong);
+  font-size: var(--spd-font-size-base);
+}
+
 .qtd-dialog-title p,
 .qtd-dialog-title h3 {
   margin: 0;
 }
 
 .qtd-dialog-title p { color: var(--spd-p-primary); }
-.qtd-dialog-title small,
-.qtd-field small { color: var(--spd-p-text-muted); font-weight: 400; }
+.qtd-field small,
+.qtd-reference-price small { color: var(--spd-p-text-secondary); font-weight: 400; }
 
 .qtd-form-grid {
   display: grid;
@@ -6849,10 +6776,16 @@ th.snp-col-num {
 }
 
 .qtd-field b { color: var(--spd-p-danger-strong); }
-.qtd-field-wide { grid-column: 1 / -1; }
+.qtd-catalog-details {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 12px;
+  border-radius: 6px;
+  background: var(--spd-p-bg-muted);
+}
 
 .qtd-field input {
   width: 100%;
+  min-width: 0;
   min-height: 34px;
   border-radius: 4px;
   border: 1px solid var(--spd-p-border);
@@ -6867,31 +6800,53 @@ th.snp-col-num {
 }
 
 .qtd-field input[readonly] {
-  border-style: dashed;
   background: var(--spd-p-bg-muted);
   color: var(--spd-p-text-secondary);
 }
 
-.qtd-input-with-btn { position: relative; }
-.qtd-input-with-btn input[readonly] { padding-inline-end: 38px; border-style: solid; }
-.qtd-input-with-btn :deep(button) {
-  position: absolute;
-  inset-inline-end: 3px;
-  top: 50%;
-  translate: 0 -50%;
-  width: 28px;
-  min-height: 28px;
-  padding: 0;
+.qtd-catalog-details input[readonly] {
+  min-height: 26px;
   border: 0;
-  background: transparent;
+  padding: 0;
+  font-weight: 400;
+}
+
+.qtd-input-with-btn {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: stretch;
+}
+.qtd-input-with-btn :deep(button) {
+  min-height: 36px;
+}
+
+.qtd-reference-price {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--spd-p-primary-bg);
+}
+.qtd-reference-price div { display: grid; gap: 2px; }
+.qtd-reference-price output {
+  color: var(--spd-p-primary);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 @media (max-width: 560px) {
   .qtd-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .qtd-catalog-details { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .qtd-section { padding: 10px; }
 }
 
 .qtd-error {
-  margin: 10px 24px 0;
+  margin: 0;
   padding: 8px 12px;
   background: color-mix(in srgb, var(--spd-p-danger) 8%, transparent);
   border: 1px solid color-mix(in srgb, var(--spd-p-danger) 20%, transparent);
@@ -6904,7 +6859,7 @@ th.snp-col-num {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
-  padding: 14px 24px 18px;
+  padding: 10px 0 0;
   background: var(--spd-p-bg-subtle);
   border-top: 1px solid var(--spd-p-border);
 }

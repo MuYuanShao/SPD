@@ -36,6 +36,7 @@ public class InventoryService {
     private final SupplyChainSupport support;
     private final OperatorContextProvider operatorContextProvider;
     private final ApprovalFlowGuard approvalFlowGuard;
+    private final DataScopeService dataScopes;
 
     public InventoryService(JdbcTemplate jdbcTemplate, SupplyChainSupport support) {
         this(jdbcTemplate, support, OperatorContext::system, new ApprovalFlowGuard(jdbcTemplate));
@@ -56,6 +57,7 @@ public class InventoryService {
         this.support = support;
         this.operatorContextProvider = operatorContextProvider;
         this.approvalFlowGuard = approvalFlowGuard;
+        this.dataScopes = new DataScopeService(operatorContextProvider);
     }
 
     // ===== 公开方法 =====
@@ -64,7 +66,7 @@ public class InventoryService {
     public PageResponse<Map<String, Object>> looseStock(Map<String, String> params) {
         List<Object> args = new ArrayList<>();
         StringBuilder filters = new StringBuilder(" AND p.deleted = 0 AND p.is_high_value = 0 AND w.deleted = 0 AND w.status = 1");
-        new DataScopeService(operatorContextProvider).appendScope(filters, args, "w.dept_id", null);
+        dataScopes.appendScope(filters, args, "w.dept_id", null);
         appendLike(filters, args, "w.warehouse_name", params.get("warehouseName"));
         appendLike(filters, args, "p.product_code", params.get("productCode"));
         appendLike(filters, args, "p.product_name", params.get("productName"));
@@ -83,6 +85,7 @@ public class InventoryService {
         StringBuilder where = new StringBuilder("""
                  WHERE p.deleted = 0
                 """);
+        dataScopes.appendScope(where, args, "w.dept_id", null);
         appendLike(where, args, "w.warehouse_name", params.get("warehouseName"));
         appendLike(where, args, "p.product_code", params.get("productCode"));
         appendLike(where, args, "p.product_name", params.get("productName"));
@@ -185,6 +188,7 @@ public class InventoryService {
         PageRequest pageReq = PageRequest.from(params);
         List<Object> args = new ArrayList<>();
         StringBuilder where = new StringBuilder(" WHERE qpl.status IN ").append(QUOTA_STOCK_STATUSES);
+        dataScopes.appendScope(where, args, "w.dept_id", null);
         appendLike(where, args, "w.warehouse_name", params.get("warehouseName"));
         appendLike(where, args, "d.dept_name", params.get("deptName"));
         appendLike(where, args, "qpt.template_code", params.get("packageCode"));
@@ -296,6 +300,7 @@ public class InventoryService {
                    AND utc.current_status IN ('in_stock', 'requisitioned', 'signed', 'patient_bound')
                    AND ibtc.lifecycle_status IN ('in_stock', 'requisitioned', 'signed', 'patient_bound')
                 """);
+        dataScopes.appendScope(where, args, "w.dept_id", null);
         appendLike(where, args, "d.dept_name", params.get("deptName"));
         appendLike(where, args, "w.warehouse_name", params.get("warehouseName"));
         appendLike(where, args, "p.product_code", params.get("productCode"));

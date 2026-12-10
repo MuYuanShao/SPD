@@ -1,6 +1,13 @@
 package com.hospital.spd.supplychain.service;
 
+import com.hospital.spd.common.OperatorContext;
+import com.hospital.spd.supplychain.InventoryController;
 import com.hospital.spd.supplychain.SupplyChainSupport;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -72,6 +79,55 @@ class InventoryStockQueriesMysqlTest {
         }
     }
 
+    @Test
+    void inventoryEndpointsLimitBothDepartmentOperatorsToTheirOwnWarehouses() throws Exception {
+        jdbc.execute("ALTER TABLE product ADD is_high_value INT DEFAULT 0");
+        jdbc.update("UPDATE product SET is_high_value = 1 WHERE product_id = 2");
+        jdbc.execute("ALTER TABLE warehouse ADD warehouse_type VARCHAR(20) DEFAULT '一级库', ADD deleted INT DEFAULT 0, ADD status INT DEFAULT 1");
+        jdbc.execute("ALTER TABLE inventory_balance ADD balance_id BIGINT AUTO_INCREMENT PRIMARY KEY");
+        jdbc.execute("ALTER TABLE inventory_batch ADD expire_date DATE");
+        jdbc.execute("ALTER TABLE quota_package_label_source ADD source_qty DECIMAL(18,4) DEFAULT 1");
+        jdbc.update("INSERT INTO sys_dept VALUES (8,'Other department',0)");
+        jdbc.update("INSERT INTO warehouse (warehouse_id, warehouse_name, dept_id) VALUES (3,'OTHER',8)");
+        jdbc.update("""
+                INSERT INTO inventory_batch (batch_id, product_id, system_batch_no)
+                VALUES (10,1,'LOW-BATCH'),(20,2,'HIGH-BATCH')
+                """);
+        jdbc.update("INSERT INTO quota_package_label VALUES (1,1,1,2,2,'available'),(2,1,1,3,3,'available')");
+        jdbc.update("""
+                INSERT INTO udi_trace_code VALUES
+                (1,'HIGH-A',NULL,'high_value','in_stock'),(2,'HIGH-B',NULL,'high_value','in_stock')
+                """);
+        jdbc.update("INSERT INTO inventory_batch_trace_code VALUES (20,1,2,'in_stock'),(20,2,3,'in_stock')");
+        balance(2, 1, 10, 5);
+        balance(3, 1, 10, 9);
+        balance(2, 2, 20, 1);
+        balance(3, 2, 20, 1);
+
+        for (long deptId : List.of(7L, 8L)) {
+            String ownWarehouse = deptId == 7L ? "DEPARTMENT" : "OTHER";
+            String otherWarehouse = deptId == 7L ? "OTHER" : "DEPARTMENT";
+            var operator = new OperatorContext(100 + deptId, "inventory-dept-" + deptId,
+                    "127.0.0.1", List.of("dept_user"), deptId, OperatorContext.DATA_SCOPE_DEPT);
+            var scopedService = new InventoryService(jdbc, mock(SupplyChainSupport.class), () -> operator);
+            var api = MockMvcBuilders.standaloneSetup(new InventoryController(scopedService, null)).build();
+
+            for (String path : List.of("balances", "quota-package-stock", "unique-code-stock", "loose-stock")) {
+                int expectedRows = path.equals("balances") ? 2 : 1;
+                api.perform(get("/inventory/" + path))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.total").value(expectedRows))
+                        .andExpect(jsonPath("$.data.rows.length()").value(expectedRows))
+                        .andExpect(jsonPath("$.data.rows[0].warehouseName").value(ownWarehouse));
+                api.perform(get("/inventory/" + path).param("warehouseName", otherWarehouse))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.total").value(0))
+                        .andExpect(jsonPath("$.data.rows").isEmpty());
+            }
+            api.perform(get("/inventory/balances"))
+                    .andExpect(jsonPath("$.data.summary.availableQty").value(deptId == 7L ? 8 : 13));
+        }
+    }
     @Test
     void fullyPackagedStockRemainsVisibleWithoutAnyBalanceRow() {
         jdbc.update("INSERT INTO quota_package_label VALUES (1,1,1,1,5,'available'),(2,1,1,1,5,'pending_print')");

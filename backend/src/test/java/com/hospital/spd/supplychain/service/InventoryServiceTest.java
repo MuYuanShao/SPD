@@ -1,5 +1,6 @@
 package com.hospital.spd.supplychain.service;
 
+import com.hospital.spd.common.OperatorContext;
 import com.hospital.spd.common.service.DocumentKind;
 import com.hospital.spd.supplychain.StocktakingRequest;
 import com.hospital.spd.supplychain.StocktakingSheetRequest;
@@ -37,6 +38,24 @@ class InventoryServiceTest {
     @BeforeEach
     void setUp() {
         service = new InventoryService(jdbcTemplate, support);
+    }
+
+    @Test
+    void inventoryListsAndSummaryUseTheSameDepartmentScope() {
+        var department = new OperatorContext(8L, "dept-test", "127.0.0.1",
+                List.of("dept_user"), 7L, OperatorContext.DATA_SCOPE_DEPT);
+        var scoped = new InventoryService(jdbcTemplate, support, () -> department);
+        when(jdbcTemplate.queryForObject(anyString(), eq(Long.class), any(Object[].class))).thenReturn(1L);
+
+        scoped.balances(Map.of());
+        scoped.quotaPackageStock(Map.of());
+        scoped.uniqueCodeStock(Map.of());
+        scoped.looseStock(Map.of());
+
+        verify(jdbcTemplate, times(4)).queryForObject(contains("AND w.dept_id = ?"), eq(Long.class), eq(7L));
+        verify(jdbcTemplate, times(3)).queryForList(contains("AND w.dept_id = ?"), eq(7L), anyInt(), eq(0));
+        verify(jdbcTemplate).queryForList(contains("AND w.dept_id = ?"), eq(7L), anyInt(), eq(0L));
+        verify(jdbcTemplate).queryForMap(contains("AND w.dept_id = ?"), eq(7L));
     }
 
     @Test

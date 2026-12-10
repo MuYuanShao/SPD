@@ -111,6 +111,10 @@ public class SecurityConfig {
                 request.setAttribute("currentPermissions", permissions);
                 request.setAttribute("currentDeptId", operatorAccess.deptId());
                 request.setAttribute("currentDataScope", operatorAccess.dataScope());
+                if (!roles.contains("ROLE_ADMIN") && !isApprovalOperation(request.getMethod(), path)) {
+                    request.setAttribute("currentOperationScopes",
+                            rbacAuthorizationService.operationScopes(userId, request.getMethod(), path));
+                }
 
                 // 设置 SecurityContext，使 Spring Security 认可已认证状态
                 List<SimpleGrantedAuthority> authorities = java.util.stream.Stream.concat(
@@ -161,6 +165,14 @@ public class SecurityConfig {
     @Bean
     public PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder();
+    }
+
+    private static boolean isApprovalOperation(String method, String path) {
+        if ("GET".equalsIgnoreCase(method)) return false;
+        // These action endpoints can resolve approval decisions from the request body.
+        return path.matches(".*[/:-](approve|approval|review|reject)(/.*)?$")
+                || path.matches(".*/(?:purchase-orders/(?:demands/)?|receiving-orders/|requisitions/|pending-product-applications/)[^/]+/action$")
+                || path.endsWith("/pending-product-applications/batch-action");
     }
 
     private OperatorAccess loadOperatorAccess(Long userId) {

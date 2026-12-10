@@ -1,5 +1,6 @@
 package com.hospital.spd.supplychain.service;
 
+import com.hospital.spd.common.DataScopeService;
 import com.hospital.spd.common.OperatorContext;
 import com.hospital.spd.common.OperatorContextProvider;
 import com.hospital.spd.common.PageRequest;
@@ -176,30 +177,9 @@ public class InventoryEventQueryService {
     }
 
     private void appendDataScope(StringBuilder where, List<Object> args) {
-        OperatorContext operator = operatorContextProvider.current();
-        if (operator.canViewAllData()) return;
-        where.append(" AND ie.dept_id_snapshot IS NOT NULL");
-        if (operator.deptId() == null) {
-            where.append(" AND 1 = 0");
-            return;
-        }
-        if (operator.dataScope() == OperatorContext.DATA_SCOPE_SELF) {
-            where.append(" AND ie.dept_id_snapshot = ? AND ie.operator_id = ?");
-            args.add(operator.deptId());
-            args.add(operator.userId());
-        } else if (operator.dataScope() == OperatorContext.DATA_SCOPE_DEPT) {
-            where.append(" AND ie.dept_id_snapshot = ?");
-            args.add(operator.deptId());
-        } else if (operator.dataScope() == OperatorContext.DATA_SCOPE_DEPT_AND_CHILDREN) {
-            where.append(" AND (ie.dept_id_snapshot = ? OR ie.dept_id_snapshot IN (SELECT dept_id FROM sys_dept WHERE parent_id = ? AND deleted = 0))");
-            args.add(operator.deptId());
-            args.add(operator.deptId());
-        } else if (operator.dataScope() == OperatorContext.DATA_SCOPE_CUSTOM) {
-            where.append(" AND ie.dept_id_snapshot IN (SELECT rd.dept_id FROM sys_role_dept rd JOIN sys_user_role ur ON ur.role_id = rd.role_id WHERE ur.user_id = ?)");
-            args.add(operator.userId());
-        } else {
-            where.append(" AND 1 = 0");
-        }
+        if (!operatorContextProvider.current().canViewAllData()) where.append(" AND ie.dept_id_snapshot IS NOT NULL");
+        new DataScopeService(operatorContextProvider)
+                .appendScope(where, args, "ie.dept_id_snapshot", "ie.operator_id", false, true);
     }
 
     private Map<String, Object> loadSummary(QueryParts parts) {

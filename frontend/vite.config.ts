@@ -1,8 +1,8 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { featureChunkRules } from './src/config/featureCatalog'
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   base: process.env.VITE_BASE_PATH || '/',
   plugins: [vue()],
   build: {
@@ -60,10 +60,10 @@ export default defineConfig({
     },
     proxy: {
       '/api': {
-        target: 'http://localhost:1818',
+        target: process.env.VITE_API_PROXY_TARGET || loadEnv(mode, process.cwd()).VITE_API_PROXY_TARGET || 'http://localhost:1818',
         // 保留浏览器访问的 Host，让后端正确识别局域网同源请求。
         changeOrigin: false
       }
     }
   }
-})
+}))

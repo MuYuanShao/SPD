@@ -23,4 +23,30 @@ class DataScopeServiceTest {
         assertThat(where.toString()).contains("sys_role_dept", "sys_user_role", "business.dept_id");
         assertThat(args).containsExactly(42L);
     }
+    @Test
+    void combinesCurrentOperationGrantsAndUsesOnlyItsCustomRoleIds() {
+        var operator = new OperatorContext(42L, "department-user", "127.0.0.1",
+                List.of("ROLE_DEPT", "ROLE_CUSTOM"), 7L, OperatorContext.DATA_SCOPE_ALL,
+                List.of(new OperatorContext.RoleScope(80L, OperatorContext.DATA_SCOPE_DEPT_AND_CHILDREN),
+                        new OperatorContext.RoleScope(81L, OperatorContext.DATA_SCOPE_CUSTOM),
+                        new OperatorContext.RoleScope(82L, OperatorContext.DATA_SCOPE_SELF)));
+        var where = new StringBuilder(" WHERE 1 = 1");
+        var args = new ArrayList<Object>();
+        new DataScopeService(() -> operator).appendScope(where, args, "w.dept_id", "w.owner_id");
+
+        assertThat(operator.canViewAllData()).isFalse();
+        assertThat(where.toString()).contains("WITH RECURSIVE", "child.status = 1", "UNION DISTINCT",
+                "OR w.owner_id = ?", "OR w.dept_id IN (SELECT rd.dept_id", "rd.role_id IN (?)");
+        assertThat(args).containsExactly(7L, 42L, 81L);
+    }
+
+    @Test
+    void emptyOperationGrantsDenyDataEvenWithUnrestrictedLegacyScope() {
+        var operator = new OperatorContext(42L, "department-user", "127.0.0.1", List.of(),
+                7L, OperatorContext.DATA_SCOPE_ALL, List.of());
+        var where = new StringBuilder();
+        new DataScopeService(() -> operator).appendScope(where, new ArrayList<>(), "w.dept_id", null);
+        assertThat(where.toString()).isEqualTo(" AND 1 = 0");
+    }
+
 }

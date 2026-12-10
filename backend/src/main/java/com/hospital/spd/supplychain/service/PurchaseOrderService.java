@@ -896,29 +896,8 @@ public class PurchaseOrderService {
     }
 
     private void appendPurchasableDepartmentScope(StringBuilder where, List<Object> args, String deptColumn) {
-        OperatorContext operator = operatorContextProvider.current();
-        if (operator.canViewAllData()) {
-            return;
-        }
-        if (operator.dataScope() == OperatorContext.DATA_SCOPE_CUSTOM) {
-            where.append(" AND ").append(deptColumn)
-                    .append(" IN (SELECT rd.dept_id FROM sys_role_dept rd JOIN sys_user_role ur ON ur.role_id = rd.role_id WHERE ur.user_id = ?)");
-            args.add(operator.userId());
-            return;
-        }
-        if (operator.deptId() == null) {
-            where.append(" AND 1 = 0");
-            return;
-        }
-        if (operator.dataScope() == OperatorContext.DATA_SCOPE_DEPT_AND_CHILDREN) {
-            where.append(" AND (").append(deptColumn).append(" = ? OR ").append(deptColumn)
-                    .append(" IN (SELECT dept_id FROM sys_dept WHERE parent_id = ? AND deleted = 0))");
-            args.add(operator.deptId());
-            args.add(operator.deptId());
-            return;
-        }
-        where.append(" AND ").append(deptColumn).append(" = ?");
-        args.add(operator.deptId());
+        new DataScopeService(operatorContextProvider)
+                .appendScope(where, args, deptColumn, null, true, false);
     }
 
     private List<Map<String, Object>> trackingRows(Long orderId) {

@@ -12,6 +12,16 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class RbacAuthorizationServiceTest {
+    @Test
+    void inventoryScopeUsesOnlyRolesGrantingInventoryRead() {
+        var eligible = new OperatorContext.RoleScope(12L, OperatorContext.DATA_SCOPE_CUSTOM);
+        when(jdbcTemplate.query(org.mockito.ArgumentMatchers.contains("p.perm_code IN (?)"),
+                org.mockito.ArgumentMatchers.<org.springframework.jdbc.core.RowMapper<OperatorContext.RoleScope>>any(),
+                eq(50L), eq("inventory-management"))).thenReturn(List.of(eligible));
+
+        assertThat(service.operationScopes(50L, "GET", "/api/inventory/balances")).containsExactly(eligible);
+    }
+
     @Test void noticesAreReadableBySignedInUsersAndPublishableOnlyByAdministrators() {
         var service = new RbacAuthorizationService(mock(JdbcTemplate.class));
         assertThat(service.isAllowed(50L, List.of("ROLE_USER"), "POST", "/api/system-notices/login-delivery")).isTrue();

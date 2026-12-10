@@ -84,6 +84,33 @@ public class RbacAuthorizationService {
                 """, String.class, userId);
     }
 
+    List<OperatorContext.RoleScope> operationScopes(Long userId, String method, String requestPath) {
+        String path = normalizePath(requestPath);
+        List<String> required;
+        if (path.equals("/purchase-orders") || path.startsWith("/purchase-orders/")) {
+            required = purchasePermissions(method, path);
+        } else if ("GET".equalsIgnoreCase(method) && path.matches("/mobile/operations/[0-9a-fA-F-]{36}")) {
+            required = List.of("picking-delivery:write", "department-requisition:pick", "department-consumption:write");
+        } else {
+            String code = requiredPermission(method, path);
+            required = code == null ? List.of() : List.of(code);
+        }
+        if (required.isEmpty()) return List.of();
+        var args = new java.util.ArrayList<Object>();
+        args.add(userId);
+        args.addAll(required);
+        return jdbcTemplate.query("""
+                SELECT DISTINCT r.role_id, r.data_scope
+                  FROM sys_user_role ur
+                  JOIN sys_role r ON r.role_id = ur.role_id AND r.deleted = 0 AND r.status = 1
+                  JOIN sys_role_perm rp ON rp.role_id = r.role_id
+                  JOIN sys_permission p ON p.perm_id = rp.perm_id AND p.deleted = 0 AND p.status = 1
+                 WHERE ur.user_id = ? AND p.perm_code IN (%s)
+                """.formatted(String.join(",", java.util.Collections.nCopies(required.size(), "?"))),
+                (rs, row) -> new OperatorContext.RoleScope(rs.getLong("role_id"), rs.getInt("data_scope")),
+                args.toArray());
+    }
+
     private static String requiredPermission(String method, String path) {
         String verb = method == null ? "GET" : method.toUpperCase(Locale.ROOT);
         if (path.equals("/quota-packages/requisition-catalog") && "GET".equals(verb)) {

@@ -19,10 +19,23 @@ public class RequestOperatorContextProvider implements OperatorContextProvider {
             Long deptId = attributeAsLong(request, "currentDeptId");
             Integer dataScope = attributeAsInteger(request, "currentDataScope");
             if (userId != null && username != null && !username.isBlank()) {
-                return new OperatorContext(userId, username, clientIp(request), roles(request), deptId, dataScope);
+                List<OperatorContext.RoleScope> scopes = operationScopes(request);
+                // Consumers that only understand a single scope must not use an unrelated role's scope.
+                if (scopes != null) {
+                    var scopeTypes = scopes.stream().map(OperatorContext.RoleScope::scope).distinct().toList();
+                    dataScope = scopeTypes.size() == 1 ? scopeTypes.get(0) : OperatorContext.DATA_SCOPE_SELF;
+                }
+                return new OperatorContext(userId, username, clientIp(request), roles(request), deptId, dataScope, scopes);
             }
         }
         return OperatorContext.system();
+    }
+
+    private static List<OperatorContext.RoleScope> operationScopes(HttpServletRequest request) {
+        Object value = request.getAttribute("currentOperationScopes");
+        if (!(value instanceof List<?> scopes)) return null;
+        return scopes.stream().filter(OperatorContext.RoleScope.class::isInstance)
+                .map(OperatorContext.RoleScope.class::cast).toList();
     }
 
     private static Long attributeAsLong(HttpServletRequest request, String name) {

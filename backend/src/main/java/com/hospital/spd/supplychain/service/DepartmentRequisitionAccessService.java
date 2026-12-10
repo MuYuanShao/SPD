@@ -77,14 +77,12 @@ public class DepartmentRequisitionAccessService {
     public void requireDepartment(Long deptId) {
         OperatorContext operator = operatorContextProvider.current();
         if (operator.canViewAllData()) return;
-        boolean allowed = switch (operator.dataScope()) {
-            case OperatorContext.DATA_SCOPE_DEPT -> Objects.equals(operator.deptId(), deptId);
-            case OperatorContext.DATA_SCOPE_DEPT_AND_CHILDREN -> isDepartmentOrDirectChild(operator.deptId(), deptId);
-            case OperatorContext.DATA_SCOPE_CUSTOM -> isCustomDepartment(operator.userId(), deptId);
-            case OperatorContext.DATA_SCOPE_SELF -> Objects.equals(operator.deptId(), deptId);
-            default -> false;
-        };
-        if (!allowed) throw new AccessDeniedException("无权访问所选科室数据");
+        StringBuilder where = new StringBuilder(" WHERE dept_id = ? AND deleted = 0 AND status = 1");
+        List<Object> args = new java.util.ArrayList<>();
+        args.add(deptId);
+        dataScopeService.appendScope(where, args, "dept_id", null, true, false);
+        Long count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM sys_dept" + where, Long.class, args.toArray());
+        if (count == null || count == 0) throw new AccessDeniedException("无权访问所选科室数据");
     }
 
     public void requireDestinationWarehouse(Long deptId, Long warehouseId) {
@@ -106,24 +104,6 @@ public class DepartmentRequisitionAccessService {
 
     public boolean isUnrestricted() {
         return operatorContextProvider.current().canViewAllData();
-    }
-
-    private boolean isDepartmentOrDirectChild(Long operatorDeptId, Long targetDeptId) {
-        if (Objects.equals(operatorDeptId, targetDeptId)) return true;
-        Long count = jdbcTemplate.queryForObject("""
-                SELECT COUNT(*) FROM sys_dept
-                 WHERE dept_id = ? AND parent_id = ? AND deleted = 0 AND status = 1
-                """, Long.class, targetDeptId, operatorDeptId);
-        return count != null && count == 1;
-    }
-
-    private boolean isCustomDepartment(Long userId, Long deptId) {
-        Long count = jdbcTemplate.queryForObject("""
-                SELECT COUNT(*)
-                  FROM sys_role_dept rd JOIN sys_user_role ur ON ur.role_id = rd.role_id
-                 WHERE ur.user_id = ? AND rd.dept_id = ?
-                """, Long.class, userId, deptId);
-        return count != null && count > 0;
     }
 
     private static boolean isAdministrator(OperatorContext operator) {

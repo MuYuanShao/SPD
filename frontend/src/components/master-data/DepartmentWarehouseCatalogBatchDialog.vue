@@ -20,7 +20,7 @@ const emit = defineEmits<{
   save: []
   changeDept: [deptName: string]
   changeWarehouse: [warehouseName: string]
-  searchProducts: [keyword: string]
+  searchProducts: [keyword: string, page: number]
 }>()
 
 const deptKeyword = ref('')
@@ -35,7 +35,15 @@ const filteredDepartments = computed(() => {
 })
 
 const productKeyword = ref('')
-const filteredProducts = computed(() => props.options.products)
+const filteredProducts = computed(() => props.options.products.slice(0, 50))
+const productPage = ref(1)
+const searchedKeyword = ref('')
+
+watch(() => [props.open, props.form.deptName, props.form.warehouseName], () => {
+  productPage.value = 1
+  productKeyword.value = ''
+  searchedKeyword.value = ''
+})
 
 watch(() => props.open, (open) => {
   if (open) {
@@ -53,11 +61,17 @@ function selectDept(deptName: string) {
 }
 
 function submitProductSearch() {
-  emit('searchProducts', productKeyword.value.trim())
+  searchedKeyword.value = productKeyword.value.trim()
+  changeProductPage(1)
+}
+
+function changeProductPage(page: number) {
+  productPage.value = page
+  emit('searchProducts', searchedKeyword.value, page)
 }
 
 function toggleAllFiltered() {
-  const filteredCodes = filteredProducts.value.filter(product => product.selectable !== 0).map((product) => product.productCode)
+  const filteredCodes = filteredProducts.value.map((product) => product.productCode)
   const selected = new Set(props.form.productCodes)
   const allSelected = filteredCodes.length > 0 && filteredCodes.every((code) => selected.has(code))
   filteredCodes.forEach((code) => {
@@ -93,7 +107,7 @@ function toggleAllFiltered() {
             <Building2 :size="19" aria-hidden="true" />
             <div>
               <strong>申领范围</strong>
-              <span>选择目标科室与其已关联库房，随后勾选该库房已绑定的商品</span>
+              <span>选择目标科室与其已关联库房，随后从医院目录勾选商品</span>
             </div>
           </div>
 
@@ -176,25 +190,28 @@ function toggleAllFiltered() {
               v-for="product in filteredProducts"
               :key="product.productCode"
               class="product-option"
-              :class="{ 'is-disabled': product.selectable === 0 }"
             >
               <input
                 v-model="form.productCodes"
                 type="checkbox"
                 :value="product.productCode"
-                :disabled="saving || product.selectable === 0 || (form.productCodes.length >= 500 && !form.productCodes.includes(product.productCode))"
+                :disabled="saving || (form.productCodes.length >= 500 && !form.productCodes.includes(product.productCode))"
               />
               <span class="product-code">{{ product.productCode }}</span>
               <span class="product-name">
                 {{ product.productName }}
-                <em v-if="product.selectable === 0" class="product-flag is-muted">未绑定库房</em>
-                <em v-else-if="product.maintained === 1" class="product-flag is-maintained">已维护</em>
+                <em v-if="product.maintained === 1" class="product-flag is-maintained">已维护</em>
               </span>
               <span class="product-spec">{{ product.specModel || '-' }}</span>
             </label>
             <p v-if="!filteredProducts.length" class="product-empty">
-              该库房尚未绑定可维护的目录商品，请先在「库房 / 货位管理」中维护商品绑定
+              暂无匹配的启用商品
             </p>
+          </div>
+          <div v-if="form.warehouseName" class="product-picker-toolbar">
+            <SpdButton type="button" label="上一页" :disabled="saving || productPage === 1" @click="changeProductPage(productPage - 1)" />
+            <span>第 {{ productPage }} 页</span>
+            <SpdButton type="button" label="下一页" :disabled="saving || options.products.length <= 50" @click="changeProductPage(productPage + 1)" />
           </div>
           <p class="product-hint">已存在目录会更新状态，已删除目录会恢复；单次最多维护 500 项。</p>
         </section>

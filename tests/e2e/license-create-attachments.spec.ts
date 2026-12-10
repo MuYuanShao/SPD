@@ -1,13 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
 
-const username = process.env.SPD_E2E_USERNAME || process.env.SPD_USERNAME
-const password = process.env.SPD_E2E_PASSWORD || process.env.SPD_PASSWORD
-if (!username || !password) throw new Error('License UI tests require SPD_USERNAME/SPD_PASSWORD')
 const pdf = { name: 'certificate.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7 license test') }
 const png = { name: 'scan.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRlsAAAAASUVORK5CYII=', 'base64') }
 const ok = (data: unknown) => JSON.stringify({ code: 0, message: 'success', data })
 
-// Mock only the feature API; login and the Vue page use the running application.
+// Stub the authenticated session and feature API while exercising the running Vue page.
 async function setup(page: Page, failPdfOnce = false) {
   const state = { creates: 0, updates: 0, uploads: [] as string[], revision: 0, row: null as Record<string, unknown> | null, files: [] as Record<string, unknown>[] }
   await page.route(url => url.pathname === '/api/licenses' || url.pathname.startsWith('/api/licenses/'), async route => {
@@ -46,6 +43,7 @@ async function setup(page: Page, failPdfOnce = false) {
       state.files.push({ id, fileName: name, fileType: name.endsWith('.png') ? 'image/png' : 'application/pdf', size: 100, createTime: '2026-09-30 10:00' })
       return reply({ attachmentId: id })
     }
+    if (path === '/api/licenses/7001/history') return reply({ history: [] })
     if (path === '/api/licenses/7001/attachments') return reply(state.files)
     if (/^\/api\/licenses\/attachments\/\d+\/file$/.test(path)) {
       const file = state.files.find(f => String(f.id) === path.split('/')[4])!
@@ -53,10 +51,17 @@ async function setup(page: Page, failPdfOnce = false) {
     }
     throw new Error(`Unexpected license request: ${request.method()} ${path}`)
   })
+  const admin = {
+    userId: 1, username: 'admin', status: 1, roles: ['ROLE_ADMIN'],
+    permissionCodes: ['*'], menuCodes: ['*'], dataScope: 1
+  }
+  await page.addInitScript(user => {
+    localStorage.setItem('spd.token', 'e2e-token')
+    localStorage.setItem('spd.user', JSON.stringify(user))
+  }, admin)
+  await page.route('**/api/auth/me', route => route.fulfill({ contentType: 'application/json', body: ok(admin) }))
+  await page.route('**/api/system-notices/login-delivery?*', route => route.fulfill({ contentType: 'application/json', body: ok(null) }))
   await page.goto('/features/license-management')
-  await page.getByRole('textbox', { name: '用户名' }).fill(username!)
-  await page.getByRole('textbox', { name: '密码' }).fill(password!)
-  await page.getByRole('button', { name: /^登\s*录$/ }).click()
   await expect(page.getByRole('heading', { name: '证照管理', exact: true })).toBeVisible()
   return state
 }
@@ -65,8 +70,10 @@ async function fillForm(page: Page, label: string) {
   await page.getByRole('button', { name: label, exact: true }).click()
   await page.getByRole('button', { name: `新增${label}`, exact: true }).click()
   const dialog = page.locator('.license-form-dialog')
-  await dialog.getByLabel('证照名称', { exact: true }).fill('新增附件测试证照')
-  await dialog.getByPlaceholder('名称或编码').press('Enter')
+  await dialog.getByLabel('证照名称', { exact: false }).fill('新增附件测试证照')
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(dialog.getByText('未关联有效主体，请选择后保存')).toBeVisible()
+  await dialog.getByRole('textbox', { name: /所属主体/ }).press('Enter')
   await dialog.getByRole('button', { name: '测试主体（TEST-OWNER）', exact: true }).click()
   return dialog
 }
@@ -87,10 +94,21 @@ for (const label of ['商品证照', '供应商证照', '厂家证照', '合同�
     expect(state.creates).toBe(1)
     expect(state.uploads).toEqual(['scan.png', 'certificate.pdf'])
     await expect(page.getByText('证照已新增，附件上传成功', { exact: true })).toBeVisible()
-    await page.locator('.license-table tbody').getByRole('button', { name: '附件', exact: true }).click()
+    const row = page.getByRole('row').filter({ hasText: '新增附件测试证照' })
+    if (label === '商品证照') {
+      await row.getByRole('button', { name: '历史', exact: true }).click()
+      await expect(page.getByText('暂无历史版本', { exact: true })).toBeVisible()
+      await page.locator('.lh-dialog').getByRole('button', { name: '关闭' }).click()
+    }
+    await row.getByRole('button', { name: '附件', exact: true }).click()
     await expect(page.locator('.la-attachment-items li')).toHaveCount(2)
-    await page.locator('.la-attachment-items li').filter({ hasText: 'scan.png' }).getByRole('button', { name: '阅览', exact: true }).click()
+    await page.locator('.la-attachment-items li').filter({ hasText: 'scan.png' }).getByRole('button', { name: '预览', exact: true }).click()
     await expect(page.locator('.la-attachment-preview img')).toHaveAttribute('src', /^blob:/)
+    await expect(page.locator('.la-attachment-item.la-active')).toContainText('scan.png')
+    await page.getByRole('button', { name: '原始大小' }).click()
+    await expect(page.locator('.la-current-preview')).toHaveClass(/la-original/)
+    await page.getByRole('button', { name: '适应窗口' }).click()
+    await expect(page.locator('.la-current-preview')).not.toHaveClass(/la-original/)
   })
 }
 

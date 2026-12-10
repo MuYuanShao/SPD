@@ -598,7 +598,7 @@ test('科室库房目录显示切回页面后的当前库房等级', async ({ pa
 test('科室库房目录弹窗显示商品价格并在原位校验和保存', async ({ page }) => {
   const ok = (data: unknown) => ({ code: 0, data })
   const products = [
-    { productCode: 'CAT-001', productName: '一次性注射器', specModel: '10ml', unit: '支', purchasePrice: 1.35, selectable: 1, maintained: 1 },
+    { productCode: 'CAT-001', productName: '一次性注射器', specModel: '10ml', unit: '支', purchasePrice: 1.35, selectable: 1, maintained: 0 },
     { productCode: 'CAT-002', productName: '无菌敷贴', specModel: '10cm', unit: '片', purchasePrice: 2.4, selectable: 0 }
   ]
   await page.route('**/api/system-notices/login-delivery?*', route => route.fulfill({ json: ok(null) }))
@@ -613,24 +613,48 @@ test('科室库房目录弹窗显示商品价格并在原位校验和保存', as
     return route.fulfill({ json: ok(keyword ? products.filter(product => product.specModel.includes(keyword)) : products) })
   })
   let saves = 0
+  let removed = false
+  await page.route('**/api/master-data/department-warehouse-catalogs/delete', async route => {
+    expect(route.request().postDataJSON()).toEqual({ catalogIds: [3] })
+    removed = true
+    return route.fulfill({ json: ok({ deletedRows: 1 }) })
+  })
   await page.route(/\/api\/master-data\/department-warehouse-catalogs(?:\?|$)/, async route => {
-    if (route.request().method() !== 'POST') return route.fulfill({ json: ok({ rows: [], total: 0, page: 1, size: 20 }) })
+    if (route.request().method() !== 'POST') {
+      const deptCode = new URL(route.request().url()).searchParams.get('deptCode')
+      const rows = deptCode === 'CAT-DEPT' && !removed ? [{
+        code: '3', deptName: '测试设备科', warehouseName: '备用库房', productCode: 'CAT-003',
+        productName: '医用口罩', specModel: '独立包装', status: '停用'
+      }] : []
+      return route.fulfill({ json: ok({ rows, total: rows.length, page: 1, size: 20 }) })
+    }
+    return route.fallback()
+  })
+  await page.route('**/api/master-data/department-warehouse-catalogs/batch', async route => {
     saves++
     expect(route.request().postDataJSON()).toEqual({
-      deptName: '测试设备科', warehouseName: '设备库房', productCode: 'CAT-001', status: 0
+      deptName: '测试设备科', warehouseName: '设备库房', productCodes: ['CAT-002', 'CAT-001'], status: 0
     })
     if (saves === 1) return route.fulfill({ json: { code: 400, message: '保存失败，请重试', data: null } })
     return route.fulfill({ json: ok({ catalogId: 1 }) })
   })
+  const admin = {
+    userId: 1, username: 'admin', status: 1, roles: ['ROLE_ADMIN'],
+    permissionCodes: ['*'], menuCodes: ['*'], dataScope: 1
+  }
+  await page.addInitScript(user => {
+    localStorage.setItem('spd.token', 'e2e-token')
+    localStorage.setItem('spd.user', JSON.stringify(user))
+  }, admin)
+  await page.route('**/api/auth/me', route => route.fulfill({ json: ok(admin) }))
   await page.goto('/features/department-warehouse-catalog')
-  await login(page)
   await page.getByRole('button', { name: '新增目录', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '新增可申领商品' })
   const create = dialog.getByRole('button', { name: '创建目录' })
   const warehouse = dialog.getByLabel('关联库房')
   await expect(dialog.locator('.dept-catalog-editor')).toHaveCSS('width', '1000px')
   await expect(warehouse).toBeDisabled()
-  await expect(dialog.getByRole('radio', { name: '选择商品 CAT-001' })).toBeDisabled()
+  await expect(dialog.getByRole('checkbox', { name: '选择商品 CAT-001' })).toBeDisabled()
   await create.click()
   await expect(dialog.getByRole('alert')).toContainText('还有 2 项必填内容未完成：科室、商品')
   await expect(dialog.getByText('请选择目录商品')).toBeVisible()
@@ -638,22 +662,48 @@ test('科室库房目录弹窗显示商品价格并在原位校验和保存', as
   await dialog.getByRole('textbox', { name: '搜索科室' }).fill('CAT-DEPT')
   await dialog.getByRole('button', { name: /测试设备科/ }).click()
   await expect(warehouse).toHaveValue('设备库房')
-  await expect(dialog.getByRole('radio', { name: '选择商品 CAT-002' })).toBeDisabled()
-  await expect(dialog.getByText('未绑定库房', { exact: true })).toBeVisible()
+  await expect(dialog.getByRole('checkbox', { name: '选择商品 CAT-002' })).toBeEnabled()
+  await dialog.getByRole('checkbox', { name: '选择商品 CAT-002' }).check()
   const search = dialog.getByRole('searchbox', { name: '搜索商品' })
   await search.fill('10ml')
   await search.press('Enter')
-  await expect(dialog.getByRole('status')).toHaveText('共 1 条')
+  await expect(dialog.getByText('本页 1 条', { exact: true })).toBeVisible()
   const product = dialog.getByRole('row').filter({ hasText: 'CAT-001' })
   await expect(product).toContainText('¥ 1.35')
-  await expect(product).toContainText('已维护')
+  const existingCatalog = dialog.getByRole('button', { name: '科室已有目录' })
+  await expect(existingCatalog).toHaveAttribute('aria-expanded', 'false')
+  await existingCatalog.click()
+  await expect(dialog.getByRole('table', { name: '科室已有目录' })).toContainText('CAT-003')
+  await expect(dialog.getByRole('table', { name: '目录商品', exact: true })).toBeHidden()
+  await dialog.getByRole('button', { name: '移除 CAT-003' }).click()
+  const confirmRemove = page.getByRole('dialog', { name: '删除科室库房目录' })
+  await confirmRemove.getByRole('button', { name: '取消', exact: true }).click()
+  expect(removed).toBe(false)
+  const existingSearch = dialog.getByRole('searchbox', { name: '搜索科室已有目录' })
+  await existingSearch.fill('CAT-003')
+  const existingRequest = page.waitForRequest(request =>
+    new URL(request.url()).searchParams.get('productKeyword') === 'CAT-003')
+  await existingSearch.press('Enter')
+  await existingRequest
+  const selectAll = dialog.getByRole('checkbox', { name: '全选本页已有目录' })
+  const rowSelection = dialog.getByRole('checkbox', { name: /选择已有目录 CAT-003/ })
+  await selectAll.check()
+  await expect(rowSelection).toBeChecked()
+  await rowSelection.uncheck()
+  await expect(selectAll).not.toBeChecked()
+  await rowSelection.check()
+  await dialog.getByRole('button', { name: '移除已选（1）' }).click()
+  await confirmRemove.getByRole('button', { name: '确认删除' }).click()
+  await expect(dialog.getByText('未找到匹配的目录商品')).toBeVisible()
+  await dialog.getByRole('button', { name: '返回可选商品' }).click()
+  await expect(dialog.getByRole('table', { name: '科室已有目录' })).toBeHidden()
   await product.click()
-  await expect(dialog.getByRole('radio', { name: '选择商品 CAT-001' })).toBeChecked()
-  await expect(dialog.getByText(/已选：CAT-001/)).toBeVisible()
+  await expect(dialog.getByRole('checkbox', { name: '选择商品 CAT-001' })).toBeChecked()
+  await expect(dialog.getByText(/已选 2 项/)).toBeVisible()
   await dialog.getByRole('radio', { name: '停用', exact: true }).check()
   await create.click()
   await expect(dialog.getByRole('alert')).toContainText('保存失败，请重试')
-  await expect(dialog.getByRole('radio', { name: '选择商品 CAT-001' })).toBeChecked()
+  await expect(dialog.getByRole('checkbox', { name: '选择商品 CAT-001' })).toBeChecked()
   await create.click()
   await expect(dialog).toBeHidden()
   expect(saves).toBe(2)
@@ -663,7 +713,8 @@ test('新增库房按所属院区筛选关联科室并清除原选择', async ({
   await page.route('**/api/master-data/warehouses/product-options', route => route.fulfill({
     json: { code: 0, data: [
       { productCode: 'WH-001', productName: '测试注射器', specModel: '10ml', unit: '支', selectable: 0 },
-      { productCode: 'WH-002', productName: '测试敷贴', specModel: '5cm', unit: '片' }
+      { productCode: 'WH-002', productName: '测试敷贴', specModel: '5cm', unit: '片' },
+      ...Array.from({ length: 10 }, (_, i) => ({ productCode: 'PAGE-' + i, productName: '分页商品', specModel: '20ml', unit: '支' }))
     ] }
   }))
   await page.route('**/api/master-data/campuses/options', route => route.fulfill({
@@ -675,8 +726,20 @@ test('新增库房按所属院区筛选关联科室并清除原选择', async ({
       { deptCode: 'EAST-01', deptName: '东院区内科', campusName: '东院区' }
     ] }
   }))
+  const admin = {
+    userId: 1, username: 'admin', status: 1, roles: ['ROLE_ADMIN'],
+    permissionCodes: ['*'], menuCodes: ['*'], dataScope: 1
+  }
+  await page.addInitScript(user => {
+    localStorage.setItem('spd.token', 'e2e-token')
+    localStorage.setItem('spd.user', JSON.stringify(user))
+  }, admin)
+  await page.route('**/api/auth/me', route => route.fulfill({ json: { code: 0, data: admin } }))
+  await page.route(/\/api\/master-data\/warehouses(?:\?|$)/, route => route.fulfill({
+    json: { code: 0, data: { rows: [], total: 0, page: 1, size: 20 } }
+  }))
+  await page.route('**/api/system-notices/login-delivery?*', route => route.fulfill({ json: { code: 0, data: null } }))
   await page.goto('/features/warehouse-location-management')
-  await login(page)
   await page.getByRole('button', { name: '新增', exact: true }).click()
   const dialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: '新增库房' }) })
   const campus = dialog.getByRole('combobox').filter({ has: page.getByRole('option', { name: '请选择院区' }) })
@@ -693,10 +756,19 @@ test('新增库房按所属院区筛选关联科室并清除原选择', async ({
   await expect(dialog.getByRole('button', { name: /主院区内科/ })).toBeHidden()
   await expect(dialog.locator('.warehouse-editor')).toHaveCSS('width', '1080px')
   const search = dialog.getByRole('searchbox', { name: '搜索绑定商品' })
+  const rows = dialog.getByRole('table', { name: '绑定商品' }).getByRole('row')
+  await expect(rows).toHaveCount(11)
+  await dialog.getByRole('checkbox', { name: '选择商品 WH-001' }).check()
+  await dialog.locator('.warehouse-product-pagination .btn-next').click()
+  await expect(rows).toHaveCount(3)
+  await expect(dialog.locator('.warehouse-product-counter')).toContainText('已选 1 / 500 项')
+  await dialog.locator('.warehouse-product-pagination .el-select').click()
+  await page.getByRole('option', { name: /50/ }).click()
+  await expect(rows).toHaveCount(13)
   const selectAll = dialog.getByRole('checkbox', { name: '切换当前搜索结果全选' })
   await search.fill('10ml')
   await expect(dialog.getByRole('table', { name: '绑定商品' }).getByRole('row')).toHaveCount(2)
-  await dialog.getByRole('button', { name: '全选当前结果' }).click()
+  await expect(dialog.getByRole('checkbox', { name: '选择商品 WH-001' })).toBeChecked()
   await expect(selectAll).toBeChecked()
   await expect(dialog.locator('.warehouse-product-counter')).toContainText('已选 1 / 500 项')
   await search.clear()
@@ -704,7 +776,7 @@ test('新增库房按所属院区筛选关联科室并清除原选择', async ({
   await expect(dialog.getByRole('row').filter({ hasText: 'WH-001' }).last()).toContainText('0')
   await expect(dialog.getByRole('row').filter({ hasText: 'WH-002' })).toContainText('—')
   await selectAll.click()
-  await expect(dialog.locator('.warehouse-product-counter')).toContainText('已选 2 / 500 项')
+  await expect(dialog.locator('.warehouse-product-counter')).toContainText('已选 12 / 500 项')
   await dialog.getByRole('button', { name: '取消当前结果' }).click()
   await expect(selectAll).not.toBeChecked()
   await dialog.getByRole('radio', { name: '允许', exact: true }).check()
@@ -1330,6 +1402,9 @@ test('科室退库预占后在拣配配送确认', async ({ page }) => {
   await expect(page.getByRole('combobox', { name: '接收中心库' })).toHaveValue('10')
   await page.getByRole('button', { name: '查询可退库存' }).click()
   await page.getByRole('button', { name: '批量选择查询结果' }).click()
+  await page.getByRole('button', { name: '提交退库预占' }).click()
+  await expect(page.getByRole('alert')).toContainText('请填写退货原因')
+  await expect(page.getByRole('textbox', { name: '退货原因' })).toBeFocused()
   await page.getByRole('textbox', { name: '退货原因' }).fill('测试退货')
   await page.getByRole('button', { name: '提交退库预占' }).click()
   const confirmation = page.getByRole('dialog', { name: '确认退货' })

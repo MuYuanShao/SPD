@@ -39,6 +39,8 @@ const warehouseToggles = [
 ] as const
 
 const productKeyword = ref('')
+const productPage = ref(1)
+const productPageSize = ref(10)
 const deptResultsOpen = ref(false)
 
 const filteredDepartments = computed(() => {
@@ -57,9 +59,18 @@ const filteredProducts = computed(() => {
   )
 })
 
+const visibleProducts = computed(() => {
+  const start = (productPage.value - 1) * productPageSize.value
+  return filteredProducts.value.slice(start, start + productPageSize.value)
+})
+
+watch([productKeyword, productPageSize], () => { productPage.value = 1 })
+
 watch(() => props.open, (open) => {
   if (open) {
     productKeyword.value = ''
+    productPage.value = 1
+    productPageSize.value = 10
     deptResultsOpen.value = false
   }
 })
@@ -271,7 +282,7 @@ function submit() {
               </thead>
               <tbody>
                 <tr
-                  v-for="product in filteredProducts"
+                  v-for="product in visibleProducts"
                   :key="product.productCode"
                   class="warehouse-product-row"
                   :class="{ selected: isProductSelected(product.productCode) }"
@@ -301,6 +312,10 @@ function submit() {
             </table>
             <p v-if="productsLoading" class="warehouse-product-empty" role="status">正在加载可用商品…</p>
           </div>
+          <el-pagination v-if="!productsLoading && filteredProducts.length" class="warehouse-product-pagination"
+            v-model:current-page="productPage" v-model:page-size="productPageSize"
+            :page-sizes="[10, 20, 50]" :total="filteredProducts.length"
+            layout="total, sizes, prev, pager, next" :pager-count="5" small />
           <p v-if="atBindingLimit" class="warehouse-product-hint" role="status">已达到 {{ BINDING_LIMIT }} 项上限。取消已选商品后可继续选择。</p>
           <p v-else class="warehouse-product-hint">商品绑定可后续编辑，单个库房最多绑定 {{ BINDING_LIMIT }} 项。</p>
         </section>
@@ -378,6 +393,7 @@ function submit() {
 .warehouse-product-table input { width: 16px; height: 16px; margin: 0; accent-color: var(--spd-p-primary); vertical-align: middle; }
 .product-code, .product-qty-none { color: var(--spd-p-text-muted); font-variant-numeric: tabular-nums; }
 .product-qty-badge { padding: 2px 7px; border-radius: 4px; background: var(--spd-p-primary-bg); color: var(--spd-p-primary-strong); font-variant-numeric: tabular-nums; }
+.warehouse-product-pagination { margin-top: 8px; flex-wrap: wrap; }
 .warehouse-product-hint { margin: 8px 0 0; }
 .warehouse-product-empty { margin: 0; padding: 10px; }
 @media (max-width: 1100px) { .warehouse-dialog-form-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }

@@ -406,7 +406,8 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     warehouseName: string,
     warehouses: DepartmentWarehouseRelation[],
     retainedProduct?: ClosureOptions['products'][number],
-    keyword = ''
+    keyword = '',
+    page = 1
   ) {
     const request = ++catalogProductRequest
     const batch = departmentWarehouseCatalogBatchDialogOpen.value
@@ -420,9 +421,10 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     departmentWarehouseCatalogProductsLoading.value = true
     if (!batch) departmentWarehouseCatalogDialogError.value = ''
     try {
-      const products: ClosureOptions['products'] = await fetchDepartmentWarehouseCatalogProductOptions(deptName, warehouseName, keyword)
+      const products: ClosureOptions['products'] = await fetchDepartmentWarehouseCatalogProductOptions(deptName, warehouseName, keyword, page,
+        !batch && deps.departmentWarehouseCatalogDialogMode.value === 'create')
       if (request !== catalogProductRequest) return
-      if (retainedProduct && !products.some((product) => product.productCode === retainedProduct.productCode)) {
+      if (retainedProduct && products.length < 50 && !products.some((product) => product.productCode === retainedProduct.productCode)) {
         products.push(retainedProduct)
       }
       departmentWarehouseCatalogOptions.value = {
@@ -432,7 +434,7 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     } catch (err) {
       if (request !== catalogProductRequest) return
       clearDepartmentWarehouseCatalogProducts()
-      const error = err instanceof Error ? err.message : '库房绑定商品加载失败'
+      const error = err instanceof Error ? err.message : '医院目录商品加载失败'
       if (batch) deps.actionError.value = error
       else departmentWarehouseCatalogDialogError.value = error
     } finally {
@@ -440,7 +442,7 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     }
   }
 
-  async function searchDepartmentWarehouseCatalogProducts(keyword = '') {
+  async function searchDepartmentWarehouseCatalogProducts(keyword = '', page = 1) {
     await loadCatalogProductsForWarehouse(
       departmentWarehouseCatalogBatchDialogOpen.value
         ? departmentWarehouseCatalogBatchForm.value.warehouseName
@@ -449,7 +451,8 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
         ? departmentWarehouseCatalogBatchWarehouses.value
         : departmentWarehouseCatalogWarehouses.value,
       undefined,
-      keyword
+      keyword,
+      page
     )
   }
 
@@ -635,12 +638,13 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     deps.departmentWarehouseCatalogDialogOpen.value = true
   }
 
-  async function saveDepartmentWarehouseCatalog() {
+  async function saveDepartmentWarehouseCatalog(productCodes: string[]) {
     if (departmentWarehouseCatalogSaving.value) return
     const scope = deps.actionScope.value
     deps.clearActionState()
     const payload = normalizeDepartmentWarehouseCatalogPayload(departmentWarehouseCatalogForm.value)
-    if (!payload.deptName || !payload.warehouseName || !payload.productCode) {
+    const creating = deps.departmentWarehouseCatalogDialogMode.value === 'create'
+    if (!payload.deptName || !payload.warehouseName || (creating ? !productCodes.length : !payload.productCode)) {
       departmentWarehouseCatalogDialogError.value = '科室、库房、商品为必填项'
       return
     }
@@ -648,8 +652,13 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     departmentWarehouseCatalogSaving.value = true
     departmentWarehouseCatalogDialogError.value = ''
     try {
-      if (deps.departmentWarehouseCatalogDialogMode.value === 'create') {
-        await createDepartmentWarehouseCatalog(payload)
+      if (creating) {
+        if (productCodes.length === 1) {
+          await createDepartmentWarehouseCatalog({ ...payload, productCode: productCodes[0] })
+        } else {
+          const { deptName, warehouseName, status } = payload
+          await batchMaintainDepartmentWarehouseCatalogs({ deptName, warehouseName, status, productCodes })
+        }
         if (scope === deps.actionScope.value) deps.actionMessage.value = '科室库房目录已新增'
       } else {
         const catalogId = Number(deps.selectedDepartmentWarehouseCatalog.value?.code)
@@ -671,10 +680,11 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
 
   async function deleteSelectedDepartmentWarehouseCatalogs(catalogCodes = deps.selectedCodes.value) {
     deps.clearActionState()
+    if (deps.departmentWarehouseCatalogDialogOpen.value) departmentWarehouseCatalogDialogError.value = ''
     const catalogIds = catalogCodes.map((code) => Number(code)).filter((id) => Number.isFinite(id) && id > 0)
     if (!catalogIds.length) {
       deps.actionError.value = '请选择需要删除的科室库房目录'
-      return
+      return false
     }
     const ok = await askOrConfirm({
       title: '删除科室库房目录',
@@ -686,13 +696,17 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
       ],
       details: [`本次操作将删除 ${catalogIds.length} 条科室库房目录`]
     })
-    if (!ok) return
+    if (!ok) return false
     try {
       const result = await deleteDepartmentWarehouseCatalogs({ catalogIds })
       deps.actionMessage.value = `已删除 ${result.deletedRows} 条科室库房目录`
       await deps.loadPage()
+      return true
     } catch (err) {
-      deps.actionError.value = err instanceof Error ? err.message : '科室库房目录删除失败'
+      const message = err instanceof Error ? err.message : '科室库房目录删除失败'
+      if (deps.departmentWarehouseCatalogDialogOpen.value) departmentWarehouseCatalogDialogError.value = message
+      else deps.actionError.value = message
+      return false
     }
   }
 

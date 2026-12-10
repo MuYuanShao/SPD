@@ -45,6 +45,10 @@ public class DepartmentWarehouseCatalogService {
                 """;
         StringBuilder where = new StringBuilder(" WHERE dwc.deleted = 0");
         appendLike(where, args, "d.dept_name", params.get("deptName"));
+        if (!isBlank(params.get("deptCode"))) {
+            where.append(" AND d.dept_code = ?");
+            args.add(params.get("deptCode").trim());
+        }
         appendLike(where, args, "w.warehouse_name", params.get("warehouseName"));
         appendProductKeyword(where, args, params.get("productKeyword"));
         appendCatalogStatus(where, args, params.get("status"));
@@ -126,13 +130,10 @@ public class DepartmentWarehouseCatalogService {
         int status = normalizeStatus(request.status());
 
         List<Object> productArgs = new ArrayList<>();
-        productArgs.add(target.warehouseId());
         productArgs.addAll(productCodes);
         List<Map<String, Object>> products = jdbcTemplate.queryForList("""
                 SELECT p.product_id, p.product_code
                   FROM product p
-                  JOIN warehouse_product_binding b ON b.product_id = p.product_id
-                   AND b.warehouse_id = ? AND b.deleted = 0 AND b.status = 1
                  WHERE p.product_code IN (%s) AND p.deleted = 0 AND p.status = 1
                 """.formatted(placeholders(productCodes.size())), productArgs.toArray());
         Map<String, Long> productIds = products.stream().collect(Collectors.toMap(
@@ -143,7 +144,7 @@ public class DepartmentWarehouseCatalogService {
         ));
         List<String> missingCodes = productCodes.stream().filter(code -> !productIds.containsKey(code)).toList();
         if (!missingCodes.isEmpty()) {
-            throw new IllegalArgumentException("以下商品未绑定当前库房、不存在、已停用或已删除：" + String.join("、", missingCodes));
+            throw new IllegalArgumentException("以下商品不存在、已停用或已删除：" + String.join("、", missingCodes));
         }
 
         List<Object> existingArgs = new ArrayList<>();
@@ -261,9 +262,9 @@ public class DepartmentWarehouseCatalogService {
     }
 
     /**
-     * 科室库房目录弹窗商品搜索：返回医院目录商品及当前库房的绑定、维护状态。
+     * 科室库房目录弹窗商品搜索：分页返回启用的医院目录商品及维护状态。
      */
-    public List<Map<String, Object>> catalogProductOptions(String deptName, String warehouseName, String keyword) {
+    public List<Map<String, Object>> catalogProductOptions(String deptName, String warehouseName, String keyword, int page, boolean excludeMaintained) {
         if (isBlank(deptName) || isBlank(warehouseName)) {
             return List.of();
         }
@@ -285,18 +286,16 @@ public class DepartmentWarehouseCatalogService {
                        COALESCE(p.spec_model, '-') AS specModel,
                        COALESCE(m.manufacturer_name, '-') AS manufacturerName,
                        p.unit, p.purchase_price AS purchasePrice,
-                       CASE WHEN b.binding_id IS NOT NULL THEN 1 ELSE 0 END AS selectable,
+                       1 AS selectable,
                        CASE WHEN dwc.catalog_id IS NOT NULL THEN 1 ELSE 0 END AS maintained
                   FROM product p
-                  LEFT JOIN warehouse_product_binding b ON b.product_id = p.product_id
-                     AND b.warehouse_id = ? AND b.deleted = 0 AND b.status = 1
                   LEFT JOIN department_warehouse_catalog dwc ON dwc.dept_id = ? AND dwc.warehouse_id = ?
                      AND dwc.product_id = p.product_id AND dwc.deleted = 0
                   LEFT JOIN manufacturer m ON m.manufacturer_id = p.manufacturer_id AND m.deleted = 0
                  WHERE p.deleted = 0 AND p.status = 1
 
                 """);
-        List<Object> args = new ArrayList<>(List.of(warehouseId, deptId, warehouseId));
+        List<Object> args = new ArrayList<>(List.of(deptId, warehouseId));
         if (!isBlank(keyword)) {
             sql.append("""
                      AND (p.product_code LIKE ? OR p.product_name LIKE ? OR p.spec_model LIKE ?
@@ -307,7 +306,11 @@ public class DepartmentWarehouseCatalogService {
                 args.add(like);
             }
         }
-        sql.append(" ORDER BY p.product_code LIMIT 50");
+        if (excludeMaintained) {
+            sql.append(" AND dwc.catalog_id IS NULL");
+        }
+        sql.append(" ORDER BY p.product_code, p.product_id LIMIT 51 OFFSET ?");
+        args.add((Math.max(1L, page) - 1) * 50);
         return jdbcTemplate.queryForList(sql.toString(), args.toArray());
     }
 
@@ -335,15 +338,6 @@ public class DepartmentWarehouseCatalogService {
                  WHERE product_code = ? AND deleted = 0 AND status = 1
                  LIMIT 1
                 """, request.productCode().trim(), "商品不存在、已停用或已删除");
-        List<Long> bindingIds = jdbcTemplate.queryForList("""
-                SELECT binding_id FROM warehouse_product_binding
-                 WHERE warehouse_id = ? AND product_id = ?
-                   AND deleted = 0 AND status = 1
-                 LIMIT 1
-                """, Long.class, warehouseId, productId);
-        if (bindingIds.isEmpty()) {
-            throw new IllegalArgumentException("商品未绑定当前库房，请先在库房/货位管理维护商品绑定");
-        }
         return new ResolvedCatalog(deptId, warehouseId, productId);
     }
 

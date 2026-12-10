@@ -646,10 +646,12 @@ export async function fetchWarehouseProducts(warehouseCode: string) {
 export async function fetchDepartmentWarehouseCatalogProductOptions(
   deptName: string,
   warehouseName: string,
-  keyword = ''
+  keyword = '',
+  page = 1,
+  excludeMaintained = false
 ) {
   return getData<(WarehouseProductOption & { purchasePrice: number })[]>('/master-data/department-warehouse-catalogs/product-options', {
-    params: { deptName, warehouseName, keyword }
+    params: { deptName, warehouseName, keyword, page, excludeMaintained }
   })
 }
 

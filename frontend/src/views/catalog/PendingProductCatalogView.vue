@@ -213,13 +213,6 @@ async function selectSourceProduct(row: PendingProductSourceRow) {
   }
 }
 
-async function handleApplicationTypeChange() {
-  sourceSelected.value = isNewApplication.value
-  sourceKeyword.value = ''
-  sourceRows.value = []
-  if (!isNewApplication.value) await searchSourceProducts()
-}
-
 function withRetainedOption(list: PartnerOption[], current: string | undefined) {
   if (!current || list.some((item) => item.name === current)) {
     return list
@@ -1529,22 +1522,8 @@ ref="approvalColSettingsPopRef"
         </header>
         <form class="approval-create-form" @submit.prevent="handleCreateSubmit">
           <div class="approval-create-scroll">
-            <section class="approval-create-section">
-            <h4>申请信息</h4>
-            <div class="supplier-form-grid compact">
-              <label>
-                <span>申请类型</span>
-                <el-select v-model="createForm.applicationType" popper-class="spd-select-popper" @change="handleApplicationTypeChange">
-                  <el-option label="新品准入" value="新品准入" />
-                  <el-option label="信息变更" value="信息变更" />
-                  <el-option label="资质更新" value="资质更新" />
-                  <el-option label="价格调整" value="价格调整" />
-                  <el-option label="停用申请" value="停用申请" />
-                </el-select>
-              </label>
-              <label class="wide"><span>申请原因</span><textarea v-model="createForm.changeReason" /></label>
-            </div>
-            <div v-if="!isNewApplication" class="approval-source-picker">
+            <section v-if="!isNewApplication" class="approval-create-section">
+            <div class="approval-source-picker">
               <label class="wide">
                 <span>来源医院目录商品</span>
                 <div class="approval-source-search">
@@ -1721,6 +1700,9 @@ ref="approvalColSettingsPopRef"
               <label><input v-model="createForm.keyMonitored" type="checkbox" /> 重点监控</label>
             </div>
           </section>
+          <div class="supplier-form-grid compact">
+            <label class="wide"><span>备注</span><textarea v-model="createForm.changeReason" /></label>
+          </div>
           </div>
 
           <div class="dialog-actions approval-create-actions">

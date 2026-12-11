@@ -45,7 +45,6 @@ import DepartmentDialog from '../../components/master-data/DepartmentDialog.vue'
 import DepartmentWarehouseCatalogDialog from '../../components/master-data/DepartmentWarehouseCatalogDialog.vue'
 import DepartmentWarehouseCatalogBatchDialog from '../../components/master-data/DepartmentWarehouseCatalogBatchDialog.vue'
 import DepartmentWarehouseDialog from '../../components/master-data/DepartmentWarehouseDialog.vue'
-import HospitalProductDetailDialog from '../../components/master-data/HospitalProductDetailDialog.vue'
 import ManufacturerDialog from '../../components/master-data/ManufacturerDialog.vue'
 import ProductDialog from '../../components/master-data/ProductDialog.vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
@@ -405,20 +404,7 @@ watch(actionError, (text) => {
   actionNotice = notify.error(text, { grouping: false })
 })
 
-// ===== 医院商品目录精简版状态（对齐定数包模板维护新版：去冗余 + 居中弹窗展示次要字段） =====
 const hospitalShowMore = ref(false)
-const hospitalDetailCode = ref('')
-const hospitalDetailOpen = computed(() => hospitalDetailCode.value !== '')
-const hospitalDetailRow = computed(() => {
-  const rows = (page.value?.rows ?? []) as Array<Record<string, unknown>>
-  return rows.find((row) => String(row.code) === hospitalDetailCode.value) ?? null
-})
-function openHospitalDetail(code: string) {
-  hospitalDetailCode.value = code
-}
-function closeHospitalDetail() {
-  hospitalDetailCode.value = ''
-}
 // ===== 医院目录单表：列宽拖拽 + 列设置（localStorage 持久化） =====
 // 与科室库房目录等其他统一列表页共用 useListColumns，保证交互与持久化行为一致。
 const HOSPITAL_COL_DEFAULTS: ListColumnConfig[] = [
@@ -1229,7 +1215,6 @@ ref="hospitalColSettingsPopRef"
 
               <template #default="{ row }">
                 <div class="ulc-actions">
-                  <button type="button" class="ulc-action is-outline" @click="openHospitalDetail(String((row as Record<string, unknown>).code))">详情</button>
                   <RouterLink class="ulc-action is-neutral" :to="{ name: 'hospital-product-detail', params: { productCode: String((row as Record<string, unknown>).code) } }">查看</RouterLink>
                   <button v-if="authStore.canWrite(code)" type="button" class="ulc-action" @click="editHospitalProduct(String((row as Record<string, unknown>).code))">修改</button>
                   <template v-if="authStore.canWrite(code)">
@@ -1257,11 +1242,6 @@ ref="hospitalColSettingsPopRef"
         </template>
       </MdDataTableCard>
 
-      <HospitalProductDetailDialog
-        :open="hospitalDetailOpen"
-        :row="hospitalDetailRow"
-        @close="closeHospitalDetail"
-      />
     </section>
 
     <section v-else-if="isSupplierManagement" class="md-partner-page spd-unified-list">

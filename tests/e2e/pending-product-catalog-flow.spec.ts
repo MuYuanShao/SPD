@@ -63,8 +63,8 @@ test('新增目录附件失败重试不重复创建申请', async ({ page }) => 
   await dialog.getByLabel("商品编码", { exact: true }).fill("P001")
   await dialog.getByLabel(/商品名称/).fill("医用外科缝合线 3-0 尼龙线")
   await dialog.getByLabel(/规格型号/).fill("500ml 棕色瓶装 院内配送")
-  await dialog.getByLabel(/^单位/).fill("支")
-  await dialog.getByLabel("备注").fill("用于门诊")
+  await dialog.getByLabel("基本单位", { exact: true }).fill("支")
+  await dialog.getByLabel('审批备注', { exact: true }).fill("用于门诊")
 
   await dialog.locator('input[type="file"]').setInputFiles({
     name: 'qualification (1).pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 test')
@@ -132,8 +132,13 @@ test('新增目录提交备注并保留商品名称和规格原文', async ({ pa
   await dialog.getByLabel("商品编码", { exact: true }).fill("P001")
   await dialog.getByLabel(/商品名称/).fill("医用外科缝合线 3-0 尼龙线")
   await dialog.getByLabel(/规格型号/).fill("500ml 棕色瓶装 院内配送")
-  await dialog.getByLabel(/^单位/).fill("支")
-  await dialog.getByLabel("备注").fill("用于门诊")
+  await dialog.getByLabel("基本单位", { exact: true }).fill("支")
+  await expect(dialog.locator('.catalog-detail-record h2')).toHaveText([
+    '基础信息', '采购与价格', '医保分类与支付', '物资与财务分类', '商品属性与外部编码',
+    '管理属性', '资质与注册', '资质附件与审批备注'
+  ])
+  await expect(dialog.getByRole('heading', { name: '商品速览' })).toBeVisible()
+  await dialog.getByLabel('审批备注', { exact: true }).fill("用于门诊")
 
   await dialog.getByRole('button', { name: '提交审批' }).click()
   await expect(dialog).toBeHidden()

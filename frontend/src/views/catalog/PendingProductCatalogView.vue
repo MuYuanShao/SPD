@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { catalogAdditionalColumns, displayCatalogAdditionalField } from "../../config/catalogAdditionalFields"
-import CatalogAdditionalFields from "../../components/master-data/CatalogAdditionalFields.vue"
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Teleport } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
@@ -182,6 +181,109 @@ const isNewApplication = computed(() => createForm.applicationType === '新品�
 const canEditInformation = computed(() => isNewApplication.value || createForm.applicationType === '信息变更')
 const canEditPrice = computed(() => canEditInformation.value || createForm.applicationType === '价格调整')
 const canEditQualification = computed(() => canEditInformation.value || createForm.applicationType === '资质更新')
+
+type CreateEditorField = {
+  label: string
+  key: keyof typeof createForm
+  type: 'text' | 'number' | 'date' | 'boolean' | 'partner'
+  extraKey?: string
+  step?: string
+  max?: number
+  maxlength?: number
+  required?: boolean
+  locked?: () => boolean
+}
+const infoLocked = () => !canEditInformation.value
+const priceLocked = () => !canEditPrice.value
+const qualificationLocked = () => !canEditQualification.value
+function textField(label: string, key: keyof typeof createForm, options: Partial<CreateEditorField> = {}): CreateEditorField {
+  return { label, key, type: 'text', ...options }
+}
+function extraField(key: string): CreateEditorField {
+  const definition = catalogAdditionalColumns.find(column => column.key === key)!
+  return textField(definition.label, 'additionalFields', {
+    extraKey: key,
+    type: definition.type === 'b' ? 'boolean' : definition.type === 'text' ? 'text' : 'number',
+    max: definition.type === 'p' ? 100 : undefined,
+    maxlength: definition.type === 'text' ? 500 : undefined,
+    step: '0.0001',
+    locked: infoLocked
+  })
+}
+const pendingEditorSections = [
+  { title: '基础信息', fields: [
+    textField('商品编码', 'productCode', { locked: () => !isNewApplication.value }),
+    textField('商品名称', 'productName', { required: true, locked: infoLocked }),
+    textField('商品通用名', 'genericName', { maxlength: 100, locked: infoLocked }),
+    textField('商品别名', 'aliasName', { maxlength: 150, locked: infoLocked }),
+    textField('规格型号', 'specModel', { required: true, locked: infoLocked }),
+    textField('品牌', 'brand', { locked: infoLocked }),
+    textField('基本单位', 'unit', { required: true, locked: infoLocked }),
+    textField('生产厂家', 'manufacturerName', { type: 'partner', locked: infoLocked }),
+    textField('供应商', 'supplierName', { type: 'partner', locked: infoLocked }),
+    textField('一级分类', 'firstCategory'), textField('二级分类', 'secondCategory'), textField('三级分类', 'thirdCategory'),
+    textField('注册证号', 'registrationNo', { locked: qualificationLocked }),
+    textField('注册证有效期', 'registrationExpireDate', { type: 'date', locked: qualificationLocked }),
+    extraField('materialCategory')
+  ] },
+  { title: '采购与价格', fields: [
+    textField('采购价', 'purchasePrice', { type: 'number', step: '0.0001', locked: priceLocked }),
+    textField('零售价', 'retailPrice', { type: 'number', step: '0.0001' }),
+    textField('最小采购量', 'minPurchaseQty', { type: 'number', step: '1' }),
+    textField('采购单位', 'purchaseUnit'),
+    textField('中包装数量', 'conversionRate', { type: 'number', step: '1' }),
+    textField('采购包装数量', 'purchasePackageQty', { type: 'number', step: '1' }),
+    textField('合同编码', 'contractCode'), textField('招采子编码', 'tenderSubCode'),
+    ...['spotPurchase', 'centralizedProjectName', 'serviceFeeRate'].map(extraField)
+  ] },
+  { title: '医保分类与支付', fields: [
+    'insuranceMaterial', 'insuranceCategory1', 'insuranceCategory2', 'insuranceCategory3', 'paymentLimit',
+    'selfPayRatio', 'chargeType', 'expenseMajorCategory', 'medicalRecordCategory', 'insuranceRemark', 'insuranceExpenseType'
+  ].map(extraField) },
+  { title: '物资与财务分类', fields: [
+    'financeCategory1', 'financeCategory2', 'financeCategory3', 'consumableRatioIncluded', 'settlementTerm', 'insuranceFundSettlement'
+  ].map(extraField) },
+  { title: '商品属性与外部编码', fields: [
+    'hisProductCode', 'productRemark', 'featureParameters', 'material', 'manufacturerItemCode', 'udiValidationRequired', 'mcpProductCode'
+  ].map(extraField) },
+  { title: '管理属性', fields: [
+    textField('定数管理', 'quotaManaged', { type: 'boolean' }),
+    textField('带量采购', 'volumeBased', { type: 'boolean', locked: infoLocked }),
+    textField('集中采购', 'centralizedProcurement', { type: 'boolean', locked: infoLocked }),
+    textField('国产产品', 'domestic', { type: 'boolean', locked: infoLocked }),
+    textField('收费项目', 'chargeable', { type: 'boolean' }),
+    textField('高值耗材', 'highValue', { type: 'boolean' }),
+    textField('重点监控', 'keyMonitored', { type: 'boolean' }),
+    textField('冷链管理', 'coldChain', { type: 'boolean' }),
+    textField('储存条件', 'storageCondition', { locked: infoLocked })
+  ] },
+  { title: '资质与注册', fields: [
+    textField('UDI 编码', 'udiCode'),
+    textField('生产许可证号', 'productionLicenseNo', { locked: qualificationLocked }),
+    textField('经营许可证号', 'businessLicenseNo', { locked: qualificationLocked })
+  ] }
+]
+function pendingFieldValue(item: CreateEditorField) {
+  const value = item.extraKey ? createForm.additionalFields?.[item.extraKey] : createForm[item.key]
+  return value == null ? '' : String(value)
+}
+function updatePendingField(item: CreateEditorField, event: Event) {
+  const value = (event.target as HTMLInputElement | HTMLSelectElement).value
+  if (item.extraKey) {
+    createForm.additionalFields = { ...createForm.additionalFields, [item.extraKey]: value || null }
+    return
+  }
+  const nextValue = item.type === 'boolean' ? value === 'true'
+    : item.type === 'number' && value !== '' ? Number(value) : value
+  Object.assign(createForm, { [item.key]: nextValue })
+  if (item.key === 'manufacturerName') handleManufacturerChange()
+  if (item.key === 'supplierName') handleSupplierChange()
+}
+function pendingFieldPartners(item: CreateEditorField) {
+  return item.key === 'manufacturerName'
+    ? withRetainedOption(manufacturerOptions.value, createForm.manufacturerName)
+    : withRetainedOption(supplierOptions.value, createForm.supplierName)
+}
 
 async function searchSourceProducts() {
   if (isNewApplication.value) return
@@ -1524,21 +1626,25 @@ ref="approvalColSettingsPopRef"
 
     <Teleport to="body">
     <div v-if="showCreateModal" class="attachment-preview-mask" @click.self="showCreateModal = false">
-      <section class="supplier-dialog product-dialog approval-create-dialog xl pending-create-dialog" role="dialog" aria-modal="true" aria-labelledby="approval-create-title">
+      <section class="supplier-dialog product-dialog approval-create-dialog pending-create-dialog" role="dialog" aria-modal="true" aria-labelledby="approval-create-title">
         <header class="approval-create-head">
           <div>
             <p>待审批目录</p>
             <h3 id="approval-create-title">新增待审批目录</h3>
           </div>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" @click="showCreateModal = false">
-          <template #icon><ElIcon><Close /></ElIcon></template>
-        </SpdButton>
+          <div class="catalog-detail-actions">
+            <SpdButton label="取消" tone="neutral" type="button" @click="showCreateModal = false" />
+            <SpdButton label="提交审批" tone="primary" type="submit" form="pending-product-editor" />
+            <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" @click="showCreateModal = false">
+              <template #icon><ElIcon><Close /></ElIcon></template>
+            </SpdButton>
+          </div>
         </header>
-        <form class="approval-create-form" @submit.prevent="handleCreateSubmit">
+        <form id="pending-product-editor" class="approval-create-form" @submit.prevent="handleCreateSubmit">
           <div class="approval-create-scroll pending-create-scroll">
-            <div class="pending-create-layout">
-            <div class="pending-create-fields">
-            <section v-if="!isNewApplication" class="approval-create-section">
+            <div class="catalog-detail-layout">
+              <div class="catalog-detail-record">
+<section v-if="!isNewApplication" class="approval-create-section">
             <div class="approval-source-picker">
               <label class="wide">
                 <span>来源医院目录商品</span>
@@ -1560,98 +1666,40 @@ ref="approvalColSettingsPopRef"
               <p v-if="sourceSelected" class="approval-source-selected">已载入服务器目录快照：{{ createForm.productCode }} · {{ createForm.productName }}</p>
             </div>
           </section>
-
-          <section class="approval-create-section">
-            <h4>商品基础信息</h4>
-            <div class="supplier-form-grid compact">
-              <label><span>商品编码</span><input v-model="createForm.productCode" :readonly="!isNewApplication" placeholder="选填，留空取招采子编码" /></label>
-              <label><span>商品名称 <i class="req-mark">*</i></span><input v-model="createForm.productName" :readonly="!canEditInformation" required /></label>
-              <label><span>商品通用名</span><input v-model.trim="createForm.genericName" maxlength="100" :readonly="!canEditInformation" /></label>
-              <label><span>商品别名</span><input v-model.trim="createForm.aliasName" maxlength="150" :readonly="!canEditInformation" /></label>
-              <label><span>规格型号 <i class="req-mark">*</i></span><input v-model="createForm.specModel" :readonly="!canEditInformation" required /></label>
-              <label><span>品牌</span><input v-model="createForm.brand" :readonly="!canEditInformation" /></label>
-              <label>
-                <span>生产厂家</span>
-                <el-select
-                  v-model="createForm.manufacturerName"
-                  :disabled="!canEditInformation"
-                  popper-class="spd-select-popper"
-                  placeholder="请选择生产厂家"
-                  @change="handleManufacturerChange"
-                >
-                  <el-option
-                    v-for="item in withRetainedOption(manufacturerOptions, createForm.manufacturerName)"
-                    :key="item.code + item.name"
-                    :label="`${item.name}（${item.code}）${item.status === 1 ? '' : ' · 已停用'}`"
-                    :value="item.name"
-                    :disabled="item.status !== 1"
-                  />
-                </el-select>
-              </label>
-              <label>
-                <span>供应商</span>
-                <el-select
-                  v-model="createForm.supplierName"
-                  :disabled="!canEditInformation"
-                  popper-class="spd-select-popper"
-                  placeholder="请选择供应商"
-                  @change="handleSupplierChange"
-                >
-                  <el-option
-                    v-for="item in withRetainedOption(supplierOptions, createForm.supplierName)"
-                    :key="item.code + item.name"
-                    :label="`${item.name}（${item.code}）${item.status === 1 ? '' : ' · 已停用'}`"
-                    :value="item.name"
-                    :disabled="item.status !== 1"
-                  />
-                </el-select>
-              </label>
-              <label><span>单位 <i class="req-mark">*</i></span><input v-model="createForm.unit" :readonly="!canEditInformation" required /></label>
-              <label><span>储存条件</span><input v-model="createForm.storageCondition" :readonly="!canEditInformation" /></label>
-            </div>
-          </section>
-
-          <section class="approval-create-section">
-            <h4>价格采购与分类</h4>
-            <div class="supplier-form-grid compact">
-              <label><span>采购价</span><input v-model.number="createForm.purchasePrice" :readonly="!canEditPrice" type="number" step="0.0001" min="0" /></label>
-              <label><span>零售价</span><input v-model.number="createForm.retailPrice" type="number" step="0.0001" min="0" /></label>
-              <label><span>最小采购量</span><input v-integer-quantity v-model.number="createForm.minPurchaseQty" type="number" step="1" min="0" /></label>
-              <label><span>采购单位</span><input v-model="createForm.purchaseUnit" /></label>
-              <label><span>中包装数量</span><input v-integer-quantity v-model.number="createForm.conversionRate" type="number" step="1" min="0" /></label>
-              <label><span>采购包装数量</span><input v-integer-quantity v-model.number="createForm.purchasePackageQty" type="number" step="1" min="0" /></label>
-              <label><span>合同编码</span><input v-model="createForm.contractCode" /></label>
-              <label><span>一级分类</span><input v-model="createForm.firstCategory" /></label>
-              <label><span>二级分类</span><input v-model="createForm.secondCategory" /></label>
-              <label><span>三级分类</span><input v-model="createForm.thirdCategory" /></label>
-              <label><span>招采子编码</span><input v-model="createForm.tenderSubCode" /></label>
-            </div>
-          </section>
-
-          <section class="approval-create-section">
-            <h4>资质与仓储</h4>
-            <div class="supplier-form-grid compact">
-              <label><span>UDI编码</span><input v-model="createForm.udiCode" /></label>
-              <label><span>注册证号</span><input v-model="createForm.registrationNo" :readonly="!canEditQualification" /></label>
-              <label>
-                <span>注册证有效期</span>
-                <el-date-picker
-                  v-model="createForm.registrationExpireDate"
-                  type="date"
-                  value-format="YYYY-MM-DD"
-                  format="YYYY-MM-DD"
-                  placeholder="请选择日期"
-                  :disabled="!canEditQualification"
-                  :clearable="true"
-                  popper-class="spd-select-popper"
-                  class="approval-date-picker"
-                />
-              </label>
-              <label><span>生产许可证号</span><input v-model="createForm.productionLicenseNo" :readonly="!canEditQualification" /></label>
-              <label><span>经营许可证号</span><input v-model="createForm.businessLicenseNo" :readonly="!canEditQualification" /></label>
-              <label>
-                <span>资质附件</span>
-                <div class="approval-attach-field">
+                <section v-for="(group, index) in pendingEditorSections" :key="group.title" :aria-labelledby="'pending-editor-group-' + index">
+                  <div class="catalog-detail-section-heading">
+                    <h2 :id="'pending-editor-group-' + index">{{ group.title }}</h2>
+                    <SpdStatusChip tone="primary" :label="`${group.fields.filter(item => pendingFieldValue(item) !== '').length}/${group.fields.length}`" />
+                  </div>
+                  <dl class="catalog-detail-fields">
+                    <div v-for="item in group.fields" :key="item.extraKey || item.key" class="catalog-detail-field">
+                      <dt>{{ item.label }}<i v-if="item.required" class="req-mark" aria-hidden="true"> *</i></dt>
+                      <dd class="catalog-detail-editor">
+                        <select v-if="item.type === 'boolean'" :aria-label="item.label" :value="pendingFieldValue(item)"
+                          :disabled="item.locked?.()" @change="updatePendingField(item, $event)">
+                          <option v-if="item.extraKey" value="">未填写</option>
+                          <option value="true">是</option>
+                          <option value="false">否</option>
+                        </select>
+                        <select v-else-if="item.type === 'partner'" :aria-label="item.label" :value="pendingFieldValue(item)"
+                          :disabled="item.locked?.()" @change="updatePendingField(item, $event)">
+                          <option value="">请选择</option>
+                          <option v-for="option in pendingFieldPartners(item)" :key="option.code + option.name"
+                            :value="option.name" :disabled="option.status !== 1">{{ option.name }}</option>
+                        </select>
+                        <input v-else :aria-label="item.label" :type="item.type" :value="pendingFieldValue(item)"
+                          :readonly="item.locked?.()" :required="item.required" :step="item.step" :max="item.max"
+                          :min="item.type === 'number' ? 0 : undefined" :maxlength="item.maxlength"
+                          :placeholder="item.key === 'productCode' ? '留空时使用招采子编码或系统自动编码' : undefined"
+                          @input="updatePendingField(item, $event)" />
+                      </dd>
+                    </div>
+                  </dl>
+                </section>
+                <section aria-labelledby="pending-editor-attachments">
+                  <div class="catalog-detail-section-heading"><h2 id="pending-editor-attachments">资质附件与审批备注</h2></div>
+                  <div class="pending-editor-attachments">
+<div class="approval-attach-field">
                   <input
                     ref="attachmentInput"
                     class="approval-attach-native"
@@ -1667,9 +1715,7 @@ ref="approvalColSettingsPopRef"
         </SpdButton>
                   <span class="approval-attach-hint">支持图片与 PDF（可多选）</span>
                 </div>
-              </label>
-            </div>
-            <div class="approval-attachment-summary">
+<div class="approval-attachment-summary">
               <strong>附件数量：{{ createAttachments.length }}</strong>
               <span>根据上传图片或 PDF 自动统计，无需人工填写。可多次点击「选择文件」继续追加。</span>
               <!-- 已选附件：图片自然排布成网格（可横向滚动），PDF 走文件条 -->
@@ -1701,48 +1747,27 @@ ref="approvalColSettingsPopRef"
                 </figure>
               </div>
             </div>
-          </section>
-
-          <section class="approval-create-section">
-            <h4>业务属性</h4>
-            <div class="dialog-toggle-row">
-              <label><input v-model="createForm.volumeBased" :disabled="!canEditInformation" type="checkbox" /> 是否带量</label>
-              <label><input v-model="createForm.centralizedProcurement" :disabled="!canEditInformation" type="checkbox" /> 是否集采</label>
-              <label><input v-model="createForm.domestic" :disabled="!canEditInformation" type="checkbox" /> 是否国产</label>
-              <label><input v-model="createForm.chargeable" type="checkbox" /> 是否收费</label>
-              <label><input v-model="createForm.highValue" type="checkbox" /> 高值耗材</label>
-              <label><input v-model="createForm.coldChain" type="checkbox" /> 冷链</label>
-              <label><input v-model="createForm.quotaManaged" type="checkbox" /> 定数管理</label>
-              <label><input v-model="createForm.keyMonitored" type="checkbox" /> 重点监控</label>
-            </div>
-          </section>
-          <CatalogAdditionalFields v-model="createForm.additionalFields" :readonly="!canEditInformation" />
-          <div class="supplier-form-grid compact">
-            <label class="wide"><span>备注</span><textarea v-model="createForm.changeReason" /></label>
-          </div>
-            </div>
-            <aside class="pending-create-summary" aria-labelledby="pending-create-summary-title">
-              <h4 id="pending-create-summary-title">申请速览</h4>
-              <dl>
-                <div><dt>申请类型</dt><dd>{{ createForm.applicationType }}</dd></div>
-                <div><dt>商品名称</dt><dd>{{ createForm.productName || '待填写' }}</dd></div>
-                <div><dt>商品编码</dt><dd>{{ createForm.productCode || createForm.tenderSubCode || '提交时生成' }}</dd></div>
-                <div><dt>规格型号</dt><dd>{{ createForm.specModel || '待填写' }}</dd></div>
-                <div><dt>供应商</dt><dd>{{ createForm.supplierName || '未选择' }}</dd></div>
-                <div><dt>采购价</dt><dd>{{ String(createForm.purchasePrice ?? '') ? `¥ ${createForm.purchasePrice}` : '未填写' }}</dd></div>
-                <div><dt>注册证有效期</dt><dd>{{ createForm.registrationExpireDate || '未填写' }}</dd></div>
-                <div><dt>资质附件</dt><dd>{{ createAttachments.length }} 份</dd></div>
-              </dl>
-            </aside>
+                    <label class="catalog-detail-editor pending-editor-note">
+                      <span>审批备注</span><textarea v-model="createForm.changeReason" />
+                    </label>
+                  </div>
+                </section>
+              </div>
+              <aside class="catalog-detail-sidebar" aria-label="商品辅助信息">
+                <section class="catalog-detail-side-card">
+                  <h2>商品速览</h2>
+                  <dl>
+                    <div><dt>目录单价</dt><dd>{{ String(createForm.purchasePrice ?? '') ? `¥ ${createForm.purchasePrice}` : '未填写' }}</dd></div>
+                    <div><dt>采购单位</dt><dd>{{ createForm.purchaseUnit || '未填写' }}</dd></div>
+                    <div><dt>中包装数量</dt><dd>{{ createForm.conversionRate || '未填写' }}</dd></div>
+                    <div><dt>附件</dt><dd>{{ createAttachments.length }} 份</dd></div>
+                    <div><dt>注册证有效期</dt><dd>{{ createForm.registrationExpireDate || '未填写' }}</dd></div>
+                  </dl>
+                </section>
+              </aside>
             </div>
           </div>
 
-          <div class="dialog-actions approval-create-actions">
-            <SpdButton label="取消" tone="neutral" @click="showCreateModal = false"></SpdButton>
-            <SpdButton label="提交审批" tone="primary" type="submit">
-          <template #icon><ElIcon><SelectIcon /></ElIcon></template>
-        </SpdButton>
-          </div>
         </form>
       </section>
     </div>
@@ -1750,97 +1775,29 @@ ref="approvalColSettingsPopRef"
   </section>
 </template>
 
+<style scoped src="../../styles/master-data/catalog-record-editor.css"></style>
+
 <style scoped>
 .supplier-dialog.product-dialog.approval-create-dialog.pending-create-dialog {
-  width: min(1320px, 94vw) !important;
+  width: min(1320px, 96vw) !important;
 }
 
 .pending-create-dialog .pending-create-scroll {
-  padding: 14px 16px 18px;
-  background: var(--spd-bg-page);
+  padding: 8px 12px 16px;
+  background: var(--spd-bg-page-gradient, var(--spd-bg-page));
 }
 
-.pending-create-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(220px, 24%);
-  align-items: start;
-  gap: 12px;
-}
-
-.pending-create-fields,
-.pending-create-summary {
-  min-width: 0;
-  padding: 14px;
-  border: 1px solid var(--spd-border-subtle);
-  border-radius: 8px;
-  background: var(--spd-bg-surface, var(--el-bg-color));
-}
-
-.pending-create-fields .supplier-form-grid.compact,
-.pending-create-fields :deep(.catalog-additional-group) {
-  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-}
-
-.pending-create-fields :deep(.catalog-additional) {
-  margin-block: 14px;
-}
-
-.pending-create-summary {
-  position: sticky;
-  top: 0;
-}
-
-.pending-create-summary h4 {
-  margin: 0 0 10px;
-  font-size: 1rem;
-}
-
-.pending-create-summary dl {
-  display: grid;
-  gap: 9px;
-  margin: 0;
-}
-
-.pending-create-summary dl > div {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: baseline;
-  gap: 10px;
-}
-
-.pending-create-summary dt {
-  color: var(--spd-text-secondary);
-}
-
-.pending-create-summary dd {
-  margin: 0;
-  text-align: end;
-  overflow-wrap: anywhere;
-}
-
-@media (max-width: 900px) {
-  .pending-create-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .pending-create-summary {
-    position: static;
-    grid-row: 1;
-  }
-}
-
-@media (max-width: 660px) {
-  .pending-create-fields .supplier-form-grid.compact,
-  .pending-create-fields :deep(.catalog-additional-group) {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-  }
-}
-
-@media (max-width: 480px) {
-  .pending-create-fields .supplier-form-grid.compact,
-  .pending-create-fields :deep(.catalog-additional-group) {
-    grid-template-columns: minmax(0, 1fr) !important;
-  }
+.pending-editor-attachments { display: grid; gap: 8px; padding: 10px 14px; }
+.pending-editor-note { display: grid; gap: 4px; }
+.pending-editor-note textarea {
+  width: 100%;
+  min-height: 64px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 4px;
+  padding: 4px 8px;
+  background: var(--el-bg-color);
+  color: inherit;
+  font: inherit;
 }
 
 .supplier-dialog.product-dialog.batch-approval-dialog {

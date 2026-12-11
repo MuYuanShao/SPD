@@ -51,20 +51,22 @@ class InventoryStockQueriesMysqlTest {
         table("sys_dept", "dept_id BIGINT PRIMARY KEY, dept_name VARCHAR(100), deleted INT");
         table("manufacturer", "manufacturer_id BIGINT PRIMARY KEY, manufacturer_name VARCHAR(100), deleted INT");
         table("supplier", "supplier_id BIGINT PRIMARY KEY, supplier_name VARCHAR(100), deleted INT");
-        table("inventory_balance", "warehouse_id BIGINT, product_id BIGINT, batch_id BIGINT, location_id BIGINT, available_qty DECIMAL(18,4), locked_qty DECIMAL(18,4) DEFAULT 0, isolated_qty DECIMAL(18,4) DEFAULT 0, in_transit_qty DECIMAL(18,4) DEFAULT 0");
-        table("quota_package_template", "template_id BIGINT PRIMARY KEY, template_code VARCHAR(64), template_name VARCHAR(100)");
-        table("quota_package_label", "label_id BIGINT PRIMARY KEY, template_id BIGINT, product_id BIGINT, warehouse_id BIGINT, package_quantity DECIMAL(18,4), status VARCHAR(32)");
+        table("inventory_balance", "warehouse_id BIGINT, product_id BIGINT, batch_id BIGINT, location_id BIGINT, available_qty DECIMAL(18,4), locked_qty DECIMAL(18,4) DEFAULT 0, isolated_qty DECIMAL(18,4) DEFAULT 0, in_transit_qty DECIMAL(18,4) DEFAULT 0, update_time DATETIME DEFAULT CURRENT_TIMESTAMP");
+        table("quota_package_template", "template_id BIGINT PRIMARY KEY, template_code VARCHAR(64), template_name VARCHAR(100), version_no INT DEFAULT 1");
+        table("quota_package_label", "label_id BIGINT PRIMARY KEY, template_id BIGINT, product_id BIGINT, warehouse_id BIGINT, package_quantity DECIMAL(18,4), status VARCHAR(32), trace_code_id BIGINT, update_time DATETIME DEFAULT CURRENT_TIMESTAMP");
         table("quota_package_label_source", "source_id BIGINT PRIMARY KEY,label_id BIGINT,batch_id BIGINT");
         table("inventory_batch", "batch_id BIGINT PRIMARY KEY, product_id BIGINT, receiving_item_id BIGINT, system_batch_no VARCHAR(64), production_batch_no VARCHAR(64), batch_unit_price DECIMAL(18,4)");
         table("inventory_batch_trace_code", "batch_id BIGINT, trace_code_id BIGINT, current_warehouse_id BIGINT, lifecycle_status VARCHAR(32)");
         table("udi_trace_code", "trace_code_id BIGINT PRIMARY KEY, unique_code VARCHAR(64), udi_code VARCHAR(100), trace_scope VARCHAR(32), current_status VARCHAR(32)");
+        table("department_requisition", "requisition_id BIGINT PRIMARY KEY, source_warehouse_id BIGINT");
+        table("spd_delivery_package_binding", "requisition_id BIGINT, product_id BIGINT, create_time DATETIME");
         table("receiving_order_item", "item_id BIGINT PRIMARY KEY, udi_code VARCHAR(100)");
         jdbc.update("INSERT INTO product VALUES (1,'LOW','Low product','spec','reg',2,'unit',1,1,0),(2,'HIGH','High product','spec','reg',100,'unit',1,1,0)");
         jdbc.update("INSERT INTO warehouse VALUES (1,'CENTER',NULL),(2,'DEPARTMENT',7)");
         jdbc.update("INSERT INTO sys_dept VALUES (7,'Test department',0)");
         jdbc.update("INSERT INTO manufacturer VALUES (1,'Maker',0)");
         jdbc.update("INSERT INTO supplier VALUES (1,'Supplier',0)");
-        jdbc.update("INSERT INTO quota_package_template VALUES (1,'PACK-A','Package A'),(2,'PACK-B','Package B')");
+        jdbc.update("INSERT INTO quota_package_template (template_id,template_code,template_name) VALUES (1,'PACK-A','Package A'),(2,'PACK-B','Package B')");
         service = new InventoryService(jdbc, mock(SupplyChainSupport.class));
     }
 
@@ -93,7 +95,7 @@ class InventoryStockQueriesMysqlTest {
                 INSERT INTO inventory_batch (batch_id, product_id, system_batch_no)
                 VALUES (10,1,'LOW-BATCH'),(20,2,'HIGH-BATCH')
                 """);
-        jdbc.update("INSERT INTO quota_package_label VALUES (1,1,1,2,2,'available'),(2,1,1,3,3,'available')");
+        jdbc.update("INSERT INTO quota_package_label (label_id,template_id,product_id,warehouse_id,package_quantity,status) VALUES (1,1,1,2,2,'available'),(2,1,1,3,3,'available')");
         jdbc.update("""
                 INSERT INTO udi_trace_code VALUES
                 (1,'HIGH-A',NULL,'high_value','in_stock'),(2,'HIGH-B',NULL,'high_value','in_stock')
@@ -130,7 +132,7 @@ class InventoryStockQueriesMysqlTest {
     }
     @Test
     void fullyPackagedStockRemainsVisibleWithoutAnyBalanceRow() {
-        jdbc.update("INSERT INTO quota_package_label VALUES (1,1,1,1,5,'available'),(2,1,1,1,5,'pending_print')");
+        jdbc.update("INSERT INTO quota_package_label (label_id,template_id,product_id,warehouse_id,package_quantity,status) VALUES (1,1,1,1,5,'available'),(2,1,1,1,5,'pending_print')");
         jdbc.update("INSERT INTO quota_package_label_source VALUES(1,1,10),(2,2,10)");
         var result = service.balances(Map.of("productCode", "LOW", "warehouseName", "CENTER", "size", "1"));
         assertThat(result.get("total")).isEqualTo(1L);
@@ -142,7 +144,7 @@ class InventoryStockQueriesMysqlTest {
 
     @Test
     void balanceSummaryUsesTheSameFiltersAndDoesNotDoubleCountSignedPackages() {
-        jdbc.update("INSERT INTO quota_package_label VALUES (1,1,1,1,10,'available'),(2,1,1,2,4,'signed'),(3,1,1,1,6,'delivered')");
+        jdbc.update("INSERT INTO quota_package_label (label_id,template_id,product_id,warehouse_id,package_quantity,status) VALUES (1,1,1,1,10,'available'),(2,1,1,2,4,'signed'),(3,1,1,1,6,'delivered')");
         jdbc.update("INSERT INTO quota_package_label_source VALUES(1,1,10),(2,2,10),(3,3,10)");
         balance(2, 1, 10, 4);
         assertDecimal(summary(service.balances(Map.of("warehouseName", "CENTER"))), "availableQty", 10);
@@ -159,7 +161,7 @@ class InventoryStockQueriesMysqlTest {
 
     @Test
     void centerPackagesCountEvenWhenDepartmentIsNullAndHaveStablePagination() {
-        jdbc.update("INSERT INTO quota_package_label VALUES (1,1,1,1,5,'available'),(2,2,1,1,5,'pending_print')");
+        jdbc.update("INSERT INTO quota_package_label (label_id,template_id,product_id,warehouse_id,package_quantity,status) VALUES (1,1,1,1,5,'available'),(2,2,1,1,5,'pending_print')");
         Map<String, Object> first = service.quotaPackageStock(Map.of("warehouseName", "CENTER", "size", "1"));
         Map<String, Object> second = service.quotaPackageStock(Map.of("warehouseName", "CENTER", "size", "1", "page", "2"));
         assertThat(first.get("total")).isEqualTo(2L);
@@ -171,7 +173,7 @@ class InventoryStockQueriesMysqlTest {
 
     @Test
     void signedPackageQuantityIsNotCountedAgainAsLooseStockOrMoney() {
-        jdbc.update("INSERT INTO quota_package_label VALUES (1,1,1,2,5,'signed'),(2,1,1,2,5,'signed')");
+        jdbc.update("INSERT INTO quota_package_label (label_id,template_id,product_id,warehouse_id,package_quantity,status) VALUES (1,1,1,2,5,'signed'),(2,1,1,2,5,'signed')");
         balance(2, 1, 10, 10);
         Map<String, Object> row = rows(service.quotaPackageStock(Map.of("warehouseName", "DEPARTMENT"))).get(0);
         assertDecimal(row, "packageQty", 10);
@@ -181,7 +183,7 @@ class InventoryStockQueriesMysqlTest {
 
     @Test
     void signedPackagesInOtherTemplatesAreExcludedFromLooseStock() {
-        jdbc.update("INSERT INTO quota_package_label VALUES (1,1,1,2,5,'signed'),(2,2,1,2,5,'signed')");
+        jdbc.update("INSERT INTO quota_package_label (label_id,template_id,product_id,warehouse_id,package_quantity,status) VALUES (1,1,1,2,5,'signed'),(2,2,1,2,5,'signed')");
         balance(2, 1, 10, 13);
         List<Map<String, Object>> stock = rows(service.quotaPackageStock(Map.of("warehouseName", "DEPARTMENT")));
         assertThat(stock).hasSize(2);
@@ -193,7 +195,7 @@ class InventoryStockQueriesMysqlTest {
 
     @Test
     void packageFiltersMatchCountAndRows() {
-        jdbc.update("INSERT INTO quota_package_label VALUES (1,1,1,1,5,'available'),(2,2,2,1,5,'available')");
+        jdbc.update("INSERT INTO quota_package_label (label_id,template_id,product_id,warehouse_id,package_quantity,status) VALUES (1,1,1,1,5,'available'),(2,2,2,1,5,'available')");
         Map<String, Object> result = service.quotaPackageStock(Map.of("productCode", "LOW", "packageCode", "PACK-A"));
         assertThat(result.get("total")).isEqualTo(1L);
         assertThat(rows(result)).hasSize(1);
@@ -204,7 +206,7 @@ class InventoryStockQueriesMysqlTest {
     void balancesIncludeUnreceivedCenterPackagesWithoutDoublingSignedPackages() {
         balance(1, 1, 10, 3);
         balance(2, 1, 10, 10);
-        jdbc.update("INSERT INTO quota_package_label VALUES (1,1,1,1,5,'available'),(2,1,1,1,5,'pending_print'),(3,1,1,2,5,'signed'),(4,1,1,2,5,'signed')");
+        jdbc.update("INSERT INTO quota_package_label (label_id,template_id,product_id,warehouse_id,package_quantity,status) VALUES (1,1,1,1,5,'available'),(2,1,1,1,5,'pending_print'),(3,1,1,2,5,'signed'),(4,1,1,2,5,'signed')");
         assertDecimal(rows(service.balances(Map.of("warehouseName", "CENTER"))).get(0), "qty", 13);
         assertDecimal(rows(service.balances(Map.of("warehouseName", "DEPARTMENT"))).get(0), "qty", 10);
         assertDecimal(rows(service.balances(Map.of("warehouseName", "DEPARTMENT"))).get(0), "amount", 20);

@@ -85,7 +85,11 @@ export const router = createRouter({
     {
       path: '/features/hospital-product-catalog/:productCode/edit',
       name: 'hospital-product-edit',
-      redirect: to => ({ path: '/features/hospital-product-catalog', query: { ...to.query, editProduct: String(to.params.productCode) } })
+      redirect: to => ({
+        name: 'hospital-product-detail',
+        params: { productCode: to.params.productCode },
+        query: { ...to.query, edit: '1' }
+      })
     },
     {
       path: '/features/hospital-product-catalog/batch-edit',

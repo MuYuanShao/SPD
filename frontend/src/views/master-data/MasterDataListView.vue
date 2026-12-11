@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { catalogAdditionalColumns, displayCatalogAdditionalField } from "../../config/catalogAdditionalFields"
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   Ban,
   Building2,
@@ -75,6 +76,7 @@ const authStore = useAuthStore()
 // 通用确认弹窗（注入到下面的 useOrganizationMasterData）
 const { ask, ConfirmHost: SpdConfirmHost } = useSpdConfirm()
 const route = useRoute()
+const router = useRouter()
 const actionScope = ref(0)
 
 const {
@@ -103,7 +105,6 @@ const {
   supplierDialogOpen,
   supplierDialogMode,
   productDialogOpen,
-  productDialogMode,
   batchProductDialogOpen,
   manufacturerDialogOpen,
   manufacturerDialogMode,
@@ -347,7 +348,6 @@ const {
   supplierOptions,
   batchProductForm,
   openCreateProduct,
-  openEditProduct,
   saveProduct,
   batchEditSelectedProducts,
   saveBatchProductEdit,
@@ -364,7 +364,6 @@ const {
 } = useHospitalProductManagement({
   selectedCodes,
   productDialogOpen,
-  productDialogMode,
   batchProductDialogOpen,
   actionError,
   actionMessage,
@@ -372,6 +371,10 @@ const {
   clearActionState,
   loadPage
 })
+
+function editHospitalProduct(productCode: string) {
+  void router.push({ name: 'hospital-product-edit', params: { productCode }, query: route.query })
+}
 
 // ===== 操作反馈统一走 Element Plus ElMessage 顶部弹层 =====
 // 不再用 <p class="md-message"> 内联在页面流里，避免提示条挤压表单与表格布局。
@@ -428,6 +431,7 @@ const HOSPITAL_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'status', label: '状态', width: 90, visible: true, weight: 2, minWidth: 70, maxWidth: 130 },
   { key: 'createTime', label: '创建时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
   { key: 'updateTime', label: '修改时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
+  ...catalogAdditionalColumns,
   { key: 'actions', label: '操作', width: 200, visible: true, fill: true, minWidth: 150, maxWidth: 280 }
 ]
 const hospitalCols = useListColumns({
@@ -1012,7 +1016,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
            
            
             :disabled="selectedCodes.length !== 1"
-            @click="openEditProduct()">
+            @click="editHospitalProduct(selectedCodes[0])">
           <template #icon><Pencil :size="16" /></template>
         </SpdButton>
           <SpdButton label="批量修改" tone="primary" v-if="authStore.canWrite(code)"
@@ -1195,6 +1199,17 @@ ref="hospitalColSettingsPopRef"
               </template>
             </el-table-column>
             <el-table-column
+              v-for="field in catalogAdditionalColumns.filter(column => isHospitalColVisible(column.key))"
+              :key="field.key"
+              :column-key="field.key"
+              :label="field.label"
+              v-bind="hospitalColBinding(field.key)"
+            >
+              <template #default="{ row }">
+                <span class="ulc-wrap-text">{{ displayCatalogAdditionalField(row.additionalFields, field.key, field.type) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column
               column-key="actions"
 
               v-if="isHospitalColVisible('actions')"
@@ -1216,7 +1231,7 @@ ref="hospitalColSettingsPopRef"
                 <div class="ulc-actions">
                   <button type="button" class="ulc-action is-outline" @click="openHospitalDetail(String((row as Record<string, unknown>).code))">详情</button>
                   <RouterLink class="ulc-action is-neutral" :to="{ name: 'hospital-product-detail', params: { productCode: String((row as Record<string, unknown>).code) } }">查看</RouterLink>
-                  <button v-if="authStore.canWrite(code)" type="button" class="ulc-action" @click="openEditProduct(String((row as Record<string, unknown>).code), false)">修改</button>
+                  <button v-if="authStore.canWrite(code)" type="button" class="ulc-action" @click="editHospitalProduct(String((row as Record<string, unknown>).code))">修改</button>
                   <template v-if="authStore.canWrite(code)">
                     <button v-if="row.status === '停用'" type="button" class="ulc-action is-success" @click="enableProducts([String(row.code)])">启用</button>
                     <button v-else type="button" class="ulc-action is-warning" @click="disableProducts([String((row as Record<string, unknown>).code)])">停用</button>
@@ -3264,7 +3279,6 @@ ref="warehouseColSettingsPopRef"
     <ProductDialog
       :open="productDialogOpen"
       :saving="productSaving"
-      :mode="productDialogMode"
       :form="productForm"
       :manufacturer-options="manufacturerOptions"
       :supplier-options="supplierOptions"

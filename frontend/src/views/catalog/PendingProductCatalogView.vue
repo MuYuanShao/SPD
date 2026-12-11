@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { catalogAdditionalColumns, displayCatalogAdditionalField } from "../../config/catalogAdditionalFields"
+import CatalogAdditionalFields from "../../components/master-data/CatalogAdditionalFields.vue"
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Teleport } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
@@ -453,6 +455,7 @@ const APPROVAL_COL_DEFAULTS: ListColumnConfig[] = [
        - **去掉 maxWidth 上限**，允许用户继续拉宽该列（用户明确要求不限制最大宽度）；
        - 保留 fill: true —— 空间富余时该列吃掉右侧空白，表格始终 100% 铺满，
          且列宽永不低于 minWidth（Element Plus 的 flex 列按 minWidth 兜底）。 */
+  ...catalogAdditionalColumns,
   { key: 'actions', label: '操作', width: 340, visible: true, fill: true, minWidth: 340 }
 ]
 
@@ -1322,6 +1325,17 @@ ref="approvalColSettingsPopRef"
               </template>
             </el-table-column>
             <el-table-column
+              v-for="field in catalogAdditionalColumns.filter(column => isColVisible(column.key))"
+              :key="field.key"
+              :column-key="field.key"
+              :label="field.label"
+              v-bind="approvalColBinding(field.key)"
+            >
+              <template #default="{ row }">
+                <span class="ulc-wrap-text">{{ displayCatalogAdditionalField(row.additionalFields, field.key, field.type) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column
               column-key="actions"
               v-if="isColVisible('actions')"
               label="操作"
@@ -1510,7 +1524,7 @@ ref="approvalColSettingsPopRef"
 
     <Teleport to="body">
     <div v-if="showCreateModal" class="attachment-preview-mask" @click.self="showCreateModal = false">
-      <section class="supplier-dialog product-dialog approval-create-dialog xl" role="dialog" aria-modal="true" aria-labelledby="approval-create-title">
+      <section class="supplier-dialog product-dialog approval-create-dialog xl pending-create-dialog" role="dialog" aria-modal="true" aria-labelledby="approval-create-title">
         <header class="approval-create-head">
           <div>
             <p>待审批目录</p>
@@ -1521,7 +1535,9 @@ ref="approvalColSettingsPopRef"
         </SpdButton>
         </header>
         <form class="approval-create-form" @submit.prevent="handleCreateSubmit">
-          <div class="approval-create-scroll">
+          <div class="approval-create-scroll pending-create-scroll">
+            <div class="pending-create-layout">
+            <div class="pending-create-fields">
             <section v-if="!isNewApplication" class="approval-create-section">
             <div class="approval-source-picker">
               <label class="wide">
@@ -1700,9 +1716,25 @@ ref="approvalColSettingsPopRef"
               <label><input v-model="createForm.keyMonitored" type="checkbox" /> 重点监控</label>
             </div>
           </section>
+          <CatalogAdditionalFields v-model="createForm.additionalFields" :readonly="!canEditInformation" />
           <div class="supplier-form-grid compact">
             <label class="wide"><span>备注</span><textarea v-model="createForm.changeReason" /></label>
           </div>
+            </div>
+            <aside class="pending-create-summary" aria-labelledby="pending-create-summary-title">
+              <h4 id="pending-create-summary-title">申请速览</h4>
+              <dl>
+                <div><dt>申请类型</dt><dd>{{ createForm.applicationType }}</dd></div>
+                <div><dt>商品名称</dt><dd>{{ createForm.productName || '待填写' }}</dd></div>
+                <div><dt>商品编码</dt><dd>{{ createForm.productCode || createForm.tenderSubCode || '提交时生成' }}</dd></div>
+                <div><dt>规格型号</dt><dd>{{ createForm.specModel || '待填写' }}</dd></div>
+                <div><dt>供应商</dt><dd>{{ createForm.supplierName || '未选择' }}</dd></div>
+                <div><dt>采购价</dt><dd>{{ String(createForm.purchasePrice ?? '') ? `¥ ${createForm.purchasePrice}` : '未填写' }}</dd></div>
+                <div><dt>注册证有效期</dt><dd>{{ createForm.registrationExpireDate || '未填写' }}</dd></div>
+                <div><dt>资质附件</dt><dd>{{ createAttachments.length }} 份</dd></div>
+              </dl>
+            </aside>
+            </div>
           </div>
 
           <div class="dialog-actions approval-create-actions">
@@ -1719,6 +1751,98 @@ ref="approvalColSettingsPopRef"
 </template>
 
 <style scoped>
+.supplier-dialog.product-dialog.approval-create-dialog.pending-create-dialog {
+  width: min(1320px, 94vw) !important;
+}
+
+.pending-create-dialog .pending-create-scroll {
+  padding: 14px 16px 18px;
+  background: var(--spd-bg-page);
+}
+
+.pending-create-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 24%);
+  align-items: start;
+  gap: 12px;
+}
+
+.pending-create-fields,
+.pending-create-summary {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--spd-border-subtle);
+  border-radius: 8px;
+  background: var(--spd-bg-surface, var(--el-bg-color));
+}
+
+.pending-create-fields .supplier-form-grid.compact,
+.pending-create-fields :deep(.catalog-additional-group) {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+}
+
+.pending-create-fields :deep(.catalog-additional) {
+  margin-block: 14px;
+}
+
+.pending-create-summary {
+  position: sticky;
+  top: 0;
+}
+
+.pending-create-summary h4 {
+  margin: 0 0 10px;
+  font-size: 1rem;
+}
+
+.pending-create-summary dl {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+}
+
+.pending-create-summary dl > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 10px;
+}
+
+.pending-create-summary dt {
+  color: var(--spd-text-secondary);
+}
+
+.pending-create-summary dd {
+  margin: 0;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 900px) {
+  .pending-create-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pending-create-summary {
+    position: static;
+    grid-row: 1;
+  }
+}
+
+@media (max-width: 660px) {
+  .pending-create-fields .supplier-form-grid.compact,
+  .pending-create-fields :deep(.catalog-additional-group) {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+
+@media (max-width: 480px) {
+  .pending-create-fields .supplier-form-grid.compact,
+  .pending-create-fields :deep(.catalog-additional-group) {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+
 .supplier-dialog.product-dialog.batch-approval-dialog {
   width: min(94vw, 1720px);
   max-width: 100%;

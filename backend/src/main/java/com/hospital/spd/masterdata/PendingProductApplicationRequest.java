@@ -39,8 +39,57 @@ public record PendingProductApplicationRequest(
         String storageCondition,
         String changeReason,
         @jakarta.validation.constraints.Size(max = 100, message = "商品通用名不能超过100字") String genericName,
-        @jakarta.validation.constraints.Size(max = 150, message = "商品别名不能超过150字") String aliasName
+        @jakarta.validation.constraints.Size(max = 150, message = "商品别名不能超过150字") String aliasName,
+        java.util.Map<String, String> additionalFields
 ) {
+    public PendingProductApplicationRequest(
+        String applicationType,
+        String productCode,
+        String productName,
+        String specModel,
+        String brand,
+        String manufacturerName,
+        String supplierName,
+        String unit,
+        @jakarta.validation.constraints.DecimalMin(value = "0", message = "采购价不能为负数") BigDecimal purchasePrice,
+        @jakarta.validation.constraints.DecimalMin(value = "0", message = "零售价不能为负数") BigDecimal retailPrice,
+        @com.hospital.spd.common.WholeQuantity BigDecimal minPurchaseQty,
+        String purchaseUnit,
+        @com.hospital.spd.common.WholeQuantity BigDecimal conversionRate,
+        @com.hospital.spd.common.WholeQuantity BigDecimal purchasePackageQty,
+        String udiCode,
+        String registrationNo,
+        String registrationExpireDate,
+        String productionLicenseNo,
+        String businessLicenseNo,
+        Boolean volumeBased,
+        Boolean centralizedProcurement,
+        Boolean domestic,
+        String contractCode,
+        String firstCategory,
+        String secondCategory,
+        String thirdCategory,
+        Boolean chargeable,
+        String tenderSubCode,
+        Integer qualificationAttachmentCount,
+        Boolean highValue,
+        Boolean coldChain,
+        Boolean quotaManaged,
+        Boolean keyMonitored,
+        String storageCondition,
+        String changeReason,
+        String genericName,
+        String aliasName
+    ) {
+        this(applicationType, productCode, productName, specModel, brand, manufacturerName,
+                supplierName, unit, purchasePrice, retailPrice, minPurchaseQty, purchaseUnit,
+                conversionRate, purchasePackageQty, udiCode, registrationNo, registrationExpireDate, productionLicenseNo,
+                businessLicenseNo, volumeBased, centralizedProcurement, domestic, contractCode, firstCategory,
+                secondCategory, thirdCategory, chargeable, tenderSubCode, qualificationAttachmentCount, highValue,
+                coldChain, quotaManaged, keyMonitored, storageCondition, changeReason, genericName,
+                aliasName, null);
+    }
+
     public PendingProductApplicationRequest(
         String applicationType,
         String productCode,

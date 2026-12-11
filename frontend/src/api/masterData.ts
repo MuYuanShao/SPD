@@ -44,6 +44,7 @@ export interface ProductAttachment {
 }
 
 export interface ProductDetail {
+  additionalFields?: Record<string, string | null>
   createTime: string
   updateTime: string
   productId: number
@@ -87,6 +88,7 @@ export interface ProductDetail {
 }
 
 export interface ProductCreatePayload {
+  additionalFields?: Record<string, string | null>
   productCode: string
   productName: string
   genericName?: string | null

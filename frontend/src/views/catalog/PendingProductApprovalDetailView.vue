@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CatalogAdditionalFields from "../../components/master-data/CatalogAdditionalFields.vue"
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { Teleport } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -52,6 +53,7 @@ const resubmitForm = reactive({
   productCode: '',
   productName: '',
   genericName: null as string | null,
+  additionalFields: undefined as Record<string, string | null> | undefined,
   aliasName: null as string | null,
   specModel: '',
   brand: '',
@@ -141,6 +143,7 @@ const editForm = reactive({
   productCode: '',
   productName: '',
   genericName: null as string | null,
+  additionalFields: undefined as Record<string, string | null> | undefined,
   aliasName: null as string | null,
   specModel: '',
   brand: '',
@@ -198,6 +201,7 @@ function initEditForm() {
   editForm.productCode = d.productCode
   editForm.productName = d.productName
   editForm.genericName = d.genericName ?? null
+  editForm.additionalFields = detail.value?.additionalFields
   editForm.aliasName = d.aliasName ?? null
   editForm.specModel = d.specModel
   editForm.brand = d.brand || ''
@@ -508,6 +512,7 @@ function openResubmitModal() {
     productCode: detail.value.productCode,
     productName: detail.value.productName,
     genericName: detail.value.genericName,
+    additionalFields: detail.value.additionalFields,
     aliasName: detail.value.aliasName,
     specModel: detail.value.specModel,
     brand: detail.value.brand || '',
@@ -904,6 +909,7 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
             </p>
           </section>
         </div>
+        <CatalogAdditionalFields v-model="editForm.additionalFields" :readonly="!isEditing || !canChangeField('additionalFields') || saving || submitting" />
       </div>
 
 
@@ -1028,6 +1034,7 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
             </section>
 
             <section class="approval-create-section">
+            <CatalogAdditionalFields v-if="!detail?.enableOnly" v-model="resubmitForm.additionalFields" :readonly="!canChangeField('additionalFields') || saving || submitting" />
             <h4>说明</h4>
             <div class="supplier-form-grid compact">
             <label class="wide"><span>{{ detail?.enableOnly ? '重新提交说明' : '修改说明' }}</span><textarea :disabled="submitting || saving" v-model="resubmitForm.changeReason" placeholder="选填" /></label>

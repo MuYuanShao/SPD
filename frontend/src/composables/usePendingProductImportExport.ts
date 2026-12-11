@@ -5,6 +5,7 @@ import {
   importPendingProductApplications
 } from '../api/pendingProductApplications'
 import { csvCell, downloadCsvContent } from '../utils/downloadCsv'
+import { catalogAdditionalColumns, displayCatalogAdditionalField } from '../config/catalogAdditionalFields'
 import { notifyError, notifySuccess } from './useNotify'
 
 interface UsePendingProductImportExportOptions {
@@ -61,10 +62,15 @@ export function usePendingProductImportExport({
     if (!params) return
     try {
       const rows = await exportPendingProductApplications(params)
-      const content = [
-        '审批单号,申请类型,商品名称,商品通用名,商品别名,申请方,申请人,时间,状态',
-        ...rows.map((row) => [row.no, row.type, row.product, row.genericName, row.aliasName, row.supplier, row.applicant, row.time, row.status].map(csvCell).join(','))
-      ].join('\n')
+      const header = [
+        '审批单号', '申请类型', '商品名称', '商品通用名', '商品别名', '申请方', '申请人', '时间', '状态',
+        ...catalogAdditionalColumns.map(({ label }) => label)
+      ]
+      const lines = rows.map((row) => [
+        row.no, row.type, row.product, row.genericName, row.aliasName, row.supplier, row.applicant, row.time, row.status,
+        ...catalogAdditionalColumns.map(({ key, type }) => displayCatalogAdditionalField(row.additionalFields, key, type, ''))
+      ].map(csvCell).join(','))
+      const content = [header.map(csvCell).join(','), ...lines].join('\n')
       downloadCsvContent('待审批目录.csv', content)
     } catch (err) {
       notifyError(err instanceof Error ? err.message : '导出失败')

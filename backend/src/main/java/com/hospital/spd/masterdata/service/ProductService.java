@@ -145,7 +145,7 @@ public class ProductService {
                        CASE p.is_chargeable WHEN 1 THEN '是' ELSE '否' END AS chargeable,
                        CASE p.is_key_monitored WHEN 1 THEN '是' ELSE '否' END AS keyMonitored,
                        COALESCE(p.tender_sub_code, '-') AS tenderSubCode,
-                       p.unit AS unit, p.purchase_price AS price,
+                       p.unit AS unit, p.purchase_price AS price, p.additional_fields,
                        p.conversion_rate AS conversionRate, p.purchase_unit AS purchaseUnit,
                        CASE p.status WHEN 1 THEN '启用' ELSE '停用' END AS status,
                        DATE_FORMAT(p.create_time, '%Y-%m-%d %H:%i:%s') AS createTime,
@@ -162,7 +162,7 @@ public class ProductService {
                 List.of("商品编码", "商品名称", "商品通用名", "商品别名", "规格型号", "厂家", "供应商", "注册证号", "合同编码",
                         "一级分类", "二级分类", "三级分类", "是否带量", "是否集采", "是否国产", "是否收费",
                         "重点监控", "招采子编码", "单位", "采购价", "状态"),
-                rows,
+                rows.stream().map(CatalogAdditionalFields::mapResponse).toList(),
                 total == null ? 0 : total,
                 pageReq.page(),
                 pageReq.size(),
@@ -298,7 +298,7 @@ public class ProductService {
     public ProductDetail hospitalProductDetail(String productCode) {
         try {
             return jdbcTemplate.queryForObject("""
-                SELECT p.product_id AS product_id, p.product_code, p.product_name, p.generic_name, p.alias_name, p.spec_model,
+                SELECT p.product_id AS product_id, p.product_code, p.product_name, p.generic_name, p.alias_name, p.spec_model, p.additional_fields,
                        p.brand, COALESCE(c.category_name, '-') AS category_name,
                        COALESCE(m.manufacturer_name, '-') AS manufacturer_name,
                        COALESCE(s.supplier_name, '-') AS supplier_name,
@@ -362,7 +362,8 @@ public class ProductService {
                     rs.getString("createTime"),
                     rs.getString("updateTime"),
                     rs.getString("generic_name"),
-                    rs.getString("alias_name")
+                    rs.getString("alias_name"),
+                    CatalogAdditionalFields.read(rs.getString("additional_fields"))
             );
             }, productCode);
         } catch (org.springframework.dao.EmptyResultDataAccessException ex) {
@@ -516,6 +517,7 @@ public class ProductService {
                 Long.class, applicationNo);
         Integer explicitTargetStatus = reason != null && reason.contains("启停")
                 ? ("停用申请".equals(normalizedType) ? 0 : 1) : null;
+        CatalogAdditionalFields.saveApplication(jdbcTemplate, applicationNo, request.additionalFields(), normalizedType);
         snapshotService.write(applicationId, normalizedType, reason, explicitTargetStatus, enableOnly);
         if (catalogApprovalRouteService != null) {
             String status = catalogApprovalRouteService.snapshotRoute(
@@ -647,7 +649,7 @@ public class ProductService {
 
     private boolean hasInformationChangeDifference(ProductDetail current, ProductCreateRequest request) {
         return differentText(current.productName(), request.productName()) ||
-                hasAdditionalNameDifference(current, request) ||
+                hasAdditionalFieldDifference(current, request) ||
                 differentText(current.specModel(), request.specModel()) ||
                 differentText(current.brand(), request.brand()) ||
                 differentText(current.manufacturerName(), request.manufacturerName()) ||
@@ -681,7 +683,7 @@ public class ProductService {
     }
 
     private String classifyApplication(ProductDetail current, ProductCreateRequest request) {
-        if (hasAdditionalNameDifference(current, request)) return "信息变更";
+        if (hasAdditionalFieldDifference(current, request)) return "信息变更";
         if (differentDecimal(current.purchasePrice(), request.purchasePrice())) return "价格调整";
         boolean qualificationChanged = differentText(current.registrationNo(), request.registrationNo())
                 || differentText(current.registrationExpireDate(), request.registrationExpireDate())
@@ -691,9 +693,10 @@ public class ProductService {
                 ? "资质更新" : "信息变更";
     }
 
-    private boolean hasAdditionalNameDifference(ProductDetail current, ProductCreateRequest request) {
+    private boolean hasAdditionalFieldDifference(ProductDetail current, ProductCreateRequest request) {
         return (request.genericName() != null && differentText(current.genericName(), request.genericName()))
-                || (request.aliasName() != null && differentText(current.aliasName(), request.aliasName()));
+                || (request.aliasName() != null && differentText(current.aliasName(), request.aliasName()))
+                || CatalogAdditionalFields.hasDifference(current.additionalFields(), request.additionalFields());
     }
 
     private boolean hasNonQualificationDifference(ProductDetail current, ProductCreateRequest request) {

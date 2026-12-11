@@ -30,6 +30,7 @@ export interface PendingProductTypeCount {
 }
 
 export interface PendingProductApplicationRow {
+  additionalFields?: Record<string, string | null>
   createTime: string
   updateTime: string
   no: string
@@ -87,6 +88,7 @@ export interface PendingProductChangeItem {
 }
 
 export interface PendingProductApplicationDetail {
+  additionalFields?: Record<string, string | null>
   createTime: string
   updateTime: string
   applicationNo: string
@@ -145,6 +147,7 @@ export interface PendingProductApplicationDetail {
 }
 
 export interface PendingProductApplicationPayload {
+  additionalFields?: Record<string, string | null>
   applicationType: string
   productCode: string
   productName: string
@@ -302,7 +305,8 @@ export const PENDING_PRODUCT_PAYLOAD_FIELDS = [
   'quotaManaged',
   'keyMonitored',
   'storageCondition',
-  'changeReason'
+  'changeReason',
+  'additionalFields'
 ] as const
 
 /**

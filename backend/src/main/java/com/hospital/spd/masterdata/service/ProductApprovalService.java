@@ -148,6 +148,9 @@ public class ProductApprovalService {
                                a.first_category, a.second_category, a.third_category, a.is_chargeable, a.tender_sub_code,
                                a.is_high_value, a.is_cold_chain, a.is_quota_managed, a.is_key_monitored,
                                a.storage_condition,
+                               JSON_MERGE_PATCH(
+                                   COALESCE(JSON_UNQUOTE(JSON_EXTRACT(a.product_snapshot, '$.before.additional_fields')), JSON_OBJECT()),
+                                   COALESCE(a.additional_fields, JSON_OBJECT())) AS additional_fields,
                                a.change_diff, %s,
                                COALESCE(JSON_TYPE(JSON_EXTRACT(a.change_diff, '$.items')) = 'ARRAY', FALSE) AS has_items,
                                (COALESCE(JSON_TYPE(JSON_EXTRACT(a.change_diff, '$.items')) = 'ARRAY', FALSE)
@@ -302,7 +305,11 @@ public class ProductApprovalService {
             queryArgs.add(pageReq.offset());
         }
         List<PendingProductApplicationRow> rows = jdbcTemplate.query("""
-                        SELECT a.application_no, a.application_type, a.change_diff, a.product_name, a.generic_name, a.alias_name, a.product_code,
+                        SELECT a.application_no, a.application_type, a.change_diff,
+                               JSON_MERGE_PATCH(
+                                   COALESCE(JSON_UNQUOTE(JSON_EXTRACT(a.product_snapshot, '$.before.additional_fields')), JSON_OBJECT()),
+                                   COALESCE(a.additional_fields, JSON_OBJECT())) AS additional_fields,
+                               a.product_name, a.generic_name, a.alias_name, a.product_code,
                                a.spec_model, a.brand, a.registration_no, a.registration_expire_date,
                                a.production_license_no, a.business_license_no, a.manufacturer_name,
                                COALESCE(s.supplier_name, a.supplier_name, '') AS supplier_name,
@@ -471,7 +478,7 @@ public class ProductApprovalService {
     }
 
     public Map<String, Object> sourceProduct(String productCode) {
-        return jdbcTemplate.queryForMap("""
+        Map<String, Object> result = jdbcTemplate.queryForMap("""
                 SELECT p.product_code AS productCode, p.product_name AS productName, p.generic_name AS genericName, p.alias_name AS aliasName, p.spec_model AS specModel,
                        COALESCE(p.brand,'') AS brand, COALESCE(m.manufacturer_name,'') AS manufacturerName,
                        COALESCE(s.supplier_name,'') AS supplierName, p.unit, p.purchase_price AS purchasePrice,
@@ -489,11 +496,12 @@ public class ProductApprovalService {
                        COALESCE(p.tender_sub_code,'') AS tenderSubCode, p.is_high_value AS highValue,
                        p.is_cold_chain AS coldChain, p.is_quota_managed AS quotaManaged,
                        p.is_key_monitored AS keyMonitored, COALESCE(p.storage_condition,'') AS storageCondition,
-                       p.status
+                       p.status, p.additional_fields
                   FROM product p LEFT JOIN manufacturer m ON m.manufacturer_id = p.manufacturer_id
                   LEFT JOIN supplier s ON s.supplier_id = p.supplier_id
                  WHERE p.product_code = ? AND p.deleted = 0
                 """, productCode);
+        return CatalogAdditionalFields.mapResponse(result);
     }
 
     @Transactional
@@ -591,6 +599,7 @@ public class ProductApprovalService {
         Long applicationId = jdbcTemplate.queryForObject(
                 "SELECT application_id FROM pending_product_application WHERE application_no = ?",
                 Long.class, applicationNo);
+        CatalogAdditionalFields.saveApplication(jdbcTemplate, applicationNo, request.additionalFields(), applicationType);
         snapshotService.write(applicationId, applicationType, nullIfBlank(request.changeReason()), targetStatus);
         if (catalogApprovalRouteService != null) {
             String status = catalogApprovalRouteService.snapshotRoute(
@@ -868,6 +877,7 @@ public class ProductApprovalService {
                 applicationNo
         );
 
+        CatalogAdditionalFields.saveApplication(jdbcTemplate, applicationNo, request.additionalFields(), applicationType);
         String resubmittedStatus = "pending_initial";
         if (catalogApprovalRouteService == null) {
             Long applicationId = jdbcTemplate.queryForObject("SELECT application_id FROM pending_product_application WHERE application_no = ?", Long.class, applicationNo);
@@ -1009,6 +1019,7 @@ public class ProductApprovalService {
         );
 
         Long applicationId = jdbcTemplate.queryForObject("SELECT application_id FROM pending_product_application WHERE application_no = ?", Long.class, applicationNo);
+        CatalogAdditionalFields.saveApplication(jdbcTemplate, applicationNo, request.additionalFields(), applicationType);
         snapshotService.updateAfterEdit(applicationId, applicationType, nullIfBlank(request.changeReason()), targetStatus);
         writeAudit("reviewer_update", applicationNo, "Reviewer updated application fields");
         return Map.of("applicationNo", applicationNo);
@@ -1266,7 +1277,7 @@ public class ProductApprovalService {
                        p.is_volume_based, p.is_centralized_procurement, p.is_domestic,
                        p.contract_code, p.first_category, p.second_category, p.third_category,
                        p.is_chargeable, p.tender_sub_code, p.is_high_value, p.is_cold_chain,
-                       p.is_quota_managed, p.is_key_monitored, p.storage_condition
+                       p.is_quota_managed, p.is_key_monitored, p.storage_condition, p.additional_fields
                   FROM product p
                   LEFT JOIN manufacturer m ON m.manufacturer_id = p.manufacturer_id
                   LEFT JOIN supplier s ON s.supplier_id = p.supplier_id
@@ -1314,7 +1325,10 @@ public class ProductApprovalService {
         addChange(changes, "重点监控", boolLabel(current.get("is_key_monitored")), boolLabel(Boolean.TRUE.equals(request.keyMonitored()) ? 1 : 0));
         addChange(changes, "储存条件", current.get("storage_condition"), request.storageCondition());
 
-        if (changes.isEmpty()) {
+        Object additionalFields = current.get("additional_fields");
+        if (changes.isEmpty() && !CatalogAdditionalFields.hasDifference(
+                CatalogAdditionalFields.read(additionalFields == null ? null : additionalFields.toString()),
+                request.additionalFields())) {
             throw new IllegalArgumentException("未检测到与医院目录当前数据的差异，不需要提交信息变更审批");
         }
     }
@@ -1410,7 +1424,7 @@ public class ProductApprovalService {
                   udi_code, registration_no, registration_expire_date, production_license_no, business_license_no,
                   is_volume_based, is_centralized_procurement, is_domestic, contract_code,
                   first_category, second_category, third_category, is_chargeable, tender_sub_code,
-                  is_high_value, is_cold_chain, is_quota_managed, is_key_monitored, storage_condition, status
+                  is_high_value, is_cold_chain, is_quota_managed, is_key_monitored, storage_condition, status, additional_fields
                 )
                 SELECT product_code, product_name, generic_name, alias_name, spec_model, brand, manufacturer_id, supplier_id,
                        COALESCE(category_id, ?), unit, COALESCE(purchase_price, 0), retail_price,
@@ -1421,7 +1435,8 @@ public class ProductApprovalService {
                        is_chargeable, tender_sub_code, is_high_value, is_cold_chain, is_quota_managed,
                        is_key_monitored,
                        storage_condition,
-                       COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(product_snapshot, '$.targetStatus')) AS UNSIGNED), 1)
+                       COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(product_snapshot, '$.targetStatus')) AS UNSIGNED), 1),
+                       additional_fields
                   FROM pending_product_application
                  WHERE application_no = ?
                 ON DUPLICATE KEY UPDATE product_name = VALUES(product_name),
@@ -1447,7 +1462,9 @@ public class ProductApprovalService {
                   is_high_value = VALUES(is_high_value), is_cold_chain = VALUES(is_cold_chain),
                   is_quota_managed = VALUES(is_quota_managed),
                   is_key_monitored = VALUES(is_key_monitored),
-                  storage_condition = VALUES(storage_condition), status = VALUES(status), deleted = 0
+                  storage_condition = VALUES(storage_condition), status = VALUES(status), deleted = 0,
+                  additional_fields = IF(VALUES(additional_fields) IS NULL, product.additional_fields,
+                    JSON_MERGE_PATCH(COALESCE(product.additional_fields, JSON_OBJECT()), VALUES(additional_fields)))
                 """, ensureCategory("未分类", null, null), applicationNo);
     }
 
@@ -1524,6 +1541,11 @@ public class ProductApprovalService {
                        OR JSON_EXTRACT(JSON_OBJECT('value', p.generic_name), '$.value') <=> JSON_EXTRACT(a.product_snapshot, '$.genericName'))
                      AND (NOT JSON_CONTAINS_PATH(a.product_snapshot, 'one', '$.aliasName')
                        OR JSON_EXTRACT(JSON_OBJECT('value', p.alias_name), '$.value') <=> JSON_EXTRACT(a.product_snapshot, '$.aliasName'))
+                     AND (a.additional_fields IS NULL
+                       OR p.additional_fields <=> CASE
+                         WHEN JSON_TYPE(JSON_EXTRACT(a.product_snapshot, '$.before.additional_fields')) = 'STRING'
+                         THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(a.product_snapshot, '$.before.additional_fields')) AS JSON)
+                         ELSE NULL END)
                      AND p.spec_model <=> JSON_UNQUOTE(JSON_EXTRACT(a.product_snapshot, '$.specModel'))
                      AND p.unit <=> JSON_UNQUOTE(JSON_EXTRACT(a.product_snapshot, '$.unit'))
                      AND p.purchase_price <=> CAST(JSON_UNQUOTE(JSON_EXTRACT(a.product_snapshot, '$.purchasePrice')) AS DECIMAL(18,4))

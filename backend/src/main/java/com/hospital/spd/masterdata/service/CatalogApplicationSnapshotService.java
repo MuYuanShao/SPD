@@ -106,6 +106,9 @@ public class CatalogApplicationSnapshotService {
                             "beforeValue", fieldDisplay(key, old), "afterValue", fieldDisplay(key, application)));
                 }
             });
+            if (!statusOnly && "信息变更".equals(applicationType)) {
+                CatalogAdditionalFields.addChanges(items, old.get("additional_fields"), application.get("additional_fields"));
+            }
             if (includesField(applicationType, "status") && !Objects.equals(originalStatus, targetStatus)) {
                 items.add(Map.of("fieldKey", "status", "fieldName", "启停状态",
                         "beforeValue", originalStatus != null && originalStatus == 1 ? "启用" : "停用",
@@ -197,6 +200,12 @@ public class CatalogApplicationSnapshotService {
         for (var field : submitted.entrySet()) {
             String name = field.getKey();
             if (List.of("changeReason", "qualificationAttachmentCount", "applicationType").contains(name)) continue;
+            if ("additionalFields".equals(name)) {
+                if (CatalogAdditionalFields.hasDifference(original.additionalFields(), request.additionalFields())) {
+                    throw new IllegalArgumentException(type + "不能修改商品扩展字段");
+                }
+                continue;
+            }
             if (field.getValue() == null && List.of("genericName", "aliasName").contains(name)) continue;
             String column = PropertyNamingStrategies.SnakeCaseStrategy.INSTANCE.translate(name);
             if (restrictedFields(type).contains(column)) continue;

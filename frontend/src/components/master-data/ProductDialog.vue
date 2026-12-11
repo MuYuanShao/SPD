@@ -1,12 +1,12 @@
 <script setup lang="ts">
+import CatalogAdditionalFields from "./CatalogAdditionalFields.vue"
 import { X } from '@lucide/vue'
 import type { PartnerOption } from '../../api/masterData'
 
 const props = defineProps<{
   open: boolean
   saving?: boolean
-  mode: 'create' | 'edit'
-  form: Record<string, unknown>
+  form: Record<string, unknown> & { additionalFields?: Record<string, string | null> }
   manufacturerOptions: PartnerOption[]
   supplierOptions: PartnerOption[]
 }>()
@@ -45,7 +45,7 @@ function handleSupplierChange() {
       <header>
         <div>
           <p>医院目录</p>
-          <h3>{{ mode === 'create' ? '新增商品' : '修改商品' }}</h3>
+          <h3>新增商品</h3>
         </div>
         <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" :disabled="saving" @click="$emit('close')">
           <template #icon><X :size="18" /></template>
@@ -58,7 +58,7 @@ function handleSupplierChange() {
             <div class="supplier-form-grid compact">
               <label>
                 <span>商品编码</span>
-                <input :disabled="saving" v-model.trim="form.productCode" :readonly="mode === 'edit'" placeholder="留空时使用招采子编码或系统自动编码" />
+                <input :disabled="saving" v-model.trim="form.productCode" placeholder="留空时使用招采子编码或系统自动编码" />
               </label>
               <label>
                 <span>商品名称</span>
@@ -146,6 +146,7 @@ function handleSupplierChange() {
               <label><input :disabled="saving" v-model="form.keyMonitored" type="checkbox" /> 重点监控</label>
             </div>
           </section>
+          <CatalogAdditionalFields v-model="form.additionalFields" :readonly="saving" />
         </div>
 
         <div class="product-dialog-actions">

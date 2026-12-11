@@ -189,6 +189,7 @@ function emptyCreateForm(): PendingProductApplicationPayload {
     productCode: '',
     productName: '',
     genericName: '',
+    additionalFields: undefined,
     aliasName: '',
     specModel: '',
     brand: '',

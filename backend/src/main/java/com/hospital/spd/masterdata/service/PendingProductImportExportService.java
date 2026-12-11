@@ -12,6 +12,7 @@ import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static com.hospital.spd.common.SqlHelper.isBlank;
@@ -46,6 +47,14 @@ public class PendingProductImportExportService {
                 if (value instanceof Number number) exampleRow.createCell(index).setCellValue(number.doubleValue());
                 else exampleRow.createCell(index).setCellValue(String.valueOf(value));
                 sheet.autoSizeColumn(index);
+            }
+            CellStyle textStyle = workbook.createCellStyle();
+            textStyle.setDataFormat(workbook.createDataFormat().getFormat("@"));
+            int columnIndex = header.length;
+            for (var field : CatalogAdditionalFields.FIELDS) {
+                headerRow.createCell(columnIndex).setCellValue(field.label());
+                if ("text".equals(field.type())) sheet.setDefaultColumnStyle(columnIndex, textStyle);
+                sheet.autoSizeColumn(columnIndex++);
             }
             workbook.write(output);
             return output.toByteArray();
@@ -117,7 +126,33 @@ public class PendingProductImportExportService {
                 bool(row,column(c,27,"是否高值耗材"),false), bool(row,column(c,28,"是否冷链"),false),
                 bool(row,column(c,29,"是否定数管理","定数管理"),false), bool(row,column(c,33,"重点监控"),false),
                 string(row,column(c,30,"储存条件"),"常温"), string(row,column(c,32,"变更原因"),""),
-                string(row,column(c,34,"商品通用名"),null), string(row,column(c,35,"商品别名"),null));
+                string(row,column(c,34,"商品通用名"),null), string(row,column(c,35,"商品别名"),null),
+                additionalFields(row, c));
+    }
+
+    private static Map<String, String> additionalFields(Row row, Map<String, Integer> columns) {
+        Map<String, String> fields = new LinkedHashMap<>();
+        for (var field : CatalogAdditionalFields.FIELDS) {
+            int index = column(columns, -1, field.label());
+            String value = string(row, index, null);
+            if (value == null) continue;
+            if ("b".equals(field.type())) {
+                value = switch (value.toLowerCase(java.util.Locale.ROOT)) {
+                    case "是", "1", "true", "yes", "y" -> "true";
+                    case "否", "0", "false", "no", "n" -> "false";
+                    default -> throw new IllegalArgumentException(field.label() + "请填写是或否");
+                };
+            } else if ("p".equals(field.type())) {
+                Cell cell = row.getCell(index);
+                if (cell.getCellType() == CellType.NUMERIC && cell.getCellStyle().getDataFormatString().contains("%")) {
+                    value = new BigDecimal(value).movePointRight(2).stripTrailingZeros().toPlainString();
+                } else if (value.endsWith("%") || value.endsWith("％")) {
+                    value = value.substring(0, value.length() - 1).trim();
+                }
+            }
+            fields.put(field.key(), value);
+        }
+        return fields;
     }
 
     private static Map<String,Integer> readHeaderIndexes(Row row) {

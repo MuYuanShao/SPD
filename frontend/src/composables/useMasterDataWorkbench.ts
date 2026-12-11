@@ -48,7 +48,6 @@ export function useMasterDataWorkbench() {
   const supplierDialogOpen = ref(false)
   const supplierDialogMode = ref<'create' | 'edit'>('create')
   const productDialogOpen = ref(false)
-  const productDialogMode = ref<'create' | 'edit'>('create')
   const batchProductDialogOpen = ref(false)
   const manufacturerDialogOpen = ref(false)
   const manufacturerDialogMode = ref<'create' | 'edit'>('create')
@@ -614,7 +613,6 @@ export function useMasterDataWorkbench() {
     supplierDialogOpen,
     supplierDialogMode,
     productDialogOpen,
-    productDialogMode,
     batchProductDialogOpen,
     manufacturerDialogOpen,
     manufacturerDialogMode,

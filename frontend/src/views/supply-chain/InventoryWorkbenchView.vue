@@ -433,8 +433,21 @@ async function approvePriceRow(no: string) {
   await loadData()
 }
 
+function applyProductLink() {
+  const code = route.query.productCode
+  if (!isInventoryManagement.value || typeof code !== 'string' || !code.trim()) return false
+  inventoryTab.value = 'summary'
+  query.productCode = code.trim()
+  inventoryPagination.balances.page = 1
+  return true
+}
+
 onMounted(() => {
+  applyProductLink()
   if (!isInventoryTransactionLedger.value) void loadData()
+})
+watch(() => route.query.productCode, () => {
+  if (applyProductLink()) void loadData()
 })
 watch(mode, () => {
   inventoryPagination.balances.page = 1

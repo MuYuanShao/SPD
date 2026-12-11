@@ -57,7 +57,8 @@ final class ProductApprovalMapper {
                 formatRecordTimestamp(rs.getTimestamp("update_time")),
                 rs.getString("spec_model"),
                 rs.getString("generic_name"),
-                rs.getString("alias_name")
+                rs.getString("alias_name"),
+                CatalogAdditionalFields.read(rs.getString("additional_fields"))
         );
     }
 
@@ -88,7 +89,7 @@ final class ProductApprovalMapper {
                 getBigDecimal(rs, "min_purchase_qty"),
                 rs.getString("purchase_unit"),
                 getBigDecimal(rs, "conversion_rate"),
-                getBigDecimal(rs, "purchase_package_qty"),
+                rs.getBigDecimal("purchase_package_qty"),
                 rs.getString("udi_code"),
                 rs.getString("registration_no"),
                 getDateString(rs, "registration_expire_date"),
@@ -126,7 +127,8 @@ final class ProductApprovalMapper {
                 formatRecordTimestamp(rs.getTimestamp("create_time")),
                 formatRecordTimestamp(rs.getTimestamp("update_time")),
                 rs.getString("generic_name"),
-                rs.getString("alias_name")
+                rs.getString("alias_name"),
+                CatalogAdditionalFields.read(rs.getString("additional_fields"))
         );
     }
 

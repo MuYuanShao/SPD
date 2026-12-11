@@ -3,6 +3,7 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vu
 import { useCatalogApprovalRefreshStore } from '../stores/catalogApprovalRefresh'
 import { useAuthStore } from '../stores/auth'
 import { csvCell, downloadCsvContent } from '../utils/downloadCsv'
+import { catalogAdditionalColumns, displayCatalogAdditionalField } from '../config/catalogAdditionalFields'
 import {
   batchUpdateHospitalProducts,
   createHospitalProduct,
@@ -57,6 +58,7 @@ function emptyProductForm(): ProductCreatePayload {
     productCode: '',
     productName: '',
     genericName: '',
+    additionalFields: undefined,
     aliasName: '',
     specModel: '',
     brand: '',
@@ -114,7 +116,6 @@ function normalizeProductNumber(value: string | number | null) {
 export function useHospitalProductManagement(options: {
   selectedCodes: Ref<string[]>
   productDialogOpen: Ref<boolean>
-  productDialogMode: Ref<ProductDialogMode>
   batchProductDialogOpen: Ref<boolean>
   actionError: Ref<string>
   actionMessage: Ref<string>
@@ -130,6 +131,7 @@ export function useHospitalProductManagement(options: {
   const batchProductSaving = ref(false)
   const productOpening = ref(false)
   const submittedApplicationNo = ref('')
+  let productDialogMode: ProductDialogMode = 'create'
   let active = true
   let openRequest = 0
   let productSnapshot = ''
@@ -162,7 +164,7 @@ export function useHospitalProductManagement(options: {
   }
   onBeforeRouteLeave(canLeave)
   onBeforeRouteUpdate((to, from) => {
-    if (to.params.code !== from.params.code) {
+    if (to.params.code !== from.params.code || to.params.productCode !== from.params.productCode) {
       if (!canLeave()) return false
       openRequest++
       productOpening.value = false
@@ -185,8 +187,10 @@ export function useHospitalProductManagement(options: {
   async function openFromRoute() {
     if (!active || route.name !== 'master-data-list' || route.params.code !== 'hospital-product-catalog') return
     if (!auth.canWrite('hospital-product-catalog')) return
-    if (typeof route.query.editProduct === 'string') await openEditProduct(route.query.editProduct, false)
-    else if (route.query.productAction === 'new') await openCreateProduct()
+    if (typeof route.query.editProduct === 'string' && route.query.editProduct.trim()) {
+      const { editProduct, ...query } = route.query
+      await router.replace({ name: 'hospital-product-edit', params: { productCode: editProduct }, query })
+    } else if (route.query.productAction === 'new') await openCreateProduct()
     else if (route.query.productAction === 'batch') {
       options.selectedCodes.value = String(route.query.codes ?? '').split(',').map(code => code.trim()).filter(Boolean)
       batchEditSelectedProducts()
@@ -217,6 +221,7 @@ export function useHospitalProductManagement(options: {
       productCode: detail.productCode,
       productName: detail.productName,
       genericName: detail.genericName ?? '',
+      additionalFields: detail.additionalFields,
       aliasName: detail.aliasName ?? '',
       specModel: detail.specModel,
       brand: detail.brand === '-' ? '' : detail.brand,
@@ -259,7 +264,7 @@ export function useHospitalProductManagement(options: {
     try {
       await loadPartnerOptions()
       if (!active || request !== openRequest) return
-      options.productDialogMode.value = 'create'
+      productDialogMode = 'create'
       productForm.value = emptyProductForm()
       originalQuotaManaged = false
       productSnapshot = JSON.stringify(productForm.value)
@@ -271,19 +276,15 @@ export function useHospitalProductManagement(options: {
     }
   }
 
-  async function openEditProduct(rowCode = options.selectedCodes.value[0], requireSelected = true) {
-    if (busy.value || !canLeave()) return
+  async function openEditProduct(rowCode: string) {
+    if (busy.value || productOpening.value || !canLeave() || !rowCode) return
     options.clearActionState()
-    if (!rowCode || (requireSelected && options.selectedCodes.value.length !== 1)) {
-      options.actionError.value = '请选择一条商品记录后再修改'
-      return
-    }
     const request = ++openRequest
     productOpening.value = true
     try {
       const [detail] = await Promise.all([fetchHospitalProductDetail(rowCode), loadPartnerOptions()])
       if (!active || request !== openRequest) return
-      options.productDialogMode.value = 'edit'
+      productDialogMode = 'edit'
       fillProductForm(detail)
       originalQuotaManaged = detail.quotaManaged
       productSnapshot = JSON.stringify(productForm.value)
@@ -308,7 +309,7 @@ export function useHospitalProductManagement(options: {
       return
     }
 
-    if (options.productDialogMode.value === 'edit' && originalQuotaManaged && !form.quotaManaged &&
+    if (productDialogMode === 'edit' && originalQuotaManaged && !form.quotaManaged &&
         !window.confirm('是否定数管理改为“否”后，将禁止后续新增定数包业务，历史已打包库存继续流转。确认提交审批吗？')) return
     productSaving.value = true
     const payload = {
@@ -322,7 +323,7 @@ export function useHospitalProductManagement(options: {
 
     try {
       const result =
-        options.productDialogMode.value === 'edit'
+        productDialogMode === 'edit'
           ? await updateHospitalProduct(form.productCode, payload)
           : await createHospitalProduct(payload)
       submittedApplicationNo.value = result.applicationNo
@@ -445,11 +446,15 @@ export function useHospitalProductManagement(options: {
       // 只保留筛选条件，去掉列表分页参数：导出要的是当前筛选下的全部数据，而不是当前页。
       const { page, size, ...filters } = options.queryParams.value
       const rows = await exportAllHospitalProducts(filters)
-      const header = HOSPITAL_EXPORT_COLUMNS.map((column) => column.label)
-      const lines = rows.map((row) =>
-        HOSPITAL_EXPORT_COLUMNS.map((column) => csvCell(row[column.prop])).join(',')
-      )
-      downloadCsvContent('医院目录导出.csv', [header.join(','), ...lines].join('\n'))
+      const header = [
+        ...HOSPITAL_EXPORT_COLUMNS.map(({ label }) => label),
+        ...catalogAdditionalColumns.map(({ label }) => label)
+      ]
+      const lines = rows.map((row) => [
+        ...HOSPITAL_EXPORT_COLUMNS.map(({ prop }) => row[prop]),
+        ...catalogAdditionalColumns.map(({ key, type }) => displayCatalogAdditionalField(row.additionalFields, key, type, ''))
+      ].map(csvCell).join(','))
+      downloadCsvContent('医院目录导出.csv', [header.map(csvCell).join(','), ...lines].join('\n'))
       options.actionMessage.value = `已导出 ${rows.length} 条医院目录数据`
     } catch (err) {
       options.actionError.value = err instanceof Error ? err.message : '导出失败'
@@ -458,6 +463,7 @@ export function useHospitalProductManagement(options: {
 
   return {
     productSaving,
+    productOpening,
     batchProductSaving,
     submittedApplicationNo,
     closeProductDialog,

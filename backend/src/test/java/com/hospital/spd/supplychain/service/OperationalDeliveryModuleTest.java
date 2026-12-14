@@ -245,13 +245,11 @@ class OperationalDeliveryModuleTest {
         mockPickedDelivery();
         mockRoute();
         when(jdbcTemplate.queryForList(contains("FROM spd_delivery_reservation"), eq(10L)))
-                .thenReturn(
-                        List.of(
-                                Map.of("reservationId", 1L, "balanceId", 501L, "batchId", 200L,
-                                        "quantity", BigDecimal.valueOf(6)),
-                                Map.of("reservationId", 2L, "balanceId", 502L, "batchId", 201L,
-                                        "quantity", BigDecimal.valueOf(4))),
-                        List.of(Map.of("reservationId", 2L, "balanceId", 502L, "quantity", BigDecimal.valueOf(4))));
+                .thenReturn(List.of(
+                        Map.of("reservationId", 1L, "balanceId", 501L, "batchId", 200L,
+                                "warehouseId", 1L, "productId", 100L, "quantity", BigDecimal.valueOf(6)),
+                        Map.of("reservationId", 2L, "balanceId", 502L, "batchId", 201L,
+                                "warehouseId", 1L, "productId", 100L, "quantity", BigDecimal.valueOf(4))));
         when(jdbcTemplate.queryForMap(contains("FROM product WHERE product_code = ?"), eq("PC001")))
                 .thenReturn(Map.of("productId", 100L));
         when(support.consumeLocked(eq(501L), eq(1L), eq(100L), eq(200L), eq(BigDecimal.valueOf(6)),
@@ -268,6 +266,8 @@ class OperationalDeliveryModuleTest {
         verify(support).receiveAvailable(eq(2L), eq(100L), eq(200L), eq(BigDecimal.valueOf(6)),
                 eq("delivery_sign_in"), eq("spd_delivery_order"), eq(10L), anyString());
         verify(support).releaseLockedToAvailable(eq(502L), eq(BigDecimal.valueOf(4)));
+        verify(jdbcTemplate).update(contains("SET quantity=?, status='signed'"), eq(BigDecimal.valueOf(6)), eq(1L));
+        verify(jdbcTemplate).update(contains("SET status='released'"), eq(2L));
         verify(jdbcTemplate).update(contains("signed_quantity"), eq(BigDecimal.valueOf(6)), eq(2L), eq("PS001"));
     }
 

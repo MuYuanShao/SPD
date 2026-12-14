@@ -85,6 +85,19 @@ class RbacAuthorizationServiceTest {
     private final RbacAuthorizationService service = new RbacAuthorizationService(jdbcTemplate);
 
     @Test
+    void warehouseEditingDoesNotGrantCrossCampusAuthorization() {
+        String path = "/api/master-data/warehouses/supply-grants";
+        stubPermissions(50L, List.of("warehouse-location-management", "warehouse-location-management:write"));
+        stubPermissions(51L, List.of("warehouse-location-management:authorize"));
+        assertThat(service.isAllowed(50L, List.of(), "GET", path + "/options")).isFalse();
+        assertThat(service.isAllowed(50L, List.of(), "POST", path)).isFalse();
+        assertThat(service.isAllowed(50L, List.of(), "PUT", path + "/1/revoke")).isFalse();
+        assertThat(service.isAllowed(51L, List.of(), "GET", path)).isTrue();
+        assertThat(service.isAllowed(51L, List.of(), "POST", path)).isTrue();
+        assertThat(service.isAllowed(51L, List.of(), "PUT", path + "/1/revoke")).isTrue();
+    }
+
+    @Test
     void labelPrinterCanReadActiveTemplatesAndPrintWithoutTemplateManagementPermission() {
         stubPermissions(50L, List.of("quota-label-unpack", "quota-package-label:print"));
         stubPermissions(51L, List.of("quota-label-unpack"));

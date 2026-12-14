@@ -782,7 +782,8 @@ public class OperationalDeliveryModule {
     private void signLooseDelivery(Long deliveryId, String productCode, Long sourceId, Long destinationId,
                                    BigDecimal deliveredQuantity, BigDecimal signedQuantity) {
         List<Map<String, Object>> reservations = jdbcTemplate.queryForList("""
-                SELECT reservation_id AS reservationId, balance_id AS balanceId, batch_id AS batchId, quantity
+                SELECT reservation_id AS reservationId, balance_id AS balanceId, batch_id AS batchId, quantity,
+                       warehouse_id AS warehouseId, product_id AS productId
                   FROM spd_delivery_reservation
                  WHERE delivery_id = ? AND status = 'reserved'
                  ORDER BY reservation_id
@@ -790,18 +791,21 @@ public class OperationalDeliveryModule {
                 """, deliveryId);
         if (!reservations.isEmpty()) {
             Long productId = ((Number) findProduct(productCode).get("productId")).longValue();
-            signReservedLoose(deliveryId, productId, sourceId, destinationId, reservations, signedQuantity);
+            signReservedLoose(deliveryId, productId, sourceId, destinationId, reservations, deliveredQuantity, signedQuantity);
             return;
         }
         signLegacyLooseDelivery(deliveryId, sourceId, destinationId, deliveredQuantity, signedQuantity);
     }
 
     private void signReservedLoose(Long deliveryId, Long productId, Long sourceId, Long destinationId,
-                                   List<Map<String, Object>> reservations, BigDecimal signedQuantity) {
+                                   List<Map<String, Object>> reservations, BigDecimal deliveredQuantity,
+                                   BigDecimal signedQuantity) {
         BigDecimal total = reservations.stream().map(row -> (BigDecimal) row.get("quantity"))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        if (signedQuantity.compareTo(total) > 0) {
-            throw new IllegalArgumentException("签收数量超过预占数量，请核对配送单");
+        if (total.compareTo(deliveredQuantity) != 0 || reservations.stream().anyMatch(row ->
+                !sourceId.equals(((Number) row.get("warehouseId")).longValue())
+                || !productId.equals(((Number) row.get("productId")).longValue()))) {
+            throw new IllegalArgumentException("预占库房、商品或数量与配送单不符，请核对原单");
         }
         BigDecimal remaining = signedQuantity;
         for (Map<String, Object> reservation : reservations) {
@@ -821,25 +825,28 @@ public class OperationalDeliveryModule {
                         """, deliveryId, eventId, sourceId, productId, batchId, take);
                 support.receiveAvailable(destinationId, productId, batchId, take,
                         "delivery_sign_in", "spd_delivery_order", deliveryId, "loose delivery signed into department");
+                // Keep the actual signed quantity positive. Only a split batch needs a second row.
                 jdbcTemplate.update("""
-                        UPDATE spd_delivery_reservation
-                           SET quantity = quantity - ?,
-                               status = CASE WHEN quantity - ? = 0 THEN 'signed' ELSE 'reserved' END,
-                               signed_at = CASE WHEN quantity - ? = 0 THEN NOW() ELSE signed_at END
-                         WHERE reservation_id = ?
-                        """, take, take, take, reservationId);
+                        UPDATE spd_delivery_reservation SET quantity=?, status='signed', signed_at=NOW()
+                         WHERE reservation_id=?
+                        """, take, reservationId);
                 remaining = remaining.subtract(take);
             }
-        }
-        List<Map<String, Object>> leftovers = jdbcTemplate.queryForList("""
-                SELECT reservation_id AS reservationId, balance_id AS balanceId, quantity
-                  FROM spd_delivery_reservation WHERE delivery_id = ? AND status = 'reserved' FOR UPDATE
-                """, deliveryId);
-        for (Map<String, Object> leftover : leftovers) {
-            support.releaseLockedToAvailable(((Number) leftover.get("balanceId")).longValue(),
-                    (BigDecimal) leftover.get("quantity"));
-            jdbcTemplate.update("UPDATE spd_delivery_reservation SET status = 'released' WHERE reservation_id = ?",
-                    ((Number) leftover.get("reservationId")).longValue());
+            BigDecimal released = reserved.subtract(take);
+            if (released.signum() > 0) {
+                support.releaseLockedToAvailable(balanceId, released);
+                if (take.signum() == 0) {
+                    jdbcTemplate.update("UPDATE spd_delivery_reservation SET status='released' WHERE reservation_id=?",
+                            reservationId);
+                } else {
+                    jdbcTemplate.update("""
+                            INSERT INTO spd_delivery_reservation
+                              (delivery_id, warehouse_id, product_id, batch_id, balance_id, quantity, status, created_at)
+                            SELECT delivery_id, warehouse_id, product_id, batch_id, balance_id, ?, 'released', created_at
+                              FROM spd_delivery_reservation WHERE reservation_id=?
+                            """, released, reservationId);
+                }
+            }
         }
     }
 

@@ -1,5 +1,8 @@
 package com.hospital.spd.supplychain.service;
 
+import com.hospital.spd.masterdata.CampusSupplyGrantRequest;
+import com.hospital.spd.masterdata.service.CampusSupplyGrantService;
+import java.time.LocalDate;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,6 +27,7 @@ class DeliveryMysqlAcceptanceTest {
     @AfterAll static void cleanup() { if (database != null) database.close(); }
     @Autowired JdbcTemplate jdbc;
     @Autowired OperationalDeliveryModule delivery;
+    @Autowired CampusSupplyGrantService grants;
     @Autowired OperationalConsumptionModule consumption;
     @Autowired OperationalClosureReadModel readModel;
     @Autowired com.hospital.spd.mobile.MobileDeliveryRepository mobileDeliveries;
@@ -72,6 +76,49 @@ class DeliveryMysqlAcceptanceTest {
         assertThat(stock(sourceId)).isEqualByComparingTo("10");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM spd_delivery_order WHERE requisition_no=?",
                 Long.class, requisitionNo)).isZero();
+    }
+
+    @Test void crossCampusGrantPinsWarehouseAndIsRecheckedAtSigning() {
+        jdbc.update("INSERT INTO campus (campus_code, campus_name) VALUES (?, ?)", code, code);
+        jdbc.update("UPDATE warehouse SET campus_name=? WHERE warehouse_id=?", code, sourceId);
+        long campus = id("SELECT campus_id FROM campus WHERE campus_code=?", code);
+        long dest = id("SELECT campus_id FROM campus WHERE campus_name='验收院区'");
+        LocalDate today = jdbc.queryForObject("SELECT CURRENT_DATE", LocalDate.class);
+        var grant = new CampusSupplyGrantRequest(sourceId, campus, dest, "warehouse", deptId,
+                targetId, today, today, code);
+        long grantId = grants.create(grant);
+        assertThatThrownBy(() -> grants.create(grant)).hasMessageContaining("已有授权");
+        assertThatThrownBy(() -> RequisitionRoute.resolveSource(jdbc, otherTargetId, sourceId))
+                .hasMessageContaining("授权");
+        String no = pickLoose(4);
+        grants.revoke(grantId);
+        assertThatThrownBy(() -> delivery.signDelivery(no)).hasMessageContaining("授权");
+        assertThat(status(no)).isEqualTo("picked");
+        assertThat(stock(targetId)).isZero();
+        grants.create(new CampusSupplyGrantRequest(sourceId, campus, dest, "department",
+                deptId, null, today, today, code));
+        delivery.signDelivery(no);
+        assertThat(stock(sourceId)).isEqualByComparingTo("6");
+        assertThat(stock(targetId)).isEqualByComparingTo("4");
+        assertThat(stock(otherTargetId)).isZero();
+    }
+
+    @Test void campusGrantDoesNotApplyBeforeStartAfterExpiryOrAcrossSourceReassignment() {
+        jdbc.update("INSERT INTO campus (campus_code, campus_name) VALUES (?, ?)", code, code);
+        jdbc.update("UPDATE warehouse SET campus_name=? WHERE warehouse_id=?", code, sourceId);
+        long campus = id("SELECT campus_id FROM campus WHERE campus_code=?", code);
+        long dest = id("SELECT campus_id FROM campus WHERE campus_name='验收院区'");
+        LocalDate today = jdbc.queryForObject("SELECT CURRENT_DATE", LocalDate.class);
+        long grantId = grants.create(new CampusSupplyGrantRequest(sourceId, campus, dest, "campus",
+                null, null, today.plusDays(1), today.plusDays(5), code));
+        assertThatThrownBy(() -> RequisitionRoute.resolveSource(jdbc, targetId, sourceId)).hasMessageContaining("授权");
+        jdbc.update("UPDATE campus_supply_grant SET valid_from=?, valid_until=? WHERE grant_id=?",
+                today.minusDays(2), today.minusDays(1), grantId);
+        assertThatThrownBy(() -> RequisitionRoute.resolveSource(jdbc, targetId, sourceId)).hasMessageContaining("授权");
+        grants.create(new CampusSupplyGrantRequest(sourceId, campus, dest, "campus", null, null, today, today, code));
+        assertThat(RequisitionRoute.resolveSource(jdbc, targetId, sourceId)).isEqualTo(sourceId);
+        jdbc.update("UPDATE warehouse SET campus_name='主院区' WHERE warehouse_id=?", sourceId);
+        assertThatThrownBy(() -> RequisitionRoute.resolveSource(jdbc, targetId, sourceId)).hasMessageContaining("授权");
     }
 
     @Test void changedDepartmentCampusStopsSigningAndKeepsDelivery() {

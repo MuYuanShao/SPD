@@ -76,10 +76,9 @@ public class DepartmentWarehouseCatalogService {
                             WHEN d.status<>1 THEN '科室已停用'
                             WHEN w.status<>1 THEN '库房已停用'
                             WHEN w.dept_id IS NULL OR w.dept_id<>dwc.dept_id THEN '库房归属已变更'
-                            WHEN NOT EXISTS (SELECT 1 FROM campus a WHERE a.campus_name=w.campus_name
+                            WHEN TRIM(w.campus_name)='' OR NOT EXISTS (SELECT 1 FROM campus a WHERE a.campus_name=w.campus_name
                                               AND a.deleted=0 AND a.status=1) THEN '所属院区不可用'
-                            WHEN NOT (w.warehouse_type='central' OR w.warehouse_type LIKE '%一级%'
-                                 OR w.warehouse_type LIKE '%中心%' OR COALESCE(d.campus_name=w.campus_name,0))
+                            WHEN NOT COALESCE(d.campus_name=w.campus_name,0)
                                  THEN '科室与库房院区不符'
                             ELSE '可用' END AS availability,
                        DATE_FORMAT(dwc.create_time, '%Y-%m-%d %H:%i:%s') AS createTime,
@@ -252,8 +251,7 @@ public class DepartmentWarehouseCatalogService {
                     JOIN sys_dept d ON d.dept_id=c.dept_id AND d.status=1 AND d.deleted=0
                     JOIN campus a ON a.campus_name=w.campus_name AND a.status=1 AND a.deleted=0
                     WHERE c.catalog_id IN (%s) AND c.deleted=0
-                      AND (w.warehouse_type='central' OR w.warehouse_type LIKE '%%一级%%' OR w.warehouse_type LIKE '%%中心%%'
-                           OR d.campus_name=w.campus_name) FOR UPDATE
+                      AND TRIM(w.campus_name)<>'' AND d.campus_name=w.campus_name FOR UPDATE
                     """.formatted(placeholders(ids.size())), Long.class, ids.toArray());
             if (!eligible.containsAll(ids)) throw new IllegalArgumentException("目录关联的院区、科室、库房或商品不可用，不能启用");
         }
@@ -366,8 +364,7 @@ public class DepartmentWarehouseCatalogService {
                  WHERE w.warehouse_name=? AND w.deleted=0 AND w.status=1
                    AND EXISTS (SELECT 1 FROM campus c WHERE c.campus_name=w.campus_name AND c.deleted=0 AND c.status=1)
                    AND EXISTS (SELECT 1 FROM sys_dept d WHERE d.dept_id=w.dept_id AND d.deleted=0 AND d.status=1
-                        AND (w.warehouse_type='central' OR w.warehouse_type LIKE '%一级%' OR w.warehouse_type LIKE '%中心%'
-                             OR d.campus_name=w.campus_name))
+                        AND TRIM(w.campus_name)<>'' AND d.campus_name=w.campus_name)
                  LIMIT 2
                 """, warehouseName.trim(), "库房未启用、院区无效或科室归属异常");
         Long warehouseId = ((Number) warehouse.get("warehouse_id")).longValue();

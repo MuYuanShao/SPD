@@ -155,8 +155,9 @@ public class OperationalClosureController {
     }
 
     @PutMapping("/deliveries/{deliveryNo}/sign")
-    public ApiResponse<Map<String, Object>> signDelivery(@PathVariable String deliveryNo) {
-        return ApiResponse.ok(service.signDelivery(deliveryNo));
+    public ApiResponse<Map<String, Object>> signDelivery(@PathVariable String deliveryNo,
+                                                         @RequestBody(required = false) Map<String, Object> body) {
+        return ApiResponse.ok(service.signDelivery(deliveryNo, body));
     }
 
     @PostMapping("/consumptions")

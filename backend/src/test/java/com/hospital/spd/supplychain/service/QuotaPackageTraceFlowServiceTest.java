@@ -9,6 +9,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.PreparedStatementCreator;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -21,6 +23,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -29,6 +32,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
 class QuotaPackageTraceFlowServiceTest {
 
     @Mock
@@ -74,6 +78,12 @@ class QuotaPackageTraceFlowServiceTest {
         when(jdbcTemplate.queryForMap(contains("WHERE qpl.label_id = ?"), eq(8L))).thenReturn(label);
         when(jdbcTemplate.queryForList(contains("FROM quota_package_label_source"), eq(8L)))
                 .thenReturn(List.of(Map.of("batchId", 300L, "sourceQty", BigDecimal.TEN)));
+        when(jdbcTemplate.queryForObject(contains("SELECT warehouse_type FROM warehouse"), eq(String.class), eq(20L)))
+                .thenReturn("二级库");
+        when(jdbcTemplate.queryForList(contains("warehouse_type = 'tertiary'"), eq(Long.class), eq(10L)))
+                .thenReturn(List.of(30L));
+        when(support.receiveAvailable(eq(30L), eq(100L), eq(300L), eq(BigDecimal.TEN), eq("tertiary_in"),
+                eq("department_consumption"), eq(77L), anyString())).thenReturn(902L);
         when(support.nextNo(DocumentKind.DEPARTMENT_CONSUMPTION)).thenReturn("XH001");
         when(support.nextNo(DocumentKind.UDI_TRACE_EVENT)).thenReturn("UT001");
         mockGeneratedKey(77L);
@@ -95,7 +105,9 @@ class QuotaPackageTraceFlowServiceTest {
                 new com.hospital.spd.common.service.InventoryEventCommand.TraceLink(88L, "quota_package", BigDecimal.TEN))));
         verify(jdbcTemplate).update(contains("INSERT INTO department_consumption_item"),
                 eq(77L), eq(100L), eq(300L), eq(88L), eq(BigDecimal.TEN), eq(BigDecimal.valueOf(2)),
-                eq(BigDecimal.valueOf(20)));
+                eq(BigDecimal.valueOf(20)), eq(30L), eq(902L));
+        verify(support).receiveAvailable(eq(30L), eq(100L), eq(300L), eq(BigDecimal.TEN), eq("tertiary_in"),
+                eq("department_consumption"), eq(77L), anyString());
         verify(jdbcTemplate).update(contains("UPDATE udi_trace_code"),
                 eq("consumed"), eq("consumed"), eq("Department Warehouse"), eq("Surgery"),
                 eq("nurse01"), eq("定数包扫码消耗"), eq(88L));

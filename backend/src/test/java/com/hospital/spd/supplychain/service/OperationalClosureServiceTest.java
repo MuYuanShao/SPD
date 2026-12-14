@@ -249,6 +249,8 @@ class OperationalClosureServiceTest {
                 .thenReturn(List.of(Map.of("deptId", 10L, "deptCode", "SURG", "deptName", "外科")));
         when(jdbcTemplate.queryForList(contains("SELECT warehouse_id FROM warehouse"),
                 eq(Long.class), eq("外科库"))).thenReturn(List.of(20L));
+        when(jdbcTemplate.queryForList(contains("FROM warehouse target"),
+                eq(Long.class), eq(20L), eq(10L))).thenReturn(List.of(30L));
 
         // findProduct
         when(jdbcTemplate.queryForMap(contains("FROM product WHERE product_code = ?"), anyString()))
@@ -381,7 +383,8 @@ class OperationalClosureServiceTest {
                 .containsEntry("amount", BigDecimal.valueOf(150));
         verify(jdbcTemplate).update(contains("INSERT INTO department_consumption_item"),
                 eq(88L), eq(100L), eq(200L), eq(BigDecimal.valueOf(10)),
-                eq(BigDecimal.valueOf(15)), eq(BigDecimal.valueOf(150)), isNull());
+                eq(BigDecimal.valueOf(15)), eq(BigDecimal.valueOf(150)), isNull(),
+                isNull(), isNull());
     }
 
     @Test

@@ -34,6 +34,12 @@ type PickingRecord = Record<string, unknown> & { labelCodes: string[] }
 const rows = ref<PickingRecord[]>([])
 const labelDetailOpen = ref(false)
 const labelDetail = ref<PickingRecord>()
+const signDialogOpen = ref(false)
+const signRow = ref<PickingRecord>()
+const signQuantity = ref(1)
+const signLabelNos = ref<string[]>([])
+const signUniqueCodes = ref<string[]>([])
+const signSubmitting = ref(false)
 const page = ref(1)
 const size = ref(20)
 const total = ref(0)
@@ -135,16 +141,53 @@ function showLabelDetail(row: PickingRecord) {
 async function confirmReceipt(row: PickingRecord) {
   const deliveryNo = String(row.bizNo || '')
   if (!deliveryNo || row.status !== 'picked' || signingNo.value || !auth.canWrite('picking-delivery')) return
+  signRow.value = row
+  signQuantity.value = Number(row.quantity || 1)
+  signLabelNos.value = [...(row.labelCodes || [])]
+  signUniqueCodes.value = [...((row.uniqueCodes as string[] | undefined) || [])]
+  signDialogOpen.value = true
+}
 
+async function submitSign() {
+  const row = signRow.value
+  if (!row) return
+  const deliveryNo = String(row.bizNo || '')
+  if (!deliveryNo) return
+  const type = String(row.deliveryType || '')
+  const payload: Record<string, unknown> = {}
+  if (type === 'loose') {
+    const quantity = Number(signQuantity.value)
+    if (!Number.isInteger(quantity) || quantity <= 0 || quantity > Number(row.quantity || 0)) {
+      notify.error('签收数量必须为正整数，且不能超过配送数量')
+      return
+    }
+    payload.signedQuantity = quantity
+  } else if (type === 'package') {
+    if (signLabelNos.value.length === 0) {
+      notify.error('请至少选择一个签收的定数包标签')
+      return
+    }
+    payload.labelNos = signLabelNos.value
+  } else if (type === 'unique_code') {
+    if (signUniqueCodes.value.length === 0) {
+      notify.error('请至少选择一个签收的高值唯一码')
+      return
+    }
+    payload.uniqueCodes = signUniqueCodes.value
+  }
+  if (signingNo.value) return
   signingNo.value = deliveryNo
+  signSubmitting.value = true
   try {
-    const result = await signDelivery(deliveryNo)
+    const result = await signDelivery(deliveryNo, payload)
+    signDialogOpen.value = false
     await loadRecords()
-    notify.success(`配送已签收：${result.deliveryNo}`)
+    notify.success(`配送已签收：${result.deliveryNo}${result.signedQuantity ? `，签收数量 ${result.signedQuantity}` : ''}`)
   } catch (error) {
     notify.error(error instanceof Error ? error.message : '配送签收失败，请重试')
   } finally {
     signingNo.value = ''
+    signSubmitting.value = false
   }
 }
 
@@ -522,6 +565,34 @@ ref="pickingRecordsColSettingsPopRef"
       </MdDataTableCard>
     </section>
 
+    <el-dialog v-model="signDialogOpen" title="确认签收" width="min(560px, 92vw)" append-to-body destroy-on-close>
+      <template v-if="signRow">
+        <p class="label-detail-summary">配送单 {{ signRow.bizNo }} · {{ signRow.productName || '' }} · 配送数量 {{ signRow.quantity }}</p>
+        <label v-if="signRow.deliveryType === 'loose'" class="sign-field">
+          <span>本次签收数量</span>
+          <input v-model.number="signQuantity" type="number" min="1" step="1" />
+        </label>
+        <div v-else-if="signRow.deliveryType === 'package'" class="sign-options">
+          <p>选择本次签收的定数包标签：</p>
+          <label v-for="code in signRow.labelCodes" :key="code" class="sign-check">
+            <input v-model="signLabelNos" type="checkbox" :value="code" /> <code>{{ code }}</code>
+          </label>
+        </div>
+        <div v-else-if="signRow.deliveryType === 'unique_code'" class="sign-options">
+          <p>选择本次签收的高值唯一码：</p>
+          <label v-for="code in (signRow.uniqueCodes as string[] | undefined) || []" :key="code" class="sign-check">
+            <input v-model="signUniqueCodes" type="checkbox" :value="code" /> <code>{{ code }}</code>
+          </label>
+        </div>
+      </template>
+      <template #footer>
+        <div class="sign-footer">
+          <SpdButton label="取消" tone="neutral" :disabled="signSubmitting" @click="signDialogOpen = false"></SpdButton>
+          <SpdButton label="确认签收" tone="primary" :disabled="signSubmitting" @click="submitSign"></SpdButton>
+        </div>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="labelDetailOpen" title="定数包码详情" width="min(560px, 92vw)" append-to-body destroy-on-close>
       <template v-if="labelDetail">
         <p class="label-detail-summary">配送单号 {{ labelDetail.bizNo || '-' }} · 共 {{ labelDetail.labelCodes.length }} 个</p>
@@ -537,6 +608,12 @@ ref="pickingRecordsColSettingsPopRef"
 </template>
 
 <style scoped>
+.sign-field { display: grid; gap: 6px; margin: 12px 0; }
+.sign-field input { width: 160px; height: 34px; padding: 0 8px; border: 1px solid var(--el-border-color); border-radius: 4px; }
+.sign-options { display: grid; gap: 8px; max-height: 320px; overflow: auto; }
+.sign-options p { margin: 0 0 4px; color: var(--el-text-color-regular); }
+.sign-check { display: flex; align-items: center; gap: 8px; }
+.sign-footer { display: flex; justify-content: flex-end; gap: 8px; }
 .record-table-title {
   display: flex;
   align-items: center;

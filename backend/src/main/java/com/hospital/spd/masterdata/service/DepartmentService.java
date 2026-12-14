@@ -185,8 +185,12 @@ public class DepartmentService {
                   FROM warehouse w
                   LEFT JOIN sys_dept d ON d.dept_id = w.dept_id AND d.deleted = 0
                  WHERE w.deleted = 0
+                   AND (w.dept_id = ? OR EXISTS (
+                       SELECT 1 FROM sys_dept owner JOIN campus ca ON ca.campus_name=owner.campus_name
+                        WHERE owner.dept_id=? AND owner.campus_name=w.campus_name AND TRIM(w.campus_name)<>''
+                          AND owner.deleted=0 AND owner.status=1 AND ca.deleted=0 AND ca.status=1))
                  ORDER BY selected DESC, w.warehouse_id DESC
-                """, deptId);
+                """, deptId, deptId, deptId);
     }
 
     @Transactional
@@ -251,7 +255,6 @@ public class DepartmentService {
         Long conflicts = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM warehouse w JOIN sys_dept d ON d.dept_id = w.dept_id
                  WHERE d.dept_code = ? AND w.deleted = 0 AND COALESCE(w.campus_name, '') <> ?
-                   AND (w.warehouse_type='department' OR w.warehouse_type LIKE '%二级%' OR w.warehouse_type LIKE '%三级%' OR w.warehouse_type LIKE '%科室库%')
                 """, Long.class, deptCode, campusName.trim());
         if (conflicts != null && conflicts > 0) {
             throw new IllegalArgumentException("关联收货库房与所选院区不一致，请先调整库房关联");

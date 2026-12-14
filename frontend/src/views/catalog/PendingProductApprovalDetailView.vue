@@ -68,7 +68,7 @@ const resubmitForm = reactive({
   minPurchaseQty: 1,
   purchaseUnit: '',
   conversionRate: 1,
-  purchasePackageQty: null as number | null,
+  purchasePackageQty: 1 as number | null,
   udiCode: '',
   registrationNo: '',
   registrationExpireDate: '',
@@ -158,7 +158,7 @@ const editForm = reactive({
   minPurchaseQty: 1,
   purchaseUnit: '',
   conversionRate: 1,
-  purchasePackageQty: null as number | null,
+  purchasePackageQty: 1 as number | null,
   udiCode: '',
   registrationNo: '',
   registrationExpireDate: '',
@@ -216,7 +216,7 @@ function initEditForm() {
   editForm.minPurchaseQty = Number(d.minPurchaseQty || 1)
   editForm.purchaseUnit = d.purchaseUnit || ''
   editForm.conversionRate = Number(d.conversionRate || 1)
-  editForm.purchasePackageQty = d.purchasePackageQty === null || d.purchasePackageQty === undefined ? null : Number(d.purchasePackageQty)
+  editForm.purchasePackageQty = Number(d.purchasePackageQty ?? 1)
   editForm.udiCode = d.udiCode || ''
   editForm.registrationNo = d.registrationNo || ''
   editForm.registrationExpireDate = d.registrationExpireDate === '-' ? '' : d.registrationExpireDate
@@ -527,10 +527,7 @@ function openResubmitModal() {
     minPurchaseQty: Number(detail.value.minPurchaseQty || 1),
     purchaseUnit: detail.value.purchaseUnit || '',
     conversionRate: Number(detail.value.conversionRate || 1),
-    purchasePackageQty:
-      detail.value.purchasePackageQty === null || detail.value.purchasePackageQty === undefined
-        ? null
-        : Number(detail.value.purchasePackageQty),
+    purchasePackageQty: Number(detail.value.purchasePackageQty ?? 1),
     udiCode: detail.value.udiCode || '',
     registrationNo: detail.value.registrationNo || '',
     registrationExpireDate: detail.value.registrationExpireDate === '-' ? '' : detail.value.registrationExpireDate,
@@ -780,6 +777,7 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
                     :type="f.inputType || 'text'"
                     :maxlength="f.key === 'genericName' ? 100 : f.key === 'aliasName' ? 150 : undefined"
                     :step="f.inputType === 'number' ? (['minPurchaseQty', 'conversionRate', 'purchasePackageQty'].includes(f.key) ? '1' : '0.0001') : undefined"
+                    :min="f.inputType === 'number' && ['minPurchaseQty', 'conversionRate', 'purchasePackageQty'].includes(f.key) ? 1 : undefined"
                   />
                 </div>
               </div>
@@ -1002,8 +1000,8 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
             </label>
             <label><span>单位</span><input :disabled="submitting || saving || !canChangeField('unit')" v-model.trim="resubmitForm.unit" required /></label>
             <label><span>采购价</span><input :disabled="submitting || saving || !canChangeField('purchasePrice')" v-model.number="resubmitForm.purchasePrice" type="number" min="0" step="0.0001" /></label>
-            <label><span>中包装数量</span><input v-integer-quantity :disabled="submitting || saving || !canChangeField('conversionRate')" v-model.number="resubmitForm.conversionRate" type="number" min="0" step="1" /></label>
-            <label><span>采购包装数量</span><input v-integer-quantity :disabled="submitting || saving || !canChangeField('purchasePackageQty')" v-model.number="resubmitForm.purchasePackageQty" type="number" min="0" step="1" /></label>
+            <label><span>中包装数量</span><input v-integer-quantity :disabled="submitting || saving || !canChangeField('conversionRate')" v-model.number="resubmitForm.conversionRate" type="number" min="1" step="1" /></label>
+            <label><span>采购包装数量</span><input v-integer-quantity :disabled="submitting || saving || !canChangeField('purchasePackageQty')" v-model.number="resubmitForm.purchasePackageQty" type="number" min="1" step="1" /></label>
             <label><span>注册证号</span><input :disabled="submitting || saving || !canChangeField('registrationNo')" v-model.trim="resubmitForm.registrationNo" /></label>
             <label>
               <span>注册证有效期</span>

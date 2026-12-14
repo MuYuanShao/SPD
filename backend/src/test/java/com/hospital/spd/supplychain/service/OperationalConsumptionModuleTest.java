@@ -100,7 +100,9 @@ class OperationalConsumptionModuleTest {
         verify(support).consumeAvailableFifo(eq(20L), eq(100L), eq(BigDecimal.TEN),
                 eq("department_consumption_out"), eq("department_consumption"), eq(88L), anyString());
         verify(jdbcTemplate).update(contains("INSERT INTO department_consumption_item"),
-                eq(88L), eq(100L), eq(300L), eq(BigDecimal.TEN), eq(BigDecimal.valueOf(15)), eq(BigDecimal.valueOf(150)), eq(77L));
+                eq(88L), eq(100L), eq(300L), eq(BigDecimal.TEN), eq(BigDecimal.valueOf(15)),
+                eq(BigDecimal.valueOf(150)), eq(77L), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.isNull());
         var creator = org.mockito.ArgumentCaptor.forClass(PreparedStatementCreator.class);
         verify(jdbcTemplate).update(creator.capture(), any(KeyHolder.class));
         var connection = org.mockito.Mockito.mock(java.sql.Connection.class);
@@ -116,6 +118,89 @@ class OperationalConsumptionModuleTest {
                 "deptName", "Surgery", "warehouseName", "Department Warehouse", "productCode", "PC001")))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("quantity is required");
+    }
+
+    @Test
+    void transfersLooseConsumptionToTertiaryWarehouseWhenConfigured() throws Exception {
+        mockExistingDepartment(20L);
+        mockProduct(BigDecimal.valueOf(15));
+        when(jdbcTemplate.queryForList(contains("warehouse_type = 'tertiary'"), eq(Long.class), eq(20L)))
+                .thenReturn(List.of(30L));
+        when(support.consumeAvailableFifo(eq(20L), eq(100L), eq(BigDecimal.TEN), anyString(), anyString(), anyLong(), anyString()))
+                .thenReturn(List.of(new SupplyChainSupport.InventoryDeduction(300L, BigDecimal.TEN, BigDecimal.valueOf(15), 77L)));
+        when(support.receiveAvailable(eq(30L), eq(100L), eq(300L), eq(BigDecimal.TEN), eq("tertiary_in"),
+                eq("department_consumption"), eq(88L), anyString())).thenReturn(902L);
+        when(support.nextNo(DocumentKind.DEPARTMENT_CONSUMPTION)).thenReturn("XH20260601001");
+        mockGeneratedKey(88L);
+
+        module.createConsumption(Map.of(
+                "deptName", "Surgery",
+                "warehouseName", "Department Warehouse",
+                "productCode", "PC001",
+                "quantity", BigDecimal.TEN
+        ));
+
+        verify(jdbcTemplate).update(contains("INSERT INTO department_consumption_item"),
+                eq(88L), eq(100L), eq(300L), eq(BigDecimal.TEN), eq(BigDecimal.valueOf(15)),
+                eq(BigDecimal.valueOf(150)), eq(77L), eq(30L), eq(902L));
+    }
+
+    @Test
+    void registersHighValueTakeOutToTertiaryWithoutSettlement() throws Exception {
+        mockExistingDepartment(20L);
+        when(jdbcTemplate.queryForList(contains("warehouse_type = 'tertiary'"), eq(Long.class), eq(20L)))
+                .thenReturn(List.of(30L));
+        when(jdbcTemplate.queryForMap(contains("FROM product WHERE product_code = ?"), anyString()))
+                .thenReturn(Map.of("productId", 100L, "productCode", "HV001", "productName", "High Value",
+                        "unit", "piece", "purchasePrice", BigDecimal.valueOf(500), "highValue", 1));
+        when(jdbcTemplate.queryForList(contains("tc.unique_code IN"), any(Object[].class)))
+                .thenReturn(List.of(Map.of("traceCodeId", 501L, "uniqueCode", "U1", "batchId", 300L,
+                        "warehouseId", 20L, "lifecycleStatus", "signed")));
+        when(jdbcTemplate.queryForList(contains("tc.trace_code_id IN"), any(Object[].class)))
+                .thenReturn(List.of(Map.of("traceCodeId", 501L, "uniqueCode", "U1", "batchId", 300L,
+                        "lifecycleStatus", "signed")));
+        when(support.transferSpecificBatch(eq(20L), eq(30L), eq(100L), eq(300L), eq(BigDecimal.ONE),
+                eq("department_consumption"), eq(88L), anyString()))
+                .thenReturn(new SupplyChainSupport.InventoryDeduction(300L, BigDecimal.ONE, BigDecimal.valueOf(500)));
+        when(support.nextNo(DocumentKind.DEPARTMENT_CONSUMPTION)).thenReturn("XH20260601002");
+        when(support.nextNo(DocumentKind.UDI_TRACE_EVENT)).thenReturn("UT001");
+        mockGeneratedKey(88L);
+
+        Map<String, Object> result = module.createConsumption(Map.of(
+                "deptName", "Surgery",
+                "warehouseName", "Department Warehouse",
+                "productCode", "HV001",
+                "quantity", BigDecimal.ONE,
+                "uniqueCode", "U1"
+        ));
+
+        assertThat(result)
+                .containsEntry("status", "tertiary_transfer")
+                .containsEntry("tertiaryWarehouseId", 30L)
+                .containsEntry("settlementEligible", false);
+        verify(support).transferSpecificBatch(eq(20L), eq(30L), eq(100L), eq(300L), eq(BigDecimal.ONE),
+                eq("department_consumption"), eq(88L), anyString());
+    }
+
+    @Test
+    void returnsExistingConsumptionForRepeatedOperationId() {
+        when(jdbcTemplate.queryForList(contains("WHERE c.operation_id = ?"), eq("OP-1")))
+                .thenReturn(List.of(Map.of("consumptionNo", "XH001", "status", "confirmed",
+                        "amount", BigDecimal.valueOf(150))));
+
+        Map<String, Object> result = module.createConsumption(Map.of(
+                "deptName", "Surgery",
+                "warehouseName", "Department Warehouse",
+                "productCode", "PC001",
+                "quantity", BigDecimal.TEN,
+                "operationId", "OP-1"
+        ));
+
+        assertThat(result)
+                .containsEntry("consumptionNo", "XH001")
+                .containsEntry("status", "confirmed")
+                .containsEntry("idempotent", true);
+        verify(support, never()).consumeAvailableFifo(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test

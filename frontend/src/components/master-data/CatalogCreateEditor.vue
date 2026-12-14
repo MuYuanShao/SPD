@@ -164,7 +164,7 @@ function fieldStep(item: CreateEditorField) {
               </select>
               <input v-else :aria-label="item.label" :type="item.type" :value="fieldValue(item)"
                 :disabled="saving" :readonly="item.locked?.()" :required="item.required" :step="fieldStep(item)" :max="item.max"
-                :min="item.type === 'number' ? 0 : undefined" :maxlength="item.maxlength"
+                :min="item.type === 'number' ? (['minPurchaseQty', 'conversionRate', 'purchasePackageQty'].includes(item.key) ? 1 : 0) : undefined" :maxlength="item.maxlength"
                 :placeholder="item.key === 'productCode' ? '留空时使用招采子编码或系统自动编码' : undefined"
                 @input="updateField(item, $event)" />
             </dd>

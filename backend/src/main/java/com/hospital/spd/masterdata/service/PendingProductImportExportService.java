@@ -115,7 +115,7 @@ public class PendingProductImportExportService {
                 string(row,column(c,6,"供应商"),""), string(row,column(c,7,"单位"),"支"),
                 decimal(row,column(c,8,"采购价"),BigDecimal.ZERO), decimal(row,column(c,9,"零售价"),null),
                 decimal(row,column(c,10,"最小采购量"),BigDecimal.ONE), string(row,column(c,11,"采购单位"),""),
-                decimal(row,column(c,12,"换算系数","中包装数量"),BigDecimal.ONE), null,
+                decimal(row,column(c,12,"换算系数","中包装数量"),BigDecimal.ONE), BigDecimal.ONE,
                 string(row,column(c,13,"UDI编码","UDI 编码"),""), string(row,column(c,14,"注册证号"),""),
                 string(row,column(c,15,"注册证有效期"),""), string(row,column(c,16,"生产许可证号"),""),
                 string(row,column(c,17,"经营许可证号"),""), bool(row,column(c,23,"是否带量"),false),

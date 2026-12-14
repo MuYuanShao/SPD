@@ -169,6 +169,14 @@ class WarehouseServiceTest {
     @DisplayName("创建库房 createWarehouse()")
     class CreateWarehouseTest {
 
+        @Test
+        void centralWarehouseCannotBindDepartmentFromAnotherCampus() {
+            when(jdbcTemplate.queryForList(contains("dept_id FROM sys_dept"), eq(Long.class), eq("药剂科")))
+                    .thenReturn(List.of(100L));
+            assertThatThrownBy(() -> service.createWarehouse(validRequest())).hasMessageContaining("同一院区");
+            verify(jdbcTemplate, never()).update(contains("INSERT INTO warehouse"), any(Object[].class));
+        }
+
         private WarehouseUpsertRequest validRequest() {
             return new WarehouseUpsertRequest(
                     "WH001", "中心库", "一级库",
@@ -182,6 +190,8 @@ class WarehouseServiceTest {
             WarehouseUpsertRequest request = validRequest();
 
             // mock findIdByName for deptName
+            when(jdbcTemplate.queryForObject(contains("SELECT COUNT(*) FROM sys_dept"),
+                    eq(Long.class), eq(100L), eq("主院区"))).thenReturn(1L);
             doReturn(List.of(100L)).when(jdbcTemplate).queryForList(
                     argThat(sql -> ((String) sql).contains("dept_id FROM sys_dept")),
                     eq(Long.class), anyString());
@@ -252,7 +262,7 @@ class WarehouseServiceTest {
             when(jdbcTemplate.queryForObject(contains("SELECT COUNT(*) FROM sys_dept"),
                     eq(Long.class), eq(100L), eq("主院区"))).thenReturn(1L);
             when(jdbcTemplate.queryForObject(contains("warehouse_code <> ?"),
-                    eq(Long.class), eq("主院区"), eq("WH002"))).thenReturn(0L);
+                    eq(Long.class), eq("主院区"), eq(100L), eq("WH002"), eq("WH002"))).thenReturn(0L);
 
             assertThatThrownBy(() -> service.createWarehouse(request))
                     .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("先在所属院区建立并启用一级库");
@@ -285,6 +295,8 @@ class WarehouseServiceTest {
                     "主院区", "手术室", true, "耗材", 1,
                     List.of("P001", "P002")
             );
+            when(jdbcTemplate.queryForObject(contains("SELECT COUNT(*) FROM sys_dept"),
+                    eq(Long.class), eq(100L), eq("主院区"))).thenReturn(1L);
             doReturn(List.of(100L)).when(jdbcTemplate).queryForList(
                     argThat(sql -> ((String) sql).contains("dept_id FROM sys_dept")),
                     eq(Long.class), eq("手术室"));

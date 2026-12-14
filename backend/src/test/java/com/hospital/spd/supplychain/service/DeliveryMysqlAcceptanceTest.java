@@ -35,7 +35,8 @@ class DeliveryMysqlAcceptanceTest {
     @BeforeEach void fixture() {
         code = "DA-" + UUID.randomUUID().toString().replace("-", "");
         sourceName = code;
-        jdbc.update("INSERT INTO sys_dept (dept_code, dept_name) VALUES (?, '配送验收科室')", code);
+        jdbc.update("INSERT IGNORE INTO campus (campus_code, campus_name) VALUES ('DELIVERY-TEST', '验收院区')");
+        jdbc.update("INSERT INTO sys_dept (dept_code, dept_name, campus_name) VALUES (?, '配送验收科室', '验收院区')", code);
         deptId = id("SELECT dept_id FROM sys_dept WHERE dept_code = ?", code);
         jdbc.update("INSERT INTO product_category (category_code, category_name, level) VALUES (?, '验收分类', 1)", code);
         long category = id("SELECT category_id FROM product_category WHERE category_code = ?", code);
@@ -62,6 +63,23 @@ class DeliveryMysqlAcceptanceTest {
         assertThat(stock(targetId)).isEqualByComparingTo("4");
         assertThat(stock(otherTargetId)).isZero();
         assertThat(events(no, "delivery_sign_in")).isEqualTo(1);
+    }
+
+    @Test void crossCampusSourceCannotDeductInventory() {
+        jdbc.update("INSERT INTO campus (campus_code, campus_name) VALUES (?, ?)", requisitionNo, requisitionNo);
+        jdbc.update("UPDATE warehouse SET campus_name=? WHERE warehouse_id=?", requisitionNo, sourceId);
+        assertThatThrownBy(() -> pickLoose(4)).hasMessageContaining("同属启用院区");
+        assertThat(stock(sourceId)).isEqualByComparingTo("10");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM spd_delivery_order WHERE requisition_no=?",
+                Long.class, requisitionNo)).isZero();
+    }
+
+    @Test void changedDepartmentCampusStopsSigningAndKeepsDelivery() {
+        String no = pickLoose(4);
+        jdbc.update("UPDATE sys_dept SET campus_name=NULL WHERE dept_id=?", deptId);
+        assertThatThrownBy(() -> delivery.signDelivery(no)).hasMessageContaining("同属启用院区");
+        assertThat(stock(targetId)).isZero();
+        assertThat(status(no)).isEqualTo("picked");
     }
 
     @Test void sourceDepletedByPickingCanStillBeSigned() {
@@ -189,6 +207,49 @@ class DeliveryMysqlAcceptanceTest {
                 """, String.class, labelId)).isEqualTo("urgent");
     }
 
+    @Test void partialSigningSendsSignedQuantityToDepartmentAndReleasesTheRest() {
+        String no = pickLoose(4);
+        assertThat(stock(sourceId)).isEqualByComparingTo("6");
+
+        delivery.signDelivery(no, Map.of("signedQuantity", 2));
+
+        assertThat(stock(sourceId)).isEqualByComparingTo("8");
+        assertThat(stock(targetId)).isEqualByComparingTo("2");
+        assertThat(jdbc.queryForObject(
+                "SELECT signed_quantity FROM spd_delivery_order WHERE delivery_no = ?", BigDecimal.class, no))
+                .isEqualByComparingTo("2");
+        assertThat(jdbc.queryForObject("""
+                SELECT COALESCE(SUM(r.quantity), 0) FROM spd_delivery_reservation r
+                  JOIN spd_delivery_order d ON d.delivery_id = r.delivery_id
+                 WHERE d.delivery_no = ? AND r.status = 'released'
+                """, BigDecimal.class, no)).isEqualByComparingTo("2");
+        assertThat(events(no, "delivery_loose_out")).isEqualTo(1);
+    }
+
+    @Test void departmentConsumptionSettlesAndMovesEquivalentLooseStockToTertiary() {
+        settleOnDepartmentConsumption();
+        delivery.signDelivery(pickLoose(4));
+        long tertiary = warehouse(code + "-T", "三级库", deptId);
+
+        var result = consumption.createConsumption(Map.of(
+                "deptName", "配送验收科室", "warehouseName", code + "-B",
+                "productCode", code, "quantity", BigDecimal.valueOf(2)));
+
+        assertThat(stock(targetId)).isEqualByComparingTo("2");
+        assertThat(stock(tertiary)).isEqualByComparingTo("2");
+        assertThat(id("""
+                SELECT COUNT(*) FROM department_consumption_item i
+                  JOIN department_consumption c ON c.consumption_id = i.consumption_id
+                 WHERE c.consumption_no = ? AND i.tertiary_warehouse_id = ? AND i.tertiary_in_event_id IS NOT NULL
+                """, result.get("consumptionNo"), tertiary)).isEqualTo(1);
+        assertThat(id("""
+                SELECT COUNT(*) FROM settlement_bill_item si
+                  JOIN department_consumption_item i ON i.item_id = si.source_biz_id
+                  JOIN department_consumption c ON c.consumption_id = i.consumption_id
+                 WHERE si.source_biz_type = 'department_consumption_item' AND c.consumption_no = ?
+                """, result.get("consumptionNo"))).isEqualTo(1);
+    }
+
     private void settleOnDepartmentConsumption() {
         jdbc.update("""
                 INSERT INTO supplier (supplier_code, supplier_name, credit_code, supplier_type, contact_name, contact_phone)
@@ -210,7 +271,7 @@ class DeliveryMysqlAcceptanceTest {
     @Test void changedDestinationIsRejectedWithoutSubstitutingAnotherDepartmentWarehouse() {
         String no = pickLoose(4);
         jdbc.update("UPDATE warehouse SET status = 0 WHERE warehouse_id = ?", targetId);
-        assertThatThrownBy(() -> delivery.signDelivery(no)).hasMessageContaining("目标库无效");
+        assertThatThrownBy(() -> delivery.signDelivery(no)).hasMessageContaining("同属启用院区");
         assertThat(stock(targetId)).isZero();
         assertThat(stock(otherTargetId)).isZero();
         assertThat(events(no, "delivery_sign_in")).isZero();

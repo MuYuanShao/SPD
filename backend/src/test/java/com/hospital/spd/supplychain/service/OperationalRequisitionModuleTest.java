@@ -50,7 +50,7 @@ class OperationalRequisitionModuleTest {
                 .thenReturn(Map.of("deptId", 10L, "deptCode", "SURG", "deptName", "Surgery"));
         lenient().when(jdbcTemplate.queryForList(contains("WHERE warehouse_id = ?"), eq(Long.class), eq(20L)))
                 .thenReturn(List.of(20L));
-        lenient().when(jdbcTemplate.queryForList(contains("warehouse_type LIKE '%中心%'"), eq(Long.class), eq(30L), eq(20L)))
+        lenient().when(jdbcTemplate.queryForList(contains("warehouse_type LIKE '%中心%'"), eq(Long.class), eq(20L), eq(10L), eq(30L)))
                 .thenReturn(List.of(30L));
     }
 
@@ -130,6 +130,43 @@ class OperationalRequisitionModuleTest {
                 eq(99L), eq(100L), eq(BigDecimal.valueOf(5)), eq("loose"),
                 isNull(), isNull(), isNull(), isNull(), isNull(), eq("piece"), eq(BigDecimal.TEN),
                 eq(BigDecimal.valueOf(50)), eq("department requisition"));
+    }
+
+    @Test
+    void rejectsFractionalBasicQuantityBeforeWriting() {
+        mockProduct("PC001", 100L, BigDecimal.TEN, 0);
+        allowCatalog(100L);
+
+        assertThatThrownBy(() -> module.createRequisition(Map.of(
+                "deptCode", "SURG", "destinationWarehouseId", 20L, "sourceWarehouseId", 30L,
+                "productCode", "PC001", "quantity", new BigDecimal("1.5"))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("申领数量必须为整数");
+
+        verify(jdbcTemplate, never()).update(any(PreparedStatementCreator.class), any(KeyHolder.class));
+    }
+
+    @Test
+    void rejectsFractionalApprovalQuantityBeforeWriting() {
+        String no = "SL-TEST";
+        when(jdbcTemplate.queryForMap(contains("FROM department_requisition"), eq(no)))
+                .thenReturn(Map.of("requisitionId", 15L, "deptId", 10L, "applicantId", 9L, "status", "pending_approval"));
+        when(jdbcTemplate.queryForList(contains("SELECT dr.source_warehouse_id"), eq(no)))
+                .thenReturn(List.of(Map.of("sourceWarehouseId", 30L, "destinationWarehouseId", 20L, "deptId", 10L)));
+        when(approvalFlowGuard.recordDecision("department-requisition", "requisition-approval", no, 10L, 9L, true))
+                .thenReturn(true);
+        when(jdbcTemplate.queryForList(contains("FROM department_requisition_item i"), eq(15L), eq(8L)))
+                .thenReturn(List.of(Map.of("quantity", BigDecimal.TEN, "item_type", "loose",
+                        "quota_package_quantity", BigDecimal.ONE, "picked_quantity", BigDecimal.ZERO,
+                        "price", BigDecimal.valueOf(2))));
+
+        var request = new RequisitionActionRequest("approve", List.of(
+                new RequisitionQuantityEdit(8L, BigDecimal.TEN, new BigDecimal("1.5"))));
+        assertThatThrownBy(() -> module.action(no, request.toCompatibilityMap()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("审批数量必须为整数");
+        verify(jdbcTemplate, never()).update(contains("SET quantity = ?, requested_package_count"),
+                any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -247,10 +284,21 @@ class OperationalRequisitionModuleTest {
     }
 
     @Test
+    void invalidHistoricalRouteStopsApprovalBeforeDecision() {
+        when(jdbcTemplate.queryForMap(contains("FROM department_requisition"), eq("SL-X")))
+                .thenReturn(Map.of("requisitionId", 15L, "deptId", 10L, "status", "pending_approval"));
+        assertThatThrownBy(() -> module.action("SL-X", Map.of("action", "approve")))
+                .hasMessageContaining("院区");
+        org.mockito.Mockito.verifyNoInteractions(approvalFlowGuard);
+    }
+
+    @Test
     void finalApprovalPersistsEditedPackageCountAndBaseQuantityBeforeMarkingApproved() {
         String no = "SL-TEST";
         when(jdbcTemplate.queryForMap(contains("FROM department_requisition"), eq(no)))
                 .thenReturn(Map.of("requisitionId", 15L, "deptId", 10L, "applicantId", 9L, "status", "pending_approval"));
+        when(jdbcTemplate.queryForList(contains("SELECT dr.source_warehouse_id"), eq(no)))
+                .thenReturn(List.of(Map.of("sourceWarehouseId", 30L, "destinationWarehouseId", 20L, "deptId", 10L)));
         when(approvalFlowGuard.recordDecision("department-requisition", "requisition-approval", no, 10L, 9L, true))
                 .thenReturn(true);
         when(jdbcTemplate.queryForList(contains("FROM department_requisition_item i"), eq(15L), eq(8L)))

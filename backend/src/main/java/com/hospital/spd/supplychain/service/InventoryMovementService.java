@@ -252,6 +252,33 @@ public class InventoryMovementService {
         return reservations;
     }
 
+    /** Reserves available stock from one specific batch; used by delivery picking. */
+    public InventoryReservation reserveSpecificBatch(Long warehouseId, Long productId, Long batchId, BigDecimal quantity) {
+        requirePositive(quantity);
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
+                SELECT bal.balance_id AS balanceId, bal.available_qty AS availableQty,
+                       ib.batch_unit_price AS unitPrice, ib.expire_date AS expireDate
+                  FROM inventory_balance bal
+                  JOIN inventory_batch ib ON ib.batch_id = bal.batch_id
+                 WHERE bal.warehouse_id = ? AND bal.product_id = ? AND bal.batch_id = ?
+                 LIMIT 1
+                 FOR UPDATE
+                """, warehouseId, productId, batchId);
+        if (rows.isEmpty()) throw new IllegalArgumentException(INSUFFICIENT_INVENTORY_MESSAGE);
+        Map<String, Object> balance = rows.get(0);
+        if (balance.get("expireDate") instanceof java.sql.Date expire && expire.before(new java.sql.Date(System.currentTimeMillis()))) {
+            throw new IllegalArgumentException("来源批次已过期，不能拣配");
+        }
+        Long balanceId = ((Number) balance.get("balanceId")).longValue();
+        int affected = jdbcTemplate.update("""
+                UPDATE inventory_balance
+                   SET available_qty = available_qty - ?, locked_qty = locked_qty + ?
+                 WHERE balance_id = ? AND available_qty >= ?
+                """, quantity, quantity, balanceId, quantity);
+        if (affected != 1) throw new IllegalArgumentException(INSUFFICIENT_INVENTORY_MESSAGE);
+        return new InventoryReservation(balanceId, batchId, quantity, (BigDecimal) balance.get("unitPrice"));
+    }
+
     /**
      * Isolates available inventory from one specific batch: available quantity moves to isolated.
      */

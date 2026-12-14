@@ -3,10 +3,10 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档名称 | 院内 SPD 供应链管理系统产品需求文档 |
-| 文档版本 | v1.0（代码基线完善版） |
+| 文档版本 | v2.3（库存核心链路闭合版） |
 | 产品版本 | VL1.10（页面版本取自 `frontend/src/config/appVersion.ts`） |
-| 数据库基线 | Flyway `V118__record_red_flush_settlement_impact.sql` |
-| 编写日期 | 2026-12-03 |
+| 数据库基线 | Flyway `V129__consumption_operation_id.sql` |
+| 编写日期 | 2026-12-03（v2.3 更新于 2026-12-14） |
 | 文档状态 | 评审稿（供院方耗材管理、采购、库房、财务、信息科及研发测试评审） |
 | 适用范围 | 院内 SPD 管理端（Web）、移动端/PDA 接口、MCP 对接中的院内一侧 |
 | 事实来源 | 仓库代码、Flyway 迁移、`docs/` 现有设计与评审记录（详见附录 D） |
@@ -23,12 +23,14 @@
 ## 0 执行摘要
 
 - **产品**：院内 SPD 供应链管理系统，覆盖「主数据准入 → 采购 → 收货 → 库存 → 定数包 → 科室申领 → 拣配签收 → 消耗/计费 → 结算 → 报表追溯」全链路。
-- **范围**：7 大菜单组、11 个功能域、**287 条功能需求（FR）**、**31 项待确认差距（Q）**；同时给出库存、审批、追溯、结算、权限、幂等六类底层原理。
-- **基线**：产品版本 VL1.10，数据库 Flyway V118；所有状态枚举、接口路径、表名与约束均按当前代码核对，标注「已实现 / 部分实现 / 待建」。
+- **范围**：7 大菜单组、11 个功能域、**302 条功能需求（FR）**、**44 项待确认差距（Q）**；同时给出库存、审批、追溯、结算、权限、幂等六类底层原理。
+- **基线**：产品版本 VL1.10，数据库 Flyway V125；所有状态枚举、接口路径、表名与约束均按当前代码核对，标注「已实现 / 部分实现 / 待建」。
 - **关键结论**：
   1. 库存与追溯主链路完整：批次、余额、不可变事件、FEFO 扣减、`trace_code_id` 追溯、高值计费后才扣减。
   2. 采购、收货、申领、拣配、签收、消耗、结算均可端到端运行；结算点前移到批次是核心设计。
   3. 主要 P0 缺口集中在：补货口径可被请求体绕过、供应商退货不冲结算、高值无退费/红冲、冷链无处置闭环、结算确认无前端入口、部分写接口缺动作权限、盘点预览差异方向相反。
+  4. 2026-12-14 主数据审计结论已纳入：负责人补派、主体与证照准入校验、目录可用性口径、按操作数据范围、院区供货授权均按当前实现规则描述；存量空负责人节点、历史主体缺失与跨院区授权范围仍为开放项（见 10.3 Q-32～Q-40，来源 `docs/reviews/2026-12-14-*.md`）。
+  5. 未提交代码审计（2026-12-14）确认：跨院区供货统一为“同院区或显式授权”，来源库、收货库、拣配、签收与移动端共用同一路线校验；授权仅覆盖一级/中心库→科室库，目录不随授权扩展（见 Q-41～Q-44）。
 - **用途**：可直接作为评审底稿、测试用例来源与迭代拆分依据；第 10.3 节即需求池，第 10.4 节给出建议迭代顺序。
 
 ## 1 文档说明
@@ -66,6 +68,19 @@
 | 版本 | 日期 | 修订人 | 说明 |
 | --- | --- | --- | --- |
 | v1.0 | 2026-12-03 | 产品/研发联合整理 | 首版：基于 VL1.10 与 Flyway V118 代码基线，完成功能、流程、逻辑原理与缺口梳理 |
+| v1.1 | 2026-12-14 | 产品/研发联合整理 | 吸收主数据审计、目录整改与跨院区核查结论：新增 FR-MD-09/17/36/45/57、FR-SC-98 与 Q-32～Q-40；补充负责人补派、主体与证照校验、目录可用性、数据范围与院区供货授权规则；基线更新至 V125，新增验收场景 AC-23～AC-28 |
+| v1.2 | 2026-12-14 | 产品/研发联合整理 | 审计工作区未提交的跨院区供货与配送路线改动：补充 FR-MD-46、FR-SC-99 与 Q-41～Q-44；修正授权接口权限、目录可用性、配送目的库与移动端可见性口径 |
+| v1.3 | 2026-12-14 | 产品/研发联合整理 | 目录与待审批目录的最小采购量、中包装数量、采购包装数量强制为正整数：新增 FR-MD-18、AC-34；空值与历史零值归一为 1，并增加 V126 库级约束 |
+| v1.4 | 2026-12-14 | 产品/研发联合整理 | 采购与收货/验收按最小采购量校验：新增 FR-SC-38、FR-SC-49、AC-35；推荐采购量向上取整到最小采购量整数倍，需求/订单/收货数量与合格数量必须为正整数倍 |
+| v1.5 | 2026-12-14 | 产品/研发联合整理 | 科室申领数量强制为正整数：新增 FR-SC-107、AC-36；创建申领、智能申领与审批调整均拒绝小数，定数包包数同样必须为正整数 |
+| v1.6 | 2026-12-14 | 产品/研发联合整理 | 固化库存核心链路口径：验收→一级库→打包→申领→拣配预占→签收（部分签收回库）→消耗→二级/三级库→高值计费；新增 §5.1.5 不变量与后续 Q 清单 |
+| v1.7 | 2026-12-14 | 产品/研发联合整理 | 落地配送预占与部分签收：新增 V127 预占表/签收数量/请求键；散货拣配 available→locked；散货按数量、定数包按标签、高值按唯一码部分签收，未签回一级库；新增 FR-SC-108、AC-37 |
+| v1.8 | 2026-12-14 | 产品/研发联合整理 | 高值拣配补 locked 预占并接入部分签收；FR-SC-108 转已实现，关闭高值预占差距 |
+| v1.9 | 2026-12-14 | 产品/研发联合整理 | 落地二级库→三级库转移与高值领用：低值扫码结算并转三级库（定数包解包）、高值未绑患者只登记转三级库；新增 FR-SC-109、AC-38、AC-39；关闭三级库与高值患者两项差距，剩余关联项重编号 |
+| v2.0 | 2026-12-14 | 产品/研发联合整理 | 消耗幂等落地：department_consumption 增加 operation_id 唯一键，重复提交返回原单；补充定数包签收数量一致性校验；新增 FR-SC-116、AC-40，关闭消耗幂等差距并将关联项重编号 |
+| v2.1 | 2026-12-14 | 产品/研发联合整理 | 拣配记录页接入部分签收：列表返回配送类型与高值唯一码，页面按数量/标签/唯一码选择签收；定数包签收数量与来源批次一致性校验 |
+| v2.2 | 2026-12-14 | 产品/研发联合整理 | 新增真实 MySQL 验收用例：部分签收将已签部分入二级库、未签部分释放回一级库；二级库扫码消耗生成结算并把等量散货转入三级库 |
+| v2.3 | 2026-12-14 | 产品/研发联合整理 | 补充预占审计与设计口径：打包/配送预占通过 locked_qty、spd_delivery_reservation 与审计记录追踪，不写 inventory_event；关闭关联事件差距 |
 
 ### 1.5 术语表
 
@@ -213,6 +228,8 @@ flowchart TB
 
 - 科室是**用户归属、数据权限、申领、消耗、日清与责任成本**的维度；库房是**库存账务空间**。
 - 二级/三级库必须关联科室（`warehouse.dept_id`），且库房所属科室与目录绑定科室必须一致（迁移 V72 约束）。
+- 库房类型在 V122 归一化为 `一级库/二级库/三级库`；历史别名（中心库、冷库、科室库等）仅作兼容，代码判断以归一化值与 `central/department` 枚举为准。
+- 默认仅同院区供货；跨院区仅限一级/中心库向科室库供货，且必须命中有效期内 `campus_supply_grant`（源库 + 目标院区/科室/库房 + 有效期 + 审批依据）。收货库房必须与科室同院区，不得依据历史库房关系或配送记录推断授权。
 - 「无货位」通过生成列 `location_key = COALESCE(location_id, 0)` 归一化，保证同一库房+商品+批次只有一条无货位余额。
 - 组织层级中的「医院/院区」用于展示与统计；当前库存与单据以库房为落点。
 
@@ -244,6 +261,8 @@ flowchart TB
 | 数据范围 | `sys_role.data_scope` + `sys_role_dept` | `1` 全部、`2` 本部门、`3` 本部门及下级、`4` 仅本人、`5` 自定义部门。SQL 层追加谓词，无法判定时按 `1=0` 拒绝（fail-closed）。 |
 
 专用动作码示例：`purchase-order:create/submit/approve/reject/send/close/void`、`purchase-demand:create/convert-plan/submit/review/reject`、`purchase-plan:approve/reject/execute`、`receiving-order:create/update/approve/reject`、`department-requisition:create/approve/pick/smart-analysis`、`department-consumption:write`、`picking-delivery:write`、`role:assign-permission`、`user:assign-role/reset-password`。
+
+动作权限按操作拆分：审批类角色只授予读与 `:approve/:reject`，不附带创建、拣配、收货写入（V123）；数据范围按角色 × 功能码生效，多角色取并集（原「MIN(data_scope)」口径已移除，见 5.13）。院区供货授权使用专用码 `warehouse-location-management:authorize`（V125），查询、新增与撤销统一要求该码。合并入口（如供应商厂家管理）必须只展示用户有权访问的页签，仅授权单一页签时不得默认请求另一页签（见 Q-38）。
 
 ### 3.5 端到端主流程
 
@@ -423,6 +442,7 @@ flowchart LR
 | FR-MD-06 | 退回重提 | 退回后可修改并重新提交，`approval_round + 1`，重新生成路由快照；驳回为终态，不可重提 | P0 | 已实现 |
 | FR-MD-07 | 资质阅览 | 在审批前集中查看该申请的证照与附件，支持在线预览与下载 | P1 | 已实现 |
 | FR-MD-08 | 重复校验 | 按 `sys_validation_rule.rule_code='pending_product_duplicate'` 配置的字段组合查重，默认商品名+规格+厂家+供应商+注册证 | P1 | 已实现 |
+| FR-MD-09 | 指定负责人与补派 | 审批流程节点选择具体人员；提交时校验负责人必填、账号启用且具备目录审批权限；已生成的空负责人节点经预览确认后补派 | P0 | 已实现 |
 
 **申请类型与状态（逐字）**
 
@@ -462,6 +482,12 @@ stateDiagram-v2
 - 提交人为审批人且流程不允许自审批时，提交后不能审批自己的单据。
 - 审批动作重复提交返回「当前审批节点已由本人处理，请勿重复提交」；单据已结束返回「当前审批单已结束，不能继续审批」。
 - `routing` 为事务中间态，正常事务内即转 `pending_step_1`；若因异常残留，需要运维按单号修复（见 10.3 Q-04）。
+- 科室负责人节点在生成路由时校验：`user_id` 必填、账号启用、所属科室匹配、同时具备 `pending-product-catalog` 读与写权限；禁止自审节点不得由提交人担任负责人。
+- 存量空负责人节点通过「补派负责人」处理：仅更新本轮未办理且原负责人为空的 `dept_manager` 节点，逐节点写审计日志；预览后匹配结果变化需重新预览，不得重建审批路线或直接修改审批结果。
+- 节点自审判定对所有用户生效，不再对 admin/system 账号或角色放行；RBAC 的全局管理权限仍保留（见 5.6、5.13）。
+- 提交与终审分别校验主体档案和证照；退回重提、重新启用同样执行证照校验。
+- 提交、修改与重提时校验最小采购量、中包装数量、采购包装数量为正整数；空值按 1 保存。
+- 待审批目录侧边计数与待办列表使用同一可见性条件（节点资格、科室、数据范围、自审规则），计数与列表条数一致。
 
 **接口**：`GET/POST /pending-product-applications`、`PUT /pending-product-applications/{no}/action`、`PUT /pending-product-applications/batch-action`、`PUT /pending-product-applications/{no}/update`、`PUT /pending-product-applications/{no}/resubmit`、`POST /pending-product-applications/{no}/attachments`、`GET /pending-product-applications/{no}/qualification-attachments`、`GET /pending-product-applications/export`、`GET /pending-product-applications/import-template.xlsx`、`POST /pending-product-applications/import`。
 
@@ -480,6 +506,8 @@ stateDiagram-v2
 | FR-MD-14 | 启用/停用 | 停用转「停用申请」；启用仅允许停用商品，且必须命中 1 行 | P0 | 已实现 |
 | FR-MD-15 | 导出 | 按当前筛选条件导出目录；目录不提供直接导入，批量变更走批量修改/审批 | P2 | 已实现 |
 | FR-MD-16 | 附件 | 查看/下载商品附件；上传在待审批目录完成，审批通过后提升为正式附件 | P1 | 部分实现 |
+| FR-MD-17 | 主体与证照校验 | 新品/信息变更/资质更新须关联已启用的供应商与厂家档案、填写注册证号与有效期；重新启用时复查目录原记录；同名档案需先人工核对 | P0 | 已实现 |
+| FR-MD-18 | 采购数量正数校验 | 最小采购量、中包装数量、采购包装数量必须为正整数；空值按 1 处理；导入、MCP 下发与审批写入目录同口径 | P0 | 已实现 |
 
 **目录字段（节选）**：`product_code`（唯一）、`product_name`、`spec_model`、`manufacturer_id`、`supplier_id`、`category_id`、`unit`、`purchase_price`、`retail_price`、`min_purchase_qty`、`purchase_unit`、`conversion_rate`、`purchase_package_qty`、`udi_code`、`registration_no`、`registration_expire_date`、`production_license_no`、`business_license_no`、`contract_code`、`is_high_value`、`is_quota_managed`、`is_cold_chain`、`is_chargeable`、`is_centralized`、`storage_condition`、`status`。
 
@@ -489,6 +517,10 @@ stateDiagram-v2
 - **停用影响**：停用后不再进入采购、申领、打包、补货候选；历史单据、库存、追溯不受影响。
 - **高值/定数包/冷链属性互斥约束**：高值与冷链商品不得建立定数包模板；属性切换需通过专门校验。
 - **分类口径**：商品目录的「商品分类」仅用于主数据维护与检索，不直接参与补货、定数包、日清、调价等策略；策略分类在配置中心独立建模（见 `docs/ARCHITECTURE.md`）。
+- **主体关联**：供应商、厂家以主体 ID 关联，名称仅作快照与展示；同名启用档案存在多条时报错，不自动选择第一条（见 Q-34）。
+- **证照校验**：注册证号与有效期必填；有效期已过、证照停用或未生效时拒绝；提交、终审、重新启用共用 `LicenseEligibilityService` 同一规则（见 Q-35）。
+- **扩展字段**：V124 为申请与目录增加 `additional_fields`（JSON），用于存放本次申请/审核通过的扩展属性。
+- **采购数量**：最小采购量、中包装数量、采购包装数量必须为正整数，空值按 1 保存；导入与 MCP 下发同口径，审批写入目录时以 1 兜底（V126 库级 CHECK）。
 
 **接口**：`GET/POST /master-data/hospital-products`、`PUT /master-data/hospital-products/{productCode}`、`PUT /master-data/hospital-products/batch-edit`、`PUT /master-data/hospital-products/status`、`GET /master-data/hospital-products/export`、`GET /master-data/hospital-products/{productCode}`、`GET /master-data/hospital-products/{productCode}/attachments/{attachmentId}/file`。
 
@@ -504,7 +536,7 @@ stateDiagram-v2
 | FR-MD-23 | 启停而非删除 | 不提供物理删除，仅启用/停用，保留历史单据引用 | P0 | 已实现 |
 | FR-MD-24 | 导入导出 | CSV 导入导出；导入按信用代码冲突时更新既有档案 | P2 | 已实现 |
 
-**规则**：供应商以统一社会信用代码作为唯一业务标识，18 位校验；同码不同名、同名不同码视为冲突，需人工核对后修正。停用供应商不可用于新采购订单与收货，但历史单据可查询。
+**规则**：供应商以统一社会信用代码作为唯一业务标识，18 位校验；同码不同名、同名不同码视为冲突，需人工核对后修正。停用供应商不可用于新采购订单与收货，但历史单据可查询。新增或导入时的 `已批准/启用` 仅表示档案状态，**不表示**已完成独立资质审核；历史导入档案需核实后补正，不得按名称自动合并（见 Q-34）。
 
 **接口**：`GET/POST /master-data/suppliers`、`PUT /master-data/suppliers/{supplierCode}`、`PUT /master-data/suppliers/status`、`GET /master-data/suppliers/export`、`POST /master-data/suppliers/import`；厂家对应 `/master-data/manufacturers` 同构。
 
@@ -518,8 +550,16 @@ stateDiagram-v2
 | FR-MD-33 | 科室库房目录 | 以「科室 × 库房 × 商品」维护可申领范围；来源 `manual/inventory/quota_template/safety_stock/warehouse_binding` | P0 | 已实现 |
 | FR-MD-34 | 目录绑定校验 | 库房必须归属该科室，商品必须已绑定该库房；不满足时拒绝 | P0 | 已实现 |
 | FR-MD-35 | 批量维护 | 按商品批量加入/移出目录；支持从库存、定数包模板、安全量同步生成 | P1 | 已实现 |
+| FR-MD-36 | 目录可用性口径 | 列表分别展示目录状态与可用状态；批量启用、可选项与申领统一复查院区、科室、库房归属和商品状态，并返回具体阻断原因 | P0 | 已实现 |
 
 **科室库房目录的业务意义**：它是「科室申领只看到本科室目录」的唯一数据来源。新建申领时目录查询条件为 `dept_id = 当前科室 AND warehouse_id = 目标库房 AND status=1`，不在目录中的商品即使全院有库存也不可见、不可选。
+
+**可用性口径**：
+
+- 目录 `status=1` 只代表人工授权；商品停用、科室/库房停用、库房归属变更、院区为空或院区不符时，目录仍保留但标记不可用，不得用于申领（见 Q-36）。中心库不再按“跨院区可用”放行，库房院区必须与科室院区一致（见 Q-44）。
+- 同名科室以 `dept_code` 区分；解析科室、库房以唯一命中为条件，出现重名时报错并提示核对档案。
+- 手工来源与自动来源分别处理：解绑、换科、停用、恢复时逐条复查，不自动恢复被人工禁用的记录。
+- 跨院区供货授权只影响来源库选择，不会把跨院区目录行变为可用（见 Q-44）。
 
 **删除保护**：科室存在活动子科室、用户、库房、未完结申领时禁止删除；库房存在库存、收货、盘点、打包、定数包时禁止删除；院区当前**未做**引用校验（见 10.3 Q-05）。
 
@@ -534,10 +574,19 @@ stateDiagram-v2
 | FR-MD-42 | 货位管理 | 货位编码、名称、所属库房、启停；同库房内货位编码唯一 | P1 | 已实现 |
 | FR-MD-43 | 库房商品绑定 | 维护库房可管理商品，单次 ≤500 条，仅启用商品 | P0 | 已实现 |
 | FR-MD-44 | 收货开关 | `receiving_enabled=0` 的库房不能作为收货目标库房 | P0 | 已实现 |
+| FR-MD-45 | 跨院区供货授权 | 仅用于申领配送：维护一级/中心库对目标院区/科室/库房的供货授权（有效期、审批依据）；同院区无需授权；时段重叠拒绝、撤销留痕；未命中有效授权时跨院区来源库不可选 | P0 | 已实现 |
+| FR-MD-46 | 收货库房供货路线 | 科室收货库房必须存在同院区供货一级/中心库或有效跨院区授权；非科室库绑定科室时要求库房与科室同院区 | P0 | 已实现 |
 
 **规则**：一级库用于采购收货与向科室配送；二级/三级库用于科室签收后的库存与消耗；跨库房转移必须同院区（科室退库限本库房→同院区中心库）。
 
-**接口**：`GET/POST /master-data/warehouses`、`PUT /master-data/warehouses/{warehouseCode}`、`PUT /master-data/warehouses/delete`、`GET/POST /master-data/warehouses/{warehouseCode}/locations`、`PUT/DELETE /master-data/warehouses/{warehouseCode}/locations/{locationId}`、`GET /master-data/warehouses/{warehouseCode}/products`。
+- 授权粒度 `campus`（目标院区）/`department`（院区 + 科室）/`warehouse`（院区 + 科室 + 库房），源库与目标院区不得相同（表约束）。
+- 授权创建与撤销写审计；历史配送记录、库房关系或 TEST 数据不得作为共享依据（见 Q-40）。
+- 授权源库必须为启用的一级/中心库且院区归属有效；目标必须为启用院区下的科室库房；同院区授权直接拒绝。
+- 授权状态派生 `生效中/未生效/已到期/已撤销/归属异常`；撤销仅允许未到期授权，并提示未完成的申领、拣配与签收将被拦截。
+- 按科室或院区授权时，范围内后续新增的合规收货库自动适用；授权不改变各库房独立出库与签收记账。
+- 授权入口位于「库房/货位管理」，需 `warehouse-location-management:authorize`。
+
+**接口**：`GET/POST /master-data/warehouses`、`PUT /master-data/warehouses/{warehouseCode}`、`PUT /master-data/warehouses/delete`、`GET/POST /master-data/warehouses/{warehouseCode}/locations`、`PUT/DELETE /master-data/warehouses/{warehouseCode}/locations/{locationId}`、`GET /master-data/warehouses/{warehouseCode}/products`；跨院区授权：`GET/POST /master-data/warehouses/supply-grants`、`GET /master-data/warehouses/supply-grants/options`、`PUT /master-data/warehouses/supply-grants/{id}/revoke`。
 
 #### 4.2.6 证照管理
 
@@ -552,8 +601,11 @@ stateDiagram-v2
 | FR-MD-54 | 并发编辑 | `revision_no` 乐观锁；冲突提示「证照已被其他用户修改」 | P1 | 已实现 |
 | FR-MD-55 | 准入拦截 | 商品准入、采购订单提交/发送前校验证照，命中过期/失效/未生效即拒绝并列出证照名；收货经采购订单继承该校验 | P0 | 已实现 |
 | FR-MD-56 | MCP 来源保护 | `source_product_id` 非空的证照禁止本地编辑/续证/删除/换附件，须在 MCP-UI 处理 | P0 | 已实现 |
+| FR-MD-57 | 统一校验复用 | 提交、终审、重新启用、退回重提共用同一证照与主体有效性校验；停用或到期后区分新采购、存量使用与历史查询，不批量清除库存关系 | P1 | 已实现 |
 
 **规则**：证照类型 + 名称必填；签发日不得晚于有效期；附件单文件限制与商品附件一致；证照**无审批流、无主动到期通知/待办**（到期通过工作台预警与准入拦截体现，见 10.3 Q-06）。
+
+- 长期有效、豁免品类与必备证照清单尚未形成统一口径，当前固定要求填写有效期，长期有效证照可能被误拦（见 Q-35）。
 
 **接口**：`GET/POST /licenses`、`PUT/DELETE /licenses/{id}`、`PUT /licenses/{id}/renew`、`GET /licenses/{id}/history`、`POST /licenses/{id}/attachments`。
 
@@ -671,7 +723,7 @@ flowchart LR
 | FR-SC-02 | 生成需求 | 勾选分析行生成采购需求，分析单标记为已生成，避免重复转需求 | P1 | 已实现 |
 | FR-SC-03 | 调整量 | 允许在分析结果上调整建议量，但生成需求时必须与分析商品一致 | P1 | 已实现 |
 
-**计算口径**：统计窗口内 `spd_delivery_order` 状态为 `picked/signed` 的配送数量作为周期需求，`公式建议量 = 周期出库量 − 一级库当前可用库存`（不足 0 取 0）；公式建议量 > 0 时，`推荐采购量 = max(公式建议量, 商品最小采购量)` 并向上取整，否则推荐量为 0。不扣减在途，也不加安全库存。分析结果落 `purchase_replenishment_analysis(_item)`，状态 `analyzed`，转需求后 `demand_created`。
+**计算口径**：统计窗口内 `spd_delivery_order` 状态为 `picked/signed` 的配送数量作为周期需求，`公式建议量 = 周期出库量 − 一级库当前可用库存`（不足 0 取 0）；公式建议量 > 0 时，`推荐采购量 = max(公式建议量, 商品最小采购量)` 并向上取整到最小采购量的整数倍，否则推荐量为 0。不扣减在途，也不加安全库存。分析结果落 `purchase_replenishment_analysis(_item)`，状态 `analyzed`，转需求后 `demand_created`。
 
 **接口**：`GET /purchase-orders/smart-replenishment-analysis?periodDays=30`、`GET /purchase-orders/product-selection`。
 
@@ -686,6 +738,8 @@ flowchart LR
 | FR-SC-14 | 需求查询 | 按需求号、科室、商品、状态、时间筛选；显示建议采购量来源 | P1 | 已实现 |
 
 **状态**：`draft`（草稿）→ `pending_review`（待审核）→ `approved`（已审核）→ `planned`（已转计划）；驳回为 `rejected`。仅 `pending_review` 可审核，更新带旧状态条件。
+
+**数量校验**：采购需求与采购订单数量必须是商品最小采购量的正整数倍；保存需求、转订单时均校验。
 
 ##### （3）采购计划（混合计划）
 
@@ -714,6 +768,7 @@ flowchart LR
 | FR-SC-35 | 作废 | 仅 `draft/pending_approval/approved` 且填写原因；`→ voided` | P0 | 已实现 |
 | FR-SC-36 | 跟踪与附件 | 订单跟踪记录、备注、附件上传与下载 | P1 | 已实现 |
 | FR-SC-37 | 履约进度 | 按明细展示采购量、已收量、剩余量、履约百分比 | P0 | 已实现 |
+| FR-SC-38 | 数量倍数校验 | 采购需求/订单数量必须为商品最小采购量的正整数倍；转订单时再次校验 | P0 | 已实现 |
 
 **状态（逐字）**：`draft`（草稿）、`pending_approval`（待审批）、`approved`（已审批）、`sent`（已发送）、`closed`（已关闭）、`voided`（已作废）、`rejected`（已驳回）。
 
@@ -750,6 +805,7 @@ flowchart LR
 | FR-SC-46 | UDI/唯一码 | 高值行录入 UDI（唯一码由系统按件生成）；有 UDI 时数量必须为 1，UDI 全局唯一 | P0 | 已实现 |
 | FR-SC-47 | 审核入库 | `draft → approved`，逐行写批次、余额、库存事件，并回写采购已收量 | P0 | 已实现 |
 | FR-SC-48 | 拒收 | `draft → rejected`；全部不合格时审核自动转拒收 | P0 | 已实现 |
+| FR-SC-49 | 最小采购量倍数 | 收货数量（实收）与验收合格数量必须为商品最小采购量的正整数倍；不满足时拒绝保存或审核 | P0 | 已实现 |
 
 **状态**：`draft`（待验收）、`approved`（已入库）、`rejected`（已拒收）。仅 `draft` 可审核/拒收，无取消/作废。
 
@@ -768,6 +824,7 @@ flowchart LR
 - **剩余可收量**：`quantity − received_quantity`，同时做“按商品汇总”和“指定明细”两级校验；MCP 草稿创建时还会把其他草稿的占用计入。
 - **MCP 差异**：MCP 明细必须落在原申报采购行与申报数量内，不得换采购单；SPD 自建收货在审核时才校验剩余量。
 - **幂等**：收货审核以 `receiving_status='draft'` 条件更新；MCP 提交使用 `messageId + payload_hash + supply_no` 幂等。
+- **最小采购量倍数**：收货数量与验收合格数量必须为商品最小采购量的正整数倍；保存与审核均校验，不满足整单失败。
 
 **接口**：`GET/POST /receiving-orders`、`PUT /receiving-orders/{no}`、`PUT /receiving-orders/{no}/action`、`PUT /receiving-orders/{no}/approve`、`PUT /receiving-orders/{no}/reject`、`GET /receiving-orders/purchase-order/{orderNo}/items`。
 
@@ -852,6 +909,8 @@ flowchart LR
 | FR-SC-87 | 部分拣配 | 多次拣配累计，申领单在全部满足前为 `partial_picked` | P0 | 已实现 |
 | FR-SC-88 | 科室退货确认 | 处理科室发起的退库单，确认后库房间转移 | P1 | 已实现 |
 | FR-SC-89 | 召回确认 | 处理召回单的到库确认 | P1 | 已实现 |
+| FR-SC-99 | 配送路线与目的库校验 | 拣配、签收、移动端任务统一按申领保存的来源库/收货库校验；配送单写入目的库，目的库与申领收货库不一致时拒绝签收 | P0 | 已实现 |
+| FR-SC-108 | 预占与部分签收 | 散货、高值拣配先 `available→locked` 预占，定数包按标签占用；签收按数量/标签/唯一码部分确认，未签部分释放回一级库 | P0 | 已实现 |
 
 **配送单状态**：`picked`（已拣配/在途）→ `signed`（已签收）；异常 `cancelled`（仅零数量场景）。
 
@@ -864,6 +923,11 @@ flowchart LR
 | 高值 | 按唯一码对应批次 `transferSpecificBatch` | 科室库，唯一码 `signed` | `warehouse_transfer_out/in` |
 
 **规则**：一张配送单对应一条申领明细；高值拣配只占用不扣减，签收才转移；配送单签收以 `status='picked'` 条件更新收口；召回中的标签不得签收（见 4.5.4）。
+
+- 拣配与签收必须使用申领保存的来源库；来源库停用、院区不符或授权失效时任务不可拣配或签收。配送单 `destination_warehouse_id` 固化目的库，签收时与申领收货库比对。
+- 预占与部分签收：散货、高值拣配写 `spd_delivery_reservation` 并 `available→locked`；签收按预占消耗入库，未签数量释放回一级库可用。定数包按标签 `delivered` 占用，未签标签退回 `available`；高值按唯一码选择签收，未签唯一码恢复 `in_stock` 并释放预占。
+- 移动端拣配与签收任务只展示路线有效的记录；授权撤销或到期后未完成任务被拦截（历史可见性见 Q-43）。
+- 来源库目前按名称与保存路线比对，同名库房存在误判风险（见 Q-42）。
 
 **接口**：`GET /operational-closure/picking/requisitions`、`GET /operational-closure/picking/package-labels`、`GET /operational-closure/picking/unique-codes`、`GET /operational-closure/picking/loose-stock`、`POST /operational-closure/picking/confirm-loose`、`POST /operational-closure/picking/confirm`、`POST /operational-closure/picking/confirm-high-value`、`PUT /operational-closure/deliveries/{deliveryNo}/sign`、`GET /operational-closure/lists/delivery`、`GET /operational-closure/picking/recall-receipts`。
 
@@ -883,6 +947,8 @@ flowchart LR
 | FR-SC-95 | 审批 | 通过可调整审批数量；驳回置 `rejected`；已开始拣配的明细不可改量 | P0 | 已实现 |
 | FR-SC-96 | 智能申领 | 按科室消耗与库存生成建议申领，确认后批量生成申领单 | P1 | 已实现 |
 | FR-SC-97 | 履约进度 | 展示申请量、审批量、已拣量、剩余量、履约百分比 | P1 | 已实现 |
+| FR-SC-98 | 跨院区与可用性校验 | 申领逐条检查商品启用、库房与科室商品组合、目录可用性；跨院区须命中有效期内 `campus_supply_grant` | P0 | 已实现 |
+| FR-SC-107 | 申领数量整数校验 | 申领数量与审批调整数量必须为正整数，不支持小数；定数包包数同样必须为正整数 | P0 | 已实现 |
 
 **状态**：`pending_approval`（待审批）→ `approved`（已通过）→ `partial_picked`（部分拣配）→ `picked`（已拣配）；驳回 `rejected`。`draft/signed/cancelled` 为历史/预留状态，当前流程不写入。
 
@@ -905,8 +971,12 @@ flowchart LR
 **关键规则**
 
 - 创建时逐条再次校验商品在本科室目录内，防止前端绕过。
+- 目录行显示启用不代表可申领：创建与审批时复查目录可用性、商品状态与跨院区授权，阻断时返回具体原因。
 - 审批通过**不自动生成补货任务或拣配单**，申领单只进入待拣列表，由拣配人员手工拣配（见 10.3 Q-10）。
 - 科室数据范围：非全部数据权限用户只能查看本科室申领；写操作校验目标库房归属与同院区。
+- 来源库解析统一为：同院区启用供货库，或命中有效跨院区授权；存在多个候选时必须显式选择；审批时锁定路线，后续改配置不影响在途单。
+- 收货库房必须与科室同院区且启用；跨院区授权不改变目录可用性（见 Q-44）。
+- 申领数量必须为正整数：散货、高值、定数包（折算后的基础数量）均不支持小数；审批调整数量与智能申领数量同口径。
 
 **接口**：`GET /operational-closure/requisitions/options`、`GET /operational-closure/requisitions/departments/{deptCode}/warehouses`、`POST /operational-closure/requisitions`、`PUT /operational-closure/requisitions/{no}/action`、`GET /operational-closure/requisitions/{no}/items`、`GET /operational-closure/lists/requisition`、`POST /operational-closure/requisitions/smart-analysis`、`POST /operational-closure/requisitions/from-smart-analysis`。
 
@@ -923,8 +993,10 @@ flowchart LR
 | FR-SC-104 | 消耗单 | 生成 `XH` 单号，状态 `confirmed`，明细含商品、批次、数量、单价、金额、追溯码 | P0 | 已实现 |
 | FR-SC-105 | 反消耗 | 生成 `FXH` 红冲单，回补库存，消耗单置 `reversed` | P0 | 已实现 |
 | FR-SC-106 | 消耗查询 | 按单据、科室、商品、时间、状态查询，展示金额与结算关联 | P1 | 已实现 |
+| FR-SC-109 | 三级库转移与高值领用 | 扫码出二级库时，散货/解包后定数包同步转入该科室三级库并写 `tertiary_in`；高值未绑患者只登记领用、转三级库且不结算，绑患者才消耗结算 | P0 | 已实现 |
+| FR-SC-116 | 消耗幂等 | 科室消耗支持 `operationId`；重复提交返回原消耗单，不重复出库与结算 | P0 | 已实现 |
 
-**消耗来源（`related_biz_type`）**：`inventory`（普通散货）、`manual_high_value`（手工高值）、`quota_package_label`（定数包扫码）。
+**消耗来源（`related_biz_type`）**：`inventory`（普通散货）、`manual_high_value`（手工高值）、`quota_package_label`（定数包扫码）、`high_value_tertiary_transfer`（高值未绑患者领用转三级库）。
 
 **反消耗的前置条件（全部满足才允许）**
 
@@ -936,6 +1008,10 @@ flowchart LR
 反消耗执行：锁消耗单 → 锁结算单 → 写红冲单（`flush_type='reverse_consumption'`、`status='approved'`）→ 按原明细回补库存（`department_consumption_reverse_in`）→ 删除待确认结算明细并重算金额，空单删除 → 消耗单 `reversed`。
 
 **规则**：消耗金额 = 数量 × 批次单价（定数包按包结算单价折算）；反消耗不修改历史库存事件，而是追加正向事件；同一消耗重复反消耗只成功一次。
+
+- **三级库**：科室存在三级库时，二级库扫码消耗产生的散货按批次转入三级库（`tertiary_in`），定数包解包为散货转入；消耗明细记录 `tertiary_warehouse_id` 与 `tertiary_in_event_id`。科室存在多个三级库时拒绝并要求指定。
+- **高值患者绑定**：手工高值消耗必须带 `patientNo`；未绑定患者只允许“领用转入三级库”，不生成结算（`related_biz_type='high_value_tertiary_transfer'`）。
+- **消耗幂等**：客户端可传 `operationId`，唯一键兜底；重复提交返回原消耗单与金额，不重复写库存事件或结算明细。
 
 **接口**：`POST /operational-closure/consumptions`、`GET /operational-closure/consumptions/resolve`、`PUT /operational-closure/consumptions/{consumptionNo}/reverse`、`POST /udi-traceability/quota-packages/consume`。
 
@@ -1321,7 +1397,7 @@ flowchart LR
 | FR-SYS-70 | 审计查询 | 按操作人、操作类型、业务类型、业务单号、IP、关键字、时间查询 | P0 | 已实现 |
 | FR-SYS-71 | 审计详情 | 展示操作前后数据、备注、时间 | P1 | 已实现 |
 | FR-SYS-72 | 导出 | 当前页 9 列导出 JSON（前端） | P2 | 部分实现 |
-| FR-SYS-73 | 覆盖范围 | 33 处业务服务显式调用，无 AOP 自动覆盖 | P1 | 部分实现 |
+| FR-SYS-73 | 覆盖范围 | 33 处业务服务显式调用（v1.0 基线，v1.1 增补补派与授权），无 AOP 自动覆盖 | P1 | 部分实现 |
 
 **规则**：审计只追加；当前只写 `operator_name`，`operator_id` 与 `before_data` 恒空；无服务端导出、无保留清理任务（见 10.3 Q-24）。
 
@@ -1523,6 +1599,27 @@ UPDATE inventory_balance SET last_event_id = ? WHERE balance_id = ?;
 | 释放锁定 | `locked_qty -= q; available_qty += q` | 取消打包 |
 | 隔离 | `available_qty -= q; isolated_qty += q` | 召回原地隔离 |
 
+#### 5.1.5 核心库存链路与不变量（目标口径）
+
+以下链路是库存核心逻辑的评审口径，剩余差距见 10.3。
+
+1. **验收入库**：合格数量进入一级库，生成批次、余额与 `purchase_receive_in` 事件；高值同时生成唯一码与追溯。
+2. **定数包打包**：一级库散货 `available → locked` 预占；打包确认后散货出库、生成定数包标签，定数包库存增加。
+3. **科室申领与拣配**：审批通过后拣配。散货、高值按批次 `available → locked` 预占，定数包按标签占用；一级库只预扣、不正式出库。
+4. **科室签收**：签收后预占库存正式出库并进入二级库；允许按数量（散货）、标签（定数包）、唯一码（高值）部分签收，未签部分释放回一级库可用。
+5. **科室消耗**：二级库扫码出库生成结算明细。科室配置三级库时：散货与解包后的定数包库存转入三级库；高值绑定了 HIS 患者信息才消耗并结算，未绑定患者仅登记“领用”并转入三级库。
+6. **高值计费**：HIS/麻醉/手术计费回传以外部收费号幂等，唯一码一件一扣，生成实销结算；手工消耗必须绑定患者，否则只能走三级库领用。
+
+**不变量**
+
+- 每笔物理库存变动必须有一条不可变 `inventory_event`；余额可由事件与预占状态重建。
+- 拣配必须预占：`available → locked`；签收 `locked → 出库`；取消或部分签收 `locked → available`。
+- 关联链固定为：配送单 ↔ 申领明细 ↔ 预占记录 ↔ 标签/唯一码 ↔ 出库事件 ↔ 结算明细。
+- 签收、打包、高值计费以状态或唯一键幂等；拣配与消耗必须有请求键（`requestKey` / `operationId`）兜底。
+- 三级库转移必须成对写 `tertiary_out` / `tertiary_in`，交易类型按源库房层级归类（一级/二级/三级）。
+- 高值消耗必须有患者绑定与计费依据；未绑定患者不得生成消耗与结算。
+- 预占（打包、配送）不是物理库存变动：通过 `locked_qty`、`spd_delivery_reservation` 与审计记录追踪，不写 `inventory_event`；签收/消耗才写物理事件。
+
 ### 5.2 库存事件与快照
 
 `inventory_event` 是不可变账本：
@@ -1620,6 +1717,15 @@ UPDATE business_table
 - 路由快照在**提交时**写入 `pending_product_approval_route_step`，包含步骤名、审批人类型、最少通过人数、数据范围、节点状态（`waiting/pending/completed`）。
 - 退回后重提 `approval_round+1`，旧轮次保留；驳回为终态。
 - 通过后在同一事务内写医院目录并发布 MCP 台账，避免“审批通过但目录未生效”。
+
+**负责人补派（存量修复）**
+
+- 负责人为空的历史节点不重建审批路线：补派只更新「本轮未办理 + 原负责人为空 + `dept_manager`」的节点，其余跳过并返回跳过数。
+- 补派先预览（返回待办数、等待数、跳过数、版本摘要），确认时校验版本摘要；预览后匹配结果变化须重新预览。
+- 每个更新节点单独写审计日志；不得通过允许自审或直接修改审批结果消除跳过项。
+- 未指定负责人时，新申请在生成审批路线前即被拒绝。
+
+**管理员与自审**：节点级自审判定已取消 admin/system 账号与角色特例（2026-12-14 提交 `b9291cc`），管理员如需紧急代办应走单独授权并留存原因与复核记录；RBAC 全局管理权限不变。
 
 ### 5.7 幂等体系
 
@@ -1724,13 +1830,15 @@ UPDATE business_table
 2. **接口层**：`SecurityConfig` 过滤器按 `method + path` 映射权限码；读 = 功能码，写 = `功能码:write`；特殊动作使用专用码；无权限返回 403。
 3. **数据层**：`DataScopeService` 追加 `dept_id` / `owner` 谓词；无法判定时 `AND 1=0`，保证 fail-closed。
 
-**多角色**：用户拥有多个角色时，数据范围取 `MIN(data_scope)`（数值最小）。该规则**不等价于“最严”**：同时具备 `2 本部门` 与 `4 仅本人` 时取 2，范围反而放宽；同时具备 `1 全部` 时恒为全部。若业务要求真正最严，需要改判定逻辑（见 10.3 Q-30）。
+**多角色**：数据范围按角色 × 功能码生效，多角色取并集（任一角色可见即可见），任一角色为 `1 全部` 时不做过滤；原 `MIN(data_scope)` 口径已移除（提交 `1467327`）。该口径比“最严”宽松，若业务要求取交集需另行确认。
 
-**已知边界**：科室树“本部门及下级”当前只展开一层；无院区、供应商维度的数据隔离；部分写接口（消耗、签收、缺货生成、PDA、高值计费）只有数据范围与审批守卫，没有独立 `requirePermission`（见 10.3 Q-30）。
+**已知边界**：科室树「本部门及下级」已改为递归 CTE 展开全部下级；仍无院区、供应商维度的数据隔离；部分写接口（消耗、签收、缺货生成、PDA、高值计费）只有数据范围与审批守卫，没有独立 `requirePermission`；角色授权与页签权限见 Q-38（10.3）。
+
+**院区供货授权**：查询、新增与撤销统一要求 `warehouse-location-management:authorize`；库房维护仍使用 `warehouse-location-management:write`。
 
 ### 5.14 审计与留痕
 
-**记录范围**：证照增删改续、目录提交/审批/重提、采购关键动作、收货审核、申领审批、拣配、签收、消耗、反消耗、盘点、调价、结算确认、高值计费、召回等 33 处业务服务显式调用。
+**记录范围**：证照增删改续、目录提交/审批/重提、采购关键动作、收货审核、申领审批、拣配、签收、消耗、反消耗、盘点、调价、结算确认、高值计费、召回等业务服务显式调用（v1.0 基线 33 处，v1.1 增补审批补派、院区供货授权与目录批量状态变更）。
 
 **字段**：操作人、操作类型、业务类型、业务 ID、业务单号、操作前后数据、IP、时间、备注。
 
@@ -1739,6 +1847,7 @@ UPDATE business_table
 - 审计只追加，不提供修改/删除接口；
 - 审计写入与业务写入同一事务，业务失败不产生“假审计”；
 - 敏感字段（患者姓名）脱敏后记录；
+- 审批节点补派、跨院区供货授权创建/撤销、目录状态批量变更均逐条写审计。
 - 当前 `operator_id` 与 `before_data` 为空，导出仅前端 JSON，保留清理任务未实现（见 10.3 Q-24）。
 
 ### 5.15 扫码与打印交互
@@ -1809,14 +1918,15 @@ erDiagram
 | 组织权限 | `sys_dept` | 科室树、院区、负责人 | `dept_code` 唯一；`parent_id` 自关联 |
 | 组织权限 | `sys_user` / `sys_role` / `sys_permission` | 用户、角色、权限 | 用户名唯一；角色编码唯一 |
 | 组织权限 | `sys_user_role` / `sys_role_perm` / `sys_role_dept` | 用户角色、角色权限、自定义部门 | 联合主键/唯一键 |
-| 主数据 | `product` | 医院目录 | `product_code` 唯一；`status` 启停 |
+| 主数据 | `product` | 医院目录 | `product_code` 唯一；`status` 启停；三项采购数量 > 0 |
 | 主数据 | `supplier` / `manufacturer` | 供应商/厂家 | 编码唯一；供应商信用代码唯一 |
 | 主数据 | `campus` / `warehouse` / `warehouse_location` | 院区、库房、货位 | 库房编码唯一；货位同库房编码唯一 |
 | 主数据 | `warehouse_product_binding` | 库房可管理商品 | `(warehouse_id, product_id)` 唯一 |
 | 主数据 | `department_warehouse_catalog` | 科室可申领目录 | `(dept_id, warehouse_id, product_id, deleted)` 唯一 |
-| 主数据 | `pending_product_application` | 目录申请 | `application_no` 唯一；状态机 |
+| 主数据 | `pending_product_application` | 目录申请 | `application_no` 唯一；状态机；三项采购数量 > 0 |
 | 主数据 | `pending_product_approval_action` / `pending_product_approval_route_step` | 审批动作、路由快照 | 动作唯一键；轮次 + 步骤唯一 |
 | 主数据 | `license_document` / `license_revision` | 证照与不可变版本 | 证照+版本号唯一 |
+| 主数据 | `campus_supply_grant` | 跨院区供货授权 | 源库 + 目标院区/科室/库房；`valid_from <= valid_until`；`scope_type` 与目标字段组合约束 |
 | 采购 | `purchase_demand` | 采购需求 | `demand_no` 唯一 |
 | 采购 | `purchase_plan` / `purchase_plan_item` | 混合采购计划与明细 | `plan_no` 唯一；明细带配送商 |
 | 采购 | `purchase_order` / `purchase_order_item` | 采购订单与明细 | `order_no` 唯一；`source_plan_id` 追溯 |
@@ -1835,7 +1945,7 @@ erDiagram
 | 定数包 | `quota_package_label` / `_source` | 标签与来源批次 | `label_no` 唯一；`trace_code_id` 关联 |
 | 定数包 | `quota_package_event` | 定数包事件 | `event_no` 唯一 |
 | 科室 | `department_requisition` / `_item` | 申领单与明细 | `requisition_no` 唯一 |
-| 科室 | `spd_delivery_order` / `spd_delivery_batch` / `spd_delivery_trace_code` | 配送、批次、唯一码 | `delivery_no` 唯一 |
+| 科室 | `spd_delivery_order` / `spd_delivery_batch` / `spd_delivery_trace_code` | 配送、批次、唯一码 | `delivery_no` 唯一；新单写入 `destination_warehouse_id` |
 | 科室 | `department_consumption` / `_item` | 消耗单与明细 | `consumption_no` 唯一 |
 | 科室 | `shortage_replenishment_task` | 缺货补货任务 | `task_no` 唯一 |
 | 科室 | `replenishment_smart_analysis` / `_item` | 智能补货分析 | `analysis_no` 唯一 |
@@ -1870,6 +1980,9 @@ erDiagram
 | 已结算 | `settlement_bill_item.quantity`（结算单任意状态） | 已确认后不可反冲 |
 | 批次可收 | `purchase_order_item.quantity − received_quantity` | 收货审核时二次校验 |
 | 申领剩余 | `item.quantity − 已拣（包数/唯一码数/散货数）` | 三种拣配方式合并计算 |
+| 目录可用性 | 目录启用 + 商品启用 + 科室/库房启用 + 库房归属 + 院区有效 | 显示可用 ≠ 可申领，需逐条校验 |
+| 跨院区可申领 | 命中 `campus_supply_grant` 且在有效期内 | 历史配送记录不构成授权依据 |
+| 配送目的库 | `spd_delivery_order.destination_warehouse_id` | 新配送单写入；签收时与申领 `warehouse_id` 比对 |
 
 ---
 
@@ -1924,6 +2037,7 @@ erDiagram
 | `/master-data/suppliers` | `supplier-management` | `supplier-management:write` |
 | `/master-data/departments` | `department-management` | `department-management:write` |
 | `/master-data/warehouses` | `warehouse-location-management` | `warehouse-location-management:write` |
+| `/master-data/warehouses/supply-grants` | `warehouse-location-management:authorize` | `warehouse-location-management:authorize` |
 | `/master-data/department-warehouse-catalogs` | `department-warehouse-catalog` | `department-warehouse-catalog:write` |
 | `/pending-product-applications` | `pending-product-catalog` | `pending-product-catalog:write` |
 | `/purchase-orders` | `purchase-management` | 动作码（见 3.4） |
@@ -1946,7 +2060,7 @@ erDiagram
 
 | 模块 | Controller | 端点数（约） |
 | --- | --- | --- |
-| 主数据 | `MasterDataController` / `PendingProductApplicationController` / `LicenseController` | 86 |
+| 主数据 | `MasterDataController` / `PendingProductApplicationController` / `LicenseController` / `CampusSupplyGrantController` | 90 |
 | 供应链闭环 | `OperationalClosureController` | 41 |
 | 定数包 | `QuotaPackageController` / `QuotaPackageTraceController` | 25 |
 | 采购 | `PurchaseOrderController` | 20 |
@@ -1955,7 +2069,7 @@ erDiagram
 | 结算财务 | `InvoiceController` / `StockReturnController` | 12 |
 | 追溯 | `UdiTraceabilityController` | 4 |
 | 报表 | `ReportCenterController` / `InventoryProductReportController` | 12 |
-| 系统 | `FoundationController` / `ApprovalFlowController` / `SystemConfigController` / `FieldOptionController` / `AuditLogController` / `SystemNoticeController` / `AiAssistantController` | 37 |
+| 系统 | `FoundationController` / `ApprovalFlowController` / `SystemConfigController` / `FieldOptionController` / `AuditLogController` / `SystemNoticeController` / `AiAssistantController` | 39 |
 | 集成 | `McpReceiveController` / `McpSupplyController` / `McpPhase3Controller` | 10 |
 | 移动 | `MobileController` / `MobilePickingController` / `MobileConsumptionController` | 21 |
 
@@ -2071,6 +2185,24 @@ erDiagram
 | AC-20 | 权限隔离 | 科室用户仅有本科室数据范围 | 访问其他科室申领 | 返回空/403，不泄露数据 |
 | AC-21 | 并发审批 | 两个审批人同时审批同一节点 | 同时提交 | 不会重复推进或重复记账；后提交者按当前步骤规则处理或收到“已处理”提示 |
 | AC-22 | 移动签收 | 配送单待签收 | PDA 整单核对签收 | 库存转移，回执可重放，不重复入库 |
+| AC-23 | 空负责人阻断 | 审批流节点为科室负责人且未指定人员 | 提交新申请 | 生成路由前拒绝，提示指定负责人 |
+| AC-24 | 负责人补派 | 存在本轮未办理且负责人为空的节点 | 预览并确认补派 | 仅命中节点更新为指定人，逐节点审计；预览后变化需重新预览 |
+| AC-25 | 节点自审 | 管理员提交申请且本人是禁止自审节点的负责人 | 管理员审批 | 被拒绝，提示不允许自审（节点级特例已取消） |
+| AC-26 | 主体缺失 | 新品申请供应商或厂家为空或已停用 | 提交申请 | 拒绝并提示补齐启用档案，不按名称自动匹配 |
+| AC-27 | 证照复用 | 停用商品注册证已过期 | 重新启用 | 拒绝，与新品准入同一校验 |
+| AC-28 | 跨院区授权 | 目标科室无供货授权或授权已过期 | 创建申领/配送 | 拒绝并提示缺少有效授权 |
+| AC-29 | 跨院区授权生效 | 目标科室无授权 | 新增院区/科室/库房授权后新建申领 | 授权后跨院区来源库可选，未授权时被拒绝 |
+| AC-30 | 授权撤销拦截 | 存在依赖授权的未完成申领 | 撤销授权后拣配/签收 | 任务被拦截；历史记录可从后台查询（Q-43） |
+| AC-31 | 目的库篡改 | 配送单目的库与申领收货库不同 | 签收 | 拒绝并提示配送目的库不一致 |
+| AC-32 | 待办计数一致 | 操作人仅有部分节点可见 | 打开待审批目录 | 侧边计数与待办列表条数一致 |
+| AC-33 | 收货库房无路线 | 科室无同院区供货库且无授权 | 创建科室收货库房 | 拒绝并提示先建立供货库或取得授权 |
+| AC-34 | 采购数量正数 | 提交最小采购量/中包装数量/采购包装数量为 0、负数或小数 | 提交申请或保存目录 | 拒绝并提示必须为正整数；空值保存为 1 |
+| AC-35 | 最小采购量倍数 | 商品最小采购量 10，采购或收货数量填 15 | 保存需求或收货单 | 拒绝，提示必须为最小采购量 10 的正整数倍 |
+| AC-36 | 申领整数数量 | 申领数量填 1.5（或审批数量填 1.5） | 提交申领/确认审批 | 拒绝，提示申领数量或审批数量必须为整数 |
+| AC-37 | 部分签收 | 配送数量 10，实际签收 6 | 按 6 签收 | 二级库 +6；一级库释放 4 回可用；配送单记录签收数量 6 |
+| AC-38 | 三级库转移 | 科室配置三级库，二级库扫码消耗散货 10 | 提交消耗 | 二级库 -10 并生成结算；三级库 +10，写 `tertiary_in` 事件与关联 |
+| AC-39 | 高值未绑患者 | 高值唯一码已签收但未绑定患者 | 登记消耗 | 仅生成领用记录并转入三级库，不生成结算；绑定患者后才消耗结算 |
+| AC-40 | 消耗幂等 | 同一 `operationId` 连续提交两次消耗 | 第二次提交 | 返回原消耗单，库存与结算不重复 |
 
 ### 9.3 回归命令
 
@@ -2108,6 +2240,8 @@ mvn -f backend/pom.xml "-Dtest=OperationalHighValueMysqlConcurrencyTest" test
 - 财务：三种结算点、结算单、发票、红冲。
 - 运营：驾驶舱、5 张报表、首页工作台、大屏。
 - 系统：用户/角色/权限、审批流、配置、字段、配置命中、打印模板、通知、AI 助手。
+- 主数据准入整改：负责人补派、主体与证照统一校验、目录可用性口径、跨院区供货授权（v1.1）。
+- 院区供货授权与配送路线校验：默认同院区、跨院区显式授权、目的库固化与移动端资格过滤（v1.2）。
 - 集成：MCP 一期/二期/三期已实现部分、HIS 收费明细、移动端在线作业。
 
 ### 10.2 明确的非目标
@@ -2153,14 +2287,27 @@ mvn -f backend/pom.xml "-Dtest=OperationalHighValueMysqlConcurrencyTest" test
 | Q-27 | MCP 开户绑定、目录反向上传、事务触发、告警未落地 | 双端协同不完整 | 按 MCP PRD 分期实施 | P1 |
 | Q-28 | `in_transit_qty` 无写入路径 | 在途口径不可用 | 明确调拨场景或移除字段 | P2 |
 | Q-29 | 多处历史/预留状态未使用（申领 `draft/signed/cancelled`、结算 `draft`、发票无作废） | 状态机冗余 | 收敛枚举与文档 | P2 |
-| Q-30 | 权限与数据隔离不完整：消耗/签收/缺货/PDA/高值计费缺少独立动作权限码；科室树仅展开一层；无院区/供应商维度隔离；多角色 `MIN(data_scope)` 不等价于最严 | 存在越权或扩权风险 | 补动作码、递归科室树、院区/供应商隔离、修正多角色合并规则 | P0 |
+| Q-30 | 权限与数据隔离不完整：消耗/签收/缺货/PDA/高值计费缺少独立动作权限码；无院区、供应商维度隔离；部分历史角色授权不完整（科室树与多角色口径已修正，见 5.13） | 存在越权或扩权风险 | 补动作码与院区/供应商隔离，按职责重配角色 | P0 |
 | Q-31 | 盘点预览的差异展示为 `账面−实盘`，与后端 `diff_qty = 实盘−账面` 及保存后明细方向相反 | 预览阶段可能把盘盈/盘亏看反 | 统一预览与保存后的符号和文案 | P0 |
+| Q-32 | 存量审批节点缺负责人：152 张待审申请的当前待办节点负责人为空（另有 403 个等待节点、53 个已完成空负责人节点），普通用户无法匹配 | 审批停滞，未补派时新申请提交被拒 | 逐单确认指定人后补派，保留原值与原因；统一待办、详情、单批审批判定 | P0 |
+| Q-33 | 管理员与自审：节点级 admin/system 特例已移除，但 RBAC 仍对 `ROLE_ADMIN` 全局放行；紧急代办缺少独立权限与复核流程 | 经办审批分离的紧急场景无标准做法 | 需要时单设代办权限、原因与复核记录 | P1 |
+| Q-34 | 主体关联仍以名称为输入：新品申请/变更须命中唯一启用档案，但历史数据中 143 张待审新品有 140 张缺供应商 ID、141 张缺厂家 ID；83 个启用商品中 18/14 个关联停用供应商/厂家 | 同名易关联错误档案，历史断链 | 逐步改用主体 ID/稳定编码并生成待匹配清单，人工确认 | P1 |
+| Q-35 | 证照口径未覆盖长期有效与豁免：当前固定要求注册证号与有效期，长期有效或豁免品类可能被误拦；历史启用商品中 39 个未填有效期 | 合规拦截可能过严或过松 | 明确必备证照、长期有效与豁免清单，统一校验 | P1 |
+| Q-36 | 历史目录行可用性：列表、批量启用与申领已统一返回阻断原因，但历史 261 条启用目录中 3 条指向停用商品、55/43 条涉及停用供应商/厂家；采购与报表口径需核对 | 目录显示与可申领不一致 | 统一报表口径，历史行保留授权并标注阻断原因 | P1 |
+| Q-37 | 组织匹配仍依赖名称：科室、库房、院区多处按名称解析（重名已报错）；库房类型 V122 已归一化，但院区仍按名称关联 | 同名或缺失院区档案时误判 | 统一以 ID 关联院区，迁移前生成重名与歧义清单 | P1 |
+| Q-38 | 角色授权缺口：组织维护、目录经办、资质审核与院区供货授权未覆盖普通角色；合并入口（供应商厂家管理）按页签合并，仅授权单一页签时可能先发无权请求 | 页面可用性不一致、请求失败 | 按职责拆分配置角色与页签权限，直接访问查询参数同样校验 | P1 |
+| Q-39 | 同商品编码历史存在 2 张在审信息变更；新提交已加互斥检查与行锁 | 并发或重复申请 | 核对历史来源与轮次；如需严格互斥补充并发提交测试 | P2 |
+| Q-40 | 跨院区供货授权未配置：V125 已建 `campus_supply_grant`，当前无有效授权；存在 5 个 TEST 特征中心库与 1 张跨院区历史配送 | 共享范围与测试数据归属待定 | 院方确认供货库、收货库、科室、范围与有效期后配置；TEST 库先核实再隔离 | P1 |
+| Q-41 | 跨院区授权仅覆盖一级/中心库向科室库供货，跨院区目录与反向共享未支持 | 部分跨院区业务场景无法配置 | 若需扩展，单独立项并先明确目录授权口径 | P1 |
+| Q-42 | 拣配来源库按名称比对申领保存路线 | 同名库房可能误判来源库 | 改为按 warehouseId 比对 | P1 |
+| Q-43 | 授权撤销或到期后，移动端与拣配列表不再显示相关任务 | 历史追溯需走后台查询 | 确认是否保留只读历史入口 | P2 |
+| Q-44 | 目录可用性要求科室与库房同院区，跨院区授权不使目录行可用 | 跨院区申领的目录口径待确认 | 明确目录是否随授权扩展 | P1 |
 
 ### 10.4 建议的迭代顺序
 
-1. **P0 账实与资金安全**：Q-08、Q-11、Q-12、Q-14、Q-17、Q-30、Q-31。
-2. **P1 业务闭环**：Q-01、Q-02、Q-06、Q-07、Q-09、Q-10、Q-13、Q-15、Q-16、Q-18、Q-19、Q-20、Q-21、Q-24、Q-27。
-3. **P2 体验与增强**：Q-03、Q-04、Q-05、Q-22、Q-23、Q-25、Q-26、Q-28、Q-29。
+1. **P0 账实与资金安全**：Q-08、Q-11、Q-12、Q-14、Q-17、Q-30、Q-31、Q-32。
+2. **P1 业务闭环**：Q-01、Q-02、Q-06、Q-07、Q-09、Q-10、Q-13、Q-15、Q-16、Q-18、Q-19、Q-20、Q-21、Q-24、Q-27、Q-33、Q-34、Q-35、Q-36、Q-37、Q-38、Q-40、Q-41、Q-42、Q-44。
+3. **P2 体验与增强**：Q-03、Q-04、Q-05、Q-22、Q-23、Q-25、Q-26、Q-28、Q-29、Q-39、Q-43。
 
 ---
 
@@ -2281,7 +2428,10 @@ mvn -f backend/pom.xml "-Dtest=OperationalHighValueMysqlConcurrencyTest" test
 | 结算 | `supplychain/service/SettlementPointService.java`、`OperationalSettlementModule.java` |
 | 风险 | `supplychain/service/OperationalRiskModule.java` |
 | 审批 | `system/service/ApprovalFlowService.java`、`ApprovalFlowGuard.java`、`masterdata/service/ProductApprovalService.java` |
+| 审批补派 | `masterdata/service/CatalogManagerAssignmentService.java`、`CatalogApprovalRouteService.java` |
 | 权限 | `common/RbacAuthorizationService.java`、`DataScopeService.java`、`SecurityConfig.java` |
+| 院区供货授权 | `masterdata/service/CampusSupplyGrantService.java`、`CampusSupplyPolicy.java`、`supplychain/service/RequisitionRoute.java` |
+| 证照校验 | `licenses/LicenseEligibilityService.java` |
 | 配置 | `system/service/SystemConfigService.java`、`FieldOptionService.java` |
 | 报表 | `system/service/SpdHisReconciliationReportService.java`、`RegulatoryReportCenterService.java`、`OperationCockpitService.java` |
 | 单号 | `common/service/DocumentNumberService.java`、`DocumentKind.java` |
@@ -2299,6 +2449,10 @@ mvn -f backend/pom.xml "-Dtest=OperationalHighValueMysqlConcurrencyTest" test
 | `docs/plans/2026-11-25-spd-mcp-integration-prd.md` | MCP 对接完整契约 |
 | `docs/business/SPD-MCP业务操作思维导图.md` | 业务操作全景 |
 | `docs/reviews/*.md` | 历史评审与缺陷记录 |
+| `docs/reviews/2026-12-14-master-data-audit.md` | 主数据与商品准入审计（P0/P1/P2） |
+| `docs/reviews/2026-12-14-catalog-remediation.md` | 目录审批与主数据整改记录 |
+| `docs/reviews/2026-12-14-campus-warehouse-check.md` | 跨院区库房关系核查 |
+| `docs/reviews/2026-12-14-uncommitted-code-audit.md` | 本地与 CODEX 未提交代码审计（跨院区供货路线） |
 | `docs/runbooks/concurrency-flow.md` | 并发压测与门禁 |
 | `_bmad-output/deferred-work.md` | 历史遗留与验证缺口 |
 
@@ -2309,5 +2463,3 @@ mvn -f backend/pom.xml "-Dtest=OperationalHighValueMysqlConcurrencyTest" test
 > 1. 本文与代码不一致时，以代码为准，并在下一次评审修正文档。
 > 2. 新增/调整功能时，同步更新：功能清单、状态机、接口、数据表、验收场景、Q 清单。
 > 3. 涉及库存、结算、审批、追溯的改动，必须在 PR 中附对应验收场景与测试证据。
-
-

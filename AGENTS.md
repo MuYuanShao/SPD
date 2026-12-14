@@ -5,14 +5,21 @@
 This repository is an in-hospital SPD supply chain management platform.
 The frontend is Vue 3 + Vite + Element Plus. The backend is Spring Boot 3 + Java 17 + MySQL + Flyway.
 
-Use relevant source and tests to understand existing behavior. Consult documentation according to the change:
+Use the affected source and tests to understand existing behavior. Consult these references as needed:
 
-- Domain terminology, workflows and product boundaries: `CONTEXT.md`.
-- Coding conventions and implementation patterns: `docs/code-standards.md`.
-- Module boundaries, shared services and integration design: `docs/ARCHITECTURE.md`.
-- Schema and persistence changes: relevant Flyway migrations and affected data-access code.
+- Business rules, inventory, billing or UDI — `CONTEXT.md`
+- Naming and implementation conventions — `docs/code-standards.md`
+- Module boundaries, APIs and dependencies — `docs/ARCHITECTURE.md`
+- Schema changes — related Flyway migrations and affected data models
+- Architectural decisions — relevant records in `docs/adr/`. Surface conflicts explicitly.
 
-Within safety and permission boundaries, current explicit user instructions take precedence over skill instructions.
+## Instruction Priority and Completion
+
+The user's current explicit instructions take precedence over skill instructions, subject to applicable safety and permission boundaries. Use skills only for their stated purpose and stay within the requested scope.
+
+Complete authorized work and applicable verification. Continue independent work when a step is blocked. Ask when a material decision or additional authorization is needed. Report results, verification, significant assumptions and unresolved issues.
+
+Protect credentials. Confirm deletion, payment, external publication and irreversible actions before proceeding. Commit or push only with user authorization.
 
 ## Common Commands
 
@@ -36,6 +43,7 @@ Root verification commands:
 npm run build:frontend
 npm run build:backend
 npm run verify:release
+npm run verify:prd
 npm run test:smoke:business-ui
 ```
 

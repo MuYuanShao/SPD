@@ -68,6 +68,12 @@ public class OperationalConsumptionModule {
 
     @Transactional
     public Map<String, Object> createConsumption(Map<String, Object> body) {
+        String operationId = body.get("operationId") instanceof String value && !value.isBlank()
+                ? value.trim() : null;
+        if (operationId != null) {
+            Map<String, Object> existing = existingConsumption(operationId);
+            if (existing != null) return existing;
+        }
         String deptName = requireText(body, "deptName");
         String warehouseName = requireText(body, "warehouseName");
         String productCode = requireText(body, "productCode");
@@ -75,6 +81,8 @@ public class OperationalConsumptionModule {
         Map<String, Object> destination = resolveDestination(body, deptName, warehouseName);
         Long deptId = ((Number) destination.get("deptId")).longValue();
         Long warehouseId = ((Number) destination.get("warehouseId")).longValue();
+        Long tertiaryWarehouseId = resolveTertiaryWarehouse(deptId, warehouseId,
+                String.valueOf(destination.get("warehouseType")), body.get("tertiaryWarehouseId"));
         new DepartmentRequisitionAccessService(jdbcTemplate, operatorContextProvider).requireDepartment(deptId);
         Map<String, Object> product = findProduct(productCode);
         Long productId = ((Number) product.get("productId")).longValue();
@@ -82,28 +90,48 @@ public class OperationalConsumptionModule {
         if (highValue && (!(body.get("uniqueCode") instanceof String code) || code.isBlank())) {
             throw new IllegalArgumentException("请先扫描高值耗材唯一码，再登记科室消耗");
         }
+        String patientNo = body.get("patientNo") instanceof String value && !value.isBlank() ? value.trim() : null;
+        boolean highValueTransfer = highValue && patientNo == null;
+        if (highValueTransfer && tertiaryWarehouseId == null) {
+            throw new IllegalArgumentException("高值耗材未绑定患者时只能领用转入三级库，请配置三级库或传入 patientNo");
+        }
         var units = highValue ? highValueTraceFlowService.requireUnits(
                 List.of(requireText(body, "uniqueCode")), quantity, productId, warehouseId, List.of("signed")) : List.<HighValueTraceFlowService.TraceUnit>of();
         OperatorContext operator = operatorContextProvider.current();
         String consumptionNo = support.nextNo(DEPARTMENT_CONSUMPTION);
+        String relatedBiz = highValueTransfer ? "high_value_tertiary_transfer"
+                : highValue ? MANUAL_HIGH_VALUE : "inventory";
         KeyHolder keyHolder = new GeneratedKeyHolder();
-        jdbcTemplate.update(connection -> {
-            PreparedStatement ps = connection.prepareStatement("""
-                    INSERT INTO department_consumption (
-                      consumption_no, dept_id, warehouse_id, consumption_type, related_biz_type, status, consume_by
-                    ) VALUES (?, ?, ?, 'department_consumption', ?, 'confirmed', ?)
-                    """, Statement.RETURN_GENERATED_KEYS);
-            ps.setString(1, consumptionNo);
-            ps.setLong(2, deptId);
-            ps.setLong(3, warehouseId);
-            ps.setString(4, highValue ? MANUAL_HIGH_VALUE : "inventory");
-            ps.setLong(5, operator.userId());
-            return ps;
-        }, keyHolder);
+        try {
+            jdbcTemplate.update(connection -> {
+                PreparedStatement ps = connection.prepareStatement("""
+                        INSERT INTO department_consumption (
+                          consumption_no, dept_id, warehouse_id, consumption_type, related_biz_type, operation_id,
+                          status, consume_by
+                        ) VALUES (?, ?, ?, 'department_consumption', ?, ?, 'confirmed', ?)
+                        """, Statement.RETURN_GENERATED_KEYS);
+                ps.setString(1, consumptionNo);
+                ps.setLong(2, deptId);
+                ps.setLong(3, warehouseId);
+                ps.setString(4, relatedBiz);
+                if (operationId == null) ps.setNull(5, java.sql.Types.VARCHAR); else ps.setString(5, operationId);
+                ps.setLong(6, operator.userId());
+                return ps;
+            }, keyHolder);
+        } catch (org.springframework.dao.DuplicateKeyException duplicate) {
+            Map<String, Object> existing = operationId == null ? null : existingConsumption(operationId);
+            if (existing != null) return existing;
+            throw duplicate;
+        }
         Long consumptionId = Objects.requireNonNull(keyHolder.getKey()).longValue();
+        if (highValueTransfer) {
+            return transferHighValueToTertiary(consumptionId, consumptionNo, warehouseId, tertiaryWarehouseId,
+                    productId, units, deptName, patientNo, body.get("patientNameMasked") instanceof String name ? name : null);
+        }
         if (highValue) {
             BigDecimal amount = highValueTraceFlowService.consumeUnits(
-                    units, consumptionId, consumptionNo, productId, warehouseId, deptName, null, null);
+                    units, consumptionId, consumptionNo, productId, warehouseId, deptName, patientNo,
+                    body.get("patientNameMasked") instanceof String name ? name : null);
             RequisitionOriginSql.captureConsumption(jdbcTemplate, consumptionId);
             List<String> settlementNos = settlementPointService.generateForConsumption(consumptionId);
             return Map.of("consumptionNo", consumptionNo, "amount", amount, "settlementNos", settlementNos);
@@ -115,17 +143,38 @@ public class OperationalConsumptionModule {
         BigDecimal amount = BigDecimal.ZERO;
         for (SupplyChainSupport.InventoryDeduction deduction : deductions) {
             BigDecimal itemAmount = deduction.quantity().multiply(deduction.unitPrice());
+            Long tertiaryEventId = tertiaryWarehouseId == null ? null : support.receiveAvailable(
+                    tertiaryWarehouseId, ((Number) product.get("productId")).longValue(), deduction.batchId(),
+                    deduction.quantity(), "tertiary_in", "department_consumption", consumptionId,
+                    "二级库扫码消耗转入三级库");
             jdbcTemplate.update("""
                     INSERT INTO department_consumption_item (
-                      consumption_id, product_id, batch_id, quantity, unit_price, amount, inventory_issue_event_id
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                      consumption_id, product_id, batch_id, quantity, unit_price, amount, inventory_issue_event_id,
+                      tertiary_warehouse_id, tertiary_in_event_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, consumptionId, product.get("productId"), deduction.batchId(), deduction.quantity(),
-                    deduction.unitPrice(), itemAmount, deduction.eventId());
+                    deduction.unitPrice(), itemAmount, deduction.eventId(), tertiaryWarehouseId, tertiaryEventId);
             amount = amount.add(itemAmount);
         }
         RequisitionOriginSql.captureConsumption(jdbcTemplate, consumptionId);
         settlementPointService.generateForConsumption(consumptionId);
         return Map.of("consumptionNo", consumptionNo, "amount", amount);
+    }
+
+    private Map<String, Object> existingConsumption(String operationId) {
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
+                SELECT c.consumption_no AS consumptionNo, c.status,
+                       COALESCE(SUM(i.amount), 0) AS amount
+                  FROM department_consumption c
+                  LEFT JOIN department_consumption_item i ON i.consumption_id = c.consumption_id
+                 WHERE c.operation_id = ?
+                 GROUP BY c.consumption_id, c.consumption_no, c.status
+                 LIMIT 1
+                """, operationId);
+        if (rows.isEmpty()) return null;
+        Map<String, Object> row = rows.get(0);
+        return Map.of("consumptionNo", row.get("consumptionNo"), "status", row.get("status"),
+                "amount", row.get("amount"), "idempotent", true);
     }
 
     @Transactional
@@ -385,7 +434,7 @@ public class OperationalConsumptionModule {
 
     private Map<String, Object> resolveDestination(Map<String, Object> body, String deptName, String warehouseName) {
         StringBuilder sql = new StringBuilder("""
-                SELECT w.warehouse_id AS warehouseId, d.dept_id AS deptId
+                SELECT w.warehouse_id AS warehouseId, d.dept_id AS deptId, w.warehouse_type AS warehouseType
                   FROM warehouse w
                   JOIN sys_dept d ON d.dept_id = w.dept_id
                  WHERE d.deleted = 0 AND d.status = 1 AND w.deleted = 0 AND w.status = 1
@@ -398,6 +447,54 @@ public class OperationalConsumptionModule {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql + " FOR SHARE", args.toArray());
         if (rows.size() != 1) throw new IllegalArgumentException("科室库房不存在、已停用或名称不唯一，请使用科室编码和库房ID选择");
         return rows.get(0);
+    }
+
+    private Long resolveTertiaryWarehouse(Long deptId, Long warehouseId, String currentType, Object requested) {
+        if (currentType != null && (currentType.contains("三级") || currentType.equalsIgnoreCase("tertiary"))) {
+            return null;
+        }
+        List<Long> ids = jdbcTemplate.queryForList("""
+                SELECT warehouse_id FROM warehouse
+                 WHERE dept_id = ? AND deleted = 0 AND status = 1
+                   AND (warehouse_type = 'tertiary' OR warehouse_type LIKE '%三级%')
+                 ORDER BY warehouse_id
+                """, Long.class, deptId);
+        if (requested instanceof Number number) {
+            long requestedId = number.longValue();
+            if (!ids.contains(requestedId)) {
+                throw new IllegalArgumentException("指定的三级库不属于当前科室或未启用");
+            }
+            return requestedId;
+        }
+        if (ids.isEmpty()) return null;
+        if (ids.size() > 1) {
+            throw new IllegalArgumentException("当前科室存在多个三级库，请指定 tertiaryWarehouseId");
+        }
+        return ids.get(0);
+    }
+
+    private Map<String, Object> transferHighValueToTertiary(Long consumptionId, String consumptionNo,
+                                                            Long warehouseId, Long tertiaryWarehouseId,
+                                                            Long productId,
+                                                            List<HighValueTraceFlowService.TraceUnit> units,
+                                                            String deptName, String patientNo,
+                                                            String patientNameMasked) {
+        for (HighValueTraceFlowService.TraceUnit unit : units) {
+            SupplyChainSupport.InventoryDeduction deduction = support.transferSpecificBatch(
+                    warehouseId, tertiaryWarehouseId, productId, unit.batchId(), BigDecimal.ONE,
+                    "department_consumption", consumptionId, "高值耗材未绑定患者，领用转入三级库");
+            jdbcTemplate.update("""
+                    INSERT INTO department_consumption_item (
+                      consumption_id, product_id, batch_id, trace_code_id, quantity, unit_price, amount,
+                      tertiary_warehouse_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """, consumptionId, productId, unit.batchId(), unit.traceCodeId(), BigDecimal.ONE,
+                    deduction.unitPrice(), BigDecimal.ZERO, tertiaryWarehouseId);
+            highValueTraceFlowService.markTertiaryTransfer(unit.traceCodeId(), productId, warehouseId,
+                    tertiaryWarehouseId, deptName, consumptionNo, patientNo, patientNameMasked);
+        }
+        return Map.of("consumptionNo", consumptionNo, "status", "tertiary_transfer",
+                "tertiaryWarehouseId", tertiaryWarehouseId, "settlementEligible", false);
     }
 
     private static String requireText(Map<String, Object> body, String key) {

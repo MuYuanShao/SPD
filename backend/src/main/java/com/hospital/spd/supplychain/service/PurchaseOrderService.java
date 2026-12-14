@@ -427,6 +427,7 @@ public class PurchaseOrderService {
                 throw new IllegalArgumentException("quantity must be greater than zero");
             }
             Map<String, Object> product = findProduct(productCode);
+            QuantityRules.positiveMultipleOf(quantity, (BigDecimal) product.get("minPurchaseQty"), "采购数量");
             BigDecimal suggested = suggestedPurchaseQty(quantity, product);
             totalSuggested = totalSuggested.add(suggested);
             validatedItems.add(Map.of("product", product, "quantity", quantity, "suggested", suggested));
@@ -510,6 +511,7 @@ public class PurchaseOrderService {
         var lines = jdbcTemplate.queryForList("""
                 SELECT pd.product_id, pd.approved_quantity AS quantity, pd.create_by,
                        p.product_name, p.unit, p.purchase_price, p.supplier_id,
+                       p.min_purchase_qty AS minPurchaseQty,
                        p.status AS product_status, p.deleted AS product_deleted,
                        s.status AS supplier_status, s.deleted AS supplier_deleted
                   FROM purchase_demand pd
@@ -528,7 +530,8 @@ public class PurchaseOrderService {
                     || !Objects.equals(line.get("supplier_status"), 1) || !Objects.equals(line.get("supplier_deleted"), 0)) {
                 throw new IllegalArgumentException(name + "的商品或供应商无效，请维护医院目录后重试");
             }
-            QuantityRules.positive((BigDecimal) line.get("quantity"), "审核数量");
+            QuantityRules.positiveMultipleOf((BigDecimal) line.get("quantity"),
+                    (BigDecimal) line.get("minPurchaseQty"), "审核数量");
             if (isBlank(stringValue(line.get("unit"))) || !(line.get("purchase_price") instanceof BigDecimal price)
                     || price.signum() < 0) {
                 throw new IllegalArgumentException(name + "缺少有效的采购单价或单位");
@@ -795,6 +798,7 @@ public class PurchaseOrderService {
             Map<String, Object> product = findProduct(item.productCode());
             Long productId = ((Number) product.get("productId")).longValue();
             BigDecimal quantity = defaultDecimal(item.quantity(), BigDecimal.ZERO);
+            QuantityRules.positiveMultipleOf(quantity, (BigDecimal) product.get("minPurchaseQty"), "采购数量");
             BigDecimal price = item.estimatedUnitPrice() == null
                     ? (BigDecimal) product.get("purchasePrice")
                     : item.estimatedUnitPrice();
@@ -810,8 +814,10 @@ public class PurchaseOrderService {
 
     private BigDecimal suggestedPurchaseQty(BigDecimal demandQty, Map<String, Object> product) {
         BigDecimal minPurchaseQty = (BigDecimal) product.get("minPurchaseQty");
-        BigDecimal base = demandQty.max(minPurchaseQty == null ? BigDecimal.ONE : minPurchaseQty);
-        return base.setScale(0, java.math.RoundingMode.CEILING);
+        BigDecimal unit = minPurchaseQty == null ? BigDecimal.ONE : minPurchaseQty.max(BigDecimal.ONE);
+        BigDecimal base = demandQty.max(unit);
+        BigDecimal multiples = base.divide(unit, 0, java.math.RoundingMode.CEILING);
+        return multiples.multiply(unit).setScale(0, java.math.RoundingMode.UNNECESSARY);
     }
 
     private Map<String, Object> findProduct(String productCode) {

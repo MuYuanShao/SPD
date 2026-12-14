@@ -214,6 +214,10 @@ public class OperationalClosureService {
         return deliveryModule.signDelivery(deliveryNo);
     }
 
+    public Map<String, Object> signDelivery(String deliveryNo, Map<String, Object> body) {
+        return deliveryModule.signDelivery(deliveryNo, body);
+    }
+
     @Transactional
     public Map<String, Object> createConsumption(ConsumptionRequest request) {
         return consumptionModule.createConsumption(request.toCompatibilityMap());

@@ -48,7 +48,7 @@ export interface RequisitionWarehouseOption {
   status: string
   relatedDepartment: string
   selected: boolean | number
-  sourceWarehouses: Array<{ warehouseId: number; code: string; name: string }>
+  sourceWarehouses: Array<{ warehouseId: number; code: string; name: string; campus: string }>
 }
 
 export async function fetchDepartmentRequisitionWarehouses(deptCode: string) {
@@ -254,8 +254,8 @@ export async function confirmPicking(payload: Record<string, unknown>) {
  * @param deliveryNo - 配送单编号
  * @returns 签收结果
  */
-export async function signDelivery(deliveryNo: string) {
-  return putData<Record<string, unknown>>(`/operational-closure/deliveries/${deliveryNo}/sign`)
+export async function signDelivery(deliveryNo: string, payload?: Record<string, unknown>) {
+  return putData<Record<string, unknown>>(`/operational-closure/deliveries/${deliveryNo}/sign`, payload)
 }
 
 /**

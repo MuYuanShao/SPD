@@ -13,6 +13,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.ArgumentCaptor;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -255,6 +257,7 @@ class PurchaseOrderServiceTest {
 
     @Nested
     @DisplayName("createOrder() 创建采购订单")
+    @MockitoSettings(strictness = Strictness.LENIENT)
     class CreateOrderTest {
 
         private PurchaseOrderRequest validRequest;
@@ -291,6 +294,22 @@ class PurchaseOrderServiceTest {
             assertThat(result).containsKey("orderNo");
             assertThat(result.get("orderNo")).isEqualTo("CG20260601001");
             assertThat(result.get("totalAmount")).isEqualTo(BigDecimal.valueOf(1000));
+        }
+
+        @Test
+        @DisplayName("采购数量不是最小采购量整数倍时拒绝")
+        void shouldRejectQuantityThatIsNotMultipleOfMinimumPurchaseQuantity() {
+            when(jdbcTemplate.queryForMap(anyString(), anyString()))
+                    .thenReturn(Map.of("productId", 10L, "productCode", "P001", "unit", "个",
+                            "purchasePrice", BigDecimal.valueOf(100), "minPurchaseQty", BigDecimal.TEN));
+            PurchaseOrderRequest request = new PurchaseOrderRequest(
+                    "测试供应商", "manual", "2026-06-15",
+                    List.of(new PurchaseOrderItemRequest("P001", new BigDecimal("15"), "个", BigDecimal.valueOf(100)))
+            );
+
+            assertThatThrownBy(() -> service.createOrder(request))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("最小采购量 10 的正整数倍");
         }
     }
 

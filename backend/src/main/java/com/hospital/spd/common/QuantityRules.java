@@ -30,4 +30,15 @@ public final class QuantityRules {
     public static void optionalPositive(BigDecimal value, String label) {
         if (value != null) positive(value, label);
     }
+
+    /** Requires a positive whole quantity that is an exact multiple of the catalog minimum purchase quantity. */
+    public static BigDecimal positiveMultipleOf(BigDecimal value, BigDecimal base, String label) {
+        BigDecimal result = positive(value, label);
+        BigDecimal unit = base == null ? BigDecimal.ONE : whole(base, "最小采购量");
+        if (unit.signum() <= 0) unit = BigDecimal.ONE;
+        if (result.remainder(unit).signum() != 0) {
+            throw new IllegalArgumentException(label + "必须为最小采购量 " + unit.stripTrailingZeros().toPlainString() + " 的正整数倍");
+        }
+        return result;
+    }
 }

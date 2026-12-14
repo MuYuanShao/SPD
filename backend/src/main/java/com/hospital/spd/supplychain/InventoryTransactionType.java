@@ -42,7 +42,9 @@ public enum InventoryTransactionType {
         if ("high_value_billing_deduct".equals(eventType) || "department_consumption_out".equals(eventType)
                 || "delivery_loose_out".equals(eventType) || "recall_isolate".equals(eventType)
                 || "stocktaking_loss".equals(eventType)) {
-            return PRIMARY_OUT;
+            if (warehouseType == null || warehouseType.contains("一级") || warehouseType.contains("中心")) {
+                return PRIMARY_OUT;
+            }
         }
         if (warehouseType != null && warehouseType.contains("三级")) {
             return direction > 0 ? TERTIARY_IN : TERTIARY_OUT;

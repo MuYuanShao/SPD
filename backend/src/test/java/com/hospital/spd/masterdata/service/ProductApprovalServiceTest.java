@@ -60,6 +60,33 @@ class ProductApprovalServiceTest {
         verifyNoInteractions(jdbcTemplate);
     }
 
+    @Test
+    void rejectsZeroMinPurchaseQtyBeforeWritingApplication() {
+        PendingProductApplicationRequest request = new com.fasterxml.jackson.databind.ObjectMapper().convertValue(
+                Map.of("productName", "测试商品", "specModel", "S1", "unit", "支", "minPurchaseQty", "0"),
+                PendingProductApplicationRequest.class);
+        assertThatThrownBy(() -> service.createApplication(request)).hasMessageContaining("最小采购数量必须为正整数");
+        verifyNoInteractions(jdbcTemplate);
+    }
+
+    @Test
+    void rejectsZeroMiddlePackageQuantityBeforeWritingApplication() {
+        PendingProductApplicationRequest request = new com.fasterxml.jackson.databind.ObjectMapper().convertValue(
+                Map.of("productName", "测试商品", "specModel", "S1", "unit", "支", "conversionRate", "0"),
+                PendingProductApplicationRequest.class);
+        assertThatThrownBy(() -> service.createApplication(request)).hasMessageContaining("中包装数量必须为正整数");
+        verifyNoInteractions(jdbcTemplate);
+    }
+
+    @Test
+    void rejectsNegativePurchasePackageQtyBeforeWritingApplication() {
+        PendingProductApplicationRequest request = new com.fasterxml.jackson.databind.ObjectMapper().convertValue(
+                Map.of("productName", "测试商品", "specModel", "S1", "unit", "支", "purchasePackageQty", "-1"),
+                PendingProductApplicationRequest.class);
+        assertThatThrownBy(() -> service.createApplication(request)).hasMessageContaining("采购包装数量必须为正整数");
+        verifyNoInteractions(jdbcTemplate);
+    }
+
     // ==================== Helper: build common test data ====================
 
     private List<ApprovalTimelineNode> timelineForStatus(String status) {
@@ -375,7 +402,7 @@ class ProductApprovalServiceTest {
 
             when(jdbcTemplate.query(
                     contains("application_type, COUNT(*)"),
-                    any(ResultSetExtractor.class)
+                    any(ResultSetExtractor.class), any(Object[].class)
             )).thenReturn(counts);
 
             Map<String, Integer> mineCounts = new java.util.HashMap<>();
@@ -435,7 +462,7 @@ class ProductApprovalServiceTest {
 
             when(jdbcTemplate.query(
                     contains("application_type, COUNT(*)"),
-                    any(ResultSetExtractor.class)
+                    any(ResultSetExtractor.class), any(Object[].class)
             )).thenReturn(new java.util.HashMap<>());
 
             Map<String, Integer> mineCounts = new java.util.HashMap<>();
@@ -481,7 +508,7 @@ class ProductApprovalServiceTest {
 
             when(jdbcTemplate.query(
                     contains("application_type, COUNT(*)"),
-                    any(ResultSetExtractor.class)
+                    any(ResultSetExtractor.class), any(Object[].class)
             )).thenReturn(new java.util.HashMap<>());
 
             Map<String, Integer> mineCounts = new java.util.HashMap<>();
@@ -519,7 +546,7 @@ class ProductApprovalServiceTest {
                     .thenReturn(List.of());
             when(jdbcTemplate.queryForObject(contains("FROM pending_product_application a"),
                     eq(Long.class), any(Object[].class))).thenReturn(0L);
-            when(jdbcTemplate.query(contains("application_type, COUNT(*)"), any(ResultSetExtractor.class)))
+            when(jdbcTemplate.query(contains("application_type, COUNT(*)"), any(ResultSetExtractor.class), any(Object[].class)))
                     .thenReturn(new java.util.HashMap<>());
             when(jdbcTemplate.query(contains("SUM(CASE WHEN"), any(ResultSetExtractor.class), any(Object[].class)))
                     .thenReturn(new java.util.HashMap<>());
@@ -552,7 +579,7 @@ class ProductApprovalServiceTest {
 
             when(jdbcTemplate.query(
                     contains("application_type, COUNT(*)"),
-                    any(ResultSetExtractor.class)
+                    any(ResultSetExtractor.class), any(Object[].class)
             )).thenReturn(new java.util.HashMap<>());
 
             Map<String, Integer> mineCounts = new java.util.HashMap<>();
@@ -584,13 +611,21 @@ class ProductApprovalServiceTest {
                     .thenReturn(List.of());
             when(jdbcTemplate.queryForObject(contains("FROM pending_product_application a"),
                     eq(Long.class), any(Object[].class))).thenReturn(0L);
-            when(jdbcTemplate.query(contains("application_type, COUNT(*)"), any(ResultSetExtractor.class)))
+            when(jdbcTemplate.query(contains("application_type, COUNT(*)"), any(ResultSetExtractor.class), any(Object[].class)))
                     .thenReturn(new java.util.HashMap<>());
             when(jdbcTemplate.query(contains("SUM(CASE WHEN"), any(ResultSetExtractor.class), any(Object[].class)))
                     .thenReturn(new java.util.HashMap<>());
             when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), any(Object[].class))).thenReturn(0);
 
             service.listApplications("new", "todo", "", "");
+            verify(jdbcTemplate).query(argThat((String sql) -> sql.contains("GROUP BY a.application_type")
+                            && sql.contains("own_action.actor_id = ?")
+                            && sql.contains("step.route_status='pending'")
+                            && sql.contains("step.approver_type='dept_manager'")
+                            && sql.contains("step.allow_self_approve")
+                            && sql.contains("step.data_scope")),
+                    any(ResultSetExtractor.class),
+                    eq(42L), eq(42L), eq(42L), eq("device_review"), eq(42L), eq(8L), eq(42L), eq(8L));
 
             verify(jdbcTemplate).queryForObject(
                     argThat(sql -> sql.contains("NOT EXISTS")

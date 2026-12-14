@@ -61,7 +61,7 @@ class WarehouseDepartmentAssignmentServiceTest {
                 .thenReturn(1L);
         when(jdbcTemplate.queryForObject(contains("SELECT COUNT(*) FROM sys_dept"), eq(Long.class), eq(7L), eq("主院区")))
                 .thenReturn(1L);
-        when(jdbcTemplate.queryForObject(contains("warehouse_code <> ?"), eq(Long.class), eq("主院区"), eq("NEW")))
+        when(jdbcTemplate.queryForObject(contains("warehouse_code <> ?"), eq(Long.class), eq("主院区"), eq(7L), eq("NEW"), eq("NEW")))
                 .thenReturn(1L);
         when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
 

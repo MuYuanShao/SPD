@@ -69,6 +69,9 @@ public class WarehouseService {
                        CASE WHEN (w.warehouse_type='department' OR w.warehouse_type LIKE '%二级%' OR w.warehouse_type LIKE '%三级%'
                                       OR w.warehouse_type LIKE '%科室库%')
                                   AND (d.dept_id IS NULL OR d.deleted = 1 OR d.status <> 1)
+                            THEN TRUE
+                            WHEN w.dept_id IS NOT NULL AND (d.dept_id IS NULL OR d.status <> 1
+                                 OR NOT COALESCE(d.campus_name=w.campus_name,0) OR TRIM(w.campus_name)='')
                             THEN TRUE ELSE FALSE END AS needsDepartmentFix,
                        CASE w.participate_stats WHEN 1 THEN '参与' ELSE '不参与' END AS participateStats,
                        CASE w.receiving_enabled WHEN 1 THEN TRUE ELSE FALSE END AS receivingEnabled,
@@ -666,6 +669,8 @@ public class WarehouseService {
         WarehouseDepartmentPolicy.requireActiveCampus(jdbcTemplate, campusName);
         if (WarehouseDepartmentPolicy.requiresDepartment(type)) {
             WarehouseDepartmentPolicy.requireReceivingWarehouseSetup(jdbcTemplate, deptId, campusName.trim(), code.trim());
+        } else if (deptId != null) {
+            WarehouseDepartmentPolicy.requireSameCampus(jdbcTemplate, deptId, campusName.trim());
         }
     }
 

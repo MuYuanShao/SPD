@@ -3,6 +3,7 @@ package com.hospital.spd.mobile;
 import com.hospital.spd.common.PageRequest;
 import com.hospital.spd.common.PageResponse;
 import com.hospital.spd.common.DataScopeService;
+import com.hospital.spd.supplychain.service.RequisitionRoute;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -36,10 +37,11 @@ public class MobilePickingRepository {
             JOIN sys_dept dep ON dep.dept_id=r.dept_id AND dep.deleted=0 AND dep.status=1
             JOIN warehouse src ON src.warehouse_id=r.source_warehouse_id AND src.deleted=0 AND src.status=1
             JOIN warehouse dst ON dst.warehouse_id=r.warehouse_id AND dst.dept_id=r.dept_id AND dst.deleted=0 AND dst.status=1
+            AND %s
             JOIN product p ON p.product_id=i.product_id AND p.deleted=0 AND p.status=1
             LEFT JOIN manufacturer m ON m.manufacturer_id=p.manufacturer_id
             LEFT JOIN supplier sup ON sup.supplier_id=p.supplier_id
-            """.formatted(PICKED, PICKED);
+            """.formatted(PICKED, PICKED, RequisitionRoute.MOBILE_ELIGIBLE);
     public record Data(PickTask task, Long templateId, Long templateVersion, String productUdi, Long applicantId) {}
     private static final RowMapper<Data> DATA = (rs, n) -> new Data(new PickTask(
             rs.getLong("id"),rs.getString("documentNo"),rs.getString("status"),rs.getString("kind"),
@@ -83,7 +85,7 @@ public class MobilePickingRepository {
                 FROM department_requisition r JOIN sys_dept d ON d.dept_id=r.dept_id AND d.deleted=0 AND d.status=1
                 JOIN warehouse src ON src.warehouse_id=r.source_warehouse_id AND src.deleted=0 AND src.status=1
                 JOIN warehouse dst ON dst.warehouse_id=r.warehouse_id AND dst.dept_id=r.dept_id AND dst.deleted=0 AND dst.status=1
-                """+where,ORDER,args.toArray());
+                """ + " AND " + RequisitionRoute.MOBILE_ELIGIBLE + where,ORDER,args.toArray());
     }
     public List<Data> orderItems(Long id,Long dept,Long warehouse) {
         var args=new ArrayList<Object>(List.of(id,dept,warehouse));

@@ -180,9 +180,9 @@ public class ProductService {
         if (request.purchasePrice() != null && request.purchasePrice().signum() < 0
                 || request.retailPrice() != null && request.retailPrice().signum() < 0) throw new IllegalArgumentException("目录价格不能为负数");
         validateQuotaEligibility(request.highValue(), request.coldChain(), request.quotaManaged());
-        com.hospital.spd.common.QuantityRules.optionalPositive(request.minPurchaseQty(), "最小采购数量");
-        com.hospital.spd.common.QuantityRules.optionalPositive(request.conversionRate(), "包装换算数量");
-        com.hospital.spd.common.QuantityRules.optionalPositive(request.purchasePackageQty(), "采购包装数量");
+        com.hospital.spd.common.QuantityRules.positive(defaultDecimal(request.minPurchaseQty(), BigDecimal.ONE), "最小采购数量");
+        com.hospital.spd.common.QuantityRules.positive(defaultDecimal(request.conversionRate(), BigDecimal.ONE), "中包装数量");
+        com.hospital.spd.common.QuantityRules.positive(defaultDecimal(request.purchasePackageQty(), BigDecimal.ONE), "采购包装数量");
 
         String productCode = productCodeService.resolveNewProductCode(request.productCode(), request.tenderSubCode());
         productCodeService.requireAvailable(productCode, null);
@@ -202,9 +202,9 @@ public class ProductService {
         if (request.purchasePrice() != null && request.purchasePrice().signum() < 0
                 || request.retailPrice() != null && request.retailPrice().signum() < 0) throw new IllegalArgumentException("目录价格不能为负数");
         validateQuotaEligibility(request.highValue(), request.coldChain(), request.quotaManaged());
-        com.hospital.spd.common.QuantityRules.optionalPositive(request.minPurchaseQty(), "最小采购数量");
-        com.hospital.spd.common.QuantityRules.optionalPositive(request.conversionRate(), "包装换算数量");
-        com.hospital.spd.common.QuantityRules.optionalPositive(request.purchasePackageQty(), "采购包装数量");
+        com.hospital.spd.common.QuantityRules.positive(defaultDecimal(request.minPurchaseQty(), BigDecimal.ONE), "最小采购数量");
+        com.hospital.spd.common.QuantityRules.positive(defaultDecimal(request.conversionRate(), BigDecimal.ONE), "中包装数量");
+        com.hospital.spd.common.QuantityRules.positive(defaultDecimal(request.purchasePackageQty(), BigDecimal.ONE), "采购包装数量");
         ProductDetail current = hospitalProductDetail(productCode.trim());
 
         String applicationType = classifyApplication(current, request);
@@ -487,7 +487,7 @@ public class ProductService {
                 defaultDecimal(request.minPurchaseQty(), BigDecimal.ONE),
                 nullIfBlank(request.purchaseUnit()),
                 defaultDecimal(request.conversionRate(), BigDecimal.ONE),
-                request.purchasePackageQty(),
+                defaultDecimal(request.purchasePackageQty(), BigDecimal.ONE),
                 nullIfBlank(request.udiCode()),
                 nullIfBlank(request.registrationNo()),
                 toSqlDate(request.registrationExpireDate()),

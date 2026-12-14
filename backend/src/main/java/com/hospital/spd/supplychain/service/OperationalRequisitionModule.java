@@ -102,7 +102,8 @@ public class OperationalRequisitionModule {
         Long deptId = ((Number) department.get("deptId")).longValue();
         Long warehouseId = resolveDestinationWarehouse(body);
         accessService.requireDestinationWarehouse(deptId, warehouseId);
-        Long sourceWarehouseId = resolveSourceWarehouse(body, warehouseId);
+        Long sourceWarehouseId = RequisitionRoute.lockSource(jdbcTemplate, warehouseId, deptId,
+                optionalLong(body.get("sourceWarehouseId"), "sourceWarehouseId"));
         List<PreparedRequisitionItem> items = new ArrayList<>();
         for (Map<String, Object> itemBody : requisitionItems(body)) {
             String productCode = requireText(itemBody, "productCode");
@@ -218,6 +219,7 @@ public class OperationalRequisitionModule {
             throw new IllegalArgumentException("requisition action is invalid");
         }
         boolean approved = "approve".equals(action);
+        if (approved) RequisitionRoute.lock(jdbcTemplate, requisitionNo);
         boolean completed = approvalFlowGuard.recordDecision("department-requisition", "requisition-approval", requisitionNo,
                 ((Number) requisition.get("deptId")).longValue(), requisition.get("applicantId") instanceof Number owner ? owner.longValue() : null,
                 approved);
@@ -374,35 +376,6 @@ public class OperationalRequisitionModule {
         return ids.get(0);
     }
 
-    private Long resolveSourceWarehouse(Map<String, Object> body, Long destinationWarehouseId) {
-        Long explicitId = optionalLong(body.get("sourceWarehouseId"), "sourceWarehouseId");
-        if (explicitId != null) {
-            List<Long> ids = jdbcTemplate.queryForList("""
-                    SELECT source.warehouse_id FROM warehouse source
-                    JOIN warehouse target ON source.campus_name = target.campus_name
-                     WHERE source.warehouse_id = ? AND source.deleted = 0 AND source.status = 1
-                       AND target.warehouse_id = ?
-                       AND (source.warehouse_type='central' OR source.warehouse_type LIKE '%一级%' OR source.warehouse_type LIKE '%中心%')
-                    """, Long.class, explicitId, destinationWarehouseId);
-            if (ids.size() != 1) throw new IllegalArgumentException("请选择与收货库房同院区且已启用的一级库或中心库");
-            return ids.get(0);
-        }
-        List<Long> ids = jdbcTemplate.queryForList("""
-                SELECT source.warehouse_id
-                  FROM warehouse source
-                  JOIN warehouse destination ON destination.warehouse_id = ?
-                 WHERE source.deleted = 0 AND source.status = 1
-                   AND destination.deleted = 0
-                   AND (source.warehouse_type='central' OR source.warehouse_type LIKE '%一级%' OR source.warehouse_type LIKE '%中心%')
-                   AND COALESCE(source.campus_name, '') = COALESCE(destination.campus_name, '')
-                 ORDER BY source.warehouse_id
-                """, Long.class, destinationWarehouseId);
-        if (ids.size() != 1) {
-            throw new IllegalArgumentException("cannot uniquely resolve source central warehouse; sourceWarehouseId is required");
-        }
-        return ids.get(0);
-    }
-
     private static Long optionalLong(Object value, String field) {
         if (value == null || String.valueOf(value).isBlank()) return null;
         if (value instanceof Number number) return number.longValue();
@@ -423,8 +396,7 @@ public class OperationalRequisitionModule {
                   JOIN campus a ON a.campus_name=w.campus_name AND a.deleted=0 AND a.status=1
                  WHERE c.dept_id = ? AND c.warehouse_id = ? AND c.product_id = ?
                    AND c.status=1 AND c.deleted=0
-                   AND (w.warehouse_type='central' OR w.warehouse_type LIKE '%一级%'
-                        OR w.warehouse_type LIKE '%中心%' OR d.campus_name=w.campus_name)
+                   AND d.campus_name=w.campus_name
                 """, Long.class, deptId, warehouseId, productId);
         if (count == null || count == 0) {
             throw new IllegalArgumentException("所选商品不在当前科室库房目录中");
@@ -441,8 +413,8 @@ public class OperationalRequisitionModule {
         Object value = body.get(key);
         if (value == null || String.valueOf(value).isBlank()) throw new IllegalArgumentException(key + " is required");
         BigDecimal result = new BigDecimal(String.valueOf(value));
-        if (result.compareTo(BigDecimal.ZERO) <= 0) throw new IllegalArgumentException(key + " must be greater than zero");
-        return com.hospital.spd.common.QuantityRules.positive(result, "数量");
+        if (result.compareTo(BigDecimal.ZERO) <= 0) throw new IllegalArgumentException("申领数量必须大于 0");
+        return com.hospital.spd.common.QuantityRules.positive(result, "申领数量");
     }
 
     private static BigDecimal optionalPositive(Object value, String key) {

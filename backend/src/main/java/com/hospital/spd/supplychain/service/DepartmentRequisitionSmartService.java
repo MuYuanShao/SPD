@@ -54,7 +54,7 @@ public class DepartmentRequisitionSmartService {
         List<Long> targets = resolveTargets(deptId, request.destinationWarehouseId(), request.destinationWarehouseName());
         List<Map<String, Object>> suggestions = new ArrayList<>();
         for (Long targetId : targets) {
-            Long sourceId = resolveSourceWarehouse(targetId, request.sourceWarehouseId());
+            Long sourceId = RequisitionRoute.resolveSource(jdbcTemplate, targetId, request.sourceWarehouseId());
             suggestions.addAll(analyzeWarehouse(deptId, targetId, sourceId, days));
         }
         OperatorContext operator = operatorContextProvider.current();
@@ -178,42 +178,17 @@ public class DepartmentRequisitionSmartService {
             accessService.requireDestinationWarehouse(deptId, requestedId);
             return List.of(requestedId);
         }
+        String sql = "SELECT target.warehouse_id FROM warehouse target " + RequisitionRoute.TARGET
+                + " WHERE target.dept_id = ?";
         if (requestedName != null && !requestedName.isBlank()) {
-            List<Long> ids = jdbcTemplate.queryForList("""
-                    SELECT warehouse_id FROM warehouse
-                     WHERE dept_id = ? AND warehouse_name = ? AND deleted = 0 AND status = 1
-                    """, Long.class, deptId, requestedName.trim());
-            if (ids.size() != 1) throw new IllegalArgumentException("目标库房不存在、已停用或名称不唯一");
+            List<Long> ids = jdbcTemplate.queryForList(sql + " AND target.warehouse_name = ?",
+                    Long.class, deptId, requestedName.trim());
+            if (ids.size() != 1) throw new IllegalArgumentException("目标库房不存在、院区不符或名称不唯一");
             return ids;
         }
-        List<Long> ids = jdbcTemplate.queryForList("""
-                SELECT warehouse_id FROM warehouse
-                 WHERE dept_id = ? AND deleted = 0 AND status = 1 ORDER BY warehouse_id
-                """, Long.class, deptId);
+        List<Long> ids = jdbcTemplate.queryForList(sql + " ORDER BY target.warehouse_id", Long.class, deptId);
         if (ids.isEmpty()) throw new IllegalArgumentException("当前科室未关联启用库房");
         return ids;
-    }
-
-    private Long resolveSourceWarehouse(Long targetId, Long requestedId) {
-        List<Long> ids;
-        if (requestedId != null) {
-            ids = jdbcTemplate.queryForList("""
-                    SELECT source.warehouse_id FROM warehouse source JOIN warehouse target ON target.warehouse_id = ?
-                     WHERE source.warehouse_id = ? AND source.deleted = 0 AND source.status = 1
-                       AND (source.warehouse_type LIKE '%一级%' OR source.warehouse_type LIKE '%中心%')
-                       AND COALESCE(source.campus_name, '') = COALESCE(target.campus_name, '')
-                    """, Long.class, targetId, requestedId);
-        } else {
-            ids = jdbcTemplate.queryForList("""
-                    SELECT source.warehouse_id FROM warehouse source JOIN warehouse target ON target.warehouse_id = ?
-                     WHERE source.deleted = 0 AND source.status = 1
-                       AND (source.warehouse_type LIKE '%一级%' OR source.warehouse_type LIKE '%中心%')
-                       AND COALESCE(source.campus_name, '') = COALESCE(target.campus_name, '')
-                     ORDER BY source.warehouse_id
-                    """, Long.class, targetId);
-        }
-        if (ids.size() != 1) throw new IllegalArgumentException("无法唯一确定来源中心库，请明确选择来源库房");
-        return ids.get(0);
     }
 
     private List<Map<String, Object>> analyzeWarehouse(Long deptId, Long warehouseId, Long sourceId, int days) {

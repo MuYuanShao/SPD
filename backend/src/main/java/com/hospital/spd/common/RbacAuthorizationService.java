@@ -116,6 +116,9 @@ public class RbacAuthorizationService {
 
     private static String requiredPermission(String method, String path) {
         String verb = method == null ? "GET" : method.toUpperCase(Locale.ROOT);
+        if (path.equals("/master-data/warehouses/supply-grants") || path.startsWith("/master-data/warehouses/supply-grants/")) {
+            return "warehouse-location-management:authorize";
+        }
         if (path.equals("/quota-packages/requisition-catalog") && "GET".equals(verb)) {
             return "department-requisition:read";
         }

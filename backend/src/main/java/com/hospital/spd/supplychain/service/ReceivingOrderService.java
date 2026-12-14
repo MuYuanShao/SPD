@@ -610,6 +610,7 @@ public class ReceivingOrderService {
                        roi.production_date AS productionDate, roi.expire_date AS expireDate,
                        roi.quantity, roi.qualified_quantity AS qualifiedQuantity,
                        p.product_code AS productCode, p.product_name AS productName, p.spec_model AS specModel,
+                       p.min_purchase_qty AS minPurchaseQty,
                        p.is_high_value AS highValue, p.is_quota_managed AS quotaManaged, m.manufacturer_name AS manufacturerName,
                        s.supplier_name AS supplierName, p.purchase_price AS latestCatalogPrice,
                        roi.unit_price AS previewUnitPrice
@@ -631,6 +632,12 @@ public class ReceivingOrderService {
         for (var item : items) {
             com.hospital.spd.common.QuantityRules.positive((BigDecimal) item.get("quantity"), "收货数量");
             com.hospital.spd.common.QuantityRules.nonNegative((BigDecimal) item.get("qualifiedQuantity"), "合格数量");
+            com.hospital.spd.common.QuantityRules.positiveMultipleOf((BigDecimal) item.get("quantity"),
+                    (BigDecimal) item.get("minPurchaseQty"), "收货数量");
+            if (((BigDecimal) item.get("qualifiedQuantity")).signum() > 0) {
+                com.hospital.spd.common.QuantityRules.positiveMultipleOf((BigDecimal) item.get("qualifiedQuantity"),
+                        (BigDecimal) item.get("minPurchaseQty"), "验收合格数量");
+            }
             if (((BigDecimal) item.get("qualifiedQuantity")).signum() > 0) {
                 validateDates((Date) item.get("productionDate"), (Date) item.get("expireDate"), true);
             }
@@ -879,7 +886,8 @@ public class ReceivingOrderService {
     private void insertReceivingItems(Long receivingOrderId, List<ReceivingItemRequest> items) {
         for (ReceivingItemRequest item : items) {
             List<Map<String, Object>> products = jdbcTemplate.queryForList("""
-                    SELECT product_id AS productId, purchase_price AS purchasePrice
+                    SELECT product_id AS productId, purchase_price AS purchasePrice,
+                           min_purchase_qty AS minPurchaseQty
                       FROM product
                      WHERE product_code = ? AND deleted = 0 AND status = 1
                     """, item.productCode());
@@ -896,6 +904,12 @@ public class ReceivingOrderService {
             com.hospital.spd.common.QuantityRules.positive(item.quantity(), "收货数量");
             BigDecimal qualified = item.qualifiedQuantity() == null ? quantity : item.qualifiedQuantity();
             BigDecimal unqualified = item.unqualifiedQuantity() == null ? BigDecimal.ZERO : item.unqualifiedQuantity();
+            com.hospital.spd.common.QuantityRules.positiveMultipleOf(quantity,
+                    (BigDecimal) product.get("minPurchaseQty"), "收货数量");
+            if (qualified.signum() > 0) {
+                com.hospital.spd.common.QuantityRules.positiveMultipleOf(qualified,
+                        (BigDecimal) product.get("minPurchaseQty"), "验收合格数量");
+            }
             BigDecimal latestPrice = (BigDecimal) product.get("purchasePrice");
             jdbcTemplate.update("""
                     INSERT INTO receiving_order_item (

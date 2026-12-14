@@ -190,8 +190,8 @@ const warehouseSetupMessage = computed(() => {
   if (!filters.targetDeptCode) return '请先选择科室'
   if (!linkedWarehouses.value.length) return '当前科室暂无启用的收货库房，请先在科室管理中关联库房'
   if (!selectedWarehouse.value) return '请选择收货库房'
-  if (!sourceWarehouses.value.length) return '收货库房所在院区暂无启用的一级库或中心库，请先维护供货库房'
-  if (!filters.sourceWarehouseId) return '当前院区有多个供货库房，请选择本次从哪个库房发货'
+  if (!sourceWarehouses.value.length) return '暂无可用的本院区供货库或跨院区授权，请联系库房管理员'
+  if (!filters.sourceWarehouseId) return '有多个可用供货库房，请选择本次从哪个库房发货'
   return ''
 })
 const selectedItems = computed(() => products.value.filter((item) => item.selected))
@@ -1137,7 +1137,7 @@ ref="deptReqOrdersColSettingsPopRef"
           <span>供货库房</span>
           <select v-model="filters.sourceWarehouseId" aria-label="供货库房" :disabled="submitting || !sourceWarehouses.length" @change="changeWarehouse">
             <option value="">请选择供货库房</option>
-            <option v-for="warehouse in sourceWarehouses" :key="warehouse.code" :value="warehouse.warehouseId">{{ warehouse.code }} · {{ warehouse.name }}</option>
+            <option v-for="warehouse in sourceWarehouses" :key="warehouse.code" :value="warehouse.warehouseId">{{ warehouse.campus && warehouse.campus !== selectedWarehouse?.campus ? '跨院区授权 · ' + warehouse.campus + ' / ' : '' }}{{ warehouse.code }} · {{ warehouse.name }}</option>
           </select>
         </label>
         <label class="dept-req-filterbar-item">
@@ -1691,7 +1691,7 @@ ref="deptReqDetailColSettingsPopRef"
                 </template>
                 <template #default="{ row }">
                   <span class="ulc-wrap-text"><template v-if="approvalFactor(row) > 0 && !Number(row.pickedQuantity)">
-                      <input v-model.number="approvalQuantities[Number(row.itemId)]" class="dept-req-approval-quantity"
+                      <input v-integer-quantity v-model.number="approvalQuantities[Number(row.itemId)]" class="dept-req-approval-quantity"
                         type="number" inputmode="numeric" min="1" step="1" :aria-label="`${row.productCode} 审批数量`"
                         :disabled="!!approvingRequisitionNo" />
                       <small>{{ row.itemType === 'quota_package' ? '包' : row.unit }}</small>

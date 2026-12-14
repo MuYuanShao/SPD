@@ -64,6 +64,10 @@ await gate('rbac-permissions', npmCmd, ['run', 'verify:rbac-permissions'], {
 
 await gate('flyway-migration-integrity', npmCmd, ['run', 'verify:flyway-migrations']);
 
+await gate('prd-sync', npmCmd, ['run', 'verify:prd'], {
+  skip: process.env.SKIP_PRD_SYNC === '1',
+});
+
 await gate('backend-tests', mvnCmd, ['test'], {
   skip: process.env.SKIP_BACKEND_TESTS === '1',
   cwd: 'backend',

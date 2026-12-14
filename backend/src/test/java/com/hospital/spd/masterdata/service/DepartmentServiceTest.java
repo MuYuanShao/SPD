@@ -274,7 +274,7 @@ class DepartmentServiceTest {
         void should_list_department_warehouses_with_selected_flag() {
             when(jdbcTemplate.queryForList(contains("SELECT dept_id FROM sys_dept"), eq(Long.class), eq("DEPT001")))
                     .thenReturn(List.of(7L));
-            when(jdbcTemplate.queryForList(contains("CASE WHEN w.dept_id = ?"), eq(7L)))
+            when(jdbcTemplate.queryForList(contains("owner.campus_name=w.campus_name"), eq(7L), eq(7L), eq(7L)))
                     .thenReturn(List.of(
                             Map.of("code", "WH001", "name", "中心库", "selected", 1),
                             Map.of("code", "WH002", "name", "二级库", "selected", 0)

@@ -185,6 +185,7 @@ public class QuotaPackageTraceFlowService {
         Long deptId = ((Number) quotaPackage.get("deptId")).longValue();
         Long warehouseId = ((Number) quotaPackage.get("warehouseId")).longValue();
         Long productId = ((Number) quotaPackage.get("productId")).longValue();
+        Long tertiaryWarehouseId = resolveTertiaryWarehouse(deptId, warehouseId);
         String consumptionNo = support.nextNo(DEPARTMENT_CONSUMPTION);
         OperatorContext operator = operatorContextProvider.current();
         KeyHolder keyHolder = new GeneratedKeyHolder();
@@ -224,12 +225,17 @@ public class QuotaPackageTraceFlowService {
                     new com.hospital.spd.common.service.InventoryEventCommand.TraceLink(
                             traceCodeId, "quota_package", sourceQty)));
             BigDecimal itemAmount = deduction.quantity().multiply(deduction.unitPrice());
+            Long tertiaryEventId = tertiaryWarehouseId == null ? null : support.receiveAvailable(
+                    tertiaryWarehouseId, productId, ((Number) source.get("batchId")).longValue(), sourceQty,
+                    "tertiary_in", "department_consumption", consumptionId,
+                    "定数包扫码消耗解包为散货转入三级库");
             jdbcTemplate.update("""
                     INSERT INTO department_consumption_item
-                      (consumption_id, product_id, batch_id, trace_code_id, quantity, unit_price, amount)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                      (consumption_id, product_id, batch_id, trace_code_id, quantity, unit_price, amount,
+                       tertiary_warehouse_id, tertiary_in_event_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, consumptionId, productId, deduction.batchId(), traceCodeId,
-                    deduction.quantity(), deduction.unitPrice(), itemAmount);
+                    deduction.quantity(), deduction.unitPrice(), itemAmount, tertiaryWarehouseId, tertiaryEventId);
             amount = amount.add(itemAmount);
         }
         int updated = jdbcTemplate.update("""
@@ -256,6 +262,25 @@ public class QuotaPackageTraceFlowService {
         }
         return Map.of("code", code, "consumptionNo", consumptionNo, "status", completedStatus,
                 "quantity", quotaPackage.get("packageQuantity"), "amount", amount, "settlementEligible", true);
+    }
+
+    private Long resolveTertiaryWarehouse(Long deptId, Long warehouseId) {
+        String warehouseType = jdbcTemplate.queryForObject(
+                "SELECT warehouse_type FROM warehouse WHERE warehouse_id = ?", String.class, warehouseId);
+        if (warehouseType != null && (warehouseType.contains("三级") || warehouseType.equalsIgnoreCase("tertiary"))) {
+            return null;
+        }
+        List<Long> ids = jdbcTemplate.queryForList("""
+                SELECT warehouse_id FROM warehouse
+                 WHERE dept_id = ? AND deleted = 0 AND status = 1
+                   AND (warehouse_type = 'tertiary' OR warehouse_type LIKE '%三级%')
+                 ORDER BY warehouse_id
+                """, Long.class, deptId);
+        if (ids.isEmpty()) return null;
+        if (ids.size() > 1) {
+            throw new IllegalArgumentException("当前科室存在多个三级库，无法确定定数包解包转入目标");
+        }
+        return ids.get(0);
     }
 
     public boolean isQuotaPackageTrace(Long traceCodeId) {

@@ -246,6 +246,12 @@ public class ProductApprovalService {
         String applicationType = TYPE_MAP.getOrDefault(type, "新品准入");
         OperatorContext operator = operatorContextProvider.current();
 
+        // Sidebar totals span all types, but must use the same operator visibility as the todo list.
+        StringBuilder todoWhere = new StringBuilder(
+                "WHERE (a.approval_status LIKE 'pending_step_%' OR a.approval_status IN ('pending_initial', 'pending_final'))");
+        List<Object> todoArgs = new ArrayList<>();
+        appendTodoVisibility(todoWhere, todoArgs, operator);
+
         StringBuilder whereClause = new StringBuilder(switch (scope) {
             case "mine" -> "WHERE a.submit_by = ?";
             case "handled" -> """
@@ -255,15 +261,14 @@ public class ProductApprovalService {
                        WHERE action.application_id = a.application_id
                          AND action.actor_id = ?
                     )""";
-            default -> "WHERE a.application_type = ? AND (a.approval_status LIKE 'pending_step_%' OR a.approval_status IN ('pending_initial', 'pending_final'))";
+            default -> todoWhere + " AND a.application_type = ?";
         });
         List<Object> args = new ArrayList<>();
         if ("mine".equals(scope) || "handled".equals(scope)) {
             args.add(operator.userId());
-        }
-        if ("todo".equals(scope)) {
+        } else {
+            args.addAll(todoArgs);
             args.add(applicationType);
-            appendTodoVisibility(whereClause, args, operator);
         }
         if ("mine".equals(scope)) {
             switch (mineStatus) {
@@ -336,18 +341,19 @@ public class ProductApprovalService {
         if (export) return new PendingProductApplicationPage(List.of(), rows, rows.size(), 1, rows.size());
 
         Map<String, Integer> counts = jdbcTemplate.query("""
-                        SELECT application_type, COUNT(*) AS total
-                        FROM pending_product_application
-                        WHERE approval_status LIKE 'pending_step_%' OR approval_status IN ('pending_initial', 'pending_final')
-                        GROUP BY application_type
-                        """,
+                        SELECT a.application_type, COUNT(*) AS total
+                        FROM pending_product_application a
+                        %s
+                        GROUP BY a.application_type
+                        """.formatted(todoWhere),
                 rs -> {
                     Map<String, Integer> result = new HashMap<>();
                     while (rs.next()) {
                         result.put(rs.getString("application_type"), rs.getInt("total"));
                     }
                     return result;
-                }
+                },
+                todoArgs.toArray()
         );
 
         Map<String, Integer> mineCounts = jdbcTemplate.query("""
@@ -515,9 +521,9 @@ public class ProductApprovalService {
         validateTargetStatus(targetStatus);
         validateRequest(request);
         validateQuotaEligibility(request.highValue(), request.coldChain(), request.quotaManaged());
-        com.hospital.spd.common.QuantityRules.optionalPositive(request.minPurchaseQty(), "最小采购数量");
-        com.hospital.spd.common.QuantityRules.optionalPositive(request.conversionRate(), "包装换算数量");
-        com.hospital.spd.common.QuantityRules.optionalPositive(request.purchasePackageQty(), "采购包装数量");
+        com.hospital.spd.common.QuantityRules.positive(defaultDecimal(request.minPurchaseQty(), BigDecimal.ONE), "最小采购数量");
+        com.hospital.spd.common.QuantityRules.positive(defaultDecimal(request.conversionRate(), BigDecimal.ONE), "中包装数量");
+        com.hospital.spd.common.QuantityRules.positive(defaultDecimal(request.purchasePackageQty(), BigDecimal.ONE), "采购包装数量");
         String applicationType = normalizeApplicationType(request.applicationType());
         String productCode = resolveProductCode(request, applicationType, null);
         if ("新品准入".equals(applicationType)) {
@@ -568,7 +574,7 @@ public class ProductApprovalService {
                 defaultDecimal(request.minPurchaseQty(), BigDecimal.ONE),
                 nullIfBlank(request.purchaseUnit()),
                 defaultDecimal(request.conversionRate(), BigDecimal.ONE),
-                request.purchasePackageQty(),
+                defaultDecimal(request.purchasePackageQty(), BigDecimal.ONE),
                 nullIfBlank(request.udiCode()),
                 nullIfBlank(request.registrationNo()),
                 parseDate(request.registrationExpireDate()),
@@ -795,9 +801,9 @@ public class ProductApprovalService {
         }
         validateRequest(request);
         validateQuotaEligibility(request.highValue(), request.coldChain(), request.quotaManaged());
-        com.hospital.spd.common.QuantityRules.optionalPositive(request.minPurchaseQty(), "最小采购数量");
-        com.hospital.spd.common.QuantityRules.optionalPositive(request.conversionRate(), "包装换算数量");
-        com.hospital.spd.common.QuantityRules.optionalPositive(request.purchasePackageQty(), "采购包装数量");
+        com.hospital.spd.common.QuantityRules.positive(defaultDecimal(request.minPurchaseQty(), BigDecimal.ONE), "最小采购数量");
+        com.hospital.spd.common.QuantityRules.positive(defaultDecimal(request.conversionRate(), BigDecimal.ONE), "中包装数量");
+        com.hospital.spd.common.QuantityRules.positive(defaultDecimal(request.purchasePackageQty(), BigDecimal.ONE), "采购包装数量");
         String applicationType = normalizeApplicationType(request.applicationType());
         snapshotService.validateEdit(detail, request, applicationType);
         String productCode = resolveProductCode(request, applicationType, applicationNo);
@@ -857,7 +863,7 @@ public class ProductApprovalService {
                 defaultDecimal(request.minPurchaseQty(), BigDecimal.ONE),
                 nullIfBlank(request.purchaseUnit()),
                 defaultDecimal(request.conversionRate(), BigDecimal.ONE),
-                request.purchasePackageQty(),
+                defaultDecimal(request.purchasePackageQty(), BigDecimal.ONE),
                 nullIfBlank(request.udiCode()),
                 nullIfBlank(request.registrationNo()),
                 parseDate(request.registrationExpireDate()),
@@ -954,9 +960,9 @@ public class ProductApprovalService {
         }
         validateRequest(request);
         validateQuotaEligibility(request.highValue(), request.coldChain(), request.quotaManaged());
-        com.hospital.spd.common.QuantityRules.optionalPositive(request.minPurchaseQty(), "最小采购数量");
-        com.hospital.spd.common.QuantityRules.optionalPositive(request.conversionRate(), "包装换算数量");
-        com.hospital.spd.common.QuantityRules.optionalPositive(request.purchasePackageQty(), "采购包装数量");
+        com.hospital.spd.common.QuantityRules.positive(defaultDecimal(request.minPurchaseQty(), BigDecimal.ONE), "最小采购数量");
+        com.hospital.spd.common.QuantityRules.positive(defaultDecimal(request.conversionRate(), BigDecimal.ONE), "中包装数量");
+        com.hospital.spd.common.QuantityRules.positive(defaultDecimal(request.purchasePackageQty(), BigDecimal.ONE), "采购包装数量");
         String applicationType = normalizeApplicationType(request.applicationType());
         snapshotService.validateEdit(detail, request, applicationType);
         String productCode = resolveProductCode(request, applicationType, applicationNo);
@@ -999,7 +1005,7 @@ public class ProductApprovalService {
                 defaultDecimal(request.minPurchaseQty(), BigDecimal.ONE),
                 nullIfBlank(request.purchaseUnit()),
                 defaultDecimal(request.conversionRate(), BigDecimal.ONE),
-                request.purchasePackageQty(),
+                defaultDecimal(request.purchasePackageQty(), BigDecimal.ONE),
                 nullIfBlank(request.udiCode()),
                 nullIfBlank(request.registrationNo()),
                 parseDate(request.registrationExpireDate()),
@@ -1434,7 +1440,7 @@ public class ProductApprovalService {
                 )
                 SELECT product_code, product_name, generic_name, alias_name, spec_model, brand, manufacturer_id, supplier_id,
                        COALESCE(category_id, ?), unit, COALESCE(purchase_price, 0), retail_price,
-                       COALESCE(min_purchase_qty, 1), purchase_unit, COALESCE(conversion_rate, 1), purchase_package_qty,
+                       COALESCE(min_purchase_qty, 1), purchase_unit, COALESCE(conversion_rate, 1), COALESCE(purchase_package_qty, 1),
                        udi_code, registration_no, registration_expire_date, production_license_no,
                        business_license_no, is_volume_based, is_centralized_procurement, is_domestic,
                        contract_code, first_category, second_category, third_category,

@@ -266,6 +266,26 @@ class ReceivingOrderServiceTest {
             assertThat(result.get("receivingNo")).isEqualTo("RK20260601001");
         }
 
+        @Test
+        @DisplayName("收货数量不是最小采购量整数倍时拒绝")
+        void shouldRejectQuantityThatIsNotMultipleOfMinimumPurchaseQuantity() {
+            when(jdbcTemplate.queryForList(contains("FROM purchase_order po"), eq(50L), eq("P001")))
+                    .thenReturn(List.of(Map.of("orderStatus", "sent", "remainingQuantity", BigDecimal.valueOf(30))));
+            when(jdbcTemplate.queryForList(anyString(), anyString()))
+                    .thenReturn(List.of(Map.of("productId", 20L, "purchasePrice", BigDecimal.valueOf(200),
+                            "minPurchaseQty", BigDecimal.TEN)));
+            ReceivingOrderRequest request = new ReceivingOrderRequest(
+                    "CG20260601001", "测试供应商", "主仓库", "normal", false, "加急收货",
+                    List.of(new ReceivingItemRequest("P001", "BATCH001", null,
+                            "2026-06-01", "2028-06-01",
+                            new BigDecimal("15"), new BigDecimal("15"), BigDecimal.ZERO))
+            );
+
+            assertThatThrownBy(() -> service.create(request))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("最小采购量 10 的正整数倍");
+        }
+
     }
 
     @Nested

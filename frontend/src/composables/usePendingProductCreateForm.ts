@@ -201,7 +201,7 @@ function emptyCreateForm(): PendingProductApplicationPayload {
     minPurchaseQty: 1,
     purchaseUnit: '盒',
     conversionRate: 1,
-    purchasePackageQty: null,
+    purchasePackageQty: 1,
     udiCode: '',
     registrationNo: '',
     registrationExpireDate: '',

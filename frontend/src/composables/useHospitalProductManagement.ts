@@ -70,7 +70,7 @@ function emptyProductForm(): ProductCreatePayload {
     minPurchaseQty: 1,
     purchaseUnit: '包',
     conversionRate: 1,
-    purchasePackageQty: null,
+    purchasePackageQty: 1,
     udiCode: '',
     registrationNo: '',
     registrationExpireDate: '',
@@ -318,7 +318,7 @@ export function useHospitalProductManagement(options: {
       retailPrice: normalizeProductNumber(form.retailPrice),
       minPurchaseQty: normalizeProductNumber(form.minPurchaseQty) ?? 1,
       conversionRate: normalizeProductNumber(form.conversionRate) ?? 1,
-      purchasePackageQty: normalizeProductNumber(form.purchasePackageQty)
+      purchasePackageQty: normalizeProductNumber(form.purchasePackageQty) ?? 1
     }
 
     try {

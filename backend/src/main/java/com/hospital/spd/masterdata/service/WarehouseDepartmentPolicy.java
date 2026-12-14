@@ -76,20 +76,26 @@ public class WarehouseDepartmentPolicy {
     static void requireReceivingWarehouseSetup(JdbcTemplate jdbcTemplate, Long deptId, String campusName,
                                                String warehouseCode) {
         if (deptId == null) throw new IllegalArgumentException("二级库、三级库和科室库必须关联有效科室");
+        requireSameCampus(jdbcTemplate, deptId, campusName);
+        Long supplyCount = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM warehouse source
+                JOIN campus ca ON ca.campus_name=? AND ca.deleted=0 AND ca.status=1
+                JOIN (SELECT ? AS dept_id, 'department' AS warehouse_type,
+                       (SELECT warehouse_id FROM warehouse WHERE warehouse_code=? AND deleted=0) AS warehouse_id) target ON TRUE
+                """ + CampusSupplyPolicy.SOURCE + CampusSupplyPolicy.allowed(false) + " WHERE source.warehouse_code <> ?",
+                Long.class, campusName, deptId, warehouseCode, warehouseCode);
+        if (supplyCount == null || supplyCount == 0) {
+            throw new IllegalArgumentException("请先在所属院区建立并启用一级库或中心库，或取得跨院区供货授权");
+        }
+    }
+
+    static void requireSameCampus(JdbcTemplate jdbcTemplate, Long deptId, String campusName) {
         Long departmentCount = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM sys_dept
                  WHERE dept_id = ? AND campus_name = ? AND deleted = 0 AND status = 1
                 """, Long.class, deptId, campusName);
         if (departmentCount == null || departmentCount != 1) {
-            throw new IllegalArgumentException("收货库房必须与关联科室属于同一院区，请先维护科室所属院区");
-        }
-        Long supplyCount = jdbcTemplate.queryForObject("""
-                SELECT COUNT(*) FROM warehouse
-                 WHERE campus_name = ? AND warehouse_code <> ? AND deleted = 0 AND status = 1
-                   AND (warehouse_type='central' OR warehouse_type LIKE '%一级%' OR warehouse_type LIKE '%中心%')
-                """, Long.class, campusName, warehouseCode);
-        if (supplyCount == null || supplyCount == 0) {
-            throw new IllegalArgumentException("请先在所属院区建立并启用一级库或中心库，再配置科室收货库");
+            throw new IllegalArgumentException("库房必须与关联科室属于同一院区，请先维护科室所属院区");
         }
     }
 

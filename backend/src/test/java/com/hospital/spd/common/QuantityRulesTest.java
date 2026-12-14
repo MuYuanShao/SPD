@@ -26,4 +26,14 @@ class QuantityRulesTest {
             assertThat(validator.validate(receipt)).hasSize(2).allSatisfy(error -> assertThat(error.getMessage()).contains("整数"));
         }
     }
+
+    @Test void minPurchaseQuantityRequiresPositiveExactMultiple() {
+        assertThat(QuantityRules.positiveMultipleOf(new BigDecimal("20"), new BigDecimal("10"), "收货数量"))
+                .isEqualTo(new BigDecimal("20"));
+        assertThatThrownBy(() -> QuantityRules.positiveMultipleOf(new BigDecimal("15"), new BigDecimal("10"), "收货数量"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("最小采购量 10 的正整数倍");
+        assertThatThrownBy(() -> QuantityRules.positiveMultipleOf(BigDecimal.ZERO, new BigDecimal("10"), "收货数量"))
+                .hasMessageContaining("正整数");
+    }
 }

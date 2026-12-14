@@ -9,6 +9,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.PreparedStatementCreator;
 import org.springframework.jdbc.support.KeyHolder;
@@ -35,6 +37,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 @ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
 class OperationalDeliveryModuleTest {
 
     @Mock
@@ -59,6 +62,10 @@ class OperationalDeliveryModuleTest {
     void bindsHighValueCodesAtPickingAndKeepsPartialRequisitionOpen() throws Exception {
         module = new OperationalDeliveryModule(jdbcTemplate, support, highValueTraceFlowService,
                 quotaPackageTraceFlowService, accessService);
+        when(jdbcTemplate.queryForList(contains("SELECT dr.source_warehouse_id"), eq("SL001")))
+                .thenReturn(List.of(Map.of("sourceWarehouseId", 30L, "destinationWarehouseId", 20L, "deptId", 10L)));
+        when(support.reserveSpecificBatch(anyLong(), anyLong(), anyLong(), any(BigDecimal.class)))
+                .thenReturn(new SupplyChainSupport.InventoryReservation(1L, 200L, BigDecimal.ONE, BigDecimal.TEN));
         when(jdbcTemplate.queryForMap(contains("FROM department_requisition dr"), eq(7L)))
                 .thenReturn(Map.ofEntries(
                         Map.entry("requisitionId", 90L), Map.entry("requisitionNo", "SL001"),
@@ -93,6 +100,8 @@ class OperationalDeliveryModuleTest {
     void rejectsHighValueOverPickingBeforeCodesOrDeliveryAreWritten() {
         module = new OperationalDeliveryModule(jdbcTemplate, support, highValueTraceFlowService,
                 quotaPackageTraceFlowService, accessService);
+        when(jdbcTemplate.queryForList(contains("SELECT dr.source_warehouse_id"), eq("SL001")))
+                .thenReturn(List.of(Map.of("sourceWarehouseId", 30L, "destinationWarehouseId", 20L, "deptId", 10L)));
         when(jdbcTemplate.queryForMap(contains("FROM department_requisition dr"), eq(7L)))
                 .thenReturn(Map.ofEntries(
                         Map.entry("requisitionId", 90L), Map.entry("requisitionNo", "SL001"),
@@ -129,10 +138,11 @@ class OperationalDeliveryModuleTest {
         when(jdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(Map.of(
                 "balanceId", 1L, "productName", "注射器", "availableQty", BigDecimal.TEN)));
 
+        when(jdbcTemplate.queryForList(contains("SELECT dr.dept_id"), eq(Long.class), eq(4L))).thenReturn(List.of(3L));
         Map<String, Object> result = module.availableLooseStock(Map.of("itemId", "4", "warehouseName", "一级库"));
 
         assertThat((List<?>) result.get("rows")).hasSize(1);
-        verify(jdbcTemplate).queryForList(argThat((String sql) -> sql.contains("bal.location_id IS NULL")
+        verify(jdbcTemplate).queryForList(argThat((String sql) -> sql.contains("bal.location_id IS NULL") && sql.contains("w.warehouse_id = (SELECT dr.source_warehouse_id")
                         && sql.contains("p.spec_model AS specModel")
                         && sql.contains("manufacturerName")
                         && sql.contains("ib.batch_unit_price AS unitPrice")),
@@ -152,9 +162,6 @@ class OperationalDeliveryModuleTest {
                         "quotaTemplateId", 15L, "quotaTemplateVersion", 1,
                         "quotaPackageQuantity", BigDecimal.TEN, "quotaPackageUnit", "包"
                 )));
-        when(jdbcTemplate.queryForObject(contains("SELECT warehouse_id FROM warehouse"),
-                eq(Long.class), eq("Main Warehouse")))
-                .thenReturn(1L);
         when(jdbcTemplate.queryForList(contains("FROM quota_package_label qpl"),
                 any(Object[].class)))
                 .thenReturn(List.of(Map.ofEntries(
@@ -234,6 +241,37 @@ class OperationalDeliveryModuleTest {
     }
 
     @Test
+    void signsReservedLoosePartiallyAndReleasesRemainder() {
+        mockPickedDelivery();
+        mockRoute();
+        when(jdbcTemplate.queryForList(contains("FROM spd_delivery_reservation"), eq(10L)))
+                .thenReturn(
+                        List.of(
+                                Map.of("reservationId", 1L, "balanceId", 501L, "batchId", 200L,
+                                        "quantity", BigDecimal.valueOf(6)),
+                                Map.of("reservationId", 2L, "balanceId", 502L, "batchId", 201L,
+                                        "quantity", BigDecimal.valueOf(4))),
+                        List.of(Map.of("reservationId", 2L, "balanceId", 502L, "quantity", BigDecimal.valueOf(4))));
+        when(jdbcTemplate.queryForMap(contains("FROM product WHERE product_code = ?"), eq("PC001")))
+                .thenReturn(Map.of("productId", 100L));
+        when(support.consumeLocked(eq(501L), eq(1L), eq(100L), eq(200L), eq(BigDecimal.valueOf(6)),
+                anyString(), anyString(), eq(10L), anyString())).thenReturn(900L);
+        when(jdbcTemplate.update(contains("signed_quantity"), eq(BigDecimal.valueOf(6)), eq(2L), eq("PS001")))
+                .thenReturn(1);
+
+        Map<String, Object> result = module.signDelivery("PS001", Map.of("signedQuantity", 6));
+
+        assertThat(result).containsEntry("status", "signed")
+                .containsEntry("signedQuantity", BigDecimal.valueOf(6));
+        verify(support).consumeLocked(eq(501L), eq(1L), eq(100L), eq(200L), eq(BigDecimal.valueOf(6)),
+                eq("delivery_loose_out"), eq("spd_delivery_order"), eq(10L), anyString());
+        verify(support).receiveAvailable(eq(2L), eq(100L), eq(200L), eq(BigDecimal.valueOf(6)),
+                eq("delivery_sign_in"), eq("spd_delivery_order"), eq(10L), anyString());
+        verify(support).releaseLockedToAvailable(eq(502L), eq(BigDecimal.valueOf(4)));
+        verify(jdbcTemplate).update(contains("signed_quantity"), eq(BigDecimal.valueOf(6)), eq(2L), eq("PS001"));
+    }
+
+    @Test
     void signsQuotaPackageIntoDepartmentInventoryBySourceBatch() {
         mockRoute();
         when(jdbcTemplate.queryForMap(contains("FROM spd_delivery_order WHERE delivery_no = ?"), eq("PS001")))
@@ -252,6 +290,12 @@ class OperationalDeliveryModuleTest {
         when(jdbcTemplate.queryForObject(contains("SELECT COUNT(*) FROM spd_delivery_trace_code"),
                 eq(Integer.class), eq(10L)))
                 .thenReturn(0);
+        when(jdbcTemplate.queryForList(contains("FROM spd_delivery_package_binding b"), eq(10L)))
+                .thenReturn(List.of(Map.of(
+                        "labelId", 8L,
+                        "labelNo", "D001",
+                        "packageQuantity", BigDecimal.TEN
+                )));
         when(jdbcTemplate.queryForList(contains("JOIN quota_package_label_source"), eq(10L)))
                 .thenReturn(List.of(Map.of(
                         "labelId", 8L,
@@ -271,6 +315,84 @@ class OperationalDeliveryModuleTest {
                 eq("signed quota package received into department warehouse"));
         verify(jdbcTemplate).update(contains("UPDATE quota_package_label SET warehouse_id"), eq(2L), eq(8L));
         verify(quotaPackageTraceFlowService).completeSign(8L, "PS001");
+    }
+
+    @Test
+    void signsSelectedQuotaPackageAndReturnsUnselectedToCenter() {
+        module = new OperationalDeliveryModule(jdbcTemplate, support, highValueTraceFlowService,
+                quotaPackageTraceFlowService, accessService);
+        mockRoute();
+        when(jdbcTemplate.queryForMap(contains("FROM spd_delivery_order WHERE delivery_no = ?"), eq("PS001")))
+                .thenReturn(Map.of(
+                        "deliveryId", 10L, "requisitionNo", "SL001", "deliveryNo", "PS001",
+                        "warehouseName", "Main Warehouse", "deptName", "Surgery",
+                        "productCode", "PC001", "quantity", BigDecimal.valueOf(20), "status", "picked"
+                ));
+        when(jdbcTemplate.queryForObject(contains("SELECT COUNT(*) FROM spd_delivery_package_binding"),
+                eq(Integer.class), eq(10L))).thenReturn(2);
+        when(jdbcTemplate.queryForObject(contains("SELECT COUNT(*) FROM spd_delivery_trace_code"),
+                eq(Integer.class), eq(10L))).thenReturn(0);
+        when(jdbcTemplate.queryForList(contains("FROM spd_delivery_package_binding b"), eq(10L)))
+                .thenReturn(List.of(
+                        Map.of("labelId", 8L, "labelNo", "D001", "packageQuantity", BigDecimal.TEN),
+                        Map.of("labelId", 9L, "labelNo", "D002", "packageQuantity", BigDecimal.TEN)));
+        when(jdbcTemplate.queryForObject(contains("FROM spd_delivery_package_binding b"),
+                eq(Integer.class), anyLong(), anyLong(), anyLong())).thenReturn(0);
+        when(jdbcTemplate.queryForList(contains("JOIN quota_package_label_source"), eq(10L)))
+                .thenReturn(List.of(
+                        Map.of("labelId", 8L, "productId", 100L, "batchId", 200L,
+                                "sourceQty", BigDecimal.TEN, "traceCodeId", 88L),
+                        Map.of("labelId", 9L, "productId", 100L, "batchId", 201L,
+                                "sourceQty", BigDecimal.TEN, "traceCodeId", 89L)));
+        when(support.nextNo(DocumentKind.QUOTA_PACKAGE_EVENT)).thenReturn("DS001");
+        when(jdbcTemplate.update(contains("SET status = 'available'"), eq(9L))).thenReturn(1);
+        when(jdbcTemplate.update(contains("signed_quantity"), eq(BigDecimal.TEN), eq(2L), eq("PS001")))
+                .thenReturn(1);
+
+        Map<String, Object> result = module.signDelivery("PS001", Map.of("labelNos", List.of("D001")));
+
+        assertThat(result).containsEntry("signedQuantity", BigDecimal.TEN);
+        verify(support).receiveAvailable(eq(2L), eq(100L), eq(200L), eq(BigDecimal.TEN),
+                eq("quota_package_delivery_sign_in"), eq("spd_delivery_order"), eq(10L), anyString());
+        verify(support, never()).receiveAvailable(eq(2L), eq(100L), eq(201L), any(), anyString(),
+                anyString(), anyLong(), anyString());
+        verify(jdbcTemplate).update(contains("SET returned = 1"), eq(10L), eq(9L));
+        verify(quotaPackageTraceFlowService).transitionLabel(eq(9L), eq("available"),
+                eq("delivery_partial_return"), anyString(), eq("PS001"), any(), any(), anyString(), eq(55));
+        verify(jdbcTemplate).update(contains("signed_quantity"), eq(BigDecimal.TEN), eq(2L), eq("PS001"));
+    }
+
+    @Test
+    void signsSelectedHighValueUnitAndReturnsUnselected() {
+        module = new OperationalDeliveryModule(jdbcTemplate, support, highValueTraceFlowService,
+                quotaPackageTraceFlowService, accessService);
+        mockRoute();
+        when(jdbcTemplate.queryForMap(contains("FROM spd_delivery_order WHERE delivery_no = ?"), eq("PS001")))
+                .thenReturn(Map.of(
+                        "deliveryId", 10L, "requisitionNo", "SL001", "deliveryNo", "PS001",
+                        "warehouseName", "Main Warehouse", "deptName", "Surgery",
+                        "productCode", "HV001", "quantity", BigDecimal.valueOf(2), "status", "picked"
+                ));
+        when(jdbcTemplate.queryForObject(contains("SELECT COUNT(*) FROM spd_delivery_package_binding"),
+                eq(Integer.class), eq(10L))).thenReturn(0);
+        when(jdbcTemplate.queryForObject(contains("SELECT COUNT(*) FROM spd_delivery_trace_code"),
+                eq(Integer.class), eq(10L))).thenReturn(2);
+        when(jdbcTemplate.queryForMap(contains("FROM product WHERE product_code = ?"), eq("HV001")))
+                .thenReturn(Map.of("productId", 100L));
+        when(jdbcTemplate.queryForList(contains("FROM spd_delivery_trace_code dtc"), eq(10L)))
+                .thenReturn(List.of(
+                        Map.of("traceCodeId", 501L, "uniqueCode", "U1"),
+                        Map.of("traceCodeId", 502L, "uniqueCode", "U2")));
+        when(highValueTraceFlowService.signDelivery(eq(10L), eq("PS001"), eq(100L), eq(1L), eq(2L),
+                eq("Surgery"), eq("Surgery"), eq(List.of(501L)))).thenReturn(1);
+        when(jdbcTemplate.update(contains("signed_quantity"), eq(BigDecimal.ONE), eq(2L), eq("PS001")))
+                .thenReturn(1);
+
+        Map<String, Object> result = module.signDelivery("PS001", Map.of("uniqueCodes", List.of("U1")));
+
+        assertThat(result).containsEntry("signedQuantity", BigDecimal.ONE);
+        verify(highValueTraceFlowService).returnPickedUnit(eq(10L), eq(502L), eq(1L), eq("PS001"), eq("Surgery"));
+        verify(jdbcTemplate).update(contains("signed_quantity"), eq(BigDecimal.ONE), eq(2L), eq("PS001"));
     }
     @Test
     void rejectsAlreadySignedDeliveryBeforeInventoryMovement() {
@@ -311,7 +433,7 @@ class OperationalDeliveryModuleTest {
 
         assertThatThrownBy(() -> module.signDelivery("PS001"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("申领来源库或目标库无效");
+                .hasMessageContaining("同属启用院区");
         verify(support, never()).transferAvailableFifo(anyLong(), anyLong(), anyLong(), any(), anyString(), anyLong(), anyString());
     }
 
@@ -330,12 +452,24 @@ class OperationalDeliveryModuleTest {
                 .thenReturn(0);
     }
 
+    @Test
+    void mismatchedSavedDestinationCannotBeOverwrittenAtSigning() {
+        mockRoute();
+        when(jdbcTemplate.queryForMap(contains("FROM spd_delivery_order WHERE delivery_no = ?"), eq("PS001")))
+                .thenReturn(Map.of("deliveryId", 10L, "status", "picked", "requisitionNo", "SL001",
+                        "destinationWarehouseId", 99L));
+        assertThatThrownBy(() -> module.signDelivery("PS001")).hasMessageContaining("配送目的库");
+        verify(jdbcTemplate, never()).update(contains("UPDATE spd_delivery_order"), any(Object[].class));
+    }
+
     private void mockRoute() {
         when(jdbcTemplate.queryForList(contains("SELECT dr.source_warehouse_id"), eq("SL001")))
-                .thenReturn(List.of(Map.of("sourceWarehouseId", 1L, "destinationWarehouseId", 2L, "deptId", 3L)));
+                .thenReturn(List.of(Map.of("sourceWarehouseId", 1L, "sourceWarehouseName", "Main Warehouse", "destinationWarehouseId", 2L, "deptId", 3L)));
     }
 
     private void mockLooseBatches() {
+        when(jdbcTemplate.queryForList(contains("FROM spd_delivery_reservation"), eq(10L)))
+                .thenReturn(List.of());
         when(jdbcTemplate.queryForList(contains("FROM spd_delivery_batch"), eq(10L)))
                 .thenReturn(List.of(Map.of("sourceWarehouseId", 1L, "productId", 100L,
                         "batchId", 200L, "quantity", BigDecimal.TEN)));

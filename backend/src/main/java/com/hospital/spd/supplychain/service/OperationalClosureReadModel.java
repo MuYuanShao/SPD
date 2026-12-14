@@ -149,29 +149,28 @@ public class OperationalClosureReadModel {
         Map<String, Object> department = requisitionAccess.resolveDepartment(deptCode, null);
         Long deptId = ((Number) department.get("deptId")).longValue();
         List<Map<String, Object>> destinations = jdbcTemplate.queryForList("""
-                SELECT warehouse_id AS warehouseId, warehouse_code AS code, warehouse_name AS name,
-                       warehouse_type AS type, campus_name AS campus, '启用' AS status,
+                SELECT target.warehouse_id AS warehouseId, target.warehouse_code AS code, target.warehouse_name AS name,
+                       target.warehouse_type AS type, target.campus_name AS campus, '启用' AS status,
                        ? AS relatedDepartment, 1 AS selected
-                  FROM warehouse
-                 WHERE dept_id = ? AND deleted = 0 AND status = 1
+                  FROM warehouse target
+                """ + RequisitionRoute.TARGET + """
+                 WHERE target.dept_id = ?
                    AND (warehouse_type LIKE '%二级%' OR warehouse_type LIKE '%三级%' OR warehouse_type LIKE '%科室库%')
                  ORDER BY warehouse_id
                 """, department.get("deptName"), deptId);
         if (destinations.isEmpty()) return destinations;
         List<Map<String, Object>> sources = jdbcTemplate.queryForList("""
-                SELECT DISTINCT source.warehouse_id AS warehouseId, source.warehouse_code AS code,
+                SELECT target.warehouse_id AS targetId, source.warehouse_id AS warehouseId, source.warehouse_code AS code,
                        source.warehouse_name AS name, source.campus_name AS campus
-                  FROM warehouse source
-                  JOIN warehouse target ON target.campus_name = source.campus_name
-                 WHERE target.dept_id = ? AND target.deleted = 0 AND target.status = 1
-                   AND source.deleted = 0 AND source.status = 1
-                   AND (source.warehouse_type LIKE '%一级%' OR source.warehouse_type LIKE '%中心%')
+                  FROM warehouse target
+                """ + RequisitionRoute.TARGET + RequisitionRoute.SOURCE + """
+                 WHERE target.dept_id = ?
                  ORDER BY source.warehouse_id
                 """, deptId);
         return destinations.stream().map(destination -> {
             Map<String, Object> row = new java.util.LinkedHashMap<>(destination);
             row.put("sourceWarehouses", sources.stream()
-                    .filter(source -> java.util.Objects.equals(source.get("campus"), destination.get("campus")))
+                    .filter(source -> java.util.Objects.equals(source.get("targetId"), destination.get("warehouseId")))
                     .toList());
             return row;
         }).toList();
@@ -605,7 +604,7 @@ public class OperationalClosureReadModel {
                        COALESCE(d.requisition_type, dr.requisition_type) AS requisitionType,
                        COALESCE(requisition_option.option_label, d.requisition_type, dr.requisition_type) AS requisitionTypeLabel,
                        d.warehouse_name AS warehouseName, d.product_code AS productCode, d.product_name AS productName,
-                       d.quantity, d.status,
+                       d.quantity, d.status, d.delivery_type AS deliveryType,
                        DATE_FORMAT(dr.approve_time, '%Y-%m-%d %H:%i:%s') AS requisitionCreatedAt,
                        CASE WHEN dr.status IN ('picked', 'signed') THEN (
                            SELECT DATE_FORMAT(MAX(outgoing.create_time), '%Y-%m-%d %H:%i:%s')
@@ -640,6 +639,7 @@ public class OperationalClosureReadModel {
         List<Long> deliveryIds = rows.stream().map(row -> ((Number) row.get("deliveryId")).longValue()).toList();
         String placeholders = String.join(", ", Collections.nCopies(deliveryIds.size(), "?"));
         Map<Long, List<String>> labelsByDelivery = new HashMap<>();
+        Map<Long, List<String>> tracesByDelivery = new HashMap<>();
         for (Map<String, Object> label : jdbcTemplate.queryForList("""
                 SELECT b.delivery_id AS deliveryId, qpl.label_no AS labelNo
                   FROM spd_delivery_package_binding b
@@ -650,11 +650,23 @@ public class OperationalClosureReadModel {
             long deliveryId = ((Number) label.get("deliveryId")).longValue();
             labelsByDelivery.computeIfAbsent(deliveryId, id -> new ArrayList<>()).add((String) label.get("labelNo"));
         }
+        for (Map<String, Object> trace : jdbcTemplate.queryForList("""
+                SELECT dtc.delivery_id AS deliveryId, tc.unique_code AS uniqueCode
+                  FROM spd_delivery_trace_code dtc
+                  JOIN udi_trace_code tc ON tc.trace_code_id = dtc.trace_code_id
+                 WHERE dtc.recalled = 0 AND dtc.delivery_id IN (%s)
+                 ORDER BY dtc.delivery_id, tc.unique_code
+                """.formatted(placeholders), deliveryIds.toArray())) {
+            long deliveryId = ((Number) trace.get("deliveryId")).longValue();
+            tracesByDelivery.computeIfAbsent(deliveryId, id -> new ArrayList<>()).add((String) trace.get("uniqueCode"));
+        }
         return rows.stream().<Map<String, Object>>map(row -> {
             List<String> codes = labelsByDelivery.getOrDefault(((Number) row.get("deliveryId")).longValue(), List.of());
+            List<String> traces = tracesByDelivery.getOrDefault(((Number) row.get("deliveryId")).longValue(), List.of());
             Map<String, Object> result = new LinkedHashMap<>(row);
             result.put("labelCodes", codes);
             result.put("labelNos", codes.isEmpty() ? null : String.join(", ", codes));
+            result.put("uniqueCodes", traces);
             result.put("packageCount", (long) codes.size());
             return result;
         }).toList();

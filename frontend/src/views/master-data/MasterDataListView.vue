@@ -58,6 +58,7 @@ import StatusMessage from '../../components/common/StatusMessage.vue'
 import SpdConfirmDialog from '../../components/common/ConfirmDialog.vue'
 import SpdStatusChip, { type SpdStatusChipTone } from '../../components/common/SpdStatusChip.vue'
 import SupplierDialog from '../../components/master-data/SupplierDialog.vue'
+import CampusSupplyDialog from '../../components/master-data/CampusSupplyDialog.vue'
 import WarehouseDialog from '../../components/master-data/WarehouseDialog.vue'
 import WarehouseLocationDialog from '../../components/master-data/WarehouseLocationDialog.vue'
 import '../../styles/master-data/supplier-management.css'
@@ -2952,6 +2953,7 @@ ref="catalogColSettingsPopRef"
             @click="deleteSelectedWarehouses()">
           <template #icon><Trash2 :size="16" /></template>
         </SpdButton>
+          <CampusSupplyDialog v-if="authStore.hasPermission('warehouse-location-management:authorize')" />
           <details class="batch-edit-menu">
             <summary class="md-btn md-btn-primary" aria-label="打开库房导入菜单">
               <Upload :size="16" />

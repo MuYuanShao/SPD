@@ -73,6 +73,13 @@ public class SupplyChainSupport {
                 .toList();
     }
 
+    public InventoryReservation reserveSpecificBatch(Long warehouseId, Long productId, Long batchId, BigDecimal quantity) {
+        InventoryMovementService.InventoryReservation reservation = inventoryMovementService.reserveSpecificBatch(
+                warehouseId, productId, batchId, quantity);
+        return new InventoryReservation(reservation.balanceId(), reservation.batchId(),
+                reservation.quantity(), reservation.unitPrice());
+    }
+
     public List<InventoryDeduction> transferAvailableFifo(Long sourceWarehouseId, Long destinationWarehouseId,
                                                            Long productId, BigDecimal quantity,
                                                            String sourceType, Long sourceId, String remark) {

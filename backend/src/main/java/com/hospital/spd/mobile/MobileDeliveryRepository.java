@@ -1,6 +1,7 @@
 package com.hospital.spd.mobile;
 
 import com.hospital.spd.common.PageRequest;
+import com.hospital.spd.supplychain.service.RequisitionRoute;
 import com.hospital.spd.common.PageResponse;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -19,9 +20,11 @@ public class MobileDeliveryRepository {
             JOIN sys_dept d ON d.dept_id = r.dept_id AND d.deleted = 0 AND d.status = 1
             JOIN warehouse src ON src.warehouse_id = r.source_warehouse_id AND src.deleted = 0 AND src.status = 1
             JOIN warehouse dst ON dst.warehouse_id = r.warehouse_id AND dst.dept_id = r.dept_id AND dst.deleted = 0 AND dst.status = 1
+            AND (s.status <> 'picked' OR ((s.destination_warehouse_id IS NULL OR s.destination_warehouse_id = dst.warehouse_id)
+                 AND %s))
             JOIN product p ON p.product_code = s.product_code AND p.deleted = 0 AND p.status = 1
             LEFT JOIN manufacturer m ON m.manufacturer_id = p.manufacturer_id
-            """;
+            """.formatted(RequisitionRoute.MOBILE_ELIGIBLE);
     private static final String SELECT = """
             SELECT s.delivery_id, s.delivery_no, s.status, s.delivery_type,
                    d.dept_id, d.dept_name, src.warehouse_id, src.warehouse_name,

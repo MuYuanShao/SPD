@@ -88,9 +88,9 @@ public class DepartmentRequisitionAccessService {
     public void requireDestinationWarehouse(Long deptId, Long warehouseId) {
         Long count = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM warehouse w
-                JOIN sys_dept d ON d.dept_id = w.dept_id AND d.campus_name = w.campus_name
+                JOIN sys_dept d ON d.dept_id = w.dept_id AND d.campus_name = w.campus_name AND d.status=1 AND d.deleted=0
                  WHERE w.warehouse_id = ? AND w.dept_id = ? AND w.deleted = 0 AND w.status = 1
-                   AND EXISTS (SELECT 1 FROM campus c WHERE c.campus_name = w.campus_name
+                   AND TRIM(w.campus_name) <> '' AND EXISTS (SELECT 1 FROM campus c WHERE c.campus_name = w.campus_name
                                 AND c.deleted = 0 AND c.status = 1)
                 """, Long.class, warehouseId, deptId);
         if (count == null || count != 1) {

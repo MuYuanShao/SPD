@@ -530,10 +530,9 @@ public class ProductApprovalService {
         String applicationNo = nextApplicationNo();
         Long manufacturerId = findIdByName("manufacturer", "manufacturer_id", "manufacturer_name", request.manufacturerName());
         Long supplierId = findIdByName("supplier", "supplier_id", "supplier_name", request.supplierName());
-        if ("新品准入".equals(applicationType)) {
-            new com.hospital.spd.licenses.LicenseEligibilityService(jdbcTemplate)
-                    .requireEligible(productCode, supplierId, manufacturerId, request.contractCode(), request.registrationExpireDate());
-        }
+        new com.hospital.spd.licenses.LicenseEligibilityService(jdbcTemplate)
+                .requireCatalog(applicationType, productCode, supplierId, manufacturerId, request.contractCode(),
+                        request.registrationNo(), request.registrationExpireDate());
         Long categoryId = ensureCategory(request.firstCategory(), request.secondCategory(), request.thirdCategory());
 
         jdbcTemplate.update("""
@@ -750,6 +749,8 @@ public class ProductApprovalService {
                 if ("停用申请".equals(detail.applicationType())) {
                     disableHospitalCatalogProduct(applicationNo);
                 } else if (detail.enableOnly()) {
+                    new com.hospital.spd.licenses.LicenseEligibilityService(jdbcTemplate)
+                            .requireReactivation(detail.productCode());
                     enableHospitalCatalogProduct(applicationNo);
                 } else {
                     new ProductTraceabilityPolicy(jdbcTemplate).requireSafeTransition(detail.productCode(), detail.highValue());
@@ -788,6 +789,8 @@ public class ProductApprovalService {
             throw new IllegalArgumentException("只有原申请人或全局管理员可以重新提交");
         }
         if (detail.enableOnly()) {
+            new com.hospital.spd.licenses.LicenseEligibilityService(jdbcTemplate)
+                    .requireReactivation(detail.productCode());
             return resubmitEnableOnly(applicationNo, request.changeReason(), operator);
         }
         validateRequest(request);
@@ -807,10 +810,12 @@ public class ProductApprovalService {
 
         Long manufacturerId = findIdByName("manufacturer", "manufacturer_id", "manufacturer_name", request.manufacturerName());
         Long supplierId = findIdByName("supplier", "supplier_id", "supplier_name", request.supplierName());
-        if ("新品准入".equals(applicationType)) {
-            new com.hospital.spd.licenses.LicenseEligibilityService(jdbcTemplate)
-                    .requireEligible(productCode, supplierId, manufacturerId, request.contractCode(), request.registrationExpireDate());
-        }
+        new com.hospital.spd.licenses.LicenseEligibilityService(jdbcTemplate)
+                .requireCatalog(applicationType, productCode, supplierId, manufacturerId, request.contractCode(),
+                        request.registrationNo(), request.registrationExpireDate());
+        new com.hospital.spd.licenses.LicenseEligibilityService(jdbcTemplate)
+                .requireCatalog(applicationType, productCode, supplierId, manufacturerId, request.contractCode(),
+                        request.registrationNo(), request.registrationExpireDate());
         Long categoryId = ensureCategory(request.firstCategory(), request.secondCategory(), request.thirdCategory());
 
         jdbcTemplate.update("""
@@ -1077,7 +1082,7 @@ public class ProductApprovalService {
                     AND (step.allow_self_approve=1 OR a.submit_by<>?)
                     AND ((step.approver_type='user' AND step.user_id=?)
                       OR (step.approver_type='role' AND (CASE WHEN LEFT(LOWER(role.role_code),5)='role_' THEN SUBSTRING(LOWER(role.role_code),6) ELSE LOWER(role.role_code) END) IN (%s))
-                      OR (step.approver_type='dept_manager' AND COALESCE(step.dept_id,applicant.dept_id)=?))
+                      OR (step.approver_type='dept_manager' AND step.user_id=? AND COALESCE(step.dept_id,applicant.dept_id)=?))
                     AND (step.data_scope<=1 OR (step.data_scope=4 AND a.submit_by=?)
                       OR (step.data_scope>1 AND step.data_scope<>4 AND applicant.dept_id=?))
                 )
@@ -1085,15 +1090,14 @@ public class ProductApprovalService {
         args.add(operator.userId());
         args.add(operator.userId());
         args.addAll(roles);
+        args.add(operator.userId());
         args.add(operator.deptId());
         args.add(operator.userId());
         args.add(operator.deptId());
     }
 
     private static boolean isGlobalApprovalAdmin(OperatorContext operator) {
-        String username = operator.username() == null ? "" : operator.username().trim().toLowerCase(Locale.ROOT);
-        return "system".equals(username) || "admin".equals(username)
-                || normalizedRoleCodes(operator).stream().anyMatch(role -> "system".equals(role) || "admin".equals(role));
+        return isGlobalAdmin(operator);
     }
 
     private static List<String> normalizedRoleCodes(OperatorContext operator) {
@@ -1337,7 +1341,7 @@ public class ProductApprovalService {
                                                    String excludedApplicationNo) {
         List<Map<String, Object>> products = jdbcTemplate.queryForList("""
                 SELECT product_id, purchase_price, status FROM product
-                 WHERE product_code = ? AND deleted = 0 ORDER BY product_id DESC LIMIT 1
+                 WHERE product_code = ? AND deleted = 0 ORDER BY product_id DESC LIMIT 1 FOR UPDATE
                 """, productCode);
         if (products.isEmpty()) {
             throw new IllegalArgumentException("非新品申请必须选择已有医院目录商品");
@@ -1356,7 +1360,7 @@ public class ProductApprovalService {
                 SELECT COUNT(*) FROM pending_product_application
                  WHERE product_code = ? AND (approval_status LIKE 'pending_step_%'
                    OR approval_status IN ('pending_initial','pending_final','routing','returned'))
-                   AND (? IS NULL OR application_no <> ?)
+                   AND (? IS NULL OR application_no <> ?) FOR UPDATE
                 """, Integer.class, productCode, excludedApplicationNo, excludedApplicationNo);
         if (active != null && active > 0) {
             throw new IllegalArgumentException("该商品已有进行中的目录申请，请勿重复提交");
@@ -1376,7 +1380,9 @@ public class ProductApprovalService {
         Integer invalidPrice = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM pending_product_application WHERE application_no = ? AND (purchase_price < 0 OR retail_price < 0)", Integer.class, applicationNo);
         if (invalidPrice != null && invalidPrice > 0) throw new IllegalArgumentException("目录价格不能为负数");
         new com.hospital.spd.integration.McpLicenseLifecycleService(jdbcTemplate).prepareApproval(applicationNo);
-        new com.hospital.spd.licenses.LicenseEligibilityService(jdbcTemplate).requireAdmission(applicationNo);
+        if (!"价格调整".equals(applicationType)) {
+            new com.hospital.spd.licenses.LicenseEligibilityService(jdbcTemplate).requireAdmission(applicationNo);
+        }
         var restricted = CatalogApplicationSnapshotService.restrictedFields(applicationType);
         if (!restricted.isEmpty()) {
             String assignments = restricted.stream().map(key -> "p." + key + " = a." + key)
@@ -1616,10 +1622,11 @@ public class ProductApprovalService {
             return null;
         }
         List<Long> ids = jdbcTemplate.queryForList(
-                "SELECT " + idColumn + " FROM " + table + " WHERE " + nameColumn + " = ? AND deleted = 0 LIMIT 1",
+                "SELECT " + idColumn + " FROM " + table + " WHERE " + nameColumn + " = ? AND deleted = 0 AND status = 1 LIMIT 2",
                 Long.class,
                 name.trim()
         );
+        if (ids.size() > 1) throw new IllegalArgumentException("存在重名的启用档案，请先核对厂家或供应商");
         return ids.isEmpty() ? null : ids.get(0);
     }
 
@@ -1668,7 +1675,6 @@ public class ProductApprovalService {
 
     private static boolean isGlobalAdmin(OperatorContext operator) {
         if (operator == null) return false;
-        if ("admin".equalsIgnoreCase(operator.username()) || "system".equalsIgnoreCase(operator.username())) return true;
         return operator.roles() != null && operator.roles().stream()
                 .map(role -> role.toLowerCase(Locale.ROOT).replaceFirst("^role_", ""))
                 .anyMatch(role -> role.equals("admin") || role.equals("system"));

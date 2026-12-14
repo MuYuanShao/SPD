@@ -66,7 +66,7 @@ public class WarehouseService {
                 SELECT w.warehouse_code AS code, w.warehouse_name AS name, w.warehouse_type AS type,
                        w.campus_name AS campus, COALESCE(d.dept_name, '-') AS dept,
                        COALESCE(d.dept_code, '') AS deptCode,
-                       CASE WHEN (w.warehouse_type LIKE '%二级%' OR w.warehouse_type LIKE '%三级%'
+                       CASE WHEN (w.warehouse_type='department' OR w.warehouse_type LIKE '%二级%' OR w.warehouse_type LIKE '%三级%'
                                       OR w.warehouse_type LIKE '%科室库%')
                                   AND (d.dept_id IS NULL OR d.deleted = 1 OR d.status <> 1)
                             THEN TRUE ELSE FALSE END AS needsDepartmentFix,

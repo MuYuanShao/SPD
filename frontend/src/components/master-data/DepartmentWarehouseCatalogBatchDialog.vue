@@ -53,7 +53,8 @@ watch(() => props.open, (open) => {
   }
 })
 
-function selectDept(deptName: string) {
+function selectDept(deptName: string, code: string) {
+  props.form.deptCode = code
   props.form.deptName = deptName
   deptDropdownOpen.value = false
   deptKeyword.value = deptName
@@ -129,7 +130,7 @@ function toggleAllFiltered() {
             </div>
             <ul v-if="deptDropdownOpen" class="batch-dept-results" role="listbox">
               <li v-for="dept in filteredDepartments" :key="dept.deptCode">
-                <button type="button" role="option" @click="selectDept(dept.deptName)">
+                <button type="button" role="option" @click="selectDept(dept.deptName, dept.deptCode)">
                   {{ dept.deptName }}（{{ dept.deptCode }}）
                 </button>
               </li>

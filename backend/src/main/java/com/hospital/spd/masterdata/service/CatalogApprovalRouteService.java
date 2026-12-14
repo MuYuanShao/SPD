@@ -29,6 +29,23 @@ public class CatalogApprovalRouteService {
         this.operatorContextProvider = operatorContextProvider;
     }
 
+    public boolean eligibleManager(Long userId, Long deptId) {
+        if (userId == null || deptId == null) return false;
+        return Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM sys_user u
+                    JOIN sys_dept d ON d.dept_id=u.dept_id AND d.status=1 AND d.deleted=0
+                    JOIN sys_user_role ur ON ur.user_id=u.user_id
+                    JOIN sys_role r ON r.role_id=ur.role_id AND r.status=1 AND r.deleted=0
+                    JOIN sys_role_perm rp ON rp.role_id=r.role_id
+                    JOIN sys_permission p ON p.perm_id=rp.perm_id AND p.status=1 AND p.deleted=0
+                    WHERE u.user_id=? AND u.dept_id=? AND u.status=1 AND u.deleted=0
+                      AND p.perm_code IN ('pending-product-catalog','pending-product-catalog:write')
+                    GROUP BY u.user_id HAVING COUNT(DISTINCT p.perm_code)=2
+                )
+                """, Boolean.class, userId, deptId));
+    }
+
     public String snapshotRoute(long applicationId, int approvalRound, String applicationType, Long documentDeptId) {
         List<Node> nodes = "价格调整".equals(applicationType)
                 ? List.of(new Node(PRICE_FEATURE, PRICE_NODE))
@@ -51,6 +68,17 @@ public class CatalogApprovalRouteService {
                 throw new IllegalArgumentException("审批流程未配置有效步骤：" + node.nodeCode());
             }
             for (Map<String, Object> step : steps) {
+                if ("dept_manager".equals(step.get("approverType"))) {
+                    Long dept = number(step.get("deptId"));
+                    Long user = number(step.get("userId"));
+                    if (!eligibleManager(user, dept == null ? documentDeptId : dept)) {
+                        throw new IllegalArgumentException("请在审批流中指定本科室已启用且有目录审批权限的负责人：" + step.get("stepName"));
+                    }
+                    OperatorContext submitter = operatorContextProvider.current();
+                    if (!truthy(step.get("allowSelfApprove")) && user.equals(submitter.userId())) {
+                        throw new IllegalArgumentException("提交人与禁止自审节点负责人相同：" + step.get("stepName"));
+                    }
+                }
                 route.add(new RouteStep(routeOrder++, node.featureCode(), node.nodeCode(), flowId,
                         requiredNumber(step, "stepId"), integer(step.get("stepOrder"), 1),
                         text(step.get("stepName")), text(step.get("approverType")),
@@ -133,8 +161,6 @@ public class CatalogApprovalRouteService {
         OperatorContext operator = operatorContextProvider.current();
         List<String> roles = operator.roles() == null ? List.of() : operator.roles().stream()
                 .map(CatalogApprovalRouteService::normalizeRole).toList();
-        if (roles.contains("admin") || roles.contains("system")
-                || "admin".equalsIgnoreCase(operator.username()) || "system".equalsIgnoreCase(operator.username())) return;
         if (!step.allowSelfApprove() && Objects.equals(operator.userId(), documentOwnerId)) {
             throw new IllegalArgumentException("当前审批节点不允许自审");
         }

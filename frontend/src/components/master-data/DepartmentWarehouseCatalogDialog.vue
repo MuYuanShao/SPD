@@ -57,7 +57,7 @@ const submitted = ref(false)
 const formElement = ref<HTMLFormElement>()
 const busy = computed(() => props.loading || props.warehousesLoading || props.saving)
 const title = computed(() => props.mode === 'create' ? '新增可申领商品' : '编辑目录关系')
-const department = computed(() => props.options.departments.find(dept => dept.deptName === props.form.deptName))
+const department = computed(() => props.options.departments.find(dept => props.form.deptCode ? dept.deptCode === props.form.deptCode : dept.deptName === props.form.deptName))
 const departments = computed(() => {
   const keyword = deptKeyword.value.trim().toLowerCase()
   return props.options.departments.filter(dept =>
@@ -166,7 +166,8 @@ async function removeExistingProducts(codes: string[]) {
   }
 }
 
-function changeDepartment(name: string) {
+function changeDepartment(name: string, code: string) {
+  props.form.deptCode = code
   props.form.deptName = name
   deptKeyword.value = name
   deptDropdownOpen.value = false
@@ -179,6 +180,7 @@ function changeDepartment(name: string) {
 
 function onDeptInput() {
   if (props.form.deptName && deptKeyword.value !== props.form.deptName) {
+    props.form.deptCode = ''
     props.form.deptName = ''
     emit('changeDept', '')
   }
@@ -300,7 +302,7 @@ async function submit() {
             </div>
             <ul v-if="deptDropdownOpen" class="dept-catalog-departments">
               <li v-for="dept in departments" :key="dept.deptCode">
-                <button type="button" @click="changeDepartment(dept.deptName)">{{ dept.deptName }}（{{ dept.deptCode }}）</button>
+                <button type="button" @click="changeDepartment(dept.deptName, dept.deptCode)">{{ dept.deptName }}（{{ dept.deptCode }}）</button>
               </li>
               <li v-if="!departments.length"><small>未找到匹配科室</small></li>
             </ul>

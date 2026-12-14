@@ -62,7 +62,7 @@ public class WarehouseDepartmentPolicy {
             return false;
         }
         String type = warehouseType.trim();
-        return type.contains("二级") || type.contains("三级") || type.contains("科室库");
+        return "department".equalsIgnoreCase(type) || type.contains("二级") || type.contains("三级") || type.contains("科室库");
     }
 
     static void requireActiveCampus(JdbcTemplate jdbcTemplate, String campusName) {
@@ -86,7 +86,7 @@ public class WarehouseDepartmentPolicy {
         Long supplyCount = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM warehouse
                  WHERE campus_name = ? AND warehouse_code <> ? AND deleted = 0 AND status = 1
-                   AND (warehouse_type LIKE '%一级%' OR warehouse_type LIKE '%中心%')
+                   AND (warehouse_type='central' OR warehouse_type LIKE '%一级%' OR warehouse_type LIKE '%中心%')
                 """, Long.class, campusName, warehouseCode);
         if (supplyCount == null || supplyCount == 0) {
             throw new IllegalArgumentException("请先在所属院区建立并启用一级库或中心库，再配置科室收货库");

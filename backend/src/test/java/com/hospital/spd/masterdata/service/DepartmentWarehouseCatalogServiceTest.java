@@ -143,10 +143,10 @@ class DepartmentWarehouseCatalogServiceTest {
             String sql = invocation.getArgument(0);
             executedSql.add(sql);
             if (sql.contains("SELECT dept_id FROM sys_dept")) {
-                return List.of(Map.of("dept_id", 7L));
+                return List.of(7L);
             }
-            if (sql.contains("SELECT warehouse_id FROM warehouse")) {
-                return List.of(Map.of("warehouse_id", 11L));
+            if (sql.contains("SELECT warehouse_id, dept_id FROM warehouse")) {
+                return List.of(Map.of("warehouse_id", 11L, "dept_id", 7L));
             }
             return List.of();
         });

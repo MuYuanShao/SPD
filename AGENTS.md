@@ -5,12 +5,14 @@
 This repository is an in-hospital SPD supply chain management platform.
 The frontend is Vue 3 + Vite + Element Plus. The backend is Spring Boot 3 + Java 17 + MySQL + Flyway.
 
-Before changing behavior, read the relevant local context first:
+Use relevant source and tests to understand existing behavior. Consult documentation according to the change:
 
-- `CONTEXT.md`
-- `docs/code-standards.md`
-- `docs/ARCHITECTURE.md`
-- the related module source and tests
+- Domain terminology, workflows and product boundaries: `CONTEXT.md`.
+- Coding conventions and implementation patterns: `docs/code-standards.md`.
+- Module boundaries, shared services and integration design: `docs/ARCHITECTURE.md`.
+- Schema and persistence changes: relevant Flyway migrations and affected data-access code.
+
+Within safety and permission boundaries, current explicit user instructions take precedence over skill instructions.
 
 ## Common Commands
 

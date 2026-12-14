@@ -33,6 +33,28 @@ class CatalogApprovalRouteServiceTest {
                 new OperatorContext(9L, "applicant", "127.0.0.1", List.of("ROLE_USER"), 20L, 1));
     }
 
+    @Test
+    void managerMustBeAssignedAndAdminCannotBypassSelfApproval() {
+        var admin = new CatalogApprovalRouteService(jdbc, () ->
+                new OperatorContext(9L, "admin", "127.0.0.1", List.of("ROLE_ADMIN"), 20L, 1));
+        var step = new CatalogApprovalRouteService.RouteSnapshotStep(1,"pending-product-catalog","initial-review",
+                1L,11L,"负责人","dept_manager",null,9L,20L,1,false,1);
+        assertThatThrownBy(() -> admin.requireApprovalAccess(step,20L,9L)).hasMessageContaining("不允许自审");
+        assertThat(admin.eligibleManager(null,20L)).isFalse();
+        assertThat(admin.eligibleManager(9L,20L)).isFalse();
+    }
+
+    @Test
+    void missingManagerBlocksRouteCreation() {
+        when(jdbc.queryForList(anyString(),eq("pending-product-catalog"),eq("initial-review")))
+                .thenReturn(List.of(flow(1L,"global",null)));
+        var missing = new HashMap<>(step(1L));
+        missing.put("approverType","dept_manager");
+        missing.remove("userId");
+        when(jdbc.queryForList(anyString(),eq(1L))).thenReturn(List.of(missing));
+        assertThatThrownBy(() -> service.snapshotRoute(1L,1,"新品准入",20L)).hasMessageContaining("负责人");
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {3, 4})
     void ordinaryApplicationUsesExactlyTheConfiguredSteps(int count) {

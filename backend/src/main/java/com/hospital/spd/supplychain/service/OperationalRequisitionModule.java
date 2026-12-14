@@ -382,7 +382,7 @@ public class OperationalRequisitionModule {
                     JOIN warehouse target ON source.campus_name = target.campus_name
                      WHERE source.warehouse_id = ? AND source.deleted = 0 AND source.status = 1
                        AND target.warehouse_id = ?
-                       AND (source.warehouse_type LIKE '%一级%' OR source.warehouse_type LIKE '%中心%')
+                       AND (source.warehouse_type='central' OR source.warehouse_type LIKE '%一级%' OR source.warehouse_type LIKE '%中心%')
                     """, Long.class, explicitId, destinationWarehouseId);
             if (ids.size() != 1) throw new IllegalArgumentException("请选择与收货库房同院区且已启用的一级库或中心库");
             return ids.get(0);
@@ -393,7 +393,7 @@ public class OperationalRequisitionModule {
                   JOIN warehouse destination ON destination.warehouse_id = ?
                  WHERE source.deleted = 0 AND source.status = 1
                    AND destination.deleted = 0
-                   AND (source.warehouse_type LIKE '%一级%' OR source.warehouse_type LIKE '%中心%')
+                   AND (source.warehouse_type='central' OR source.warehouse_type LIKE '%一级%' OR source.warehouse_type LIKE '%中心%')
                    AND COALESCE(source.campus_name, '') = COALESCE(destination.campus_name, '')
                  ORDER BY source.warehouse_id
                 """, Long.class, destinationWarehouseId);
@@ -416,12 +416,15 @@ public class OperationalRequisitionModule {
     private void requireDepartmentWarehouseCatalog(Long deptId, Long warehouseId, Long productId) {
         Long count = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*)
-                  FROM department_warehouse_catalog
-                 WHERE dept_id = ?
-                   AND warehouse_id = ?
-                   AND product_id = ?
-                   AND status = 1
-                   AND deleted = 0
+                  FROM department_warehouse_catalog c
+                  JOIN product p ON p.product_id=c.product_id AND p.deleted=0 AND p.status=1
+                  JOIN warehouse w ON w.warehouse_id=c.warehouse_id AND w.dept_id=c.dept_id AND w.deleted=0 AND w.status=1
+                  JOIN sys_dept d ON d.dept_id=c.dept_id AND d.deleted=0 AND d.status=1
+                  JOIN campus a ON a.campus_name=w.campus_name AND a.deleted=0 AND a.status=1
+                 WHERE c.dept_id = ? AND c.warehouse_id = ? AND c.product_id = ?
+                   AND c.status=1 AND c.deleted=0
+                   AND (w.warehouse_type='central' OR w.warehouse_type LIKE '%一级%'
+                        OR w.warehouse_type LIKE '%中心%' OR d.campus_name=w.campus_name)
                 """, Long.class, deptId, warehouseId, productId);
         if (count == null || count == 0) {
             throw new IllegalArgumentException("所选商品不在当前科室库房目录中");

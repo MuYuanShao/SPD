@@ -338,7 +338,7 @@ public class ApprovalFlowService {
         where.append(")");
     }
 
-    private static void validate(ApprovalFlowRequest request) {
+    private void validate(ApprovalFlowRequest request) {
         textRequired(request.featureCode(), "featureCode");
         textRequired(request.featureName(), "featureName");
         textRequired(request.nodeCode(), "nodeCode");
@@ -349,6 +349,16 @@ public class ApprovalFlowService {
                 throw new IllegalArgumentException("目录审批流至少需要一个启用步骤");
         }
         validateSteps(request.steps());
+        if (("pending-product-catalog".equals(request.featureCode()) || "batch-price-adjustment".equals(request.featureCode()))
+                && request.steps() != null && nvl(request.status(), 1) == 1) {
+            var routes = new com.hospital.spd.masterdata.service.CatalogApprovalRouteService(jdbcTemplate, operatorContextProvider);
+            for (var step : request.steps()) {
+                if (nvl(step.status(), 1) == 1 && "dept_manager".equals(step.approverType())
+                        && !routes.eligibleManager(step.userId(), step.deptId())) {
+                    throw new IllegalArgumentException("请为“" + step.stepName() + "”指定有效科室和具备待审批目录读写权限的本科室负责人");
+                }
+            }
+        }
     }
 
     private static void validateSteps(List<ApprovalFlowStepRequest> steps) {

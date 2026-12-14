@@ -1,6 +1,7 @@
 package com.hospital.spd.system;
 
 import com.hospital.spd.common.ApiResponse;
+import com.hospital.spd.masterdata.service.CatalogManagerAssignmentService;
 import com.hospital.spd.system.service.ApprovalFlowService;
 import org.springframework.web.bind.annotation.*;
 
@@ -12,8 +13,22 @@ import java.util.Map;
 public class ApprovalFlowController {
     private final ApprovalFlowService approvalFlowService;
 
-    public ApprovalFlowController(ApprovalFlowService approvalFlowService) {
+    private final CatalogManagerAssignmentService assignments;
+
+    public ApprovalFlowController(ApprovalFlowService approvalFlowService, CatalogManagerAssignmentService assignments) {
+        this.assignments = assignments;
         this.approvalFlowService = approvalFlowService;
+    }
+
+    @GetMapping("/{flowId}/manager-assignments")
+    public ApiResponse<CatalogManagerAssignmentService.Preview> preview(@PathVariable long flowId) {
+        return ApiResponse.ok(assignments.preview(flowId));
+    }
+
+    @PostMapping("/{flowId}/manager-assignments")
+    public ApiResponse<CatalogManagerAssignmentService.Preview> assign(@PathVariable long flowId,
+            @RequestBody Map<String, String> request) {
+        return ApiResponse.ok(assignments.apply(flowId, request.get("version")));
     }
 
     @GetMapping

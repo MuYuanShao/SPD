@@ -4,6 +4,10 @@ public record DepartmentWarehouseCatalogUpsertRequest(
         String deptName,
         String warehouseName,
         String productCode,
-        Integer status
+        Integer status,
+        String deptCode
 ) {
+    public DepartmentWarehouseCatalogUpsertRequest(String deptName, String warehouseName, String productCode, Integer status) {
+        this(deptName, warehouseName, productCode, status, null);
+    }
 }

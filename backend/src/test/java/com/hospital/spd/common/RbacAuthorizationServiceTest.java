@@ -13,6 +13,30 @@ import static org.mockito.Mockito.when;
 
 class RbacAuthorizationServiceTest {
     @Test
+    void sharedDashboardDoesNotGrantBusinessPermissions() {
+        stubPermissions(71L, List.of("dashboard", "supply-chain", "inventory-management"));
+        stubPermissions(72L, List.of("supply-chain", "udi-traceability", "udi-traceability:write"));
+        for (String path : List.of("/api/dashboard", "/api/inventory/balances",
+                "/api/udi-traceability/records", "/api/users")) {
+            assertThat(service.isAllowed(70L, List.of("ROLE_ADMIN"), "GET", path)).isTrue();
+            assertThat(service.isAllowed(71L, List.of("ROLE_OPERATOR"), "GET", path))
+                    .as("operator %s", path).isEqualTo(path.equals("/api/dashboard") || path.equals("/api/inventory/balances"));
+            assertThat(service.isAllowed(72L, List.of("ROLE_DEPT_USER"), "GET", path))
+                    .as("department %s", path).isEqualTo(path.equals("/api/dashboard") || path.equals("/api/udi-traceability/records"));
+        }
+    }
+
+    @Test
+    void signedInUsersCanReadWorkbenchWithoutReportPermissions() {
+        for (String path : List.of("/api/dashboard", "/api/dashboard/workbench")) {
+            assertThat(service.isAllowed(50L, List.of(), "GET", path)).isTrue();
+            assertThat(service.isAllowed(null, List.of(), "GET", path)).isFalse();
+            assertThat(service.isAllowed(50L, List.of(), "POST", path)).isFalse();
+        }
+        assertThat(service.isAllowed(50L, List.of(), "GET", "/api/dashboard/products")).isFalse();
+    }
+
+    @Test
     void inventoryScopeUsesOnlyRolesGrantingInventoryRead() {
         var eligible = new OperatorContext.RoleScope(12L, OperatorContext.DATA_SCOPE_CUSTOM);
         when(jdbcTemplate.query(org.mockito.ArgumentMatchers.contains("p.perm_code IN (?)"),

@@ -57,11 +57,11 @@ const editorSections = [
     textField('规格型号', 'specModel', { required: true, locked: infoLocked }),
     textField('品牌', 'brand', { locked: infoLocked }),
     textField('基本单位', 'unit', { required: true, locked: infoLocked }),
-    textField('生产厂家', 'manufacturerName', { type: 'partner', locked: infoLocked }),
-    textField('供应商', 'supplierName', { type: 'partner', locked: infoLocked }),
+    textField('生产厂家', 'manufacturerName', { required: true, type: 'partner', locked: infoLocked }),
+    textField('供应商', 'supplierName', { required: true, type: 'partner', locked: infoLocked }),
     textField('一级分类', 'firstCategory'), textField('二级分类', 'secondCategory'), textField('三级分类', 'thirdCategory'),
-    textField('注册证号', 'registrationNo', { locked: qualificationLocked }),
-    textField('注册证有效期', 'registrationExpireDate', { type: 'date', locked: qualificationLocked }),
+    textField('注册证号', 'registrationNo', { required: true, locked: qualificationLocked }),
+    textField('注册证有效期', 'registrationExpireDate', { required: true, type: 'date', locked: qualificationLocked }),
     extraField('materialCategory')
   ] },
   { title: '采购与价格', fields: [

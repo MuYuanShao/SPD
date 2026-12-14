@@ -14,9 +14,8 @@ import { Box, Bell, RefreshCw, ChevronDown, ChevronRight, Home, Key, LogOut, Spa
 import ThemeSwitcher from '../components/common/ThemeSwitcher.vue'
 import ChangePasswordDialog from '../components/common/ChangePasswordDialog.vue'
 import { useNotify } from '../composables/useNotify'
-import { useAuthStore } from '../stores/auth'
+import { useLayoutNavigation } from './useLayoutNavigation'
 import { useAiAssistantVisibility } from '../composables/useAiAssistant'
-import { menuGroups } from '../config/menu'
 
 interface TabItem {
   key: string
@@ -45,7 +44,7 @@ interface MenuUIChild {
 
 const route = useRoute()
 const router = useRouter()
-const auth = useAuthStore()
+const { auth, groups } = useLayoutNavigation()
 const { visible: assistantVisible, toggle: toggleAssistant } = useAiAssistantVisibility()
 const notify = useNotify()
 const changePasswordOpen = ref(false)
@@ -78,7 +77,7 @@ const PATH_NAME: Record<string, string> = {
 
 // 把当前项目的 menuGroups 转换成 UI 模型
 const uiMenuGroups = computed<MenuGroupUI[]>(() => {
-  return menuGroups.map((group) => {
+  return groups.value.map((group) => {
     const children: MenuUIChild[] = (group.children || []).map((child) => {
       if (child.children?.length) {
         return {

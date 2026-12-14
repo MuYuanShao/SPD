@@ -62,7 +62,7 @@ public class DepartmentWarehouseCatalogService {
         queryArgs.add(pageReq.offset());
         List<Map<String, Object>> rawRows = jdbcTemplate.queryForList("""
                 SELECT dwc.catalog_id AS code,
-                       d.dept_name AS deptName,
+                       d.dept_code AS deptCode, d.dept_name AS deptName,
                        w.warehouse_name AS warehouseName,
                        w.warehouse_type AS warehouseType,
                        p.product_code AS productCode,
@@ -71,6 +71,17 @@ public class DepartmentWarehouseCatalogService {
                        COALESCE(m.manufacturer_name, '-') AS manufacturerName,
                        CASE dwc.source_type WHEN 'manual' THEN '手工维护' ELSE '系统生成' END AS sourceType,
                        CASE dwc.status WHEN 1 THEN '启用' ELSE '停用' END AS status,
+                       CASE WHEN dwc.status<>1 THEN '目录已停用'
+                            WHEN p.status<>1 THEN '医院目录商品已停用'
+                            WHEN d.status<>1 THEN '科室已停用'
+                            WHEN w.status<>1 THEN '库房已停用'
+                            WHEN w.dept_id IS NULL OR w.dept_id<>dwc.dept_id THEN '库房归属已变更'
+                            WHEN NOT EXISTS (SELECT 1 FROM campus a WHERE a.campus_name=w.campus_name
+                                              AND a.deleted=0 AND a.status=1) THEN '所属院区不可用'
+                            WHEN NOT (w.warehouse_type='central' OR w.warehouse_type LIKE '%一级%'
+                                 OR w.warehouse_type LIKE '%中心%' OR COALESCE(d.campus_name=w.campus_name,0))
+                                 THEN '科室与库房院区不符'
+                            ELSE '可用' END AS availability,
                        DATE_FORMAT(dwc.create_time, '%Y-%m-%d %H:%i:%s') AS createTime,
                        DATE_FORMAT(dwc.update_time, '%Y-%m-%d %H:%i') AS updateTime
                 """ + fromClause + where + " ORDER BY dwc.update_time DESC, dwc.catalog_id DESC LIMIT ? OFFSET ?",
@@ -233,6 +244,19 @@ public class DepartmentWarehouseCatalogService {
     public Map<String, Object> updateCatalogStatus(DepartmentWarehouseCatalogStatusRequest request) {
         List<Long> ids = validIds(request == null ? null : request.catalogIds());
         int status = normalizeStatus(request.status());
+        if (status == 1) {
+            var eligible = jdbcTemplate.queryForList("""
+                    SELECT c.catalog_id FROM department_warehouse_catalog c
+                    JOIN product p ON p.product_id=c.product_id AND p.status=1 AND p.deleted=0
+                    JOIN warehouse w ON w.warehouse_id=c.warehouse_id AND w.status=1 AND w.deleted=0 AND w.dept_id=c.dept_id
+                    JOIN sys_dept d ON d.dept_id=c.dept_id AND d.status=1 AND d.deleted=0
+                    JOIN campus a ON a.campus_name=w.campus_name AND a.status=1 AND a.deleted=0
+                    WHERE c.catalog_id IN (%s) AND c.deleted=0
+                      AND (w.warehouse_type='central' OR w.warehouse_type LIKE '%%一级%%' OR w.warehouse_type LIKE '%%中心%%'
+                           OR d.campus_name=w.campus_name) FOR UPDATE
+                    """.formatted(placeholders(ids.size())), Long.class, ids.toArray());
+            if (!eligible.containsAll(ids)) throw new IllegalArgumentException("目录关联的院区、科室、库房或商品不可用，不能启用");
+        }
         List<Object> args = new ArrayList<>();
         args.add(status);
         args.addAll(ids);
@@ -268,18 +292,15 @@ public class DepartmentWarehouseCatalogService {
         if (isBlank(deptName) || isBlank(warehouseName)) {
             return List.of();
         }
-        List<Map<String, Object>> deptRows = jdbcTemplate.queryForList(
-                "SELECT dept_id FROM sys_dept WHERE dept_name = ? AND deleted = 0 LIMIT 1", deptName.trim());
-        if (deptRows.isEmpty()) {
-            return List.of();
-        }
-        Long deptId = ((Number) deptRows.get(0).get("dept_id")).longValue();
-        List<Map<String, Object>> warehouseRows = jdbcTemplate.queryForList(
-                "SELECT warehouse_id FROM warehouse WHERE warehouse_name = ? AND deleted = 0 LIMIT 1", warehouseName.trim());
-        if (warehouseRows.isEmpty()) {
-            return List.of();
-        }
-        Long warehouseId = ((Number) warehouseRows.get(0).get("warehouse_id")).longValue();
+        return catalogProductOptions(deptName, warehouseName, keyword, page, excludeMaintained, null);
+    }
+
+    public List<Map<String, Object>> catalogProductOptions(String deptName, String warehouseName, String keyword,
+                                                           int page, boolean excludeMaintained, String deptCode) {
+        if (isBlank(deptName) || isBlank(warehouseName)) return List.of();
+        BatchCatalogTarget target = resolveTarget(deptName, deptCode, warehouseName);
+        Long deptId = target.deptId();
+        Long warehouseId = target.warehouseId();
 
         StringBuilder sql = new StringBuilder("""
                 SELECT p.product_code AS productCode, p.product_name AS productName,
@@ -318,21 +339,9 @@ public class DepartmentWarehouseCatalogService {
         if (request == null || isBlank(request.deptName()) || isBlank(request.warehouseName()) || isBlank(request.productCode())) {
             throw new IllegalArgumentException("科室、库房、商品编码为必填项");
         }
-        Long deptId = requiredId("""
-                SELECT dept_id FROM sys_dept
-                 WHERE dept_name = ? AND deleted = 0
-                 LIMIT 1
-                """, request.deptName().trim(), "科室不存在或已删除");
-        Map<String, Object> warehouse = requiredRow("""
-                SELECT warehouse_id, dept_id FROM warehouse
-                 WHERE warehouse_name = ? AND deleted = 0
-                 LIMIT 1
-                """, request.warehouseName().trim(), "库房不存在或已删除");
-        Long warehouseId = ((Number) warehouse.get("warehouse_id")).longValue();
-        Object warehouseDeptId = warehouse.get("dept_id");
-        if (warehouseDeptId == null || ((Number) warehouseDeptId).longValue() != deptId) {
-            throw new IllegalArgumentException("库房未关联当前科室，请先在科室管理维护关联库房");
-        }
+        BatchCatalogTarget target = resolveTarget(request.deptName(), request.deptCode(), request.warehouseName());
+        Long deptId = target.deptId();
+        Long warehouseId = target.warehouseId();
         Long productId = requiredId("""
                 SELECT product_id FROM product
                  WHERE product_code = ? AND deleted = 0 AND status = 1
@@ -345,19 +354,24 @@ public class DepartmentWarehouseCatalogService {
         if (request == null || isBlank(request.deptName()) || isBlank(request.warehouseName())) {
             throw new IllegalArgumentException("科室、库房为必填项");
         }
-        Long deptId = requiredId("""
-                SELECT dept_id FROM sys_dept
-                 WHERE dept_name = ? AND deleted = 0
-                 LIMIT 1
-                """, request.deptName().trim(), "科室不存在或已删除");
+        return resolveTarget(request.deptName(), request.deptCode(), request.warehouseName());
+    }
+
+    private BatchCatalogTarget resolveTarget(String name, String code, String warehouseName) {
+        boolean byCode = !isBlank(code);
+        Long deptId = requiredId("SELECT dept_id FROM sys_dept WHERE " + (byCode ? "dept_code" : "dept_name")
+                + " = ? AND deleted=0 AND status=1 LIMIT 2", byCode ? code.trim() : name.trim(), "科室不存在或已停用");
         Map<String, Object> warehouse = requiredRow("""
-                SELECT warehouse_id, dept_id FROM warehouse
-                 WHERE warehouse_name = ? AND deleted = 0
-                 LIMIT 1
-                """, request.warehouseName().trim(), "库房不存在或已删除");
+                SELECT warehouse_id, dept_id FROM warehouse w
+                 WHERE w.warehouse_name=? AND w.deleted=0 AND w.status=1
+                   AND EXISTS (SELECT 1 FROM campus c WHERE c.campus_name=w.campus_name AND c.deleted=0 AND c.status=1)
+                   AND EXISTS (SELECT 1 FROM sys_dept d WHERE d.dept_id=w.dept_id AND d.deleted=0 AND d.status=1
+                        AND (w.warehouse_type='central' OR w.warehouse_type LIKE '%一级%' OR w.warehouse_type LIKE '%中心%'
+                             OR d.campus_name=w.campus_name))
+                 LIMIT 2
+                """, warehouseName.trim(), "库房未启用、院区无效或科室归属异常");
         Long warehouseId = ((Number) warehouse.get("warehouse_id")).longValue();
-        Object warehouseDeptId = warehouse.get("dept_id");
-        if (warehouseDeptId == null || ((Number) warehouseDeptId).longValue() != deptId) {
+        if (!(warehouse.get("dept_id") instanceof Number owner) || owner.longValue() != deptId) {
             throw new IllegalArgumentException("库房未关联当前科室，请先在科室管理维护关联库房");
         }
         return new BatchCatalogTarget(deptId, warehouseId);
@@ -386,6 +400,7 @@ public class DepartmentWarehouseCatalogService {
         if (ids.isEmpty()) {
             throw new IllegalArgumentException(message);
         }
+        if (ids.size() != 1) throw new IllegalArgumentException("存在重名记录，请使用唯一编码");
         return ids.get(0);
     }
 
@@ -394,6 +409,7 @@ public class DepartmentWarehouseCatalogService {
         if (rows.isEmpty()) {
             throw new IllegalArgumentException(message);
         }
+        if (rows.size() != 1) throw new IllegalArgumentException("存在同名库房，请核对档案");
         return rows.get(0);
     }
 

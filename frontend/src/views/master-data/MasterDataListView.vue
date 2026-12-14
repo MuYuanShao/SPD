@@ -857,6 +857,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
     <nav v-if="isPartnerCombined" class="md-tabs sys-master-tabs" aria-label="供应商厂家页签">
       <button
         type="button"
+        v-if="authStore.canAccessMenu('supplier-management')"
         :class="['md-tab', { active: partnerTab === 'supplier' }]"
         @click="switchPartnerTab('supplier')"
       >
@@ -865,6 +866,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
       </button>
       <button
         type="button"
+        v-if="authStore.canAccessMenu('manufacturer-management')"
         :class="['md-tab', { active: partnerTab === 'manufacturer' }]"
         @click="switchPartnerTab('manufacturer')"
       >
@@ -2840,6 +2842,7 @@ ref="catalogColSettingsPopRef"
               />
             </template>
           </el-table-column>
+          <el-table-column prop="availability" label="实际可用性" min-width="170" show-overflow-tooltip />
           <el-table-column column-key="createTime"v-if="isCatalogColVisible('createTime')" label="创建时间" v-bind="catalogColBinding('createTime')">
             <template #header>
               <span class="ulc-th-text">创建时间</span>

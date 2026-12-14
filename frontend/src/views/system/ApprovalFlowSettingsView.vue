@@ -32,6 +32,8 @@ import {
 } from '@lucide/vue'
 import {
   createApprovalFlow,
+  previewAssignments,
+  applyAssignments,
   fetchApprovalFlowOptions,
   fetchApprovalFlows,
   updateApprovalFlow,
@@ -44,7 +46,32 @@ import {
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import { useNotify } from '../../composables/useNotify'
 
+import { useAuthStore } from '../../stores/auth'
+
+const auth = useAuthStore()
 const notify = useNotify()
+const assigning = ref(false)
+
+async function assignManagers(flowId: number) {
+  if (assigning.value) return
+  assigning.value = true
+  try {
+    const plan = await previewAssignments(flowId)
+    const summary = `当前待办 ${plan.pending} 个，后续节点 ${plan.waiting} 个，跳过 ${plan.skipped} 个。`
+    if (!plan.pending && !plan.waiting) {
+      notify.warning(summary + '没有可补派的节点，请核对原步骤、科室和负责人权限。')
+      return
+    }
+    if (!window.confirm([summary, ...plan.assignments,
+      '仅补派本流程未办理且缺少负责人的节点，保留原审批记录。确认执行？'].join('\n'))) return
+    const result = await applyAssignments(flowId, plan.version)
+    notify.success(`已补派 ${result.pending + result.waiting} 个节点，跳过 ${result.skipped} 个`)
+  } catch (err) {
+    notify.error(err instanceof Error ? err.message : '补派失败，请重新预览')
+  } finally {
+    assigning.value = false
+  }
+}
 
 
 const scopeOptions = [
@@ -362,6 +389,8 @@ function validateSteps(): string {
     if (!step.stepName?.trim()) return '审批步骤名称不能为空'
     if (step.approverType === 'role' && !step.roleId) return '按角色审批时必须选择角色'
     if (step.approverType === 'user' && !step.userId) return '指定人员审批时必须选择人员'
+    if (step.approverType === 'dept_manager' && step.deptId && step.userId &&
+      !options.value.users.some(u => u.userId === step.userId && u.deptId === step.deptId)) return '负责人必须属于所选科室'
     if (step.approverType === 'dept_manager' && !step.userId) return '部门负责人审批必须选择负责人用户'
   }
   return ''
@@ -472,7 +501,7 @@ onMounted(loadAll)
           <template #icon><RefreshCw :size="15" /></template>
         </SpdButton>
         <i class="sys-toolbar-sep"></i>
-        <SpdButton label="新增审批流" tone="primary" @click="openCreateDialog">
+        <SpdButton v-if="auth.canWrite('approval-flow-settings')" label="新增审批流" tone="primary" @click="openCreateDialog">
           <template #icon><Plus :size="15" /></template>
         </SpdButton>
       </div>
@@ -491,7 +520,7 @@ onMounted(loadAll)
     <div v-else-if="!filteredRows.length" class="sys-empty">
       <i class="sys-empty-icon"><GitBranch :size="36" /></i>
       <p>当前筛选下暂无审批流配置</p>
-      <SpdButton label="新增审批流" tone="primary" @click="openCreateDialog">
+      <SpdButton v-if="auth.canWrite('approval-flow-settings')" label="新增审批流" tone="primary" @click="openCreateDialog">
           <template #icon><Plus :size="15" /></template>
         </SpdButton>
     </div>
@@ -514,12 +543,14 @@ onMounted(loadAll)
             />
             <span class="sys-tag is-scope">{{ scopeName(row.scopeType) }} · {{ row.scopeId }}</span>
           </div>
-          <div class="sys-flow-card-actions">
+          <div class="sys-flow-card-actions" v-if="auth.canWrite('approval-flow-settings')">
             <!-- 停用 / 启用：走全站按钮注册表（停用=danger 实心描边，启用=success 实心描边），
                  不再使用 text 形态，避免渲染成没有边框的裸文字。
                  两个分支各写静态 label，色调由注册表唯一决定（全站同文本按钮一致）。 -->
             <SpdButton v-if="row.status === 1" label="停用" @click="toggleStatus(row)"></SpdButton>
             <SpdButton v-else label="启用" @click="toggleStatus(row)"></SpdButton>
+            <SpdButton v-if="auth.hasRole('ROLE_ADMIN') && row.status === 1 && ['pending-product-catalog', 'batch-price-adjustment'].includes(row.featureCode)"
+              label="补派负责人" :disabled="assigning" @click="assignManagers(row.flowId)" />
             <SpdButton label="编辑" @click="openEditDialog(row)">
               <template #icon><Edit3 :size="13" /></template>
             </SpdButton>
@@ -653,7 +684,10 @@ onMounted(loadAll)
                     <td>
                       <select v-model.number="step.userId" class="sys-select" @change="setStepApproverType(step, step.approverType === 'dept_manager' ? 'dept_manager' : 'user')">
                         <option :value="undefined">不指定人员</option>
-                        <option v-for="u in options.users" :key="u.userId" :value="u.userId">{{ u.realName }}</option>
+                        <option v-for="u in options.users" :key="u.userId" :value="u.userId"
+                          :disabled="step.approverType === 'dept_manager' && !!step.deptId && u.deptId !== step.deptId">
+                          {{ u.realName }}（{{ u.username }}）
+                        </option>
                       </select>
                     </td>
                     <td>

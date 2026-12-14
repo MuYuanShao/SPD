@@ -100,6 +100,39 @@ const selectedUser = computed(() => users.value.find(item => item.userId === sel
 const selectedRole = computed(() => roles.value.find(item => item.roleId === selectedRoleIds.value[0]))
 const title = computed(() => pageMode.value === 'role' ? '角色权限' : '用户管理')
 
+const roleSearch = ref('')
+const assignmentRoles = ref<RoleRow[]>([])
+const roleLoadState = ref<'loading' | 'ready' | 'error'>('loading')
+const matchingRoles = computed(() => {
+  const keyword = roleSearch.value.trim().toLowerCase()
+  return assignmentRoles.value.filter(role =>
+    [role.roleName, role.roleCode].some(value => value.toLowerCase().includes(keyword))
+  )
+})
+
+watch(modal, async (mode, _, onCleanup) => {
+  if (mode !== 'user' && mode !== 'user-role') return
+  roleSearch.value = ''
+  roleLoadState.value = 'loading'
+  let cancelled = false
+  onCleanup(() => { cancelled = true })
+  try {
+    // 分配角色不受角色管理页的分页和查询条件限制。
+    const options: RoleRow[] = []
+    for (let page = 1; ; page++) {
+      const result = await fetchRoles({ page: String(page), size: '100' })
+      if (cancelled) return
+      options.push(...result.rows)
+      if (options.length >= result.total) break
+      if (!result.rows.length) throw new Error('角色列表不完整')
+    }
+    assignmentRoles.value = options
+    roleLoadState.value = 'ready'
+  } catch {
+    if (!cancelled) roleLoadState.value = 'error'
+  }
+})
+
 function roleIdsFrom(row?: UserRow) {
   return row?.roleIds ? row.roleIds.split(',').map(Number).filter(Boolean) : []
 }
@@ -915,15 +948,11 @@ ref="roleListColSettingsPopRef"
             <label><span>性别</span><select v-model.number="userForm.gender" class="sys-select"><option :value="0">未知</option><option :value="1">男</option><option :value="2">女</option></select></label>
             <label><span>所属科室</span><select v-model="userForm.deptId" class="sys-select"><option :value="0">未选择</option><option v-for="d in departments" :key="d.deptId" :value="d.deptId">{{ d.deptName }}</option></select></label>
             <label><span>状态</span><select v-model.number="userForm.status" class="sys-select"><option :value="1">启用</option><option :value="0">停用</option></select></label>
-            <label class="wide"><span>角色分配</span></label>
-            <div class="sys-perm-checkboxes">
-              <label v-for="r in roles" :key="r.roleId"><input v-model="userForm.roleIds" type="checkbox" :value="r.roleId" /> {{ r.roleName }}</label>
-            </div>
             <p v-if="userFormError" class="sys-error wide">{{ userFormError }}</p>
           </div>
 
           <!-- 角色表单 -->
-          <div v-else-if="modal === 'role'" class="sys-form-grid">
+          <div v-if="modal === 'role'" class="sys-form-grid">
             <label><span>角色名称</span><input v-model="roleForm.roleName" class="sys-input" /></label>
             <label><span>角色编码</span><input v-model="roleForm.roleCode" class="sys-input" :disabled="Boolean(editingRoleId)" /></label>
             <label><span>数据权限</span><select v-model.number="roleForm.dataScope" class="sys-select"><option :value="1">全部数据</option><option :value="2">本部门数据</option><option :value="3">本部门及子部门</option><option :value="4">仅本人数据</option><option :value="5">自定义部门</option></select></label>
@@ -933,8 +962,21 @@ ref="roleListColSettingsPopRef"
           </div>
 
           <!-- 分配角色 -->
-          <div v-else-if="modal === 'user-role'" class="sys-perm-checkboxes wide">
-            <label v-for="r in roles" :key="r.roleId"><input v-model="userForm.roleIds" type="checkbox" :value="r.roleId" /> {{ r.roleName }}</label>
+          <div v-else-if="modal === 'user-role' || modal === 'user'" class="role-picker">
+            <label for="role-search">角色分配（已选 {{ userForm.roleIds.length }}）</label>
+            <input id="role-search" v-model="roleSearch" type="search" class="sys-input"
+              placeholder="搜索角色名称或编码" @keydown.enter.prevent />
+            <div class="sys-perm-checkboxes">
+              <span v-if="roleLoadState === 'loading'">正在加载角色…</span>
+              <span v-else-if="roleLoadState === 'error'" class="sys-error">角色加载失败，请重新打开弹窗</span>
+              <span v-else-if="!matchingRoles.length">{{ roleSearch.trim() ? '未找到匹配的角色' : '暂无角色' }}</span>
+              <template v-else>
+                <label v-for="r in matchingRoles" :key="r.roleId">
+                  <input v-model="userForm.roleIds" type="checkbox" :value="r.roleId" />
+                  {{ r.roleName }} <small>{{ r.roleCode }}</small>
+                </label>
+              </template>
+            </div>
           </div>
 
           <!-- 分配权限 -->
@@ -953,13 +995,13 @@ ref="roleListColSettingsPopRef"
         </div>
         <div class="sys-dialog-footer">
           <SpdButton label="取消" tone="neutral" @click="modal = null"></SpdButton>
-          <SpdButton label="保存" tone="success" v-if="modal === 'user'" @click="saveUser">
+          <SpdButton label="保存" tone="success" v-if="modal === 'user'" :disabled="roleLoadState !== 'ready'" @click="saveUser">
           <template #icon><Save :size="15" /></template>
         </SpdButton>
           <SpdButton label="保存" tone="success" v-else-if="modal === 'role'" @click="saveRole">
           <template #icon><Save :size="15" /></template>
         </SpdButton>
-          <SpdButton label="保存" tone="success" v-else-if="modal === 'user-role'" @click="saveUserRoles">
+          <SpdButton label="保存" tone="success" v-else-if="modal === 'user-role'" :disabled="roleLoadState !== 'ready'" @click="saveUserRoles">
           <template #icon><Save :size="15" /></template>
         </SpdButton>
           <SpdButton label="保存" tone="success" v-else-if="modal === 'role-permission'" @click="saveRolePermissions">
@@ -1559,6 +1601,8 @@ ref="roleListColSettingsPopRef"
 }
 
 /* 权限 checkbox 列表 */
+.role-picker { display: grid; gap: 8px; margin-top: 10px; }
+.role-picker small { color: var(--spd-p-text-muted); }
 .sys-perm-checkboxes {
   display: flex;
   flex-direction: column;

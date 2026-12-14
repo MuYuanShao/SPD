@@ -6,6 +6,10 @@ public record DepartmentWarehouseCatalogBatchRequest(
         String deptName,
         String warehouseName,
         List<String> productCodes,
-        Integer status
+        Integer status,
+        String deptCode
 ) {
+    public DepartmentWarehouseCatalogBatchRequest(String deptName, String warehouseName, List<String> productCodes, Integer status) {
+        this(deptName, warehouseName, productCodes, status, null);
+    }
 }

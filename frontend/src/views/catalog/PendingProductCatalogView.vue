@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAuthStore } from '../../stores/auth'
 import CatalogCreateEditor from "../../components/master-data/CatalogCreateEditor.vue"
 import { catalogAdditionalColumns, displayCatalogAdditionalField } from "../../config/catalogAdditionalFields"
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -57,6 +58,8 @@ const notify = useNotify()
 
 const route = useRoute()
 const router = useRouter()
+const catalogAuth = useAuthStore()
+const canWriteCatalog = computed(() => catalogAuth.canWrite('pending-product-catalog'))
 const refreshStore = useCatalogApprovalRefreshStore()
 const catalogQuery = ref({ ...route.query })
 const active = ref(true)
@@ -866,7 +869,7 @@ onUnmounted(() => document.removeEventListener('click', handleOutsideClick))
         <MdDataTableCard>
           <template #toolbar>
             <div class="md-table-toolbar-main">
-              <template v-if="activeScope === 'todo'">
+              <template v-if="activeScope === 'todo' && canWriteCatalog">
                 <SpdButton label="新增" tone="primary" @click="openCreateModal">
           <template #icon><Plus :size="16" /></template>
         </SpdButton>
@@ -940,6 +943,7 @@ ref="approvalColSettingsPopRef"
                 @header-dragend="(width: number, oldWidth: number, column: any) => approvalCols.handleHeaderDragEnd(width, oldWidth, column)"
               >
             <el-table-column
+              v-if="canWriteCatalog && activeScope === 'todo'"
               column-key="selection"
               type="selection"
               width="48"
@@ -1323,7 +1327,7 @@ ref="approvalColSettingsPopRef"
                     <ElIcon><FolderOpened /></ElIcon>资质阅览
                   </button>
                   <RouterLink
-                    v-if="activeScope !== 'todo' && !isReturnedMineDirectory"
+                    v-if="!canWriteCatalog || (activeScope !== 'todo' && !isReturnedMineDirectory)"
                     class="ulc-action"
                     :to="rowDetailRoute(row)"
                   >
@@ -1353,7 +1357,7 @@ ref="approvalColSettingsPopRef"
             </div>
           </div>
 
-        <div v-if="selectedNos.length" class="approval-batch-bar">
+        <div v-if="canWriteCatalog && activeScope === 'todo' && selectedNos.length" class="approval-batch-bar">
           <span>已选择 {{ selectedNos.length }} 条</span>
           <SpdButton label="批量通过" tone="success" :disabled="batchApproveLoading" @click="openBatchApprove('approve')">
             <template #icon><CheckCircle2 :size="14" /></template>

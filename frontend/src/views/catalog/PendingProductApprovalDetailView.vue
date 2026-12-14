@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAuthStore } from '../../stores/auth'
 import CatalogAdditionalFields from "../../components/master-data/CatalogAdditionalFields.vue"
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { Teleport } from 'vue'
@@ -37,6 +38,8 @@ import type { SpdStatusChipTone } from '../../components/common/SpdStatusChip.vu
 
 const route = useRoute()
 const router = useRouter()
+const catalogAuth = useAuthStore()
+const canWriteCatalog = computed(() => catalogAuth.canWrite('pending-product-catalog'))
 const refreshStore = useCatalogApprovalRefreshStore()
 const notify = useNotify()
 const active = ref(true)
@@ -95,7 +98,7 @@ const resubmitForm = reactive({
      mode=view   → 纯查看：字段只读、不出现审批动作按钮、不显示保存按钮；
      mode=approve→ 审批：按 canApprove 权限内联编辑并执行审批动作。 */
 const pageMode = computed<'view' | 'approve'>(() =>
-  route.query.mode === 'view' ? 'view' : 'approve'
+  !canWriteCatalog.value || route.query.mode === 'view' ? 'view' : 'approve'
 )
 
 /** 是否为纯查看模式（不允许修改，也不显示审批动作） */
@@ -427,7 +430,7 @@ function returnToCatalog() {
 }
 
 function openReturnedEditFromRoute() {
-  if (route.query.edit === '1' && detail.value?.canResubmit) {
+  if (canWriteCatalog.value && route.query.edit === '1' && detail.value?.canResubmit) {
     openResubmitModal()
   }
 }

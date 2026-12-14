@@ -48,6 +48,8 @@ class ProductServiceTest {
     @BeforeEach
     void setUp() {
         service = new ProductService(jdbcTemplate);
+        when(jdbcTemplate.queryForObject(contains("manufacturer m JOIN supplier s"), eq(Boolean.class),
+                anyLong(), anyLong())).thenReturn(true);
         when(jdbcTemplate.queryForObject(anyString(), org.mockito.ArgumentMatchers.<RowMapper<Map<String, Long>>>any()))
                 .thenReturn(Map.of("scopeTotal", 50L, "centralizedTotal", 10L, "domesticTotal", 20L, "disabledTotal", 0L));
     }
@@ -359,10 +361,10 @@ class ProductServiceTest {
         void should_generate_spd_code_when_product_code_and_tender_sub_code_blank() {
             ProductCreateRequest request = new ProductCreateRequest(
                     "", "测试商品A", "10ml/支",
-                    null, null, null,
+                    null, "厂家A", "供应商A",
                     "支", null, null,
                     null, null, null, null,
-                    null, null, null,
+                    null, "注册证001", "2099-12-31",
                     null, null,
                     false, false, true, null,
                     null, null, null, false, null,
@@ -385,10 +387,10 @@ class ProductServiceTest {
         void should_backfill_product_code_from_tender_sub_code() {
             ProductCreateRequest request = new ProductCreateRequest(
                     "", "测试商品A", "10ml/支",
-                    null, null, null,
+                    null, "厂家A", "供应商A",
                     "支", null, null,
                     null, null, null, null,
-                    null, null, null,
+                    null, "注册证001", "2099-12-31",
                     null, null,
                     false, false, true, null,
                     null, null, null, false, "招采子编码X",
@@ -537,6 +539,12 @@ class ProductServiceTest {
             when(detail.statusLabel()).thenReturn("停用");
             when(detail.productName()).thenReturn("测试商品");
             when(detail.specModel()).thenReturn("规格A");
+            when(detail.registrationNo()).thenReturn("注册证001");
+            when(detail.registrationExpireDate()).thenReturn("2099-12-31");
+            when(detail.supplierName()).thenReturn("供应商A");
+            when(detail.manufacturerName()).thenReturn("厂家A");
+            when(jdbcTemplate.queryForList(contains("FROM supplier"), eq(Long.class), eq("供应商A"))).thenReturn(List.of(1L));
+            when(jdbcTemplate.queryForList(contains("FROM manufacturer"), eq(Long.class), eq("厂家A"))).thenReturn(List.of(2L));
             when(detail.unit()).thenReturn("支");
             when(jdbcTemplate.queryForObject(anyString(), any(org.springframework.jdbc.core.RowMapper.class), eq("P001")))
                     .thenReturn(detail);

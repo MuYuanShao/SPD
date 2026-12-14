@@ -422,7 +422,8 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     if (!batch) departmentWarehouseCatalogDialogError.value = ''
     try {
       const products: ClosureOptions['products'] = await fetchDepartmentWarehouseCatalogProductOptions(deptName, warehouseName, keyword, page,
-        !batch && deps.departmentWarehouseCatalogDialogMode.value === 'create')
+        !batch && deps.departmentWarehouseCatalogDialogMode.value === 'create',
+        (batch ? departmentWarehouseCatalogBatchForm : departmentWarehouseCatalogForm).value.deptCode)
       if (request !== catalogProductRequest) return
       if (retainedProduct && products.length < 50 && !products.some((product) => product.productCode === retainedProduct.productCode)) {
         products.push(retainedProduct)
@@ -481,7 +482,8 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
       departmentWarehouseCatalogForm.value.productCode = ''
       departmentWarehouseCatalogForm.value.warehouseName = ''
     }
-    const dept = departmentWarehouseCatalogOptions.value.departments.find((item) => item.deptName === deptName)
+    const code = departmentWarehouseCatalogForm.value.deptCode
+    const dept = departmentWarehouseCatalogOptions.value.departments.find(item => code ? item.deptCode === code : item.deptName === deptName)
     if (!dept?.deptCode) {
       departmentWarehouseCatalogWarehouses.value = []
       departmentWarehouseCatalogForm.value.warehouseName = ''
@@ -541,7 +543,8 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
   ) {
     clearDepartmentWarehouseCatalogProducts()
     departmentWarehouseCatalogBatchForm.value.productCodes = []
-    const dept = departmentWarehouseCatalogOptions.value.departments.find((item) => item.deptName === deptName)
+    const code = departmentWarehouseCatalogBatchForm.value.deptCode
+    const dept = departmentWarehouseCatalogOptions.value.departments.find(item => code ? item.deptCode === code : item.deptName === deptName)
     if (!dept?.deptCode) {
       departmentWarehouseCatalogBatchWarehouses.value = []
       departmentWarehouseCatalogBatchForm.value.warehouseName = ''
@@ -585,6 +588,7 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     deps.clearActionState()
     const form = departmentWarehouseCatalogBatchForm.value
     const payload: DepartmentWarehouseCatalogBatchPayload = {
+      deptCode: form.deptCode,
       deptName: String(form.deptName ?? '').trim(),
       warehouseName: String(form.warehouseName ?? '').trim(),
       productCodes: [...new Set(form.productCodes.map((code) => String(code).trim()).filter(Boolean))],
@@ -620,6 +624,7 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     deps.departmentWarehouseCatalogDialogMode.value = 'edit'
     departmentWarehouseCatalogDialogError.value = ''
     departmentWarehouseCatalogForm.value = {
+      deptCode: String(row.deptCode ?? ''),
       deptName: String(row.deptName ?? ''),
       warehouseName: String(row.warehouseName ?? ''),
       productCode: String(row.productCode ?? ''),
@@ -1161,6 +1166,7 @@ function normalizeDepartmentWarehouseCatalogPayload(
   form: DepartmentWarehouseCatalogPayload
 ): DepartmentWarehouseCatalogPayload {
   return {
+    deptCode: form.deptCode,
     deptName: String(form.deptName ?? '').trim(),
     warehouseName: String(form.warehouseName ?? '').trim(),
     productCode: String(form.productCode ?? '').trim(),

@@ -331,7 +331,12 @@ router.beforeEach(async (to) => {
 
   const requiredPermission = permissionCodeForRoute(to)
   if (requiredPermission === 'supplier-manufacturer-management') {
-    if (!authStore.canAccessSupplierManufacturerManagement()) {
+    const supplier = authStore.canAccessMenu('supplier-management')
+    const manufacturer = authStore.canAccessMenu('manufacturer-management')
+    if (!supplier && manufacturer && !to.query.tab) {
+      return { path: to.path, query: { ...to.query, tab: 'manufacturer' }, replace: true }
+    }
+    if (to.query.tab === 'manufacturer' ? !manufacturer : !supplier) {
       return { name: 'forbidden' }
     }
     return true

@@ -261,12 +261,13 @@ public class MasterDataController {
 
     @GetMapping("/department-warehouse-catalogs/product-options")
     public ApiResponse<List<Map<String, Object>>> departmentWarehouseCatalogProductOptions(
+            @RequestParam(required = false) String deptCode,
             @RequestParam(required = false) String deptName,
             @RequestParam(required = false) String warehouseName,
             @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "false") boolean excludeMaintained) {
-        return ApiResponse.ok(departmentWarehouseCatalogService.catalogProductOptions(deptName, warehouseName, keyword, page, excludeMaintained));
+        return ApiResponse.ok(departmentWarehouseCatalogService.catalogProductOptions(deptName, warehouseName, keyword, page, excludeMaintained, deptCode));
     }
 
     @PostMapping("/department-warehouse-catalogs")

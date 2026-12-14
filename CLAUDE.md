@@ -1,16 +1,11 @@
 # CLAUDE.md
 
-本文件为 Claude 提供院内 SPD 仓库的工作指南。`AGENTS.md` 是适用于所有智能代理的项目指令，以其内容为准。修改代码前，请完整阅读并遵循 `AGENTS.md`。若两份文件存在差异，以 `AGENTS.md` 为准，并更新本文件以保持一致。
+`AGENTS.md` 是本项目跨代理规则的权威来源。按当前任务查阅相关章节和领域资料。
+发现规则冲突时说明差异，仅在任务涉及规则维护时同步修改。
 
-## 必读项目资料
+## 项目资料
 
-变更功能行为前，请阅读以下资料。
-
-- `AGENTS.md`
-- `CONTEXT.md`
-- `docs/code-standards.md`
-- `docs/ARCHITECTURE.md`
-- 相关源码、Flyway 迁移及测试
+按 `AGENTS.md` 的任务分类查阅相关文档。涉及数据结构时核对相关 Flyway 迁移。
 
 本项目是一套用于院内日常业务的 SPD 供应链平台。
 
@@ -117,12 +112,8 @@ mvn -f backend/pom.xml "-Dtest=OperationalHighValueMysqlConcurrencyTest" test
 
 ## 同步项目指令
 
-项目命令、目录结构、领域边界或验证要求发生变化时，按以下顺序更新。
-
-1. 先更新 `AGENTS.md`。
-2. 更新本文件中受影响的对应说明。
-3. 对经常变化的细节，优先引用 `AGENTS.md`，减少重复维护。
-4. 完成前核对两份文件的产品边界是否一致。
+公共规则统一维护在 `AGENTS.md`。本文件保留 Claude 专属要求及项目资料入口。
+修改公共规则时核对现有引用与产品边界。
 
 ## 智能代理技能
 

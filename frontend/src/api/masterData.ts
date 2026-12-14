@@ -294,6 +294,7 @@ export interface WarehouseLocationPayload {
 }
 
 export interface DepartmentWarehouseCatalogPayload {
+  deptCode?: string
   deptName: string
   warehouseName: string
   productCode: string
@@ -301,6 +302,7 @@ export interface DepartmentWarehouseCatalogPayload {
 }
 
 export interface DepartmentWarehouseCatalogBatchPayload {
+  deptCode?: string
   deptName: string
   warehouseName: string
   productCodes: string[]
@@ -650,10 +652,11 @@ export async function fetchDepartmentWarehouseCatalogProductOptions(
   warehouseName: string,
   keyword = '',
   page = 1,
-  excludeMaintained = false
+  excludeMaintained = false,
+  deptCode?: string
 ) {
   return getData<(WarehouseProductOption & { purchasePrice: number })[]>('/master-data/department-warehouse-catalogs/product-options', {
-    params: { deptName, warehouseName, keyword, page, excludeMaintained }
+    params: { deptCode, deptName, warehouseName, keyword, page, excludeMaintained }
   })
 }
 

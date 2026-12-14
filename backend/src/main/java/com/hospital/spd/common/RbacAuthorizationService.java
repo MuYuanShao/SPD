@@ -23,11 +23,14 @@ public class RbacAuthorizationService {
     }
 
     public boolean isAllowed(Long userId, List<String> roles, String method, String requestPath) {
+        String path = normalizePath(requestPath);
+        if (path.equals("/dashboard") || path.equals("/dashboard/workbench")) {
+            return userId != null && "GET".equalsIgnoreCase(method);
+        }
         if (roles != null && roles.contains("ROLE_ADMIN")) {
             return true;
         }
 
-        String path = normalizePath(requestPath);
         if (path.equals("/system-notices/login-delivery")) {
             return userId != null && "POST".equalsIgnoreCase(method);
         }

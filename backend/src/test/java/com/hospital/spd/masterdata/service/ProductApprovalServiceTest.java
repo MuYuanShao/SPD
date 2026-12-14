@@ -43,6 +43,8 @@ class ProductApprovalServiceTest {
     @BeforeEach
     void setUp() {
         service = new ProductApprovalService(jdbcTemplate);
+        when(jdbcTemplate.queryForObject(contains("manufacturer m JOIN supplier s"), eq(Boolean.class),
+                anyLong(), anyLong())).thenReturn(true);
         when(jdbcTemplate.update(
                 contains("INSERT INTO pending_product_approval_action"),
                 any(Object[].class)
@@ -996,6 +998,10 @@ class ProductApprovalServiceTest {
         @Test
         @DisplayName("终审通过：状态变为 approved，同步到商品目录")
         void should_final_approve_and_sync_to_catalog() {
+            when(jdbcTemplate.queryForList(contains("application_type AS applicationType,product_code"), eq("APP001")))
+                    .thenReturn(List.of(Map.of("applicationType","新品准入","productCode","P001",
+                            "registrationNo","注册证001","registrationExpiry","2099-12-31",
+                            "manufacturerId",2L,"supplierId",1L)));
             PendingProductApplicationDetail detail = detail("pending_final", "新品准入");
             when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), eq("APP001")))
                     .thenReturn(detail);
@@ -1054,6 +1060,9 @@ class ProductApprovalServiceTest {
             doReturn(true).when(enableDetail).enableOnly();
             when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), eq("APP001")))
                     .thenReturn(enableDetail);
+            when(jdbcTemplate.queryForMap(contains("SELECT supplier_id,manufacturer_id"), anyString()))
+                    .thenReturn(Map.of("supplier_id",1L,"manufacturer_id",2L,"registration_no","注册证001",
+                            "registration_expire_date","2099-12-31"));
             when(jdbcTemplate.update(contains("SET p.status = 1"), eq("APP001"))).thenReturn(1);
 
             assertThat(service.processAction("APP001", action("approve", null))).containsEntry("status", "approved");

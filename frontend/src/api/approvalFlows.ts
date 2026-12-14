@@ -91,3 +91,19 @@ export async function updateApprovalFlow(flowId: number, payload: ApprovalFlowPa
 export async function updateApprovalFlowStatus(flowId: number, status: number) {
   return putData<{ updated: number }>(`/approval-flows/${flowId}/status`, { status })
 }
+
+interface AssignmentPreview {
+  pending: number
+  waiting: number
+  skipped: number
+  assignments: string[]
+  version: string
+}
+
+export function previewAssignments(flowId: number) {
+  return getData<AssignmentPreview>(`/approval-flows/${flowId}/manager-assignments`)
+}
+
+export function applyAssignments(flowId: number, version: string) {
+  return postData<AssignmentPreview>(`/approval-flows/${flowId}/manager-assignments`, { version })
+}

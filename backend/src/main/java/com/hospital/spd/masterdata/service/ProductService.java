@@ -419,10 +419,11 @@ public class ProductService {
             return null;
         }
         List<Long> ids = jdbcTemplate.queryForList(
-                "SELECT " + idColumn + " FROM " + table + " WHERE " + nameColumn + " = ? AND deleted = 0 LIMIT 1",
+                "SELECT " + idColumn + " FROM " + table + " WHERE " + nameColumn + " = ? AND deleted = 0 AND status = 1 LIMIT 2",
                 Long.class,
                 name.trim()
         );
+        if (ids.size() > 1) throw new IllegalArgumentException("存在重名的启用档案，请先核对厂家或供应商");
         return ids.isEmpty() ? null : ids.get(0);
     }
 
@@ -431,10 +432,12 @@ public class ProductService {
         String applicationNo = nextApplicationNo();
         String normalizedType = normalizeApplicationType(applicationType);
         if (!"新品准入".equals(normalizedType)) {
+            jdbcTemplate.queryForList("SELECT product_id FROM product WHERE product_code=? AND deleted=0 FOR UPDATE",
+                    Long.class, productCode);
             Integer active = jdbcTemplate.queryForObject("""
                     SELECT COUNT(*) FROM pending_product_application
                      WHERE product_code = ? AND (approval_status LIKE 'pending_step_%'
-                       OR approval_status IN ('pending_initial','pending_final','routing','returned'))
+                       OR approval_status IN ('pending_initial','pending_final','routing','returned')) FOR UPDATE
                     """, Integer.class, productCode);
             if (active != null && active > 0) {
                 throw new IllegalArgumentException("该商品已有进行中的目录申请，请勿重复提交");
@@ -443,10 +446,9 @@ public class ProductService {
         OperatorContext operator = operatorContextProvider.current();
         Long manufacturerId = findIdByName("manufacturer", "manufacturer_id", "manufacturer_name", request.manufacturerName());
         Long supplierId = findIdByName("supplier", "supplier_id", "supplier_name", request.supplierName());
-        if ("新品准入".equals(normalizedType)) {
-            new com.hospital.spd.licenses.LicenseEligibilityService(jdbcTemplate)
-                    .requireEligible(productCode, supplierId, manufacturerId, request.contractCode(), request.registrationExpireDate());
-        }
+        new com.hospital.spd.licenses.LicenseEligibilityService(jdbcTemplate)
+                .requireCatalog(normalizedType, productCode, supplierId, manufacturerId, request.contractCode(),
+                        request.registrationNo(), request.registrationExpireDate());
         boolean enableOnly = "信息变更".equals(normalizedType)
                 && CatalogApplicationSnapshotService.STATUS_CHANGE_REASON.equals(reason);
         Long categoryId = enableOnly ? jdbcTemplate.queryForObject("""

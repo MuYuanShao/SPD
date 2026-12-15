@@ -25,6 +25,10 @@ public class AuditLogService {
         this.operatorContextProvider = operatorContextProvider;
     }
 
+    public OperatorContext currentOperator() {
+        return operatorContextProvider.current();
+    }
+
     /**
      * Records a normalized audit row for business services that already completed validation.
      */

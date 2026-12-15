@@ -146,7 +146,9 @@ export function useQuotaTemplateActions(options: {
     }
     try {
       const result = await saveQuotaTemplate(options.templateForm)
-      setResult(`定数包模板已保存：${result.templateCode}`)
+      setResult(result.safetyReviewCount
+        ? `包规已变化，已停用 ${result.safetyReviewCount} 条安全量，请复核后重新关联模板`
+        : `定数包模板已保存：${result.templateCode}`)
       options.templateDialogOpen.value = false
       await options.reload()
     } catch (error: any) {
@@ -261,20 +263,22 @@ export function useQuotaTemplateActions(options: {
       const text = await file.text()
       const rows = text.split(/\r?\n/).slice(1).filter(Boolean)
       let successCount = 0
+      let reviewCount = 0
       for (const line of rows) {
         const [templateCode, productCode, quantity, unit] = line
           .split(',')
           .map((item) => item.replace(/^"|"$/g, '').trim())
         if (!productCode) continue
-        await saveQuotaTemplate({
+        const result = await saveQuotaTemplate({
           templateCode,
           productCode,
           quantity: Number(quantity || 1),
           unit
         })
+        reviewCount += result.safetyReviewCount || 0
         successCount += 1
       }
-      setResult(`已按模板导入 ${successCount} 条定数包模板`)
+      setResult(`已按模板导入 ${successCount} 条定数包模板` + (reviewCount ? `，包规变化已停用 ${reviewCount} 条安全量，请复核` : ''))
       await options.reload()
     } catch (error: any) {
       setResult(error?.response?.data?.message || '导入失败，请检查模板内容', 'error')

@@ -64,10 +64,10 @@ class QuotaPackagePricingMysqlTest {
         jdbc.execute("CREATE TABLE inventory_batch(batch_id BIGINT PRIMARY KEY,receiving_item_id BIGINT,supplier_id BIGINT DEFAULT 1,batch_unit_price DECIMAL(18,4) DEFAULT 2,settlement_mode VARCHAR(30) DEFAULT 'department_consumption')");
         jdbc.execute("ALTER TABLE product ADD COLUMN is_high_value INT NOT NULL DEFAULT 0");
         jdbc.execute("CREATE TABLE inventory_batch_trace_code(batch_id BIGINT PRIMARY KEY)");
-        jdbc.execute("CREATE TABLE settlement_bill_item(item_id BIGINT AUTO_INCREMENT PRIMARY KEY,settlement_id BIGINT,source_biz_type VARCHAR(50),source_biz_id BIGINT,product_id BIGINT,batch_id BIGINT,trace_code_id BIGINT,quantity DECIMAL(18,4),unit_price DECIMAL(18,6),amount DECIMAL(18,4),goods_type VARCHAR(20),UNIQUE KEY uk_source(source_biz_type,source_biz_id))");
+        jdbc.execute("CREATE TABLE settlement_bill_item(item_id BIGINT AUTO_INCREMENT PRIMARY KEY,settlement_id BIGINT,source_biz_type VARCHAR(50),source_biz_id BIGINT,product_id BIGINT,batch_id BIGINT,trace_code_id BIGINT,quantity DECIMAL(18,4),unit_price DECIMAL(18,6),amount DECIMAL(18,4),goods_type VARCHAR(20),requisition_type VARCHAR(100),UNIQUE KEY uk_source(source_biz_type,source_biz_id))");
         jdbc.execute("CREATE TABLE settlement_bill(settlement_id BIGINT AUTO_INCREMENT PRIMARY KEY,settlement_no VARCHAR(50),supplier_id BIGINT,settlement_period VARCHAR(20),settlement_mode VARCHAR(30),total_amount DECIMAL(18,4),status VARCHAR(30))");
         jdbc.execute("CREATE TABLE department_consumption(consumption_id BIGINT PRIMARY KEY,related_biz_type VARCHAR(50),related_biz_id BIGINT,status VARCHAR(30) DEFAULT 'confirmed',consume_time DATETIME DEFAULT CURRENT_TIMESTAMP)");
-        jdbc.execute("CREATE TABLE department_consumption_item(item_id BIGINT PRIMARY KEY,consumption_id BIGINT,product_id BIGINT,batch_id BIGINT,trace_code_id BIGINT,quantity DECIMAL(18,4),unit_price DECIMAL(18,4),amount DECIMAL(18,4))");
+        jdbc.execute("CREATE TABLE department_consumption_item(item_id BIGINT PRIMARY KEY,consumption_id BIGINT,product_id BIGINT,batch_id BIGINT,trace_code_id BIGINT,quantity DECIMAL(18,4),unit_price DECIMAL(18,4),amount DECIMAL(18,4),requisition_type VARCHAR(100))");
         String file = "V95__quota_package_catalog_pricing.sql";
         try (var sql = QuotaPackagePricingMysqlTest.class.getResourceAsStream("/db/migration/" + file)) {
             Files.copy(java.util.Objects.requireNonNull(sql), migrations.resolve(file));
@@ -94,7 +94,7 @@ class QuotaPackagePricingMysqlTest {
         sourceRead = null;
         label(1, "consumed");
         jdbc.update("INSERT INTO department_consumption(consumption_id,related_biz_type,related_biz_id) VALUES(4001,'quota_package_label',1)");
-        jdbc.update("INSERT INTO department_consumption_item VALUES(3001,4001,1,101,1001,20,2,40)");
+        jdbc.update("INSERT INTO department_consumption_item(item_id,consumption_id,product_id,batch_id,trace_code_id,quantity,unit_price,amount) VALUES(3001,4001,1,101,1001,20,2,40)");
         var sequence = new java.util.concurrent.atomic.AtomicLong();
         var support = new com.hospital.spd.supplychain.SupplyChainSupport(null, null, null) {
             @Override public String nextNo(com.hospital.spd.common.service.DocumentKind kind) {
@@ -212,7 +212,7 @@ class QuotaPackagePricingMysqlTest {
         change("LEGACY", "3");
         jdbc.update("INSERT INTO department_consumption(consumption_id,related_biz_type,related_biz_id) VALUES(88,'quota_package_label',1)");
         jdbc.update("DELETE FROM department_consumption_item WHERE item_id=3001");
-        jdbc.update("INSERT INTO department_consumption_item VALUES(89,88,1,101,NULL,20,2,40)");
+        jdbc.update("INSERT INTO department_consumption_item(item_id,consumption_id,product_id,batch_id,trace_code_id,quantity,unit_price,amount) VALUES(89,88,1,101,NULL,20,2,40)");
         var source = Map.<String, Object>of("productId", 1L, "sourceBizType", "department_consumption_item",
                 "sourceBizId", 89L, "quantity", new BigDecimal("20"), "unitPrice", new BigDecimal("2"), "amount", new BigDecimal("40"));
         var priced = tx.execute(status -> pricing.settlementRows(SettlementPointService.DEPARTMENT_CONSUMPTION, List.of(source)));
@@ -337,7 +337,7 @@ class QuotaPackagePricingMysqlTest {
         jdbc.update("INSERT INTO inventory_batch(batch_id,receiving_item_id,supplier_id) VALUES(102,202,2)");
         jdbc.update("INSERT INTO quota_package_label_source VALUES(2,1,102,1,2)");
         jdbc.update("UPDATE department_consumption_item SET quantity=1,amount=2 WHERE item_id=3001");
-        jdbc.update("INSERT INTO department_consumption_item VALUES(3002,4001,1,102,1001,1,2,2)");
+        jdbc.update("INSERT INTO department_consumption_item(item_id,consumption_id,product_id,batch_id,trace_code_id,quantity,unit_price,amount) VALUES(3002,4001,1,102,1001,1,2,2)");
         change("WHOLE", "2.0101");
     }
 

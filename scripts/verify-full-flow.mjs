@@ -221,7 +221,7 @@ const allocDetail = await call('GET', `/quota-packages/packing-tasks/${taskNo}/a
 const confirmRes = await call('PUT', `/quota-packages/packing-tasks/${taskNo}/confirm`, { token })
 expectOk(confirmRes, 'N8e 打包任务确认生成标签', confirmRes.body?.data?.labels?.length + ' labels')
 const labelNo = confirmRes.body?.data?.labels?.[0]
-const printRes = await call('PUT', `/quota-packages/labels/${labelNo}/print`, { token })
+const printRes = await call('PUT', `/quota-packages/labels/${labelNo}/print?expectedPrintCount=0`, { token })
 expectOk(printRes, 'N8f 标签打印', '')
 
 // ===== N9. 低值定数包 唯一码/UDI 追溯 =====

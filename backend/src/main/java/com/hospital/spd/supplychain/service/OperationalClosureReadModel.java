@@ -306,7 +306,7 @@ public class OperationalClosureReadModel {
                     SELECT requisition_item_id, SUM(pickedQty) AS pickedQty
                       FROM (
                         SELECT requisition_item_id, SUM(package_quantity) AS pickedQty
-                          FROM spd_delivery_package_binding WHERE recalled = 0 GROUP BY requisition_item_id
+                          FROM spd_delivery_package_binding WHERE recalled = 0 AND returned = 0 GROUP BY requisition_item_id
                         UNION ALL
                         SELECT rt.requisition_item_id, COUNT(*) AS pickedQty
                           FROM department_requisition_trace_code rt
@@ -743,7 +743,7 @@ public class OperationalClosureReadModel {
                               FROM spd_delivery_package_binding pb
                               JOIN spd_delivery_order d ON d.delivery_id = pb.delivery_id
                               JOIN department_requisition dr ON dr.requisition_id = pb.requisition_id
-                             WHERE pb.label_id = qpl.label_id AND pb.product_id = sbi.product_id
+                             WHERE pb.label_id = qpl.label_id AND pb.returned=0 AND pb.recalled=0 AND pb.product_id = sbi.product_id
                                AND d.sign_time <= dc.consume_time
                              ORDER BY d.sign_time DESC, d.delivery_id DESC LIMIT 1),
                            (SELECT dr.apply_time

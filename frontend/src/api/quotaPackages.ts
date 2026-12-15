@@ -27,6 +27,7 @@ export interface QuotaTemplateRow {
 }
 
 export interface QuotaSafetyRow {
+  needsReview?: number
   createTime?: string
   safetyId: number
   deptCode: string
@@ -148,7 +149,7 @@ export async function saveQuotaTemplate(payload: {
   quantity: number
   unit?: string
 }) {
-  return postData<{ templateCode: string }>('/quota-packages/templates', payload)
+  return postData<{ templateCode: string; safetyReviewCount: number }>('/quota-packages/templates', payload)
 }
 
 /**
@@ -378,9 +379,9 @@ export async function unpackPackageLabel(labelNo: string, reason: string) {
  * @param labelNo - 标签编号
  * @returns 打印后的标签状态和打印次数
  */
-export async function printPackageLabel(labelNo: string) {
+export async function printPackageLabel(labelNo: string, expectedPrintCount: number) {
   return putData<{ labelNo: string; status: string; printCount: number }>(
-    `/quota-packages/labels/${labelNo}/print`
+    `/quota-packages/labels/${encodeURIComponent(labelNo)}/print?expectedPrintCount=${expectedPrintCount}`
   )
 }
 
@@ -397,4 +398,8 @@ export async function fetchPackageEvents(params: Record<string, string> = {}) {
 
 export async function fetchPackableLooseStock(params: Record<string, string>) {
   return getServerPage<PageResult<Record<string, unknown>>>('/quota-packages/packable-loose-stock', { params })
+}
+
+export function fetchLabelWarehouses() {
+  return getData<Array<{ warehouseId: number; warehouseName: string; warehouseCode: string }>>('/quota-packages/labels/warehouses')
 }

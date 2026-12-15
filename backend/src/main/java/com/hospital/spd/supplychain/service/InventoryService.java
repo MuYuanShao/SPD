@@ -163,7 +163,7 @@ public class InventoryService {
                      SELECT dr.source_warehouse_id AS warehouse_id, binding.product_id,
                             MAX(binding.create_time) AS picked_time
                        FROM spd_delivery_package_binding binding
-                       JOIN department_requisition dr ON dr.requisition_id = binding.requisition_id
+                       JOIN department_requisition dr ON dr.requisition_id = binding.requisition_id AND binding.returned=0 AND binding.recalled=0
                       GROUP BY dr.source_warehouse_id, binding.product_id
                    ) picks ON picks.warehouse_id = stock.warehouse_id AND picks.product_id = stock.product_id
                 """ + where + " ORDER BY " + orderBy + " LIMIT ? OFFSET ?",

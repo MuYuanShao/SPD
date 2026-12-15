@@ -223,7 +223,7 @@ public class DepartmentRequisitionSmartService {
                   JOIN product p ON p.product_id = dwc.product_id AND p.deleted = 0 AND p.status = 1
                   JOIN warehouse w ON w.warehouse_id = dwc.warehouse_id AND w.deleted = 0 AND w.status = 1
                   JOIN sys_dept sd ON sd.dept_id = dwc.dept_id AND sd.deleted = 0 AND sd.status = 1
-                  LEFT JOIN quota_safety_stock qss ON qss.dept_id = dwc.dept_id AND qss.product_id = dwc.product_id
+                  LEFT JOIN quota_safety_stock qss ON qss.dept_id = dwc.dept_id AND qss.product_id = dwc.product_id AND qss.status=1 AND qss.deleted=0
                   LEFT JOIN quota_package_template qpt ON qpt.template_id = qss.template_id
                        AND qpt.is_current = 1 AND qpt.status = 1 AND qpt.deleted = 0
                   LEFT JOIN quota_package_template_item qpti ON qpti.template_id = qpt.template_id

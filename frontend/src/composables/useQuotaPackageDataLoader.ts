@@ -16,6 +16,8 @@ import type { QuotaPackagePageKey } from './useQuotaPackagePagination'
 import type { QuotaPackageSectionCode } from '../config/quotaPackageDisplay'
 
 type QueryState = {
+  warehouseId: string
+  labelStatus: string
   taskNo: string
   eventNo: string
   eventType: string
@@ -129,6 +131,7 @@ export function useQuotaPackageDataLoader(options: {
 
       if (options.packageSection.value === 'quota-label-unpack') {
         const labelData = await fetchPackageLabels({
+          warehouseId: options.query.warehouseId, status: options.query.labelStatus,
           page: String(options.quotaPagination.labels.page),
           size: String(options.quotaPagination.labels.size),
           labelNo: options.query.labelNo,
@@ -159,6 +162,7 @@ export function useQuotaPackageDataLoader(options: {
 
       if (options.packageSection.value === 'packable-loose-snapshot') {
         const data = await fetchPackableLooseStock({
+          view: 'summary',
           page: String(options.quotaPagination.candidates.page), size: String(options.quotaPagination.candidates.size),
           productCode: options.query.productCode, productName: options.query.productName, warehouseName: options.query.warehouseName
         })

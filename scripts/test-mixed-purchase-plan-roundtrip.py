@@ -109,7 +109,7 @@ def main():
     template=api(h.SPD_URL,'/quota-packages/templates','POST',{'productCode':low,'quantity':5,'unit':'支'},spd)['templateCode']
     task=api(h.SPD_URL,'/quota-packages/packing-tasks','POST',{'templateCode':template,'warehouseName':'SPD中心库','packageCount':2},spd)['taskNo']
     labels=api(h.SPD_URL,f'/quota-packages/packing-tasks/{task}/confirm','PUT',token=spd)['labels']
-    for label in labels:api(h.SPD_URL,f'/quota-packages/labels/{label}/print','PUT',token=spd)
+    for label in labels:api(h.SPD_URL,f'/quota-packages/labels/{label}/print?expectedPrintCount=0','PUT',token=spd)
     wh=next(w for w in api(h.SPD_URL,'/master-data/warehouses?page=1&size=100',token=spd)['rows'] if w['code']=='WH-ORTH')
     old=api(h.SPD_URL,'/master-data/warehouses/WH-ORTH/products',token=spd)
     api(h.SPD_URL,'/master-data/warehouses/WH-ORTH','PUT',{'warehouseCode':wh['code'],'warehouseName':wh['name'],'warehouseType':wh['type'],'campusName':wh['campus'],'deptCode':wh['deptCode'],'deptName':wh['dept'],'participateStats':wh['participateStats']=='参与','statsCategories':None if wh['statsCategories']=='-' else wh['statsCategories'],'receivingEnabled':bool(wh['receivingEnabled']),'status':1,'productCodes':list(dict.fromkeys([i['productCode'] for i in old]+[low,high]))},spd)

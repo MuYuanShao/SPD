@@ -23,7 +23,6 @@ import java.util.ArrayList;
 
 import static com.hospital.spd.common.service.DocumentKind.COLD_CHAIN_EXCEPTION;
 import static com.hospital.spd.common.service.DocumentKind.RECALL_EVENT;
-import static com.hospital.spd.common.service.DocumentKind.QUOTA_PACKAGE_EVENT;
 
 /**
  * Owns risk-event creation inside Operational Closure.
@@ -359,7 +358,8 @@ public class OperationalRiskModule {
             Long warehouseId = ((Number) candidate.get("warehouseId")).longValue();
             Long batchId = ((Number) candidate.get("batchId")).longValue();
             List<Map<String, Object>> labels = jdbcTemplate.queryForList("""
-                    SELECT DISTINCT qpl.label_id AS labelId, qpl.label_no AS labelNo, qpl.status
+                    SELECT DISTINCT qpl.label_id AS labelId, qpl.label_no AS labelNo, qpl.status,
+                           qpl.package_quantity AS packageQuantity, qpl.product_id AS productId, qpl.warehouse_id AS warehouseId
                       FROM quota_package_label qpl
                       JOIN quota_package_label_source src ON src.label_id = qpl.label_id
                      WHERE qpl.status IN ('pending_print', 'available', 'delivered', 'signed') AND qpl.warehouse_id = ?
@@ -369,15 +369,12 @@ public class OperationalRiskModule {
             for (Map<String, Object> label : labels) {
                 Long labelId = ((Number) label.get("labelId")).longValue();
                 String statusBefore = String.valueOf(label.get("status"));
+                var sources = QuotaPackageSources.lockedSources(jdbcTemplate, label);
                 if ("delivered".equals(statusBefore)) {
-                    List<Long> deliveries = jdbcTemplate.queryForList("SELECT delivery_id FROM spd_delivery_package_binding WHERE label_id = ? AND recalled = 0 FOR UPDATE", Long.class, labelId);
-                    jdbcTemplate.update("UPDATE spd_delivery_package_binding SET recalled = 1 WHERE label_id = ?", labelId);
+                    List<Long> deliveries = jdbcTemplate.queryForList("SELECT delivery_id FROM spd_delivery_package_binding WHERE label_id = ? AND returned = 0 AND recalled = 0 FOR UPDATE", Long.class, labelId);
+                    jdbcTemplate.update("UPDATE spd_delivery_package_binding SET recalled = 1 WHERE label_id = ? AND returned = 0 AND recalled = 0", labelId);
                     for (Long delivery : deliveries) reconcileRecallDelivery(delivery);
                 }
-                List<Map<String, Object>> sources = jdbcTemplate.queryForList("""
-                        SELECT batch_id AS batchId, source_qty AS sourceQty, warehouse_id AS warehouseId
-                          FROM quota_package_label_source WHERE label_id = ?
-                        """, labelId);
                 BigDecimal unpacked = BigDecimal.ZERO;
                 for (Map<String, Object> source : sources) {
                     BigDecimal sourceQty = (BigDecimal) source.get("sourceQty");
@@ -396,10 +393,8 @@ public class OperationalRiskModule {
                                utc.last_event_name = '召回自动解包', utc.last_event_time = NOW()
                          WHERE qpl.label_id = ? AND utc.trace_scope = 'low_value_quota_pack'
                         """, labelId);
-                jdbcTemplate.update("""
-                        INSERT INTO quota_package_event (event_no, label_id, event_type, status_before, status_after, qty_change, remark)
-                        VALUES (?, ?, 'recall_unpack_to_loose', ?, 'void', ?, ?)
-                        """, support.nextNo(QUOTA_PACKAGE_EVENT), labelId, statusBefore, unpacked, "召回自动解包：" + reason);
+                support.writePackageEvent(jdbcTemplate, labelId, "recall_unpack_to_loose", statusBefore, "void",
+                        unpacked, "召回自动解包：" + reason);
             }
         }
     }
@@ -467,7 +462,7 @@ public class OperationalRiskModule {
         jdbcTemplate.update("""
                 UPDATE spd_delivery_order d SET quantity =
                   CASE WHEN d.delivery_type = 'package' THEN
-                    (SELECT COALESCE(SUM(b.package_quantity), 0) FROM spd_delivery_package_binding b WHERE b.delivery_id = d.delivery_id AND b.recalled = 0)
+                    (SELECT COALESCE(SUM(b.package_quantity), 0) FROM spd_delivery_package_binding b WHERE b.delivery_id = d.delivery_id AND b.recalled = 0 AND b.returned = 0)
                   ELSE (SELECT COUNT(*) FROM spd_delivery_trace_code t WHERE t.delivery_id = d.delivery_id AND t.recalled = 0) END
                  WHERE d.delivery_id = ? AND d.status = 'picked'
                 """, deliveryId);

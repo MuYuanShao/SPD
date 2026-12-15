@@ -86,11 +86,11 @@ export async function printQuotaLabel(row: PackageLabelRow, operator: string, te
   if (window.BrowserPrint) {
     const printer = await getDefaultPrinter(window.BrowserPrint)
     await sendToPrinter(printer, buildQuotaLabelZpl(row, config, operator))
-    return printer.name || printer.uid || 'Zebra 打印机'
+    return { name: printer.name || printer.uid || 'Zebra 打印机', browser: false }
   }
 
   printQuotaLabelInBrowser(row, config, operator)
-  return '浏览器打印窗口'
+  return { name: '浏览器打印窗口', browser: true }
 }
 
 function getDefaultPrinter(browserPrint: BrowserPrintApi) {
@@ -130,7 +130,7 @@ function buildQuotaLabelZpl(row: PackageLabelRow, config: QuotaLabelPrintConfig,
     lines.push(`^FO16,${y}^A0N,18,18^FD${labelNo}^FS`)
     y += 36
   }
-  if (enabled.has('labelNo')) {
+  {
     lines.push(`^FO16,${y}^BY1,2,56^BCN,56,Y,N,N^FD${labelNo}^FS`)
     y += 76
   }
@@ -193,7 +193,7 @@ function printQuotaLabelInBrowser(row: PackageLabelRow, config: QuotaLabelPrintC
       details.append(term, description)
     })
   label.append(title)
-  if (enabledFields.some(field => field.code === 'labelNo')) label.append(code)
+  label.append(code)
   label.append(details)
   printDocument.head.append(style)
   printDocument.body.append(label)

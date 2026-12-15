@@ -207,9 +207,14 @@ export function useQuotaPackingTaskActions(options: {
   async function printLabel(row: PackageLabelRow, template?: PrintTemplateRow) {
     try {
       const operator = auth.currentUser?.realName?.trim() || auth.username
-      const printerName = await printQuotaLabel(row, operator, template)
-      const result = await printPackageLabel(row.labelNo)
-      setResult(`${result.labelNo} 已发送至${printerName}，打印次数 ${result.printCount}`)
+      const expected = row.printCount
+      const printer = await printQuotaLabel(row, operator, template)
+      if (!window.confirm(`${printer.name} · ${row.labelNo}\n请核实标签已实际出纸且内容清晰。取消打印、未出纸或打印失败请点“取消”。确认登记本次${expected ? '补打' : '打印'}？`)) {
+        setResult('未确认出纸，未登记打印次数或更改标签状态', 'warning')
+        return
+      }
+      const result = await printPackageLabel(row.labelNo, expected)
+      setResult(`${result.labelNo} 已确认出纸，打印次数 ${result.printCount}`)
       await options.reload()
     } catch (error: any) {
       setResult(error?.response?.data?.message || error?.message || '定数包标签打印失败，请重试', 'error')

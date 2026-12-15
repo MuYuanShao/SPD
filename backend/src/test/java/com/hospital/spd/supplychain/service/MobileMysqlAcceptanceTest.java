@@ -46,7 +46,8 @@ class MobileMysqlAcceptanceTest {
 
     @BeforeEach void fixture() throws Exception {
         String code = "MA-" + UUID.randomUUID().toString().substring(0, 8);
-        jdbc.update("INSERT INTO sys_dept (dept_code, dept_name) VALUES (?, ?)", code, code);
+        jdbc.update("INSERT IGNORE INTO campus (campus_code,campus_name) VALUES ('MOBILE-TEST','测试')");
+        jdbc.update("INSERT INTO sys_dept (dept_code, dept_name, campus_name) VALUES (?, ?, '测试')", code, code);
         dept = id("SELECT dept_id FROM sys_dept WHERE dept_code = ?", code);
         jdbc.update("INSERT INTO product_category (category_code, category_name, level) VALUES (?, ?, 1)", code, code);
         long category = id("SELECT category_id FROM product_category WHERE category_code = ?", code);
@@ -79,7 +80,7 @@ class MobileMysqlAcceptanceTest {
     }
 
     @Test void signingDetailsExposeOnlyTheirOwnAllocatedBatches() throws Exception {
-        long batch=id("SELECT batch_id FROM spd_delivery_batch WHERE delivery_id=? LIMIT 1",deliveryId);
+        long batch=id("SELECT batch_id FROM spd_delivery_reservation WHERE delivery_id=? AND status='reserved' LIMIT 1",deliveryId);
         jdbc.update("UPDATE inventory_batch SET production_batch_no='SIGN-BATCH',production_date='2026-09-01',expire_date='2029-08-31' WHERE batch_id=?",batch);
         String code=jdbc.queryForObject("SELECT product_code FROM product WHERE product_id=?",String.class,product);
         jdbc.update("INSERT INTO inventory_batch (system_batch_no,product_id,batch_unit_price,production_batch_no) VALUES (?, ?, 10, 'UNRELATED')",code+"-OTHER",product);
@@ -202,7 +203,10 @@ class MobileMysqlAcceptanceTest {
         var op=pickOperation("PICK_HIGH_VALUE");op.put("traceCodeIds",pickHighValueCodes());pickReview(op);
         JsonNode result=call("POST","/mobile/picking/operations",op);
         assertThat(result.path("code").asInt()).as(result.toString()).isZero();
-        assertThat(stock(source)).isEqualByComparingTo("6");assertThat(stock(target)).isZero();
+        assertThat(stock(source)).isEqualByComparingTo("4");
+        assertThat(jdbc.queryForObject("SELECT SUM(locked_qty) FROM inventory_balance WHERE warehouse_id=? AND product_id=?",
+                BigDecimal.class,source,product)).isEqualByComparingTo("6");
+        assertThat(stock(target)).isZero();
         String deliveryNo=result.path("data").path("documentNo").asText();
         delivery.signDelivery(deliveryNo);
         assertThat(stock(source)).isEqualByComparingTo("4");assertThat(stock(target)).isEqualByComparingTo("2");
@@ -414,7 +418,10 @@ class MobileMysqlAcceptanceTest {
         var op=pickOperation("PICK_HIGH_VALUE");op.put("traceCodeIds",pickHighValueCodes());pickReview(op);
         recoverReview("/mobile/picking/operations",op);
         assertThat(call("POST","/mobile/picking/operations",op).path("data").path("status").asText()).isEqualTo("succeeded");
-        assertThat(stock(source)).isEqualByComparingTo("6");assertThat(consumptionEvents()).isZero();
+        assertThat(stock(source)).isEqualByComparingTo("4");
+        assertThat(jdbc.queryForObject("SELECT SUM(locked_qty) FROM inventory_balance WHERE warehouse_id=? AND product_id=?",
+                BigDecimal.class,source,product)).isEqualByComparingTo("6");
+        assertThat(consumptionEvents()).isZero();
     }
     @Test void changedReviewKeyCanRecoverConsumptionWithOriginalIdentity() throws Exception {
         var op=consumptionOperation(signedConsumptionPackages().get(0));consumptionReview(op);

@@ -48,6 +48,17 @@ public class SupplyChainSupport {
     /**
      * Compatibility entry point for legacy services that still ask the supply-chain facade for audit rows.
      */
+    public void writePackageEvent(org.springframework.jdbc.core.JdbcTemplate jdbc, Long labelId,
+                                  String event, String before, String after, BigDecimal quantity, String remark) {
+        var operator = auditLogService.currentOperator();
+        jdbc.update("""
+                INSERT INTO quota_package_event (
+                  event_no, label_id, event_type, status_before, status_after, qty_change, remark, operator_id, operator_name
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, nextNo(DocumentKind.QUOTA_PACKAGE_EVENT), labelId, event, before, after, quantity, remark,
+                operator.userId(), operator.username());
+    }
+
     public void writeAudit(String bizType, String operationType, Long bizId, String bizNo, String remark) {
         auditLogService.record(bizType, operationType, bizId, bizNo, remark);
     }

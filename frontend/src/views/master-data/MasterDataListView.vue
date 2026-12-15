@@ -508,6 +508,7 @@ const CATALOG_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'manufacturer', label: '生产厂家', width: 156, visible: true, flexible: true, idealWidth: 280, weight: 7, minWidth: 104, maxWidth: 420 },
   { key: 'source', label: '维护来源', width: 104, visible: true, weight: 2, minWidth: 74, maxWidth: 112 },
   { key: 'status', label: '状态', width: 92, visible: true, weight: 2, minWidth: 68, maxWidth: 104 },
+  { key: 'availability', label: '实际可用性', width: 120, visible: true, weight: 2, minWidth: 100, maxWidth: 170 },
   { key: 'createTime', label: '创建时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
   { key: 'updateTime', label: '更新时间', width: 126, visible: true, weight: 3, minWidth: 104, maxWidth: 175 },
   { key: 'actions', label: '操作', width: 180, visible: true, fill: true, minWidth: 170, maxWidth: 220 }
@@ -2843,7 +2844,8 @@ ref="catalogColSettingsPopRef"
               />
             </template>
           </el-table-column>
-          <el-table-column prop="availability" label="实际可用性" min-width="170" show-overflow-tooltip />
+          <el-table-column v-if="isCatalogColVisible('availability')" column-key="availability" prop="availability"
+            label="实际可用性" v-bind="catalogColBinding('availability')" show-overflow-tooltip />
           <el-table-column column-key="createTime"v-if="isCatalogColVisible('createTime')" label="创建时间" v-bind="catalogColBinding('createTime')">
             <template #header>
               <span class="ulc-th-text">创建时间</span>

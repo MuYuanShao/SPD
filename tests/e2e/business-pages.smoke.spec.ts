@@ -1215,7 +1215,9 @@ test('待审批目录服务端排序可循环、回放并与导出一致', async
   const baseline = (await initial.json()).data
   const time = listHeaders(page).filter({ hasText: /^提交时间$/ })
   const number = listHeaders(page).filter({ hasText: /^审批单号$/ })
-  await expect(listHeaders(page)).toHaveCount(29)
+  // 已办记录只读，不渲染待办批选列。
+  await expect(listHeaders(page)).toHaveCount(28)
+  await expect(page.locator('.approval-page .el-table__header input[type=checkbox]')).toHaveCount(0)
   await expect(page.locator('.approval-page .el-table__header .caret-wrapper')).toHaveCount(27)
   await expect(time).toHaveAttribute('aria-sort', 'descending')
 
@@ -1785,7 +1787,7 @@ test('拣配记录可签收并在弹窗逐条显示完整定数包码', async ({
   })
   await page.route('**/api/operational-closure/lists/delivery**', route => route.fulfill({
     json: { code: 0, data: {
-      rows: [{ ...order, labelCodes }, { ...order, deliveryId: 2, bizNo: 'PS-DETAIL-002', status: signed ? 'signed' : 'picked', labelCodes: [] }],
+      rows: [{ ...order, labelCodes }, { ...order, deliveryId: 2, bizNo: 'PS-DETAIL-002', deliveryType: 'loose', quantity: 4, status: signed ? 'signed' : 'picked', labelCodes: [] }],
       total: 2, page: 1, size: 20
     } }
   }))
@@ -1801,6 +1803,9 @@ test('拣配记录可签收并在弹窗逐条显示完整定数包码', async ({
   await expect(withoutCodes).toBeVisible()
   await expect(withoutCodes.getByRole('button', { name: /查看详情/ })).toHaveCount(0)
   await withoutCodes.getByRole('button', { name: '确认签收' }).click()
+  const sign = page.getByRole('dialog', { name: '确认签收' })
+  await expect(sign.getByRole('spinbutton')).toHaveValue('4')
+  await sign.getByRole('button', { name: '确认签收' }).click()
   await expect(withoutCodes.getByText('已签收', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '查看详情（80）' }).click()
   const dialog = page.getByRole('dialog', { name: '定数包码详情' })

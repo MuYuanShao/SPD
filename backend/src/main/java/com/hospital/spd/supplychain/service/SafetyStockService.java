@@ -67,6 +67,8 @@ public class SafetyStockService {
                 SELECT qss.safety_id AS safetyId, sd.dept_code AS deptCode, sd.dept_name AS deptName,
                        p.product_code AS productCode, p.product_name AS productName,
                        qpt.template_id AS templateId,
+                       CASE WHEN qss.template_id IS NOT NULL AND (qpt.template_id IS NULL OR qpt.is_current=0
+                           OR qpt.deleted=1 OR qpt.status=0) THEN 1 ELSE 0 END AS needsReview,
                        COALESCE(qpt.template_code, '-') AS templateCode,
                        COALESCE(qpt.template_name, '-') AS templateName,
                        qss.min_qty AS minQty, qss.max_qty AS maxQty,

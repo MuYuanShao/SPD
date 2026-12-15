@@ -43,8 +43,10 @@ class PackingTaskServiceTest {
     @BeforeEach
     void setUp() {
         org.mockito.Mockito.lenient().when(jdbcTemplate.queryForObject(
-                contains("AND is_high_value = 0 AND is_cold_chain = 0 FOR SHARE"), eq(Long.class), org.mockito.ArgumentMatchers.anyLong())).thenReturn(1L);
+                contains("AND is_quota_managed = 1 FOR SHARE"), eq(Long.class), org.mockito.ArgumentMatchers.anyLong())).thenReturn(1L);
 
+        lenient().when(jdbcTemplate.queryForObject(contains("FROM warehouse WHERE warehouse_id=?"), eq(Long.class), anyLong()))
+                .thenReturn(1L);
         service = new PackingTaskService(jdbcTemplate, support);
         lenient().when(support.nextNo(any(DocumentKind.class)))
                 .thenAnswer(invocation -> ((DocumentKind) invocation.getArgument(0)).prefix() + "20260601001");
@@ -172,7 +174,6 @@ class PackingTaskServiceTest {
                 anyString(), anyString(), anyLong(), anyString())).thenReturn(99L);
         when(support.nextNo(eq(DocumentKind.QUOTA_PACKAGE_LABEL)))
                 .thenReturn("D000001", "D000002");
-        when(support.nextNo(eq(DocumentKind.QUOTA_PACKAGE_EVENT))).thenReturn("EVT001");
         when(jdbcTemplate.update(contains("SET status = 'confirmed'"), eq("DB2026060800001"))).thenReturn(1);
         mockGeneratedKey(10L);
 
@@ -198,9 +199,6 @@ class PackingTaskServiceTest {
                 .thenReturn("D20260702000001", "D20260702000002", "D20260702000003", "D20260702000004",
                         "D20260702000005", "D20260702000006", "D20260702000007", "D20260702000008",
                         "D20260702000009", "D20260702000010");
-        when(support.nextNo(eq(DocumentKind.QUOTA_PACKAGE_EVENT)))
-                .thenReturn("EVT001", "EVT002", "EVT003", "EVT004", "EVT005",
-                        "EVT006", "EVT007", "EVT008", "EVT009", "EVT010");
         when(jdbcTemplate.update(contains("SET status = 'confirmed'"), eq("DB2026060800001"))).thenReturn(1);
         mockGeneratedKey(10L);
 
@@ -233,7 +231,6 @@ class PackingTaskServiceTest {
                 anyString(), anyString(), anyLong(), anyString())).thenReturn(99L);
         when(support.nextNo(eq(DocumentKind.QUOTA_PACKAGE_LABEL)))
                 .thenReturn("D000001", "D000002");
-        when(support.nextNo(eq(DocumentKind.QUOTA_PACKAGE_EVENT))).thenReturn("EVT001", "EVT002");
         when(jdbcTemplate.update(contains("SET status = 'confirmed'"), eq("DB2026060800001"))).thenReturn(1);
         mockGeneratedKey(10L);
 
@@ -320,16 +317,15 @@ class PackingTaskServiceTest {
                 anyLong()))
                 .thenReturn(List.of(
                         Map.of("labelId", 10L, "labelNo", "D000001", "status", "pending_print",
-                                "packageQuantity", BigDecimal.TEN),
+                                "packageQuantity", BigDecimal.TEN, "warehouseId", 1L, "productId", 100L),
                         Map.of("labelId", 11L, "labelNo", "D000002", "status", "available",
-                                "packageQuantity", BigDecimal.TEN)
+                                "packageQuantity", BigDecimal.TEN, "warehouseId", 1L, "productId", 100L)
                 ));
         when(jdbcTemplate.queryForList(contains("FROM quota_package_label_source"), anyLong()))
                 .thenReturn(
-                        List.of(Map.of("batchId", 200L, "sourceQty", BigDecimal.TEN, "warehouseId", 1L)),
-                        List.of(Map.of("batchId", 201L, "sourceQty", BigDecimal.TEN, "warehouseId", 1L))
+                        List.of(Map.of("batchId", 200L, "sourceQty", BigDecimal.TEN, "warehouseId", 1L, "batchProductId", 100L)),
+                        List.of(Map.of("batchId", 201L, "sourceQty", BigDecimal.TEN, "warehouseId", 1L, "batchProductId", 100L))
                 );
-        when(support.nextNo(eq(DocumentKind.QUOTA_PACKAGE_EVENT))).thenReturn("EVT001", "EVT002");
         when(jdbcTemplate.queryForMap(contains("WHERE qpl.label_id = ?"), eq(10L)))
                 .thenReturn(Map.of("traceCodeId", 110L));
         when(jdbcTemplate.queryForMap(contains("WHERE qpl.label_id = ?"), eq(11L)))
@@ -383,15 +379,15 @@ class PackingTaskServiceTest {
     }
 
     @Test
-    void excludesConsumedAndSettledPackagesFromLabelWorklist() {
-        service.labels(Map.of());
+    void filtersLabelHistoryByWarehouseIncludingConsumedAndSettled() {
+        service.labels(Map.of("warehouseId","91"));
 
         List<String> sqlCalls = mockingDetails(jdbcTemplate).getInvocations().stream()
                 .map(invocation -> String.valueOf(invocation.getRawArguments()[0]))
                 .toList();
         assertThat(sqlCalls)
                 .hasSize(2)
-                .allMatch(sql -> sql.contains("qpl.status NOT IN ('consumed', 'settled')"));
+                .allMatch(sql -> sql.contains("qpl.warehouse_id = ?") && !sql.contains("qpl.status NOT IN"));
     }
 
     @ParameterizedTest
@@ -403,10 +399,9 @@ class PackingTaskServiceTest {
                 .thenReturn(Map.of("labelId", 10L, "status", "available", "warehouseId", 1L,
                         "productId", 100L, "packageQuantity", BigDecimal.TEN));
         when(jdbcTemplate.queryForList(contains("FROM quota_package_label_source"), anyLong()))
-                .thenReturn(List.of(Map.of("batchId", 200L, "sourceQty", BigDecimal.TEN, "warehouseId", 1L)));
+                .thenReturn(List.of(Map.of("batchId", 200L, "sourceQty", BigDecimal.TEN, "warehouseId", 1L, "batchProductId", 100L)));
         when(support.receiveAvailable(anyLong(), anyLong(), anyLong(), any(BigDecimal.class),
                 anyString(), anyString(), anyLong(), nullable(String.class))).thenReturn(99L);
-        when(support.nextNo(eq(DocumentKind.QUOTA_PACKAGE_EVENT))).thenReturn("EVT001");
 
         Map<String, Object> result = service.unpack("D000001", inputRemark == null ? null : new PackageActionRequest(inputRemark));
 
@@ -416,7 +411,7 @@ class PackingTaskServiceTest {
         verify(jdbcTemplate).queryForMap(contains("FOR UPDATE"), eq("D000001"));
         verify(support).receiveAvailable(eq(1L), eq(100L), eq(200L), eq(BigDecimal.TEN),
                 eq("quota_unpack_in"), eq("quota_package_label"), eq(10L), eq(expectedRemark));
-        verify(jdbcTemplate).update(contains("INSERT INTO quota_package_event"), eq("EVT001"), eq(10L),
+        verify(support).writePackageEvent(eq(jdbcTemplate), eq(10L),
                 eq("unpack_to_loose"), eq("available"), eq("void"), eq(BigDecimal.TEN), eq(expectedRemark));
         verify(jdbcTemplate).update(contains("status = 'available'"), eq(10L));
         verify(support).writeAudit(eq("quota_package"), eq("unpack_quota_label"), eq(10L), eq("D000001"), eq(expectedRemark));
@@ -427,7 +422,6 @@ class PackingTaskServiceTest {
         when(jdbcTemplate.queryForMap(contains("WHERE label_no = ?"), anyString()))
                 .thenReturn(Map.of("labelId", 10L, "status", "pending_print",
                         "packageQuantity", BigDecimal.TEN, "printCount", 0));
-        when(support.nextNo(eq(DocumentKind.QUOTA_PACKAGE_EVENT))).thenReturn("EVT001");
 
         Map<String, Object> result = service.printLabel("D000001");
 
@@ -446,7 +440,6 @@ class PackingTaskServiceTest {
         when(jdbcTemplate.queryForMap(contains("WHERE label_no = ?"), anyString()))
                 .thenReturn(Map.of("labelId", 10L, "status", "available",
                         "packageQuantity", BigDecimal.TEN, "printCount", 2));
-        when(support.nextNo(eq(DocumentKind.QUOTA_PACKAGE_EVENT))).thenReturn("EVT001");
 
         Map<String, Object> result = service.printLabel("D000001");
 
@@ -467,6 +460,29 @@ class PackingTaskServiceTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("定数包标签可以打印");
         verify(jdbcTemplate, never()).update(contains("print_count = print_count + 1"), anyLong());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"zero", "negative", "foreignBatch", "missingBatch", "otherWarehouse", "short", "excess"})
+    void refusesInvalidSourcesBeforeAnyStockEvent(String damage) {
+        when(jdbcTemplate.queryForMap(contains("WHERE label_no = ?"), eq("BAD")))
+                .thenReturn(Map.of("labelId", 1L, "status", "available", "warehouseId", 2L,
+                        "productId", 7L, "packageQuantity", BigDecimal.TEN));
+        var source = new java.util.HashMap<String,Object>();
+        source.put("batchId", 3L);
+        source.put("warehouseId", "otherWarehouse".equals(damage) ? 9L : 2L);
+        if (!"missingBatch".equals(damage)) source.put("batchProductId", "foreignBatch".equals(damage) ? 8L : 7L);
+        source.put("sourceQty", switch (damage) {
+            case "zero" -> BigDecimal.ZERO;
+            case "negative" -> BigDecimal.ONE.negate();
+            case "short" -> BigDecimal.valueOf(9);
+            case "excess" -> BigDecimal.valueOf(12);
+            default -> BigDecimal.TEN;
+        });
+        when(jdbcTemplate.queryForList(contains("FROM quota_package_label_source"),eq(1L))).thenReturn(List.of(source));
+        assertThatThrownBy(() -> service.unpack("BAD", null)).isInstanceOf(IllegalStateException.class);
+        verifyNoInteractions(support);
+        verify(jdbcTemplate,never()).update(anyString(),any(Object[].class));
     }
 
     private void mockTemplate() {

@@ -1,6 +1,8 @@
 package com.hospital.spd.supplychain.service;
 
 import com.hospital.spd.masterdata.CampusSupplyGrantRequest;
+import com.hospital.spd.supplychain.QuotaTemplateRequest;
+import com.hospital.spd.supplychain.PackingTaskRequest;
 import com.hospital.spd.masterdata.service.CampusSupplyGrantService;
 import java.time.LocalDate;
 import org.junit.jupiter.api.*;
@@ -27,6 +29,7 @@ class DeliveryMysqlAcceptanceTest {
     @AfterAll static void cleanup() { if (database != null) database.close(); }
     @Autowired JdbcTemplate jdbc;
     @Autowired OperationalDeliveryModule delivery;
+    @Autowired PackingTaskService packing;
     @Autowired CampusSupplyGrantService grants;
     @Autowired OperationalConsumptionModule consumption;
     @Autowired OperationalClosureReadModel readModel;
@@ -337,6 +340,129 @@ class DeliveryMysqlAcceptanceTest {
         assertThat(status(no)).isEqualTo("picked");
     }
 
+    @Autowired QuotaTemplateService templates;
+
+    private Map<String,Object> template(String name, int size) {
+        return templates.createTemplate(new QuotaTemplateRequest(name,null,null,code,BigDecimal.valueOf(size),"个"));
+    }
+
+    private String preparePacking(int count) {
+        jdbc.update("UPDATE product SET is_quota_managed=1,purchase_price=10 WHERE product_id=?",productId);
+        template(code,2);
+        return (String)packing.createTask(new PackingTaskRequest(code,sourceName,BigDecimal.valueOf(count),null)).get("taskNo");
+    }
+
+    @Test void summaryAndFefoExcludeExpiredAndShowOnlyPackingReservations() {
+        long expired = batch(code+"E",4);
+        jdbc.update("UPDATE inventory_batch SET expire_date=DATE_SUB(CURRENT_DATE,INTERVAL 1 DAY) WHERE batch_id=?",expired);
+        String task = preparePacking(2);
+        var page = packing.packableLooseStock(Map.of("view","summary","warehouseId",Long.toString(sourceId)));
+        var summary = (Map<?,?>)((List<?>)page.get("rows")).get(0);
+        assertThat(new BigDecimal(summary.get("availableQty").toString())).isEqualByComparingTo("6");
+        assertThat(new BigDecimal(summary.get("reservedQty").toString())).isEqualByComparingTo("4");
+        assertThat(new BigDecimal(summary.get("packableCount").toString())).isEqualByComparingTo("3");
+        var preview = packing.createTask(new PackingTaskRequest(code,sourceName,BigDecimal.valueOf(4),null));
+        assertThat(new BigDecimal(preview.get("packablePackageCount").toString())).isEqualByComparingTo("3");
+        jdbc.update("UPDATE inventory_batch SET expire_date=DATE_SUB(CURRENT_DATE,INTERVAL 1 DAY) WHERE batch_id=?",batchId);
+        assertThatThrownBy(() -> packing.confirmTask(task)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(packing.recalculateTask(task)).containsEntry("status","need_recalculate");
+        assertThat(stock(sourceId)).isEqualByComparingTo("14");
+    }
+
+    @Test void ineligibleTaskMayReleaseButCannotReserveOrConfirm() {
+        String task = preparePacking(2);
+        jdbc.update("UPDATE product SET is_quota_managed=0 WHERE product_id=?",productId);
+        assertThatThrownBy(() -> packing.createTask(new PackingTaskRequest(code,sourceName,BigDecimal.ONE,null))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> packing.confirmTask(task)).hasMessageContaining("定数管理");
+        assertThatThrownBy(() -> packing.recalculateTask(task)).hasMessageContaining("定数管理");
+        assertThatThrownBy(() -> packing.allocateFromReceiving(task,"TEST",BigDecimal.TEN)).hasMessageContaining("定数管理");
+        packing.terminateTask(task,null);
+        assertThat(stock(sourceId)).isEqualByComparingTo("10");
+        assertThat(id("SELECT COUNT(*) FROM quota_packing_task_reservation r JOIN quota_packing_task t ON t.task_id=r.task_id WHERE t.task_no=? AND r.status='terminated'",task)).isOne();
+    }
+
+    @Test void printRetryAndUnpackAreIdempotentAndTerminationPreflightsAllSources() {
+        String task = preparePacking(2);
+        var labels = (List<?>)packing.confirmTask(task).get("labels");
+        String first = labels.get(0).toString(), last = labels.get(1).toString();
+        assertThat(packing.labels(Map.of("warehouseId",Long.toString(targetId),"labelNo",first)).get("rows").toString()).isEqualTo("[]");
+        packing.printLabel(first,0);
+        assertThatThrownBy(() -> packing.printLabel(first,0)).hasMessageContaining("打印次数");
+        packing.printLabel(first,1);
+        assertThat(id("SELECT print_count FROM quota_package_label WHERE label_no=?",first)).isEqualTo(2);
+        assertThat(id("SELECT COUNT(*) FROM quota_package_event e JOIN quota_package_label l ON l.label_id=e.label_id WHERE l.label_no=? AND e.operator_name IS NOT NULL AND e.event_type='label_print'",first)).isEqualTo(2);
+        long lastId = id("SELECT label_id FROM quota_package_label WHERE label_no=?",last);
+        jdbc.update("UPDATE quota_package_label_source SET source_qty=3 WHERE label_id=?",lastId);
+        assertThatThrownBy(() -> packing.terminateTask(task,null)).hasMessageContaining("合计");
+        assertThat(stock(sourceId)).isEqualByComparingTo("6");
+        assertThat(id("SELECT COUNT(*) FROM quota_package_event WHERE event_type='terminate_to_loose' AND label_id=?",lastId)).isZero();
+        jdbc.update("UPDATE quota_package_label_source SET source_qty=2 WHERE label_id=?",lastId);
+        packing.unpack(first,null);
+        assertThatThrownBy(() -> packing.unpack(first,null)).hasMessageContaining("可用");
+        packing.terminateTask(task,null);
+        assertThat(stock(sourceId)).isEqualByComparingTo("10");
+        assertThatThrownBy(() -> packing.terminateTask(task,null)).hasMessageContaining("终止");
+    }
+
+    @Test void compatibleRevisionFollowsSafetyAndConcurrentEnableAllowsOnlyOne() throws Exception {
+        jdbc.update("UPDATE product SET is_quota_managed=1 WHERE product_id=?",productId);
+        var v1=template(code,2);
+        jdbc.update("INSERT INTO quota_safety_stock(dept_id,product_id,template_id,min_qty,max_qty,status) VALUES (?,?,?,2,10,1)",deptId,productId,v1.get("templateId"));
+        var v2=template(code,2);
+        assertThat(id("SELECT template_id FROM quota_safety_stock WHERE product_id=?",productId)).isEqualTo(((Number)v2.get("templateId")).longValue());
+        assertThat(template(code,3)).containsEntry("safetyReviewCount",1);
+        assertThat(id("SELECT status FROM quota_safety_stock WHERE product_id=?",productId)).isZero();
+        assertThat((List<?>)templates.templates(Map.of("historyCode",code)).get("rows")).hasSize(3);
+        templates.disableTemplate(code);
+        template(code+"B",2);
+        assertThatThrownBy(() -> templates.enableTemplate(code)).hasMessageContaining("已存在");
+        templates.disableTemplate(code+"B");
+        var seq=new java.util.concurrent.atomic.AtomicInteger();
+        var attempts=concurrent(() -> templates.enableTemplate(seq.incrementAndGet()==1?code:code+"B"));
+        assertThat(attempts.stream().filter(Map.class::isInstance).count()).isOne();
+        assertThat(id("SELECT COUNT(*) FROM quota_package_template t JOIN quota_package_template_item i ON t.template_id=i.template_id WHERE i.product_id=? AND t.status=1 AND t.is_current=1",productId)).isOne();
+    }
+
+    @Test void partialReturnCanBePickedExactlyOnceAndKeepsHistory() throws Exception {
+        var labels = packages();
+        var first = delivery.confirmPicking(Map.of("requisitionNo",requisitionNo,"itemId",itemId,
+                "warehouseName",sourceName,"labelNos",labels));
+        String no = first.get("deliveryNo").toString();
+        delivery.signDelivery(no,Map.of("labelNos",List.of(labels.get(0))));
+        assertThat(stock(targetId)).isEqualByComparingTo("2");
+        assertThat(delivery.availablePackageLabels(Map.of("requisitionNo",requisitionNo,"itemId",String.valueOf(itemId)))
+                .get("rows").toString()).contains(labels.get(1)).doesNotContain(labels.get(0));
+        var attempts = concurrent(() -> delivery.confirmPicking(Map.of("requisitionNo",requisitionNo,"itemId",itemId,
+                "warehouseName",sourceName,"labelNos",List.of(labels.get(1)))));
+        assertThat(attempts.stream().filter(Map.class::isInstance).count()).isOne();
+        String next = ((Map<?,?>)attempts.stream().filter(Map.class::isInstance).findFirst().orElseThrow())
+                .get("deliveryNo").toString();
+        delivery.signDelivery(no);
+        delivery.signDelivery(next);
+        delivery.signDelivery(next);
+        assertThat(stock(targetId)).isEqualByComparingTo("4");
+        assertThat(id("SELECT COUNT(*) FROM spd_delivery_package_binding WHERE requisition_id=? AND returned=1",requisitionId)).isOne();
+        assertThat(id("SELECT COUNT(*) FROM spd_delivery_package_binding WHERE requisition_id=? AND active_label_id IS NOT NULL",requisitionId)).isEqualTo(2);
+        assertThat(delivery.packageLabelDetail(labels.get(1)).get("bindings").toString()).contains(no,next);
+    }
+
+    @Test void invalidSourceNeverAddsStockOrVoidsLabel() {
+        var label = packages().get(0);
+        long labelId = id("SELECT label_id FROM quota_package_label WHERE label_no=?",label);
+        var before = stock(sourceId);
+        for (int qty : List.of(1,3)) {
+            jdbc.update("UPDATE quota_package_label_source SET source_qty=? WHERE label_id=?",qty,labelId);
+            assertThatThrownBy(() -> packing.unpack(label,null)).hasMessageContaining("合计");
+        }
+        jdbc.update("UPDATE quota_package_label_source SET source_qty=2,warehouse_id=? WHERE label_id=?",targetId,labelId);
+        assertThatThrownBy(() -> packing.unpack(label,null)).hasMessageContaining("库房");
+        jdbc.update("DELETE FROM quota_package_label_source WHERE label_id=?",labelId);
+        assertThatThrownBy(() -> packing.unpack(label,null)).hasMessageContaining("缺少来源");
+        assertThat(stock(sourceId)).isEqualByComparingTo(before);
+        assertThat(id("SELECT COUNT(*) FROM quota_package_label WHERE label_id=? AND status='available'",labelId)).isOne();
+        assertThat(id("SELECT COUNT(*) FROM quota_package_event WHERE label_id=?",labelId)).isZero();
+    }
+
     @Test void twoHistoricalVersionPackagesAndMultiPlaceholderSignExactlyOnce() throws Exception {
         List<String> labels = packages();
         Map<String, Object> result = delivery.confirmPicking(Map.of("requisitionNo", requisitionNo,
@@ -372,6 +498,58 @@ class DeliveryMysqlAcceptanceTest {
                 .hasMessageContaining("标签模板版本或包装规格");
         assertThat(id("SELECT COUNT(*) FROM spd_delivery_order WHERE requisition_no = ?", requisitionNo)).isZero();
         assertThat(id("SELECT COUNT(*) FROM quota_package_label WHERE warehouse_id = ? AND status = 'available'", sourceId)).isEqualTo(2);
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SPD_QUOTA_UI_TESTS", matches = "true")
+    void businessPagesAndPackingAgainstTemporaryDatabase() throws Exception {
+        assertThat(jdbc.queryForObject("SELECT DATABASE()",String.class)).matches("spd_test_[0-9a-f]{32}");
+        String password = UUID.randomUUID().toString();
+        jdbc.update("UPDATE sys_user SET password=?,status=1,deleted=0 WHERE username='admin'",
+                new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder().encode(password));
+        jdbc.update("""
+                INSERT INTO supplier(supplier_code,supplier_name,credit_code,supplier_type,contact_name,contact_phone,approval_status,status)
+                VALUES (?,?,?,'配送商','测试','00000000000','approved',1)
+                """,code,code,code.substring(0,18));
+        jdbc.update("UPDATE product SET is_quota_managed=1,purchase_price=10,supplier_id=(SELECT supplier_id FROM supplier WHERE supplier_code=?) WHERE product_id=?",code,productId);
+        jdbc.update("UPDATE warehouse SET receiving_enabled=1 WHERE warehouse_id=?",sourceId);
+        template(code,2);
+        // The handled queue is actor-specific. Include a second page to exercise sorting and export.
+        Long admin = id("SELECT user_id FROM sys_user WHERE username=?", "admin");
+        for (int n=0; n<12; n++) {
+            String number = "TEST-" + code + "-" + n;
+            jdbc.update("""
+                    INSERT INTO pending_product_application
+                    (application_no,application_type,product_snapshot,approval_status,product_name,product_code,submit_by,submit_time)
+                    VALUES (?,'新品准入','{}','approved',?,?,?,NOW())
+                    """,number,"隔离验收商品"+n,number,admin);
+            jdbc.update("""
+                    INSERT INTO pending_product_approval_action
+                    (application_id,approval_round,step_order,actor_id,action,from_status,to_status)
+                    SELECT application_id,1,1,?,'approve','pending_step_1','approved'
+                      FROM pending_product_application WHERE application_no=?
+                    """,admin,number);
+        }
+        var root = new java.io.File(System.getProperty("user.dir")).getParentFile();
+        var log = new java.io.File(root,"output/playwright/quota-business-browser.log");
+        java.nio.file.Files.createDirectories(log.toPath().getParent());
+        var process = new ProcessBuilder("node","node_modules/@playwright/test/cli.js","test",
+                "--config=playwright.quota-isolated.config.ts").directory(root)
+                .redirectErrorStream(true).redirectOutput(log);
+        var env = process.environment();
+        env.keySet().removeIf(k -> k.startsWith("SPD_") || k.equals("MYSQL_PWD") || k.contains("JWT_SECRET"));
+        env.put("SPD_E2E_USERNAME","admin");
+        env.put("SPD_E2E_PASSWORD",password);
+        env.put("SPD_E2E_PACK_TEMPLATE",code);
+        env.put("SPD_E2E_PACK_WAREHOUSE",sourceName);
+        env.put("VITE_API_PROXY_TARGET","http://127.0.0.1:"+port);
+        Process browser = process.start();
+        try {
+            assertThat(browser.waitFor(12,TimeUnit.MINUTES)).as("Business browser regression timed out").isTrue();
+            assertThat(browser.exitValue()).as("Check output/playwright/quota-business-browser.log").isZero();
+        } finally {
+            if (browser.isAlive()) browser.destroyForcibly();
+        }
     }
 
     @Test

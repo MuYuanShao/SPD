@@ -42,6 +42,8 @@ class PurchaseFlowCommandRunnerTest {
                 "orderQuantity", BigDecimal.TEN,
                 "receivedQuantity", BigDecimal.ZERO
         ));
+        when(jdbcTemplate.queryForMap(contains("FROM purchase_order_item"), eq(100L))).thenReturn(Map.of(
+                "orderQuantity", BigDecimal.TEN, "receivedQuantity", BigDecimal.ZERO));
         when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
 
         Map<String, Object> result = runner.runOrderAction("CG001", new PurchaseOrderActionRequest("approve", "同意"));
@@ -86,6 +88,8 @@ class PurchaseFlowCommandRunnerTest {
                 approvals);
         when(jdbcTemplate.queryForMap(anyString(), eq("CG-DRAFT"))).thenReturn(Map.of(
                 "orderId", 1L, "orderStatus", "draft", "orderQuantity", BigDecimal.TEN, "receivedQuantity", BigDecimal.ZERO));
+        when(jdbcTemplate.queryForMap(contains("FROM purchase_order_item"), eq(1L))).thenReturn(Map.of(
+                "orderQuantity", BigDecimal.TEN, "receivedQuantity", BigDecimal.ZERO));
         assertThatThrownBy(() -> subject.runOrderAction("CG-DRAFT", new PurchaseOrderActionRequest("approve", null)))
                 .isInstanceOf(IllegalArgumentException.class);
         org.mockito.Mockito.verifyNoInteractions(approvals);
@@ -108,5 +112,72 @@ class PurchaseFlowCommandRunnerTest {
                 .containsEntry("status", "approved");
         verify(jdbcTemplate).update(contains("UPDATE purchase_demand"), eq("approved"), eq("approved"),
                 eq("approved"), eq("XQ-FINAL"), eq("pending_review"));
+    }
+
+    @Test
+    void orderApprovalUsesOrderOwningDepartment() {
+        var approvals = org.mockito.Mockito.mock(com.hospital.spd.system.service.ApprovalFlowGuard.class);
+        var subject = new PurchaseFlowCommandRunner(jdbcTemplate, com.hospital.spd.common.OperatorContext::system, approvals);
+        when(jdbcTemplate.queryForMap(anyString(), eq("CG-DEPT"))).thenReturn(Map.of(
+                "orderId", 100L, "orderStatus", "pending_approval",
+                "orderQuantity", BigDecimal.TEN, "receivedQuantity", BigDecimal.ZERO,
+                "createBy", 7L, "deptId", 9L));
+        when(jdbcTemplate.queryForMap(contains("FROM purchase_order_item"), eq(100L))).thenReturn(Map.of(
+                "orderQuantity", BigDecimal.TEN, "receivedQuantity", BigDecimal.ZERO));
+        when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
+        when(approvals.recordDecision("purchase-management", "order-approval", "CG-DEPT", 9L, 7L, true))
+                .thenReturn(true);
+
+        assertThat(subject.runOrderAction("CG-DEPT", new PurchaseOrderActionRequest("approve", "同意")))
+                .containsEntry("status", "approved");
+        verify(approvals).recordDecision("purchase-management", "order-approval", "CG-DEPT", 9L, 7L, true);
+    }
+
+    @Test
+    void voidRejectsOrderWithReceivedQuantity() {
+        when(jdbcTemplate.queryForMap(anyString(), eq("CG-RECEIVED"))).thenReturn(Map.of(
+                "orderId", 100L, "orderStatus", "approved"));
+        when(jdbcTemplate.queryForMap(contains("FROM purchase_order_item"), eq(100L))).thenReturn(Map.of(
+                "orderQuantity", BigDecimal.TEN, "receivedQuantity", BigDecimal.ONE));
+
+        assertThatThrownBy(() -> runner.runOrderAction("CG-RECEIVED",
+                new PurchaseOrderActionRequest("void", "采购取消")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("已产生收货");
+        verify(jdbcTemplate, org.mockito.Mockito.never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test
+    void voidRejectsOrderWithPendingReceivingOrder() {
+        when(jdbcTemplate.queryForMap(anyString(), eq("CG-DRAFT-RECEIVING"))).thenReturn(Map.of(
+                "orderId", 100L, "orderStatus", "approved"));
+        when(jdbcTemplate.queryForMap(contains("FROM purchase_order_item"), eq(100L))).thenReturn(Map.of(
+                "orderQuantity", BigDecimal.TEN, "receivedQuantity", BigDecimal.ZERO));
+        when(jdbcTemplate.queryForList(contains("FROM receiving_order"), eq(100L)))
+                .thenReturn(List.of(Map.of("receivingStatus", "draft")));
+
+        assertThatThrownBy(() -> runner.runOrderAction("CG-DRAFT-RECEIVING",
+                new PurchaseOrderActionRequest("void", "采购取消")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("待验收收货单");
+        verify(jdbcTemplate, org.mockito.Mockito.never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test
+    void voidAllowsApprovedOrderWithoutReceiving() {
+        when(jdbcTemplate.queryForMap(anyString(), eq("CG-VOID"))).thenReturn(Map.of(
+                "orderId", 100L, "orderStatus", "approved"));
+        when(jdbcTemplate.queryForMap(contains("FROM purchase_order_item"), eq(100L))).thenReturn(Map.of(
+                "orderQuantity", BigDecimal.TEN, "receivedQuantity", BigDecimal.ZERO));
+        when(jdbcTemplate.queryForList(contains("FROM receiving_order"), eq(100L))).thenReturn(List.of());
+        when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
+
+        Map<String, Object> result = runner.runOrderAction("CG-VOID",
+                new PurchaseOrderActionRequest("void", "采购取消"));
+
+        assertThat(result).containsEntry("orderNo", "CG-VOID").containsEntry("status", "voided");
+        verify(jdbcTemplate).update(contains("UPDATE purchase_order"), eq("voided"), eq("voided"), eq(1L),
+                eq("voided"), eq("voided"), eq("voided"), eq("voided"), eq("采购取消"), eq("CG-VOID"),
+                eq("approved"));
     }
 }

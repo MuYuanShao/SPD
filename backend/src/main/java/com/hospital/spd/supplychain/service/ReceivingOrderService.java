@@ -267,14 +267,17 @@ public class ReceivingOrderService {
     public Map<String, Object> create(ReceivingOrderRequest request) {
         permissionGuard.require("receiving-order:create");
         validateRequest(request);
-        new QuotaPackagePricingService(jdbcTemplate).lockReceivingProducts(null,
-                request.items().stream().map(item -> item.productCode()).toList());
         ReceivingType receivingType = ReceivingType.resolve(request.receivingType(), request.isAgent());
         ReceivingSourceType sourceType = ReceivingSourceType.resolve(request.sourceType(), request.purchaseOrderNo());
         validateSource(sourceType, request.purchaseOrderNo());
         OperatorContext operator = operatorContextProvider.current();
         Long purchaseOrderId = sourceType == ReceivingSourceType.PURCHASE_ORDER
                 ? findPurchaseOrderId(request.purchaseOrderNo()) : null;
+        if (purchaseOrderId != null) {
+            lockPurchaseOrders(List.of(purchaseOrderId));
+        }
+        new QuotaPackagePricingService(jdbcTemplate).lockReceivingProducts(null,
+                request.items().stream().map(item -> item.productCode()).toList());
         validatePurchaseOrderItems(purchaseOrderId, request.items());
         Long supplierId = findSupplierId(request.supplierId(), request.supplierName(), purchaseOrderId);
         Long warehouseId = findWarehouseId(request.warehouseCode(), request.warehouseName());
@@ -312,23 +315,37 @@ public class ReceivingOrderService {
     public Map<String, Object> update(String receivingNo, ReceivingOrderRequest request) {
         permissionGuard.require("receiving-order:update");
         validateRequest(request);
-        new QuotaPackagePricingService(jdbcTemplate).lockReceivingProducts(receivingNo,
-                request.items().stream().map(item -> item.productCode()).toList());
         ReceivingType receivingType = ReceivingType.resolve(request.receivingType(), request.isAgent());
         ReceivingSourceType sourceType = ReceivingSourceType.resolve(request.sourceType(), request.purchaseOrderNo());
         validateSource(sourceType, request.purchaseOrderNo());
+        Map<String, Object> orderRef = jdbcTemplate.queryForMap("""
+                SELECT receiving_order_id AS receivingOrderId, purchase_order_id AS purchaseOrderId
+                  FROM receiving_order
+                 WHERE receiving_no = ?
+                """, receivingNo);
+        Long existingPurchaseOrderId = number(orderRef.get("purchaseOrderId"));
+        Long purchaseOrderId = sourceType == ReceivingSourceType.PURCHASE_ORDER
+                ? findPurchaseOrderId(request.purchaseOrderNo()) : null;
+        List<Long> purchaseOrderIdsToLock = new ArrayList<>();
+        if (existingPurchaseOrderId != null) purchaseOrderIdsToLock.add(existingPurchaseOrderId);
+        if (purchaseOrderId != null) purchaseOrderIdsToLock.add(purchaseOrderId);
+        lockPurchaseOrders(purchaseOrderIdsToLock);
+        new QuotaPackagePricingService(jdbcTemplate).lockReceivingProducts(receivingNo,
+                request.items().stream().map(item -> item.productCode()).toList());
         Map<String, Object> order = jdbcTemplate.queryForMap("""
-                SELECT receiving_order_id AS receivingOrderId, receiving_status AS receivingStatus
+                SELECT receiving_order_id AS receivingOrderId, purchase_order_id AS purchaseOrderId,
+                       receiving_status AS receivingStatus
                   FROM receiving_order
                  WHERE receiving_no = ?
                  FOR UPDATE
                 """, receivingNo);
+        if (!Objects.equals(number(order.get("purchaseOrderId")), existingPurchaseOrderId)) {
+            throw new IllegalArgumentException("收货单关联采购订单已变化，请刷新后重试");
+        }
         Long receivingOrderId = ((Number) order.get("receivingOrderId")).longValue();
         requireStatus(String.valueOf(order.get("receivingStatus")), "draft");
         approvalFlowGuard.requireNotStarted("receiving-acceptance", "receiving-approval", receivingNo);
 
-        Long purchaseOrderId = sourceType == ReceivingSourceType.PURCHASE_ORDER
-                ? findPurchaseOrderId(request.purchaseOrderNo()) : null;
         new com.hospital.spd.integration.McpSupplyReceiptRules(jdbcTemplate).validateEdit(receivingOrderId,purchaseOrderId,request.items());
         validatePurchaseOrderItems(purchaseOrderId, request.items());
         Long supplierId = findSupplierId(request.supplierId(), request.supplierName(), purchaseOrderId);
@@ -352,6 +369,15 @@ public class ReceivingOrderService {
     @Transactional
     public Map<String, Object> action(String receivingNo, ReceivingActionRequest request) {
         ReceivingAction action = ReceivingAction.from(request.action());
+        Map<String, Object> orderRef = jdbcTemplate.queryForMap("""
+                SELECT purchase_order_id AS purchaseOrderId
+                  FROM receiving_order
+                 WHERE receiving_no = ?
+                """, receivingNo);
+        Long referencedPurchaseOrderId = number(orderRef.get("purchaseOrderId"));
+        if (referencedPurchaseOrderId != null) {
+            lockPurchaseOrders(List.of(referencedPurchaseOrderId));
+        }
         List<Long> lockedProducts = action == ReceivingAction.REJECT ? List.of()
                 : new QuotaPackagePricingService(jdbcTemplate).lockReceivingProducts(receivingNo, List.of());
         Map<String, Object> order = jdbcTemplate.queryForMap("""
@@ -370,6 +396,9 @@ public class ReceivingOrderService {
                  WHERE receiving_no = ?
                  FOR UPDATE
                 """, receivingNo);
+        if (!Objects.equals(number(order.get("purchaseOrderId")), referencedPurchaseOrderId)) {
+            throw new IllegalArgumentException("收货单关联采购订单已变化，请刷新后重试");
+        }
         String status = String.valueOf(order.get("receivingStatus"));
         Long receivingOrderId = ((Number) order.get("receivingOrderId")).longValue();
         Long warehouseId = ((Number) order.get("warehouseId")).longValue();
@@ -936,6 +965,27 @@ public class ReceivingOrderService {
             throw new IllegalArgumentException("采购订单不存在或已失效");
         }
         return ids.get(0);
+    }
+
+    private void lockPurchaseOrders(Collection<Long> purchaseOrderIds) {
+        if (purchaseOrderIds == null || purchaseOrderIds.isEmpty()) {
+            return;
+        }
+        List<Long> ids = purchaseOrderIds.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .sorted()
+                .toList();
+        if (ids.isEmpty()) {
+            return;
+        }
+        String placeholders = String.join(",", Collections.nCopies(ids.size(), "?"));
+        jdbcTemplate.queryForList(
+                "SELECT purchase_order_id FROM purchase_order WHERE purchase_order_id IN ("
+                        + placeholders + ") ORDER BY purchase_order_id FOR UPDATE",
+                Long.class,
+                ids.toArray()
+        );
     }
 
     private void validatePurchaseOrderItems(Long purchaseOrderId, List<ReceivingItemRequest> items) {

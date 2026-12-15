@@ -103,6 +103,7 @@ const {
   appliedDemandStatus,
   remainingQty,
   canCloseOrder,
+  orderVoidBlockedReason,
   fillProduct,
   removeItem,
   resetOrderForm,
@@ -803,7 +804,8 @@ ref="purchaseDemandColSettingsPopRef"
           <SpdButton label="作废" tone="danger" v-if="authStore.hasPermission('purchase-order:void')"
 
 
-            :disabled="!selectedOrder || !['draft', 'pending_approval', 'approved'].includes(selectedOrder.orderStatus)"
+            :disabled="!selectedOrder || !!orderVoidBlockedReason(selectedOrder)"
+            :title="orderVoidBlockedReason(selectedOrder) || '作废采购订单'"
             @click="openOrderOperation('void')">
           <template #icon><Ban :size="16" /></template>
         </SpdButton>
@@ -1274,6 +1276,7 @@ ref="purchaseOrderColSettingsPopRef"
         <div class="order-detail-body">
           <section class="purchase-detail-summary order-detail-summary">
             <span>供应商：<strong>{{ detail.order.supplierName }}</strong></span>
+            <span>归属部门：<strong>{{ detail.order.deptName || '-' }}</strong></span>
             <span>状态：<strong>{{ statusLabel(detail.order.orderStatus) }}</strong></span>
             <span>订单金额：<strong>¥ {{ Number(detail.order.totalAmount || 0).toFixed(2) }}</strong></span>
             <span>创建时间：<strong>{{ detail.order.createTime || '-' }}</strong></span>
@@ -1578,6 +1581,13 @@ ref="purchaseOrderColSettingsPopRef"
                 <select v-model="form.supplierName" :disabled="orderItemCount > 0" :title="orderItemCount > 0 ? '清空明细后可更换供应商' : ''" required>
                   <option value="">请选择供应商</option>
                   <option v-for="supplier in suppliers" :key="supplier.supplierName" :value="supplier.supplierName">{{ supplier.supplierName }}</option>
+                </select>
+              </label>
+              <label>
+                <span>归属部门 <em>*</em></span>
+                <select v-model="form.deptId" required>
+                  <option :value="null">{{ departments.length ? '请选择订单归属部门' : '当前账号暂无可选部门' }}</option>
+                  <option v-for="department in departments" :key="department.deptId" :value="department.deptId">{{ department.deptName }}</option>
                 </select>
               </label>
               <label>

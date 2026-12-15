@@ -47,4 +47,17 @@ class PurchaseFlowRulesTest {
                 "draft", "void", null, null, ""));
         assertThrows(IllegalArgumentException.class, () -> PurchaseFlowRules.nextDemandStatus("approved", "reject"));
     }
+
+    @Test
+    void voidRequiresNoReceivedQuantityAndNoChangeToSentRule() {
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> PurchaseFlowRules.nextOrderStatus(
+                        "approved", "void", BigDecimal.TEN, BigDecimal.ONE, "采购取消"));
+        org.assertj.core.api.Assertions.assertThat(error).hasMessageContaining("已产生收货");
+
+        assertEquals("voided", PurchaseFlowRules.nextOrderStatus(
+                "approved", "void", BigDecimal.TEN, BigDecimal.ZERO, "采购取消"));
+        assertThrows(IllegalArgumentException.class, () -> PurchaseFlowRules.nextOrderStatus(
+                "sent", "void", BigDecimal.TEN, BigDecimal.ZERO, "已发送不可作废"));
+    }
 }

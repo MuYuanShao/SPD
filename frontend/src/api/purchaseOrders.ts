@@ -13,6 +13,8 @@ export interface PurchaseOrderRow {
   supplierName: string
   orderSource?: string
   purchaseType?: string
+  deptId?: number
+  deptName?: string
   orderStatus: string
   totalAmount: number
   expectedArrivalDate?: string
@@ -24,6 +26,7 @@ export interface PurchaseOrderRow {
   orderQuantity: number
   receivedQuantity: number
   remainingQuantity: number
+  blockingReceivingCount?: number
 }
 
 export interface PurchaseOrderDetailItem {
@@ -104,6 +107,7 @@ export interface PurchaseSupplierOption {
 }
 
 export interface PurchaseDepartmentOption {
+  deptId: number
   deptCode: string
   deptName: string
   isCurrent?: number | boolean
@@ -154,6 +158,7 @@ export interface PurchaseOrderPayload {
   orderSource: string
   purchaseType: string
   expectedArrivalDate: string
+  deptId: number
   items: PurchaseOrderItemPayload[]
 }
 

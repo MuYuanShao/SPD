@@ -22,7 +22,7 @@ public final class PurchaseFlowRules {
             case "approve" -> requireStatus(currentStatus, "pending_approval", "approved");
             case "send" -> requireStatus(currentStatus, "approved", "sent");
             case "close" -> requireCloseStatus(currentStatus, orderQuantity, receivedQuantity, closeReason);
-            case "void" -> requireVoidStatus(currentStatus, closeReason);
+            case "void" -> requireVoidStatus(currentStatus, receivedQuantity, closeReason);
             case "reject" -> requireStatus(currentStatus, "pending_approval", "rejected");
             default -> throw new IllegalArgumentException("采购订单动作无效");
         };
@@ -71,11 +71,14 @@ public final class PurchaseFlowRules {
         return "closed";
     }
 
-    private static String requireVoidStatus(String currentStatus, String reason) {
+    private static String requireVoidStatus(String currentStatus, BigDecimal receivedQuantity, String reason) {
         if (!"draft".equals(currentStatus)
                 && !"pending_approval".equals(currentStatus)
                 && !"approved".equals(currentStatus)) {
             throw new IllegalArgumentException("当前状态不允许作废采购订单");
+        }
+        if (receivedQuantity != null && receivedQuantity.signum() > 0) {
+            throw new IllegalArgumentException("采购订单已产生收货，不能作废");
         }
         if (isBlank(reason)) {
             throw new IllegalArgumentException("作废采购订单必须填写原因");

@@ -126,6 +126,7 @@ public class PurchaseOrderService {
                        s.supplier_name AS supplierName, po.order_source AS orderSource,
                        po.order_status AS orderStatus, po.total_amount AS totalAmount,
                        po.purchase_type AS purchaseType, po.close_reason AS closeReason,
+                       po.dept_id AS deptId, d.dept_name AS deptName,
                        DATE_FORMAT(po.expected_arrival_date, '%Y-%m-%d') AS expectedArrivalDate,
                        DATE_FORMAT(po.update_time, '%Y-%m-%d %H:%i:%s') AS updateTime,
                        DATE_FORMAT(po.create_time, '%Y-%m-%d %H:%i') AS createTime,
@@ -134,9 +135,13 @@ public class PurchaseOrderService {
                        COUNT(poi.item_id) AS itemCount,
                        COALESCE(SUM(poi.quantity), 0) AS orderQuantity,
                        COALESCE(SUM(poi.received_quantity), 0) AS receivedQuantity,
-                       GREATEST(COALESCE(SUM(poi.quantity), 0) - COALESCE(SUM(poi.received_quantity), 0), 0) AS remainingQuantity
+                       GREATEST(COALESCE(SUM(poi.quantity), 0) - COALESCE(SUM(poi.received_quantity), 0), 0) AS remainingQuantity,
+                       (SELECT COUNT(*) FROM receiving_order bro
+                         WHERE bro.purchase_order_id = po.purchase_order_id
+                           AND bro.receiving_status IN ('draft', 'approved')) AS blockingReceivingCount
                   FROM purchase_order po
                   JOIN supplier s ON s.supplier_id = po.supplier_id
+                  LEFT JOIN sys_dept d ON d.dept_id = po.dept_id
                   LEFT JOIN purchase_order_item poi ON poi.purchase_order_id = po.purchase_order_id
                 """ + where + " GROUP BY po.purchase_order_id ORDER BY po.create_time DESC, po.purchase_order_id DESC LIMIT ? OFFSET ?",
                 queryArgs.toArray());
@@ -170,6 +175,7 @@ public class PurchaseOrderService {
                        s.supplier_name AS supplierName, po.order_source AS orderSource,
                        po.order_status AS orderStatus, po.total_amount AS totalAmount,
                        po.purchase_type AS purchaseType, po.close_reason AS closeReason,
+                       po.dept_id AS deptId, d.dept_name AS deptName,
                        DATE_FORMAT(po.expected_arrival_date, '%Y-%m-%d') AS expectedArrivalDate,
                        DATE_FORMAT(po.update_time, '%Y-%m-%d %H:%i:%s') AS updateTime,
                        DATE_FORMAT(po.create_time, '%Y-%m-%d %H:%i') AS createTime,
@@ -178,9 +184,13 @@ public class PurchaseOrderService {
                        DATE_FORMAT(po.close_time, '%Y-%m-%d %H:%i') AS closeTime,
                        COALESCE(SUM(poi.quantity), 0) AS orderQuantity,
                        COALESCE(SUM(poi.received_quantity), 0) AS receivedQuantity,
-                       GREATEST(COALESCE(SUM(poi.quantity), 0) - COALESCE(SUM(poi.received_quantity), 0), 0) AS remainingQuantity
+                       GREATEST(COALESCE(SUM(poi.quantity), 0) - COALESCE(SUM(poi.received_quantity), 0), 0) AS remainingQuantity,
+                       (SELECT COUNT(*) FROM receiving_order bro
+                         WHERE bro.purchase_order_id = po.purchase_order_id
+                           AND bro.receiving_status IN ('draft', 'approved')) AS blockingReceivingCount
                   FROM purchase_order po
                   JOIN supplier s ON s.supplier_id = po.supplier_id
+                  LEFT JOIN sys_dept d ON d.dept_id = po.dept_id
                   LEFT JOIN purchase_order_item poi ON poi.purchase_order_id = po.purchase_order_id
                  WHERE po.order_no = ?
                  GROUP BY po.purchase_order_id
@@ -218,6 +228,7 @@ public class PurchaseOrderService {
         String normalizedOrderSource = normalizeOrderSource(request.orderSource());
         String normalizedPurchaseType = normalizePurchaseType(request.purchaseType(), request.orderSource());
         Long supplierId = findSupplierId(request.supplierName());
+        Long deptId = resolveOrderDepartment(request.deptId());
         String orderNo = support.nextNo(PURCHASE_ORDER);
         BigDecimal totalAmount = request.items().stream()
                 .map(item -> defaultDecimal(item.quantity(), BigDecimal.ZERO).multiply(defaultDecimal(item.estimatedUnitPrice(), BigDecimal.ZERO)))
@@ -228,8 +239,8 @@ public class PurchaseOrderService {
             PreparedStatement ps = connection.prepareStatement("""
                     INSERT INTO purchase_order (
                       order_no, supplier_id, order_source, order_status, total_amount,
-                      expected_arrival_date, create_by, purchase_type
-                    ) VALUES (?, ?, ?, 'draft', ?, ?, ?, ?)
+                      expected_arrival_date, create_by, purchase_type, dept_id
+                    ) VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?)
                     """, Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, orderNo);
             ps.setLong(2, supplierId);
@@ -238,13 +249,14 @@ public class PurchaseOrderService {
             ps.setDate(5, parseDate(request.expectedArrivalDate()));
             ps.setLong(6, operatorContextProvider.current().userId());
             ps.setString(7, normalizedPurchaseType);
+            ps.setLong(8, deptId);
             return ps;
         }, keyHolder);
         Long orderId = Objects.requireNonNull(keyHolder.getKey()).longValue();
         insertItems(orderId, request.items());
         appendTracking(orderId, "created", "订单已创建", "采购订单保存为草稿");
         writeAudit("create", orderId, orderNo, "create purchase order");
-        return Map.of("orderNo", orderNo, "totalAmount", totalAmount);
+        return Map.of("orderNo", orderNo, "totalAmount", totalAmount, "deptId", deptId);
     }
 
     @Transactional
@@ -509,7 +521,7 @@ public class PurchaseOrderService {
 
     private List<String> createOrdersFromDemand(String demandNo) {
         var lines = jdbcTemplate.queryForList("""
-                SELECT pd.product_id, pd.approved_quantity AS quantity, pd.create_by,
+                SELECT pd.product_id, pd.approved_quantity AS quantity, pd.create_by, pd.dept_id,
                        p.product_name, p.unit, p.purchase_price, p.supplier_id,
                        p.min_purchase_qty AS minPurchaseQty,
                        p.status AS product_status, p.deleted AS product_deleted,
@@ -541,6 +553,7 @@ public class PurchaseOrderService {
 
         Long approver = operatorContextProvider.current().userId();
         Object owner = lines.get(0).get("create_by");
+        Object deptId = lines.get(0).get("dept_id");
         List<String> orderNos = new ArrayList<>();
         for (var group : groups.entrySet()) {
             String orderNo = support.nextNo(PURCHASE_ORDER);
@@ -550,8 +563,8 @@ public class PurchaseOrderService {
             jdbcTemplate.update(connection -> {
                 var statement = connection.prepareStatement("""
                         INSERT INTO purchase_order (order_no, supplier_id, order_source, order_status, total_amount,
-                            expected_arrival_date, create_by, approve_by, approve_time, purchase_type, source_demand_no)
-                        VALUES (?, ?, 'demand', 'approved', ?, DATE_ADD(CURRENT_DATE, INTERVAL 7 DAY), ?, ?, NOW(), 'regular', ?)
+                            expected_arrival_date, create_by, approve_by, approve_time, purchase_type, source_demand_no, dept_id)
+                        VALUES (?, ?, 'demand', 'approved', ?, DATE_ADD(CURRENT_DATE, INTERVAL 7 DAY), ?, ?, NOW(), 'regular', ?, ?)
                         """, Statement.RETURN_GENERATED_KEYS);
                 statement.setString(1, orderNo);
                 statement.setLong(2, group.getKey());
@@ -559,6 +572,7 @@ public class PurchaseOrderService {
                 statement.setObject(4, owner == null ? approver : owner);
                 statement.setObject(5, approver);
                 statement.setString(6, demandNo);
+                statement.setObject(7, deptId);
                 return statement;
             }, key);
             long orderId = Objects.requireNonNull(key.getKey()).longValue();
@@ -670,7 +684,7 @@ public class PurchaseOrderService {
         StringBuilder departmentWhere = new StringBuilder(" WHERE d.deleted = 0 AND d.status = 1");
         appendPurchasableDepartmentScope(departmentWhere, departmentArgs, "d.dept_id");
         List<Map<String, Object>> departments = jdbcTemplate.queryForList("""
-                SELECT d.dept_code AS deptCode, d.dept_name AS deptName,
+                SELECT d.dept_id AS deptId, d.dept_code AS deptCode, d.dept_name AS deptName,
                        CASE WHEN d.dept_id = ? THEN 1 ELSE 0 END AS isCurrent
                   FROM sys_dept d
                 """ + departmentWhere + " ORDER BY isCurrent DESC, d.dept_name, d.dept_id",
@@ -897,6 +911,25 @@ public class PurchaseOrderService {
         }
         if (ids.size() > 1) {
             throw new IllegalArgumentException("科室名称不唯一，请使用科室编码选择");
+        }
+        return ids.get(0);
+    }
+
+    private Long resolveOrderDepartment(Long deptId) {
+        if (deptId == null) {
+            throw new IllegalArgumentException("请选择订单归属部门");
+        }
+        List<Object> args = new ArrayList<>();
+        StringBuilder where = new StringBuilder(" WHERE d.deleted = 0 AND d.status = 1 AND d.dept_id = ?");
+        args.add(deptId);
+        appendPurchasableDepartmentScope(where, args, "d.dept_id");
+        List<Long> ids = jdbcTemplate.queryForList(
+                "SELECT d.dept_id FROM sys_dept d" + where,
+                Long.class,
+                args.toArray()
+        );
+        if (ids.isEmpty()) {
+            throw new IllegalArgumentException("订单归属部门不存在、已停用或超出当前操作人的数据范围");
         }
         return ids.get(0);
     }

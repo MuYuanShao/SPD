@@ -64,11 +64,11 @@ public class McpSupplyReceiver {
         var lines=payload.path("items");if(!lines.isArray() || lines.isEmpty() || lines.size()>1000)throw new IllegalArgumentException("供货单需包含1至1000条明细");
         var preliminary=order(no,supplier,false);long preliminaryId=((Number)preliminary.get("purchase_order_id")).longValue();
         var codes=db.queryForList("SELECT p.product_code FROM purchase_order_item i JOIN product p ON p.product_id=i.product_id WHERE i.purchase_order_id=?",String.class,preliminaryId);
-        // Match the existing receiving service's product-first lock order before locking the source order.
+        // Match the receiving service's purchase-order-first lock order.
+        var header=order(no,supplier,true);long orderId=((Number)header.get("purchase_order_id")).longValue();
         new QuotaPackagePricingService(db).lockReceivingProducts(null,codes);
         cached=db.queryForList("SELECT payload_hash FROM mcp_supply_receipt WHERE message_id=? FOR UPDATE",key);
         if(!cached.isEmpty()){if(!hash.equals(cached.get(0).get("payload_hash")))throw new Conflict("同一供货消息不能用于不同内容");return receipt(wire.path("organization").asText(),key,supplier);}
-        var header=order(no,supplier,true);long orderId=((Number)header.get("purchase_order_id")).longValue();
         if(!db.queryForList("SELECT message_id FROM mcp_supply_receipt WHERE organization=? AND supplier_code=? AND supply_no=? AND purchase_order_id=? FOR UPDATE",wire.path("organization").asText(),supplier,supplyNo,orderId).isEmpty())throw new Conflict("此订单的供应商供货单号已使用，请核查原回传记录");
         var available=new HashMap<Long,Map<String,Object>>();
         for(var row:db.queryForList("SELECT i.item_id,p.product_code,i.unit,i.quantity-i.received_quantity AS remaining FROM purchase_order_item i JOIN product p ON p.product_id=i.product_id WHERE i.purchase_order_id=? ORDER BY i.item_id FOR UPDATE",orderId))available.put(((Number)row.get("item_id")).longValue(),row);

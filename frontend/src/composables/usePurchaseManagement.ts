@@ -105,6 +105,7 @@ export function usePurchaseManagement() {
     orderSource: 'manual',
     purchaseType: 'regular',
     expectedArrivalDate: '',
+    deptId: null as number | null,
     remark: '',
     items: [{ productCode: '', quantity: 1, unit: '', estimatedUnitPrice: 0 }]
   })
@@ -249,6 +250,24 @@ export function usePurchaseManagement() {
     return ['approved', 'sent'].includes(row.orderStatus) && remainingQty(row) <= 0
   }
 
+  function orderVoidBlockedReason(row: PurchaseOrderRow | null) {
+    if (!row) return ''
+    if (!['draft', 'pending_approval', 'approved'].includes(row.orderStatus)) {
+      return '当前状态不允许作废采购订单'
+    }
+    if (Number(row.receivedQuantity || 0) > 0) {
+      return '已产生收货的采购订单不能作废'
+    }
+    if (Number(row.blockingReceivingCount || 0) > 0) {
+      return '存在待处理收货单，请先处理收货单后再作废'
+    }
+    return ''
+  }
+
+  function canVoidOrder(row: PurchaseOrderRow | null) {
+    return !!row && !orderVoidBlockedReason(row)
+  }
+
   function productByCode(code: string) {
     return products.value.find((item) => item.productCode === code)
   }
@@ -269,10 +288,12 @@ export function usePurchaseManagement() {
   }
 
   function resetOrderForm() {
+    const currentDepartment = departments.value.find((department) => Boolean(department.isCurrent))
     form.supplierName = ''
     form.orderSource = 'manual'
     form.purchaseType = 'regular'
     form.expectedArrivalDate = ''
+    form.deptId = currentDepartment?.deptId ?? null
     form.remark = ''
     form.items = []
     productSearchQuery.value = ''
@@ -296,6 +317,10 @@ export function usePurchaseManagement() {
         suppliers.value = options.suppliers
         products.value = options.products
         departments.value = options.departments ?? []
+        if (showCreateModal.value && form.deptId == null) {
+          const currentDepartment = departments.value.find((department) => Boolean(department.isCurrent))
+          if (currentDepartment) form.deptId = currentDepartment.deptId
+        }
         if (!demandForm.deptCode) {
           const currentDepartment = departments.value.find((department) => Boolean(department.isCurrent))
           if (currentDepartment) {
@@ -388,7 +413,12 @@ export function usePurchaseManagement() {
         notify.warning(!form.supplierName ? '请选择供应商' : '请至少添加一项商品')
         return
       }
-      const result = await createPurchaseOrder({ ...form, items })
+      const deptId = form.deptId
+      if (!deptId) {
+        notify.warning('请选择订单归属部门')
+        return
+      }
+      const result = await createPurchaseOrder({ ...form, deptId, items })
       notify.success(`采购订单已创建：${result.orderNo}`)
       showCreateModal.value = false
       activeTab.value = 'orders'
@@ -657,6 +687,13 @@ export function usePurchaseManagement() {
       notify.warning('请先选择一条采购订单')
       return
     }
+    if (mode === 'void') {
+      const blockedReason = orderVoidBlockedReason(selectedOrder.value)
+      if (blockedReason) {
+        notify.warning(blockedReason)
+        return
+      }
+    }
     orderOperationMode.value = mode
     orderOperationText.value = ''
   }
@@ -694,6 +731,10 @@ export function usePurchaseManagement() {
       form.supplierName = source.order.supplierName
       form.orderSource = source.order.orderSource || '复制订单'
       form.expectedArrivalDate = source.order.expectedArrivalDate || ''
+      if (source.order.deptId != null
+          && departments.value.some((department) => department.deptId === source.order.deptId)) {
+        form.deptId = source.order.deptId
+      }
       form.items = source.items.map((item) => ({
         productCode: item.productCode,
         quantity: Number(item.quantity),
@@ -846,6 +887,8 @@ export function usePurchaseManagement() {
     statusTone,
     remainingQty,
     canCloseOrder,
+    orderVoidBlockedReason,
+    canVoidOrder,
     fillProduct,
     removeItem,
     resetOrderForm,

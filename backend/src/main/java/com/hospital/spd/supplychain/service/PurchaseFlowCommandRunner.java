@@ -40,29 +40,36 @@ final class PurchaseFlowCommandRunner {
     Map<String, Object> runOrderAction(String orderNo, PurchaseOrderActionRequest request) {
         Map<String, Object> order = jdbcTemplate.queryForMap("""
                 SELECT po.purchase_order_id AS orderId, po.order_status AS orderStatus,
-                       COALESCE(SUM(poi.quantity), 0) AS orderQuantity,
-                       COALESCE(SUM(poi.received_quantity), 0) AS receivedQuantity,
-                       po.create_by AS createBy
+                       po.create_by AS createBy,
+                       po.dept_id AS deptId
                   FROM purchase_order po
-                  LEFT JOIN purchase_order_item poi ON poi.purchase_order_id = po.purchase_order_id
                  WHERE po.order_no = ?
-                 GROUP BY po.purchase_order_id
                  FOR UPDATE
                 """, orderNo);
         Long orderId = ((Number) order.get("orderId")).longValue();
+        Map<String, Object> quantities = jdbcTemplate.queryForMap("""
+                SELECT COALESCE(SUM(quantity), 0) AS orderQuantity,
+                       COALESCE(SUM(received_quantity), 0) AS receivedQuantity
+                  FROM purchase_order_item
+                 WHERE purchase_order_id = ?
+                """, orderId);
         OperatorContext operator = operatorContextProvider.current();
         String action = normalizeAction(request.action());
         String nextStatus = PurchaseFlowRules.nextOrderStatus(
                 String.valueOf(order.get("orderStatus")),
                 action,
-                (BigDecimal) order.get("orderQuantity"),
-                (BigDecimal) order.get("receivedQuantity"),
+                (BigDecimal) quantities.get("orderQuantity"),
+                (BigDecimal) quantities.get("receivedQuantity"),
                 request.opinion()
         );
-        if (!recordApprovalForAction(action, "order-approval", orderNo, null, number(order.get("createBy"))))
+        if ("void".equals(action)) {
+            requireNoBlockingReceivingForVoid(orderId);
+        }
+        if (!recordApprovalForAction(action, "order-approval", orderNo,
+                number(order.get("deptId")), number(order.get("createBy"))))
             return result("orderNo", orderNo, String.valueOf(order.get("orderStatus")));
 
-        jdbcTemplate.update("""
+        int updated = jdbcTemplate.update("""
                 UPDATE purchase_order
                    SET order_status = ?,
                         approve_by = CASE WHEN ? IN ('approved', 'rejected') THEN ? ELSE approve_by END,
@@ -73,6 +80,9 @@ final class PurchaseFlowCommandRunner {
                  WHERE order_no = ? AND order_status = ?
                 """, nextStatus, nextStatus, operator.userId(), nextStatus, nextStatus, nextStatus, nextStatus,
                 nullIfBlank(request.opinion()), orderNo, order.get("orderStatus"));
+        if (updated != 1) {
+            throw new IllegalArgumentException("采购订单状态已变化，请刷新后重试");
+        }
         appendTracking(orderId, action, nextStatus, nullIfBlank(request.opinion()));
         writeAudit(action, orderId, orderNo, request.opinion());
         return result("orderNo", orderNo, nextStatus);
@@ -117,6 +127,26 @@ final class PurchaseFlowCommandRunner {
                 INSERT INTO purchase_order_tracking (purchase_order_id, event_type, event_status, remark)
                 VALUES (?, ?, ?, ?)
                 """, orderId, eventType, eventStatus, remark);
+    }
+
+    private void requireNoBlockingReceivingForVoid(Long orderId) {
+        List<Map<String, Object>> receivingRows = jdbcTemplate.queryForList("""
+                SELECT receiving_status AS receivingStatus
+                  FROM receiving_order
+                 WHERE purchase_order_id = ?
+                   AND receiving_status IN ('draft', 'approved')
+                 ORDER BY receiving_order_id
+                 FOR UPDATE
+                """, orderId);
+        if (receivingRows.isEmpty()) {
+            return;
+        }
+        boolean hasDraft = receivingRows.stream()
+                .anyMatch(row -> "draft".equals(String.valueOf(row.get("receivingStatus"))));
+        if (hasDraft) {
+            throw new IllegalArgumentException("采购订单存在待验收收货单，请先处理收货单后再作废");
+        }
+        throw new IllegalArgumentException("采购订单存在已审核的收货单，不能作废");
     }
 
     private void writeAudit(String operationType, Long orderId, String orderNo, String remark) {

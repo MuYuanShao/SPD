@@ -268,10 +268,11 @@ class PurchaseOrderServiceTest {
                     "测试供应商",
                     "manual",
                     "2026-06-15",
-                    List.of(new PurchaseOrderItemRequest("P001", BigDecimal.TEN, "个", BigDecimal.valueOf(100)))
+                    List.of(new PurchaseOrderItemRequest("P001", BigDecimal.TEN, "个", BigDecimal.valueOf(100))),
+                    1L
             );
             // findSupplierId
-            when(jdbcTemplate.queryForList(anyString(), eq(Long.class), anyString()))
+            when(jdbcTemplate.queryForList(anyString(), eq(Long.class), any(Object[].class)))
                     .thenReturn(List.of(1L));
             // findProduct called from insertItems
             when(jdbcTemplate.queryForMap(anyString(), anyString()))
@@ -294,6 +295,7 @@ class PurchaseOrderServiceTest {
             assertThat(result).containsKey("orderNo");
             assertThat(result.get("orderNo")).isEqualTo("CG20260601001");
             assertThat(result.get("totalAmount")).isEqualTo(BigDecimal.valueOf(1000));
+            assertThat(result.get("deptId")).isEqualTo(1L);
         }
 
         @Test
@@ -304,12 +306,26 @@ class PurchaseOrderServiceTest {
                             "purchasePrice", BigDecimal.valueOf(100), "minPurchaseQty", BigDecimal.TEN));
             PurchaseOrderRequest request = new PurchaseOrderRequest(
                     "测试供应商", "manual", "2026-06-15",
-                    List.of(new PurchaseOrderItemRequest("P001", new BigDecimal("15"), "个", BigDecimal.valueOf(100)))
+                    List.of(new PurchaseOrderItemRequest("P001", new BigDecimal("15"), "个", BigDecimal.valueOf(100))),
+                    1L
             );
 
             assertThatThrownBy(() -> service.createOrder(request))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("最小采购量 10 的正整数倍");
+        }
+
+        @Test
+        @DisplayName("未选择订单归属部门时拒绝")
+        void shouldRejectWhenOrderDepartmentIsMissing() {
+            PurchaseOrderRequest request = new PurchaseOrderRequest(
+                    "测试供应商", "manual", "2026-06-15",
+                    List.of(new PurchaseOrderItemRequest("P001", BigDecimal.TEN, "个", BigDecimal.valueOf(100)))
+            );
+
+            assertThatThrownBy(() -> service.createOrder(request))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("请选择订单归属部门");
         }
     }
 
@@ -409,11 +425,17 @@ class PurchaseOrderServiceTest {
             );
         }
 
+        private void stubOrder(String status, BigDecimal orderQty, BigDecimal receivedQty) {
+            when(jdbcTemplate.queryForMap(anyString(), anyString()))
+                    .thenReturn(orderMap(status, orderQty, receivedQty));
+            when(jdbcTemplate.queryForMap(contains("FROM purchase_order_item"), eq(100L)))
+                    .thenReturn(Map.of("orderQuantity", orderQty, "receivedQuantity", receivedQty));
+        }
+
         @Test
         @DisplayName("submit：草稿 -> 待审批")
         void shouldSubmitFromDraftToPendingApproval() {
-            when(jdbcTemplate.queryForMap(anyString(), anyString()))
-                    .thenReturn(orderMap("draft", BigDecimal.TEN, BigDecimal.ZERO));
+            stubOrder("draft", BigDecimal.TEN, BigDecimal.ZERO);
             when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
 
             Map<String, Object> result = service.performAction("CG001",
@@ -425,8 +447,7 @@ class PurchaseOrderServiceTest {
         @Test
         @DisplayName("approve：待审批 -> 已审批")
         void shouldApproveFromPendingToApproved() {
-            when(jdbcTemplate.queryForMap(anyString(), anyString()))
-                    .thenReturn(orderMap("pending_approval", BigDecimal.TEN, BigDecimal.ZERO));
+            stubOrder("pending_approval", BigDecimal.TEN, BigDecimal.ZERO);
             when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
 
             Map<String, Object> result = service.performAction("CG001",
@@ -438,8 +459,7 @@ class PurchaseOrderServiceTest {
         @Test
         @DisplayName("send：已审批 -> 已发送")
         void shouldSendFromApprovedToSent() {
-            when(jdbcTemplate.queryForMap(anyString(), anyString()))
-                    .thenReturn(orderMap("approved", BigDecimal.TEN, BigDecimal.ZERO));
+            stubOrder("approved", BigDecimal.TEN, BigDecimal.ZERO);
             when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
 
             Map<String, Object> result = service.performAction("CG001",
@@ -451,8 +471,7 @@ class PurchaseOrderServiceTest {
         @Test
         @DisplayName("close：已发送且全部收货 -> 已关闭")
         void shouldCloseWhenSentAndAllReceived() {
-            when(jdbcTemplate.queryForMap(anyString(), anyString()))
-                    .thenReturn(orderMap("sent", BigDecimal.TEN, BigDecimal.TEN));
+            stubOrder("sent", BigDecimal.TEN, BigDecimal.TEN);
             when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
 
             Map<String, Object> result = service.performAction("CG001",
@@ -464,8 +483,7 @@ class PurchaseOrderServiceTest {
         @Test
         @DisplayName("close：未全部收货时抛出异常")
         void shouldThrowWhenCloseWithUnreceivedItems() {
-            when(jdbcTemplate.queryForMap(anyString(), anyString()))
-                    .thenReturn(orderMap("sent", BigDecimal.TEN, BigDecimal.valueOf(5)));
+            stubOrder("sent", BigDecimal.TEN, BigDecimal.valueOf(5));
 
             assertThatThrownBy(() -> service.performAction("CG001",
                     new PurchaseOrderActionRequest("close", "采购完成")))
@@ -476,8 +494,7 @@ class PurchaseOrderServiceTest {
         @Test
         @DisplayName("close：缺少关闭原因时抛出异常")
         void shouldThrowWhenCloseWithoutReason() {
-            when(jdbcTemplate.queryForMap(anyString(), anyString()))
-                    .thenReturn(orderMap("sent", BigDecimal.TEN, BigDecimal.TEN));
+            stubOrder("sent", BigDecimal.TEN, BigDecimal.TEN);
 
             assertThatThrownBy(() -> service.performAction("CG001",
                     new PurchaseOrderActionRequest("close", null)))
@@ -488,8 +505,7 @@ class PurchaseOrderServiceTest {
         @Test
         @DisplayName("reject：待审批 -> 已驳回")
         void shouldRejectFromPendingToRejected() {
-            when(jdbcTemplate.queryForMap(anyString(), anyString()))
-                    .thenReturn(orderMap("pending_approval", BigDecimal.TEN, BigDecimal.ZERO));
+            stubOrder("pending_approval", BigDecimal.TEN, BigDecimal.ZERO);
             when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
 
             Map<String, Object> result = service.performAction("CG001",
@@ -501,13 +517,50 @@ class PurchaseOrderServiceTest {
         @Test
         @DisplayName("草稿状态下不能审批")
         void shouldThrowWhenApprovingDraftOrder() {
-            when(jdbcTemplate.queryForMap(anyString(), anyString()))
-                    .thenReturn(orderMap("draft", BigDecimal.TEN, BigDecimal.ZERO));
+            stubOrder("draft", BigDecimal.TEN, BigDecimal.ZERO);
 
             assertThatThrownBy(() -> service.performAction("CG001",
                     new PurchaseOrderActionRequest("approve", null)))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("当前状态不允许执行该操作");
+        }
+
+        @Test
+        @DisplayName("void：已产生收货时不能作废")
+        void shouldRejectVoidWhenReceived() {
+            stubOrder("approved", BigDecimal.TEN, BigDecimal.ONE);
+
+            assertThatThrownBy(() -> service.performAction("CG001",
+                    new PurchaseOrderActionRequest("void", "采购取消")))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("已产生收货");
+        }
+
+        @Test
+        @DisplayName("void：存在待验收收货单时不能作废")
+        void shouldRejectVoidWhenReceivingOrderExists() {
+            stubOrder("approved", BigDecimal.TEN, BigDecimal.ZERO);
+            when(jdbcTemplate.queryForList(contains("FROM receiving_order"), eq(100L)))
+                    .thenReturn(List.of(Map.of("receivingStatus", "draft")));
+
+            assertThatThrownBy(() -> service.performAction("CG001",
+                    new PurchaseOrderActionRequest("void", "采购取消")))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("待验收收货单");
+        }
+
+        @Test
+        @DisplayName("void：无收货且无阻塞收货单时可以作废")
+        void shouldVoidApprovedOrderWithoutReceiving() {
+            stubOrder("approved", BigDecimal.TEN, BigDecimal.ZERO);
+            when(jdbcTemplate.queryForList(contains("FROM receiving_order"), eq(100L)))
+                    .thenReturn(List.of());
+            when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
+
+            Map<String, Object> result = service.performAction("CG001",
+                    new PurchaseOrderActionRequest("void", "采购取消"));
+
+            assertThat(result.get("status")).isEqualTo("voided");
         }
 
         @Test

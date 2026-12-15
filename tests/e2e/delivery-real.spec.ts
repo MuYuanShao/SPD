@@ -20,16 +20,6 @@ test.beforeEach(async ({ page, request }) => {
     localStorage.setItem('spd.token', token)
     localStorage.setItem('spd.user', JSON.stringify(user))
   }, { token: data.token, user })
-  // Forward every API request to the actual isolated Spring server, never fabricate responses.
-  await page.route('**/api/**', async route => {
-    const url = new URL(route.request().url())
-    if (!url.pathname.startsWith('/api/')) {
-      await route.continue()
-      return
-    }
-    const response = await route.fetch({ url: api + url.pathname + url.search })
-    await route.fulfill({ response })
-  })
 })
 
 for (const scenario of scenarios) {
@@ -38,7 +28,10 @@ for (const scenario of scenarios) {
     await page.goto('/features/picking-delivery')
     const pending = page.locator('.picking-panel--requisition')
     const row = pending.getByRole('row').filter({ hasText: scenario.requisitionNo })
-    await row.getByRole('button', { name: '选择', exact: true }).click()
+    const choice = row.getByRole('button', { name: /^(已)?选择$/ })
+    await expect(choice).toBeVisible()
+    if (await choice.getAttribute('aria-pressed') !== 'true') await choice.click()
+    await expect(choice).toHaveAttribute('aria-pressed', 'true')
     await page.getByRole('combobox', { name: /^库房/ }).selectOption(scenario.sourceName)
     if (scenario.mode === 'loose') {
       await expect(page.getByRole('heading', { name: '可用定数包', exact: true })).toHaveCount(0)
@@ -67,9 +60,8 @@ for (const scenario of scenarios) {
     await page.route('**/api/operational-closure' + endpoint, async route => {
       submissions++
       await submitted
-      const url = new URL(route.request().url())
-      const actual = await route.fetch({ url: api + url.pathname })
-      await route.fulfill({ response: actual })
+      // Keep the browser origin; the isolated Vite proxy owns the real API target.
+      await route.continue()
     })
     const response = page.waitForResponse(r => r.url().includes(endpoint) && r.request().method() === 'POST')
     const submit = page.getByRole('button', { name: '确认拣配出库', exact: true })
@@ -82,8 +74,10 @@ for (const scenario of scenarios) {
     expect(result.code, result.message).toBe(0)
     expect(submissions).toBe(1)
     const deliveryNo = result.data.deliveryNo
+    await page.goto('/features/picking-records')
     const deliveryRow = page.getByRole('row').filter({ hasText: deliveryNo })
     await deliveryRow.getByRole('button', { name: '确认签收', exact: true }).click()
+    await page.getByRole('dialog', { name: '确认签收' }).getByRole('button', { name: '确认签收' }).click()
     await expect(deliveryRow).toContainText('已签收')
     await expect(deliveryRow.getByRole('button', { name: '确认签收', exact: true })).toHaveCount(0)
     await deliveryRow.scrollIntoViewIfNeeded()
@@ -92,10 +86,12 @@ for (const scenario of scenarios) {
 }
 
 test('无效目标库拒绝签收并展示原因、保留原单', async ({ page }) => {
-  await page.goto('/features/picking-delivery')
+  await page.goto('/features/picking-records')
   const row = page.getByRole('row').filter({ hasText: process.env.SPD_DELIVERY_BLOCKED_NO! })
   await row.getByRole('button', { name: '确认签收', exact: true }).click()
-  await expect(page.getByText(/申领来源库或目标库无效/)).toBeVisible()
+  await page.getByRole('dialog', { name: '确认签收' }).getByRole('button', { name: '确认签收' }).click()
+  await expect(page.getByText(/科室与收货库须同属启用院区/)).toBeVisible()
+  await page.getByRole('dialog', { name: '确认签收' }).getByRole('button', { name: '取消' }).click()
   await expect(row.getByRole('button', { name: '确认签收', exact: true })).toBeVisible()
   await page.screenshot({ path: 'output/playwright/delivery-error.png', animations: 'disabled' })
 })

@@ -218,6 +218,7 @@ public class InventoryMovementService {
                   FROM inventory_balance bal
                   JOIN inventory_batch ib ON ib.batch_id = bal.batch_id
                  WHERE bal.warehouse_id = ? AND bal.product_id = ? AND bal.available_qty > 0
+                 AND ib.product_id = bal.product_id
                  AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)
                   ORDER BY ib.expire_date IS NULL, ib.expire_date, ib.batch_id
                  FOR UPDATE

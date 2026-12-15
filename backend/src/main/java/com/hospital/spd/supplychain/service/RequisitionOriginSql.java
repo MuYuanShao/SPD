@@ -23,7 +23,7 @@ public final class RequisitionOriginSql {
     private static final String SIGNED_PACKAGE = """
             (SELECT COALESCE(delivery.requisition_type, req.requisition_type)
                FROM quota_package_label label
-               JOIN spd_delivery_package_binding binding ON binding.label_id = label.label_id
+               JOIN spd_delivery_package_binding binding ON binding.label_id = label.label_id AND binding.returned=0 AND binding.recalled=0
                JOIN spd_delivery_order delivery ON delivery.delivery_id = binding.delivery_id
                JOIN department_requisition req ON req.requisition_id = binding.requisition_id
               WHERE dc.related_biz_type = 'quota_package_label'

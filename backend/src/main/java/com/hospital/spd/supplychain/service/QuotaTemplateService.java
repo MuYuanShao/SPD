@@ -60,9 +60,13 @@ public class QuotaTemplateService {
     public Map<String, Object> templates(Map<String, String> params) {
         PageRequest pageReq = PageRequest.from(params);
         List<Object> args = new ArrayList<>();
-        StringBuilder where = new StringBuilder("""
-                 WHERE 1 = 1 AND qpt.deleted = 0 AND qpt.is_current = 1 AND qpti.deleted = 0
-                """);
+        StringBuilder where = new StringBuilder(" WHERE qpt.deleted = 0 AND qpti.deleted = 0");
+        if (!isBlank(params.get("historyCode"))) {
+            where.append(" AND qpt.template_code = ?");
+            args.add(params.get("historyCode").trim());
+        } else {
+            where.append(" AND qpt.is_current = 1");
+        }
         appendLike(where, args, "qpt.template_code", params.get("templateCode"));
         appendLike(where, args, "p.product_name", params.get("templateName"));
         appendLike(where, args, "p.product_code", params.get("productCode"));
@@ -111,7 +115,9 @@ public class QuotaTemplateService {
                   JOIN product p ON p.product_id = qpti.product_id
                   LEFT JOIN manufacturer m ON m.manufacturer_id = p.manufacturer_id
                   LEFT JOIN supplier s ON s.supplier_id = p.supplier_id
-                """ + where + " ORDER BY qpt.update_time DESC, qpt.create_time DESC, qpt.template_id DESC LIMIT ? OFFSET ?",
+                """ + where + (isBlank(params.get("historyCode"))
+                        ? " ORDER BY qpt.update_time DESC, qpt.create_time DESC, qpt.template_id DESC"
+                        : " ORDER BY qpt.version_no DESC") + " LIMIT ? OFFSET ?",
                 queryArgs.toArray());
         return PageResponse.of(rows, total == null ? 0 : total, pageReq);
     }
@@ -120,6 +126,7 @@ public class QuotaTemplateService {
     public Map<String, Object> createTemplate(QuotaTemplateRequest request) {
         permissionGuard.require("quota-template-maintenance:write");
 
+        if (!isBlank(request.deptName())) throw new IllegalArgumentException("定数包模板统一按全院维护，不支持新增科室专属模板");
         if (isBlank(request.productCode())) {
             throw new IllegalArgumentException("商品编码不能为空");
         }
@@ -129,7 +136,7 @@ public class QuotaTemplateService {
         String baseUnit = String.valueOf(product.get("unit"));
         String templateName = (String) product.get("productName");
         String productCode = String.valueOf(product.get("productCode")).trim();
-        Long deptId = isBlank(request.deptName()) ? null : resolveDeptId(request.deptName());
+        Long deptId = null;
         String templateCode = isBlank(request.templateCode())
                 ? nextTemplateCode(productCode)
                 : request.templateCode().trim();
@@ -192,17 +199,31 @@ public class QuotaTemplateService {
                 INSERT INTO quota_package_template_item (template_id, product_id, quantity, unit)
                 VALUES (?, ?, ?, ?)
                 """, templateId, product.get("productId"), normalizedQuantity, baseUnit);
+        int reviewCount = 0;
+        if (existingTemplateId != null) {
+            // Compatible revisions follow the template. Changed pack sizes need explicit review.
+            jdbcTemplate.update("""
+                    UPDATE quota_safety_stock ss JOIN quota_package_template_item old_item
+                      ON old_item.template_id=ss.template_id AND old_item.product_id=ss.product_id AND old_item.deleted=0
+                       SET ss.template_id=?
+                     WHERE ss.template_id=? AND ss.deleted=0 AND old_item.quantity=? AND old_item.unit=?
+                    """, templateId, existingTemplateId, normalizedQuantity, baseUnit);
+            reviewCount = jdbcTemplate.update("""
+                    UPDATE quota_safety_stock SET status=0
+                     WHERE template_id=? AND deleted=0 AND status=1
+                    """, existingTemplateId);
+        }
         if (existingTemplateId == null) {
             support.writeAudit("quota_package", "create_quota_template", templateId, templateCode, "create quota template");
         } else {
             support.writeAudit("quota_package", "version_quota_template", templateId, templateCode, "create immutable quota template version " + versionNo);
         }
-        return Map.of("templateCode", templateCode, "templateId", templateId, "versionNo", versionNo);
+        return Map.of("templateCode", templateCode, "templateId", templateId, "versionNo", versionNo, "safetyReviewCount", reviewCount);
     }
 
     private Long findTemplateId(String templateCode) {
         List<Long> ids = jdbcTemplate.queryForList(
-                "SELECT template_id FROM quota_package_template WHERE template_code = ? AND is_current = 1 AND deleted = 0 LIMIT 1",
+                "SELECT template_id FROM quota_package_template WHERE template_code = ? AND is_current = 1 AND deleted = 0 LIMIT 1 FOR UPDATE",
                 Long.class,
                 templateCode);
         return ids.isEmpty() ? null : ids.get(0);
@@ -229,15 +250,24 @@ public class QuotaTemplateService {
     public Map<String, Object> enableTemplate(String templateCode) {
         permissionGuard.require("quota-template-maintenance:write");
 
-        Long templateId;
-        try {
-            templateId = jdbcTemplate.queryForObject(
-                    "SELECT template_id FROM quota_package_template WHERE template_code = ? AND is_current = 1 AND deleted = 0",
-                    Long.class, templateCode.trim());
-        } catch (org.springframework.dao.EmptyResultDataAccessException ex) {
-            throw new IllegalArgumentException("定数包模板不存在、已停用或不是当前版本");
-        }
-        jdbcTemplate.update("UPDATE quota_package_template SET status = 1 WHERE template_id = ?", templateId);
+        String code = templateCode.trim();
+        var items = jdbcTemplate.queryForList("""
+                SELECT t.template_id AS templateId, t.dept_id AS deptId, p.product_code AS productCode
+                  FROM quota_package_template t
+                  JOIN quota_package_template_item i ON i.template_id=t.template_id AND i.deleted=0
+                  JOIN product p ON p.product_id=i.product_id AND p.status=1 AND p.deleted=0
+                 WHERE t.template_code=? AND t.is_current=1 AND t.deleted=0
+                """, code);
+        if (items.size()!=1) throw new IllegalArgumentException("模板不存在、商品不可用或不是单品模板");
+        var item = items.get(0);
+        if (item.get("deptId") != null) throw new IllegalArgumentException("历史科室专属模板仅供查询");
+        Long templateId = ((Number)item.get("templateId")).longValue();
+        var product = findEligibleProduct(String.valueOf(item.get("productCode")));
+        ensureTemplateNotDuplicate(code, null, ((Number)product.get("productId")).longValue());
+        if (jdbcTemplate.update("""
+                UPDATE quota_package_template SET status = 1
+                 WHERE template_id = ? AND is_current=1 AND deleted=0 AND status=0
+                """, templateId) != 1) throw new IllegalArgumentException("模板版本或状态已变化，请刷新");
         support.writeAudit("quota_package", "enable_quota_template", templateId, templateCode, "enable quota template");
         return Map.of("templateCode", templateCode, "status", "enabled");
     }
@@ -531,7 +561,7 @@ public class QuotaTemplateService {
                  WHERE qpt.status = 1 AND qpt.deleted = 0 AND qpt.is_current = 1
                    AND qpti.product_id = ?
                    AND qpt.template_code <> ?
-                   AND ((? IS NULL AND qpt.dept_id IS NULL) OR qpt.dept_id = ?)
+                   AND ((? IS NULL AND qpt.dept_id IS NULL) OR qpt.dept_id = ?) FOR UPDATE
                 """, Integer.class, productId, templateCode, deptId, deptId);
         if (count != null && count > 0) {
             throw new IllegalArgumentException("同一商品已存在启用中的定数包模板");

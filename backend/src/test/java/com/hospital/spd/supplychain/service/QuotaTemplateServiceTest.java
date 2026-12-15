@@ -68,6 +68,12 @@ class QuotaTemplateServiceTest {
     // ==================== templates() ====================
 
     @Test
+    void departmentSpecificTemplateCannotBeCreated() {
+        var request = new QuotaTemplateRequest("TP001", "手术包", "外科", "PC001", BigDecimal.ONE, "个");
+        assertThatThrownBy(() -> service.createTemplate(request)).hasMessageContaining("全院维护");
+    }
+
+    @Test
     @DisplayName("查询模板列表——正常分页返回")
     void shouldQueryTemplatesWithPagination() {
         when(jdbcTemplate.queryForObject(contains("SELECT COUNT(*)"), eq(Long.class), any(Object[].class)))
@@ -123,7 +129,7 @@ class QuotaTemplateServiceTest {
     @DisplayName("创建模板——成功创建并返回模板编号")
     void shouldCreateTemplateSuccessfully() throws Exception {
         QuotaTemplateRequest request = new QuotaTemplateRequest(
-                "TP001", "手术包A", "外科", "PC001",
+                "TP001", "手术包A", null, "PC001",
                 BigDecimal.valueOf(5), "包"
         );
 
@@ -167,7 +173,7 @@ class QuotaTemplateServiceTest {
     @DisplayName("修改现有模板时创建不可变的新版本")
     void shouldCreateNewImmutableVersionWhenUpdatingTemplate() throws Exception {
         QuotaTemplateRequest request = new QuotaTemplateRequest(
-                "TP001", "Updated template", "Dept A", "PC002",
+                "TP001", "Updated template", null, "PC002",
                 BigDecimal.valueOf(8), "box"
         );
 
@@ -370,7 +376,7 @@ class QuotaTemplateServiceTest {
     @DisplayName("创建模板——重复模板时抛出异常")
     void shouldThrowWhenDuplicateTemplate() throws Exception {
         QuotaTemplateRequest request = new QuotaTemplateRequest(
-                "TP001", "手术包A", "外科", "PC001",
+                "TP001", "手术包A", null, "PC001",
                 BigDecimal.valueOf(5), "包"
         );
 

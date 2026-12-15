@@ -61,7 +61,7 @@ public class PackingTaskService {
                 SELECT warehouse_name AS warehouseName, warehouse_type AS warehouseType
                  FROM warehouse
                  WHERE deleted = 0 AND status = 1
-                   AND (warehouse_type LIKE '%一级%' OR warehouse_type LIKE '%中心%')
+                   AND (warehouse_type = 'central' OR warehouse_type LIKE '%一级%' OR warehouse_type LIKE '%中心%')
                  ORDER BY warehouse_id
                 """);
         Object candidates = packableLooseStock(Map.of("page", "1", "size", "200")).get("rows");
@@ -76,27 +76,52 @@ public class PackingTaskService {
         appendLike(filters, args, "p.product_code", params.get("productCode"));
         appendLike(filters, args, "p.product_name", params.get("productName"));
         appendLike(filters, args, "w.warehouse_name", params.get("warehouseName"));
+        boolean summary = "summary".equals(params.get("view"));
+        if (!isBlank(params.get("warehouseId"))) {
+            filters.append(" AND w.warehouse_id = ?");
+            args.add(Long.valueOf(params.get("warehouseId").trim()));
+        }
+        if (!isBlank(params.get("productId"))) {
+            filters.append(" AND p.product_id = ?");
+            args.add(Long.valueOf(params.get("productId").trim()));
+        }
+        String projection = summary ? """
+                       COUNT(DISTINCT ib.batch_id) AS batchCount,
+                       MAX(spec.quantity) AS packageQuantity,
+                       FLOOR(SUM(bal.available_qty) / NULLIF(MAX(spec.quantity),0)) AS packableCount
+                """ : """
+                       ib.system_batch_no AS systemBatchNo, ib.production_batch_no AS productionBatchNo,
+                       DATE_FORMAT(ib.expire_date, '%Y-%m-%d') AS expireDate, ib.batch_unit_price AS batchUnitPrice
+                """;
         String query = """
-                SELECT w.warehouse_name AS warehouseName, p.product_code AS productCode,
-                       p.product_name AS productName, ib.system_batch_no AS systemBatchNo,
-                       ib.production_batch_no AS productionBatchNo, DATE_FORMAT(ib.expire_date, '%Y-%m-%d') AS expireDate,
-                       ib.batch_unit_price AS batchUnitPrice, SUM(bal.available_qty) AS availableQty
-                 FROM inventory_balance bal
+                SELECT w.warehouse_id AS warehouseId, w.warehouse_name AS warehouseName,
+                       p.product_id AS productId, p.product_code AS productCode, p.product_name AS productName,
+                       SUM(bal.available_qty) AS availableQty, SUM(COALESCE(r.qty,0)) AS reservedQty,
+                """ + projection + """
+                  FROM inventory_balance bal
                   JOIN warehouse w ON w.warehouse_id = bal.warehouse_id
                   JOIN product p ON p.product_id = bal.product_id
-                  JOIN inventory_batch ib ON ib.batch_id = bal.batch_id
+                  JOIN inventory_batch ib ON ib.batch_id = bal.batch_id AND ib.product_id=bal.product_id
+                  LEFT JOIN (SELECT balance_id,SUM(reserved_qty) qty FROM quota_packing_task_reservation
+                              WHERE status='reserved' GROUP BY balance_id) r ON r.balance_id=bal.balance_id
+                  LEFT JOIN (SELECT i.product_id, MAX(i.quantity) quantity
+                               FROM quota_package_template t JOIN quota_package_template_item i ON i.template_id=t.template_id
+                              WHERE t.status=1 AND t.deleted=0 AND t.is_current=1 AND t.dept_id IS NULL AND i.deleted=0
+                              GROUP BY i.product_id HAVING COUNT(*)=1) spec ON spec.product_id=p.product_id
                  WHERE p.is_quota_managed = 1 AND p.is_high_value = 0 AND p.is_cold_chain = 0
                    AND w.deleted = 0 AND w.status = 1
-                   AND (w.warehouse_type LIKE '%一级%' OR w.warehouse_type LIKE '%中心%')
+                   AND (w.warehouse_type = 'central' OR w.warehouse_type LIKE '%一级%' OR w.warehouse_type LIKE '%中心%')
                    AND p.deleted = 0 AND p.status = 1
-                   AND bal.available_qty > 0
-
-                """ + filters + " GROUP BY w.warehouse_id, p.product_id, ib.batch_id";
+                   AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)
+                   AND (bal.available_qty > 0 OR r.qty > 0)
+                """ + filters + " GROUP BY w.warehouse_id, p.product_id" + (summary ? "" : ", ib.batch_id");
         Long total = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM (" + query + ") stock", Long.class, args.toArray());
         args.add(page.size());
         args.add(page.offset());
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(query
-                + " ORDER BY p.product_name, w.warehouse_name, ib.expire_date, ib.batch_id LIMIT ? OFFSET ?", args.toArray());
+                + " ORDER BY p.product_name, w.warehouse_name, w.warehouse_id, p.product_id"
+                + (summary ? "" : ", ib.expire_date IS NULL, ib.expire_date, ib.batch_id")
+                + " LIMIT ? OFFSET ?", args.toArray());
         return PageResponse.of(rows, total == null ? 0L : total, page);
     }
 
@@ -169,7 +194,7 @@ public class PackingTaskService {
         }
         Long warehouseId = findWarehouseId(request.warehouseName());
         BigDecimal packageQuantity = com.hospital.spd.common.QuantityRules.positive((BigDecimal) template.get("quantity"), "包内数量");
-        new com.hospital.spd.masterdata.service.ProductTraceabilityPolicy(jdbcTemplate).requirePackageProduct(productId);
+        new com.hospital.spd.masterdata.service.ProductTraceabilityPolicy(jdbcTemplate).requirePackageProduct(productId, true);
         BigDecimal availableQty = availableLoose(warehouseId, productId);
         BigDecimal packableCount = availableQty
                 .divideToIntegralValue(packageQuantity)
@@ -234,10 +259,14 @@ public class PackingTaskService {
         if (!"pending_confirm".equals(String.valueOf(task.get("status")))) {
             throw new IllegalArgumentException("只有待确认的打包任务可以确认");
         }
-        new com.hospital.spd.masterdata.service.ProductTraceabilityPolicy(jdbcTemplate)
-                .requirePackageProduct(((Number) task.get("productId")).longValue());
+        requirePackingEligibility(task);
         Long warehouseId = ((Number) task.get("warehouseId")).longValue();
-        validateLockedReservations(((Number) task.get("taskId")).longValue(), (BigDecimal) task.get("plannedLooseQty"));
+        BigDecimal planned = (BigDecimal) task.get("plannedLooseQty");
+        BigDecimal expected = ((BigDecimal)task.get("packageCount")).multiply((BigDecimal)task.get("packageQuantity"));
+        if (expected.signum() <= 0 || expected.compareTo(planned) != 0) {
+            throw new IllegalStateException("计划散货数量与包数、包规不一致，请核对任务");
+        }
+        validateLockedReservations(((Number) task.get("taskId")).longValue(), planned);
         List<Map<String, Object>> consumed = consumeReservedLoose(((Number) task.get("taskId")).longValue());
         int packageCount = ((BigDecimal) task.get("packageCount")).intValueExact();
         List<BigDecimal> sourceRemaining = new ArrayList<>();
@@ -252,7 +281,7 @@ public class PackingTaskService {
             sourceIndex = insertLabelSources(labelId, consumed, sourceRemaining, sourceIndex,
                     (BigDecimal) task.get("packageQuantity"), warehouseId);
             quotaPricing.initializePackage(labelId, ((Number) task.get("productId")).longValue());
-            writePackageEvent(labelId, "pack_confirm", null, "pending_print", (BigDecimal) task.get("packageQuantity"), "pack confirmed and label waits for print");
+            support.writePackageEvent(jdbcTemplate, labelId, "pack_confirm", null, "pending_print", (BigDecimal) task.get("packageQuantity"), "pack confirmed and label waits for print");
             labels.add(labelNo);
         }
         int updated = jdbcTemplate.update("""
@@ -318,7 +347,7 @@ public class PackingTaskService {
                      WHERE task_id = ? AND status = 'consumed'
                     """, taskId);
         } else {
-            releaseReservations(taskId);
+            releaseReservations(taskId, "terminated");
             restoredLooseQty = (BigDecimal) task.get("reservedLooseQty");
         }
 
@@ -342,6 +371,7 @@ public class PackingTaskService {
             throw new IllegalArgumentException("只有待确认或需重算的打包任务可以重算");
         }
         Long taskId = ((Number) task.get("taskId")).longValue();
+        requirePackingEligibility(task);
         Long warehouseId = ((Number) task.get("warehouseId")).longValue();
         Long productId = ((Number) task.get("productId")).longValue();
         BigDecimal plannedLooseQty = (BigDecimal) task.get("plannedLooseQty");
@@ -377,13 +407,25 @@ public class PackingTaskService {
                 """, taskId);
     }
 
+    public List<Map<String, Object>> labelWarehouses() {
+        return jdbcTemplate.queryForList("""
+                SELECT w.warehouse_id AS warehouseId, w.warehouse_name AS warehouseName, w.warehouse_code AS warehouseCode
+                  FROM warehouse w WHERE EXISTS (SELECT 1 FROM quota_package_label l WHERE l.warehouse_id=w.warehouse_id)
+                 ORDER BY w.warehouse_name, w.warehouse_id
+                """);
+    }
+
     public Map<String, Object> labels(Map<String, String> params) {
         PageRequest pageReq = PageRequest.from(params);
         List<Object> args = new ArrayList<>();
         StringBuilder where = new StringBuilder("""
                  WHERE 1 = 1
-                   AND qpl.status NOT IN ('consumed', 'settled')
                 """);
+        if (!isBlank(params.get("warehouseId"))) {
+            where.append(" AND qpl.warehouse_id = ?");
+            args.add(Long.valueOf(params.get("warehouseId").trim()));
+        }
+        appendLike(where, args, "w.warehouse_name", params.get("warehouseName"));
         appendLike(where, args, "qpl.label_no", params.get("labelNo"));
         appendLike(where, args, "t.template_code", params.get("templateCode"));
         appendLike(where, args, "p.product_code", params.get("productCode"));
@@ -410,7 +452,7 @@ public class PackingTaskService {
         queryArgs.add(pageReq.size());
         queryArgs.add(pageReq.offset());
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
-                SELECT qpl.label_no AS labelNo, qpl.status, t.template_code AS templateCode,
+                SELECT qpl.label_no AS labelNo, qpl.status, qpl.warehouse_id AS warehouseId, t.template_code AS templateCode,
                        t.template_name AS templateName, w.warehouse_name AS warehouseName,
                        p.product_code AS productCode, p.product_name AS productName,
                        qpl.package_quantity AS packageQuantity, qpl.print_count AS printCount,
@@ -436,6 +478,11 @@ public class PackingTaskService {
 
     @Transactional
     public Map<String, Object> printLabel(String labelNo) {
+        return printLabel(labelNo, null);
+    }
+
+    @Transactional
+    public Map<String, Object> printLabel(String labelNo, Integer expectedPrintCount) {
         permissionGuard.require("quota-package-label:print");
         Map<String, Object> label;
         try {
@@ -449,6 +496,10 @@ public class PackingTaskService {
         } catch (org.springframework.dao.EmptyResultDataAccessException ex) {
             throw new IllegalArgumentException("定数包标签不存在");
         }
+        int recorded = ((Number) label.get("printCount")).intValue();
+        if (expectedPrintCount != null && recorded != expectedPrintCount) {
+            throw new IllegalArgumentException("打印次数已变化，请刷新标签后再操作");
+        }
         String statusBefore = String.valueOf(label.get("status"));
         if (!"pending_print".equals(statusBefore) && !"available".equals(statusBefore)) {
             throw new IllegalArgumentException("只有待打印或可用的定数包标签可以打印");
@@ -459,7 +510,7 @@ public class PackingTaskService {
                    SET status = 'available', print_count = print_count + 1, version = version + 1
                  WHERE label_id = ? AND status IN ('pending_print', 'available')
                 """, labelId);
-        writePackageEvent(labelId, "label_print", statusBefore, "available",
+        support.writePackageEvent(jdbcTemplate, labelId, "label_print", statusBefore, "available",
                 (BigDecimal) label.get("packageQuantity"), "print quota package label");
         traceFlowService.transitionLabel(labelId, "in_stock", "quota_pack_print", "定数包标签打印",
                 labelNo, null, null, "打印定数包唯一码标签", 20);
@@ -492,14 +543,7 @@ public class PackingTaskService {
             throw new IllegalArgumentException("只有可用的定数包标签可以解包");
         }
         Long labelId = ((Number) label.get("labelId")).longValue();
-        List<Map<String, Object>> sources = jdbcTemplate.queryForList("""
-                SELECT qpls.batch_id AS batchId, qpls.source_qty AS sourceQty, qpls.warehouse_id AS warehouseId
-                  FROM quota_package_label_source qpls
-                 WHERE qpls.label_id = ?
-                """, labelId);
-        if (sources.isEmpty()) {
-            throw new IllegalStateException("定数包标签缺少来源批次，不能解包");
-        }
+        List<Map<String, Object>> sources = QuotaPackageSources.lockedSources(jdbcTemplate, label);
         BigDecimal restoredLooseQty = BigDecimal.ZERO;
         for (Map<String, Object> source : sources) {
             Long warehouseId = ((Number) source.get("warehouseId")).longValue();
@@ -517,7 +561,7 @@ public class PackingTaskService {
                    SET status = 'void', version = version + 1
                  WHERE label_id = ? AND status = 'available'
                 """, labelId);
-        writePackageEvent(labelId, "unpack_to_loose", "available", "void", (BigDecimal) label.get("packageQuantity"),
+        support.writePackageEvent(jdbcTemplate, labelId, "unpack_to_loose", "available", "void", (BigDecimal) label.get("packageQuantity"),
                 reason);
         traceFlowService.transitionLabel(labelId, "unpacked", "quota_unpack", "定数包解包",
                 labelNo, null, null, reason, 30);
@@ -546,7 +590,7 @@ public class PackingTaskService {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
                 SELECT qpe.event_no AS eventNo, qpl.label_no AS labelNo, qpe.event_type AS eventType,
                        qpe.status_before AS statusBefore, qpe.status_after AS statusAfter,
-                       qpe.qty_change AS qtyChange, qpe.remark,
+                       qpe.qty_change AS qtyChange, qpe.remark, qpe.operator_id AS operatorId, qpe.operator_name AS operatorName,
                        DATE_FORMAT(qpe.event_time, '%Y-%m-%d %H:%i') AS eventTime
                   FROM quota_package_event qpe
                   LEFT JOIN quota_package_label qpl ON qpl.label_id = qpe.label_id
@@ -582,7 +626,11 @@ public class PackingTaskService {
                    AND bal.product_id = roi.product_id
                    AND bal.location_id IS NULL
                   JOIN product p ON p.product_id = roi.product_id
-                 WHERE ro.receiving_no = ? AND bal.available_qty > 0
+                  JOIN warehouse w ON w.warehouse_id=ro.warehouse_id AND w.status=1 AND w.deleted=0
+                   AND (w.warehouse_type='central' OR w.warehouse_type LIKE '%一级%' OR w.warehouse_type LIKE '%中心%')
+                 WHERE ro.receiving_no = ? AND bal.available_qty > 0 AND p.status=1 AND p.deleted=0
+                   AND p.is_quota_managed=1 AND p.is_high_value=0 AND p.is_cold_chain=0
+                   AND ib.product_id=p.product_id AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)
                  ORDER BY ib.expire_date IS NULL, ib.expire_date, ib.batch_id
                 """, receivingNo.trim());
     }
@@ -600,6 +648,7 @@ public class PackingTaskService {
         if (!"pending_confirm".equals(status) && !"need_recalculate".equals(status)) {
             throw new IllegalArgumentException("仅待确认或待重算的打包任务支持按验收单分配");
         }
+        requirePackingEligibility(task);
         Long warehouseId = ((Number) task.get("warehouseId")).longValue();
         Long productId = ((Number) task.get("productId")).longValue();
         Long taskId = ((Number) task.get("taskId")).longValue();
@@ -636,6 +685,9 @@ public class PackingTaskService {
                     UPDATE inventory_balance
                        SET available_qty = available_qty - ?, locked_qty = locked_qty + ?
                      WHERE balance_id = ? AND available_qty >= ?
+                       AND EXISTS (SELECT 1 FROM inventory_batch ib WHERE ib.batch_id=inventory_balance.batch_id
+                                   AND ib.product_id=inventory_balance.product_id
+                                   AND (ib.expire_date IS NULL OR ib.expire_date>=CURRENT_DATE))
                     """, allocate, allocate, balanceId, allocate);
             if (affected != 1) {
                 throw new IllegalArgumentException("验收单散货库存不足，分配失败");
@@ -659,15 +711,14 @@ public class PackingTaskService {
         if (allocatedTotal.remainder(packageQuantity).compareTo(BigDecimal.ZERO) != 0) {
             throw new IllegalArgumentException("分配数量必须是每包数量的整数倍（每包 " + packageQuantity + "）");
         }
-        BigDecimal addedPackages = allocatedTotal.divide(packageQuantity);
         BigDecimal currentReserved = (BigDecimal) task.get("reservedLooseQty");
         BigDecimal newReserved = currentReserved.add(allocatedTotal);
         jdbcTemplate.update("""
                 UPDATE quota_packing_task
-                   SET reserved_loose_qty = ?, planned_loose_qty = ?, package_count = package_count + ?,
+                   SET reserved_loose_qty = ?, planned_loose_qty = ?, package_count = ?,
                        status = 'pending_confirm'
                  WHERE task_id = ?
-                """, newReserved, newReserved, addedPackages, taskId);
+                """, newReserved, newReserved, newReserved.divide(packageQuantity), taskId);
         BigDecimal taskReserved = jdbcTemplate.queryForObject(
                 "SELECT reserved_loose_qty FROM quota_packing_task WHERE task_id = ?", BigDecimal.class, taskId);
         return Map.of(
@@ -705,7 +756,7 @@ public class PackingTaskService {
                   FROM quota_package_template t
                   JOIN quota_package_template_item ti ON ti.template_id = t.template_id
                   JOIN product p ON p.product_id = ti.product_id AND p.deleted = 0 AND p.status = 1
-                    AND p.is_high_value = 0 AND p.is_cold_chain = 0
+                    AND p.is_high_value = 0 AND p.is_cold_chain = 0 AND p.is_quota_managed = 1
                   LEFT JOIN manufacturer m ON m.manufacturer_id = p.manufacturer_id
                  WHERE t.template_code = ? AND t.status = 1 AND t.deleted = 0
                    AND t.is_current = 1 AND ti.deleted = 0
@@ -722,8 +773,8 @@ public class PackingTaskService {
                 SELECT warehouse_id
                  FROM warehouse
                  WHERE warehouse_name = ? AND deleted = 0 AND status = 1
-                   AND (warehouse_type LIKE '%一级%' OR warehouse_type LIKE '%中心%')
-                 LIMIT 1
+                   AND (warehouse_type = 'central' OR warehouse_type LIKE '%一级%' OR warehouse_type LIKE '%中心%')
+                 LIMIT 1 FOR SHARE
                 """, Long.class, warehouseName.trim());
         if (ids.isEmpty()) {
             throw new IllegalArgumentException("库房 " + warehouseName + " 不存在或已停用");
@@ -731,11 +782,22 @@ public class PackingTaskService {
         return ids.get(0);
     }
 
+    private void requirePackingEligibility(Map<String, Object> task) {
+        Long productId = ((Number) task.get("productId")).longValue();
+        new com.hospital.spd.masterdata.service.ProductTraceabilityPolicy(jdbcTemplate).requirePackageProduct(productId, true);
+        Long valid = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM warehouse WHERE warehouse_id=? AND deleted=0 AND status=1
+                  AND (warehouse_type='central' OR warehouse_type LIKE '%一级%' OR warehouse_type LIKE '%中心%') FOR SHARE
+                """, Long.class, task.get("warehouseId"));
+        if (valid == null || valid != 1) throw new IllegalArgumentException("打包库房已停用或不属于中心库");
+    }
+
     private BigDecimal availableLoose(Long warehouseId, Long productId) {
         BigDecimal value = jdbcTemplate.queryForObject("""
                 SELECT COALESCE(SUM(available_qty), 0)
-                  FROM inventory_balance
-                 WHERE warehouse_id = ? AND product_id = ?
+                  FROM inventory_balance bal JOIN inventory_batch ib ON ib.batch_id=bal.batch_id AND ib.product_id=bal.product_id
+                 WHERE bal.warehouse_id = ? AND bal.product_id = ? AND bal.available_qty > 0
+                   AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)
                 """, BigDecimal.class, warehouseId, productId);
         return value == null ? BigDecimal.ZERO : value;
     }
@@ -768,7 +830,11 @@ public class PackingTaskService {
                 SELECT qptr.reservation_id AS reservationId, qptr.reserved_qty AS reservedQty,
                        bal.locked_qty AS lockedQty
                   FROM quota_packing_task_reservation qptr
-                  JOIN inventory_balance bal ON bal.balance_id = qptr.balance_id
+                  JOIN inventory_balance bal ON bal.balance_id = qptr.balance_id AND bal.batch_id=qptr.batch_id
+                  JOIN quota_packing_task task ON task.task_id=qptr.task_id AND task.product_id=bal.product_id
+                       AND task.warehouse_id=bal.warehouse_id
+                  JOIN inventory_batch ib ON ib.batch_id=bal.batch_id AND ib.product_id=bal.product_id
+                       AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)
                  WHERE qptr.task_id = ? AND qptr.status = 'reserved'
                  ORDER BY qptr.reservation_id
                  FOR UPDATE
@@ -866,6 +932,10 @@ public class PackingTaskService {
     }
 
     private void releaseReservations(Long taskId) {
+        releaseReservations(taskId, "released");
+    }
+
+    private void releaseReservations(Long taskId, String nextStatus) {
         List<Map<String, Object>> reservations = jdbcTemplate.queryForList("""
                 SELECT reservation_id AS reservationId, balance_id AS balanceId, reserved_qty AS reservedQty
                   FROM quota_packing_task_reservation
@@ -874,8 +944,8 @@ public class PackingTaskService {
         for (Map<String, Object> reservation : reservations) {
             BigDecimal qty = (BigDecimal) reservation.get("reservedQty");
             support.releaseLockedToAvailable(((Number) reservation.get("balanceId")).longValue(), qty);
-            jdbcTemplate.update("UPDATE quota_packing_task_reservation SET status = 'released' WHERE reservation_id = ?",
-                    reservation.get("reservationId"));
+            jdbcTemplate.update("UPDATE quota_packing_task_reservation SET status = ? WHERE reservation_id = ?",
+                    nextStatus, reservation.get("reservationId"));
         }
     }
 
@@ -883,29 +953,43 @@ public class PackingTaskService {
         Long taskId = ((Number) task.get("taskId")).longValue();
         Long productId = ((Number) task.get("productId")).longValue();
         List<Map<String, Object>> labels = jdbcTemplate.queryForList("""
-                SELECT label_id AS labelId, label_no AS labelNo, status, package_quantity AS packageQuantity
+                SELECT label_id AS labelId, label_no AS labelNo, status, package_quantity AS packageQuantity,
+                       product_id AS productId, warehouse_id AS warehouseId
                   FROM quota_package_label
-                 WHERE task_id = ? AND status IN ('pending_print', 'available')
-                 ORDER BY label_id
+                 WHERE task_id = ? ORDER BY label_id FOR UPDATE
                 """, taskId);
+        if (((BigDecimal) task.get("packageCount")).compareTo(BigDecimal.valueOf(labels.size())) != 0) {
+            throw new IllegalStateException("任务标签数量不完整，不能终止");
+        }
+        Map<Long, List<Map<String, Object>>> checked = new java.util.LinkedHashMap<>();
+        for (var label : labels) {
+            if ("void".equals(label.get("status"))) continue;
+            if (!List.of("available","pending_print").contains(label.get("status"))
+                    || !Objects.equals(task.get("warehouseId"),label.get("warehouseId"))
+                    || !Objects.equals(task.get("productId"),label.get("productId"))
+                    || ((BigDecimal) task.get("packageQuantity")).compareTo((BigDecimal) label.get("packageQuantity")) != 0) {
+                throw new IllegalStateException("任务标签状态、商品、库房或包规异常，不能终止");
+            }
+            checked.put(((Number) label.get("labelId")).longValue(), QuotaPackageSources.lockedSources(jdbcTemplate, label));
+        }
         BigDecimal restoredLooseQty = BigDecimal.ZERO;
-        for (Map<String, Object> label : labels) {
+        for (var label : labels) {
+            if ("void".equals(label.get("status"))) continue;
             Long labelId = ((Number) label.get("labelId")).longValue();
             String statusBefore = String.valueOf(label.get("status"));
-            List<Map<String, Object>> sources = jdbcTemplate.queryForList("""
-                    SELECT batch_id AS batchId, source_qty AS sourceQty, warehouse_id AS warehouseId
-                      FROM quota_package_label_source
-                     WHERE label_id = ?
-                    """, labelId);
+            var sources = checked.get(labelId);
             for (Map<String, Object> source : sources) {
                 BigDecimal sourceQty = (BigDecimal) source.get("sourceQty");
-                support.receiveAvailable(((Number) source.get("warehouseId")).longValue(), productId,
+                Long eventId = support.receiveAvailable(((Number) source.get("warehouseId")).longValue(), productId,
                         ((Number) source.get("batchId")).longValue(), sourceQty,
                         "quota_terminate_in", "quota_packing_task", taskId, reason);
+                support.linkInventoryEventTraceCodes(eventId, List.of(
+                        new com.hospital.spd.common.service.InventoryEventCommand.TraceLink(
+                                traceFlowService.ensureTrace(labelId), "quota_package", sourceQty)));
                 restoredLooseQty = restoredLooseQty.add(sourceQty);
             }
             jdbcTemplate.update("UPDATE quota_package_label SET status = 'void', version = version + 1 WHERE label_id = ?", labelId);
-            writePackageEvent(labelId, "terminate_to_loose", statusBefore, "void",
+            support.writePackageEvent(jdbcTemplate, labelId, "terminate_to_loose", statusBefore, "void",
                     (BigDecimal) label.get("packageQuantity"), reason);
             traceFlowService.transitionLabel(labelId, "unpacked", "quota_unpack", "打包任务终止自动解包",
                     String.valueOf(task.get("taskNo")), null, null, reason, 30);
@@ -932,13 +1016,7 @@ public class PackingTaskService {
         return Objects.requireNonNull(keyHolder.getKey()).longValue();
     }
 
-    private void writePackageEvent(Long labelId, String eventType, String before, String after, BigDecimal qtyChange, String remark) {
-        jdbcTemplate.update("""
-                INSERT INTO quota_package_event (
-                  event_no, label_id, event_type, status_before, status_after, qty_change, remark
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, support.nextNo(QUOTA_PACKAGE_EVENT), labelId, eventType, before, after, qtyChange, remark);
-    }
+
 
     private static BigDecimal positiveWholeNumber(BigDecimal value, String message) {
         BigDecimal positiveValue = positive(value, message);

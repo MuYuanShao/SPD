@@ -2999,7 +2999,7 @@ ref="ocPickingQuotaPackageColSettingsPopRef"
                     <span class="ulc-th-text">定数包码</span>
                   </template>
                   <template #default="{ row }">
-                    <span class="ulc-wrap-text"><SpdButton variant="link" tone="primary" @click="openPackageDetail(row.labelNo)">
+                    <span class="ulc-wrap-text"><SpdButton class="package-detail-link" variant="link" tone="primary" @click="openPackageDetail(row.labelNo)">
                       {{ row.labelNo }}
                     </SpdButton></span>
                   </template>
@@ -5087,6 +5087,16 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   max-width: 640px;
 }
 
+
+.picking-panel .package-detail-link.spd-btn,
+button.package-detail-link.spd-btn {
+  max-width: 100%;
+  min-width: 0;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
 </style>
 
 <style scoped>

@@ -63,7 +63,7 @@ public class MobileDeliveryRepository {
                 SELECT q.label_id, q.label_no, COALESCE(t.unique_code, ''), q.status
                 FROM spd_delivery_package_binding b JOIN quota_package_label q ON q.label_id = b.label_id
                 LEFT JOIN udi_trace_code t ON t.trace_code_id = q.trace_code_id
-                WHERE b.delivery_id = ? AND b.recalled = 0 ORDER BY q.label_id
+                WHERE b.delivery_id = ? AND b.recalled = 0 AND b.returned = 0 ORDER BY q.label_id
                 """ + suffix, (rs, row) -> new CheckItem("package", rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4)), id));
         items.addAll(jdbc.query("""
                 SELECT t.trace_code_id, t.unique_code, COALESCE(t.udi_code, ''), t.current_status
@@ -73,12 +73,17 @@ public class MobileDeliveryRepository {
         // Read the immutable source allocations for this delivery, never the product's current stock batches.
         List<DeliveryBatch> batches=jdbc.query("""
                 SELECT db.batch_id,ib.system_batch_no,ib.production_batch_no,ib.production_date,ib.expire_date,SUM(db.quantity)
-                FROM spd_delivery_batch db LEFT JOIN inventory_batch ib ON ib.batch_id=db.batch_id
-                WHERE db.delivery_id=?
+                FROM (
+                    SELECT batch_id,quantity FROM spd_delivery_batch WHERE delivery_id=?
+                    UNION ALL
+                    SELECT r.batch_id,r.quantity FROM spd_delivery_reservation r
+                     WHERE r.delivery_id=? AND r.status='reserved'
+                       AND NOT EXISTS (SELECT 1 FROM spd_delivery_batch old WHERE old.delivery_id=r.delivery_id)
+                ) db LEFT JOIN inventory_batch ib ON ib.batch_id=db.batch_id
                 GROUP BY db.batch_id,ib.system_batch_no,ib.production_batch_no,ib.production_date,ib.expire_date
                 ORDER BY db.batch_id
                 """,(rs,row)->new DeliveryBatch(rs.getLong(1),rs.getString(2),rs.getString(3),
-                rs.getObject(4,java.time.LocalDate.class),rs.getObject(5,java.time.LocalDate.class),rs.getBigDecimal(6)),id);
+                rs.getObject(4,java.time.LocalDate.class),rs.getObject(5,java.time.LocalDate.class),rs.getBigDecimal(6)),id,id);
         return new Detail(tasks.get(0), List.copyOf(items),List.copyOf(batches));
     }
 }

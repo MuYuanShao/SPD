@@ -18,7 +18,7 @@ public class MobilePickingRepository {
     private final JdbcTemplate jdbc;
     private final DataScopeService scopes;
     private static final String PICKED = """
-            ((SELECT COALESCE(SUM(b.package_quantity),0) FROM spd_delivery_package_binding b WHERE b.requisition_item_id=i.item_id AND b.recalled=0)
+            ((SELECT COALESCE(SUM(b.package_quantity),0) FROM spd_delivery_package_binding b WHERE b.requisition_item_id=i.item_id AND b.recalled=0 AND b.returned=0)
              + (SELECT COUNT(*) FROM department_requisition_trace_code rt JOIN spd_delivery_trace_code dt ON dt.trace_code_id=rt.trace_code_id WHERE rt.requisition_item_id=i.item_id AND dt.recalled=0)
              + (SELECT COALESCE(SUM(d.quantity),0) FROM spd_delivery_order d WHERE d.requisition_item_id=i.item_id AND d.delivery_type='loose'))
             """;
@@ -130,7 +130,7 @@ public class MobilePickingRepository {
                       AND q.template_id=? AND t.version_no=? AND q.package_quantity=?
                       AND EXISTS (SELECT 1 FROM quota_package_template_item ti WHERE ti.template_id=q.template_id AND ti.product_id=q.product_id AND ti.deleted=0 AND ti.unit=?)
                       AND (q.label_no=? OR tc.unique_code=? OR tc.udi_code=?)
-                      AND NOT EXISTS(SELECT 1 FROM spd_delivery_package_binding b WHERE b.label_id=q.label_id)
+                      AND NOT EXISTS(SELECT 1 FROM spd_delivery_package_binding b WHERE b.label_id=q.label_id AND b.recalled=0 AND b.returned=0)
                     ORDER BY q.label_id
                     """+(lock?" FOR UPDATE":""),(rs,n)->new PickUnit("package",rs.getLong(1),rs.getString(2),rs.getString(3),rs.getBigDecimal(4)),
                     task.productId(),task.sourceWarehouseId(),data.templateId(),data.templateVersion(),task.packageQuantity(),task.packageUnit(),code,code,code);

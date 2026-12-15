@@ -10,6 +10,10 @@ export const taskStatusText: Record<string, string> = {
 export const labelStatusText: Record<string, string> = {
   pending_print: '待打印',
   available: '可用',
+  delivered: '配送中',
+  signed: '已签收',
+  consumed: '已消耗',
+  settled: '已结算',
   void: '已解包'
 }
 
@@ -32,7 +36,7 @@ export const quotaPackageSections = {
   },
   'packable-loose-snapshot': {
     title: '可打包散货快照',
-    subtitle: '查看当前可用于打包的散货批次、批次单价和可用数量。'
+    subtitle: '按库房和商品汇总有效散货、打包预占量和可打包包数，点击批次数查看明细。'
   }
 } as const
 

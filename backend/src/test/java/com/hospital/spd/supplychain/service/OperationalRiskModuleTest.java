@@ -133,11 +133,11 @@ class OperationalRiskModuleTest {
                         "looseQty", BigDecimal.ZERO, "packageQty", BigDecimal.valueOf(5),
                         "totalQty", BigDecimal.valueOf(5))));
         when(jdbcTemplate.queryForList(contains("FROM quota_package_label qpl"), eq(10L), eq(100L), eq(66L)))
-                .thenReturn(java.util.List.of(Map.of("labelId", 7L, "labelNo", "D001", "status", "available")));
-        when(jdbcTemplate.queryForList(contains("FROM quota_package_label_source WHERE label_id"), eq(7L)))
-                .thenReturn(java.util.List.of(Map.of("batchId", 66L, "sourceQty", BigDecimal.valueOf(5), "warehouseId", 10L)));
+                .thenReturn(java.util.List.of(Map.of("labelId", 7L, "labelNo", "D001", "status", "available",
+                        "warehouseId", 10L, "productId", 100L, "packageQuantity", BigDecimal.valueOf(5))));
+        when(jdbcTemplate.queryForList(contains("FROM quota_package_label_source qpls"), eq(7L)))
+                .thenReturn(java.util.List.of(Map.of("batchId", 66L, "sourceQty", BigDecimal.valueOf(5), "warehouseId", 10L, "batchProductId", 100L)));
         when(support.nextNo(DocumentKind.RECALL_EVENT)).thenReturn("ZH003");
-        when(support.nextNo(DocumentKind.QUOTA_PACKAGE_EVENT)).thenReturn("DS003");
         PurchaseOrderServiceTest.mockKeyHolderInsert(jdbcTemplate, 90L);
 
         module.createRecall(Map.of("businessType", "isolate", "scope", "all", "productCode", "PC001",
@@ -145,7 +145,7 @@ class OperationalRiskModuleTest {
 
         verify(support).receiveAvailable(10L, 100L, 66L, BigDecimal.valueOf(5),
                 "quota_unpack_in", "recall_event", 90L, "召回自动解包：批次召回");
-        verify(jdbcTemplate).update(contains("recall_unpack_to_loose"), eq("DS003"), eq(7L), eq("available"),
+        verify(support).writePackageEvent(eq(jdbcTemplate), eq(7L), eq("recall_unpack_to_loose"), eq("available"), eq("void"),
                 eq(BigDecimal.valueOf(5)), eq("召回自动解包：批次召回"));
     }
 }

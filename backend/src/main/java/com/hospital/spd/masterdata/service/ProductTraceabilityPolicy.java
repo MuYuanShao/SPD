@@ -41,12 +41,15 @@ public class ProductTraceabilityPolicy {
     }
 
     public void requirePackageProduct(long productId) {
+        requirePackageProduct(productId, false);
+    }
+
+    public void requirePackageProduct(long productId, boolean packing) {
         Long eligible = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM product WHERE product_id = ? AND deleted = 0 AND status = 1
-                  AND is_high_value = 0 AND is_cold_chain = 0 FOR SHARE
-                """, Long.class, productId);
+                  AND is_high_value = 0 AND is_cold_chain = 0""" + (packing ? " AND is_quota_managed = 1" : "") + " FOR SHARE", Long.class, productId);
         if (eligible == null || eligible != 1) {
-            throw new IllegalArgumentException("商品已停用或属于高值、冷链耗材，不能按普通定数包打包或消耗");
+            throw new IllegalArgumentException("商品已停用、未启用定数管理或属于高值、冷链耗材，不能按普通定数包打包或消耗");
         }
     }
 }

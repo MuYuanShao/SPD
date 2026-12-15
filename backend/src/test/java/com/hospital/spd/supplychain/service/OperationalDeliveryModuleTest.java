@@ -173,7 +173,6 @@ class OperationalDeliveryModuleTest {
                 eq(BigDecimal.class), eq(4L), eq(4L), eq(4L)))
                 .thenReturn(BigDecimal.ZERO);
         when(support.nextNo(DocumentKind.DELIVERY_ORDER)).thenReturn("PS001");
-        when(support.nextNo(DocumentKind.QUOTA_PACKAGE_EVENT)).thenReturn("DS001");
         when(jdbcTemplate.update(any(PreparedStatementCreator.class), any(KeyHolder.class)))
                 .thenAnswer(invocation -> {
                     KeyHolder keyHolder = invocation.getArgument(1);
@@ -303,7 +302,6 @@ class OperationalDeliveryModuleTest {
                         "batchId", 200L,
                         "sourceQty", BigDecimal.TEN, "traceCodeId", 88L
                 )));
-        when(support.nextNo(DocumentKind.QUOTA_PACKAGE_EVENT)).thenReturn("DS001");
         org.mockito.Mockito.lenient().when(jdbcTemplate.update(contains("UPDATE spd_delivery_order SET status = 'signed'"), eq(2L), eq("PS001")))
                 .thenReturn(1);
 
@@ -344,8 +342,8 @@ class OperationalDeliveryModuleTest {
                                 "sourceQty", BigDecimal.TEN, "traceCodeId", 88L),
                         Map.of("labelId", 9L, "productId", 100L, "batchId", 201L,
                                 "sourceQty", BigDecimal.TEN, "traceCodeId", 89L)));
-        when(support.nextNo(DocumentKind.QUOTA_PACKAGE_EVENT)).thenReturn("DS001");
         when(jdbcTemplate.update(contains("SET status = 'available'"), eq(9L))).thenReturn(1);
+        when(jdbcTemplate.update(contains("SET returned = 1"), eq(10L), eq(9L))).thenReturn(1);
         when(jdbcTemplate.update(contains("signed_quantity"), eq(BigDecimal.TEN), eq(2L), eq("PS001")))
                 .thenReturn(1);
 

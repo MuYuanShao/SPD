@@ -21,7 +21,6 @@ import java.util.Objects;
 
 import static com.hospital.spd.common.SqlHelper.nullIfBlank;
 import static com.hospital.spd.common.service.DocumentKind.DELIVERY_ORDER;
-import static com.hospital.spd.common.service.DocumentKind.QUOTA_PACKAGE_EVENT;
 
 /**
  * Owns delivery creation and signing inside Operational Closure.
@@ -426,7 +425,7 @@ public class OperationalDeliveryModule {
                      WHERE t.template_id = qpl.template_id AND t.version_no = dri.quota_template_version
                        AND ti.product_id = dri.product_id AND ti.deleted = 0 AND ti.unit = dri.quota_package_unit)
                    AND NOT EXISTS (
-                     SELECT 1 FROM spd_delivery_package_binding b WHERE b.label_id = qpl.label_id
+                     SELECT 1 FROM spd_delivery_package_binding b WHERE b.label_id = qpl.label_id AND b.recalled = 0 AND b.returned = 0
                    )
                    AND (w.warehouse_type LIKE '%一级%' OR w.warehouse_type LIKE '%中心%')
                 """);
@@ -490,7 +489,7 @@ public class OperationalDeliveryModule {
                 """, labelId);
         List<Map<String, Object>> bindings = jdbcTemplate.queryForList("""
                 SELECT d.delivery_no AS deliveryNo, d.requisition_no AS requisitionNo,
-                       b.package_quantity AS packageQuantity,
+                       b.package_quantity AS packageQuantity, b.returned, b.recalled,
                        DATE_FORMAT(d.create_time, '%Y-%m-%d %H:%i') AS createTime
                   FROM spd_delivery_package_binding b
                   JOIN spd_delivery_order d ON d.delivery_id = b.delivery_id
@@ -582,7 +581,7 @@ public class OperationalDeliveryModule {
                        SET status = 'delivered', version = version + 1
                      WHERE label_id = ? AND status = 'available'
                     """, labelId);
-            writePackageEvent(labelId, "delivery_out", "available", "delivered",
+            support.writePackageEvent(jdbcTemplate, labelId, "delivery_out", "available", "delivered",
                     packageQuantity.negate(), "picked for requisition " + requisitionNo + ", delivery " + deliveryNo);
             quotaPackageTraceFlowService.transitionLabel(labelId, "delivered", "delivery_out",
                     "定数包拣配出库", deliveryNo, warehouseName, deptName,
@@ -689,6 +688,13 @@ public class OperationalDeliveryModule {
         }
         if (updated != 1) {
             throw new IllegalArgumentException("配送单已被处理，请刷新后重试");
+        }
+        if (packageBindingCount != null && packageBindingCount > 0
+                && signedTotal.compareTo((BigDecimal) delivery.get("quantity")) < 0) {
+            jdbcTemplate.update("""
+                    UPDATE department_requisition SET status='partial_picked'
+                     WHERE requisition_no=? AND status='picked'
+                    """, delivery.get("requisitionNo"));
         }
         return Map.of("deliveryNo", deliveryNo, "status", "signed", "signedQuantity", signedTotal);
     }
@@ -889,7 +895,7 @@ public class OperationalDeliveryModule {
                 SELECT COUNT(*)
                   FROM spd_delivery_package_binding b
                   JOIN quota_package_label qpl ON qpl.label_id = b.label_id
-                 WHERE b.delivery_id = ? AND qpl.status = 'delivered' AND b.returned = 0
+                 WHERE b.delivery_id = ? AND qpl.status = 'delivered' AND b.recalled = 0 AND b.returned = 0
                 """, Integer.class, deliveryId);
         return count != null && count > 0;
     }
@@ -944,14 +950,16 @@ public class OperationalDeliveryModule {
                     UPDATE quota_package_label SET status = 'available', version = version + 1
                      WHERE label_id = ? AND status = 'delivered'
                     """, labelId);
-            if (returned == 1) {
-                jdbcTemplate.update("UPDATE spd_delivery_package_binding SET returned = 1 WHERE delivery_id = ? AND label_id = ?",
-                        deliveryId, labelId);
-                writePackageEvent(labelId, "delivery_partial_return", "delivered", "available",
-                        packageQuantity.negate(), "delivery " + deliveryNo + " partial signing returned package to center");
-                quotaPackageTraceFlowService.transitionLabel(labelId, "available", "delivery_partial_return",
-                        "部分签收退回一级库", deliveryNo, null, null, "未签定数包退回一级库", 55);
+            if (returned != 1 || jdbcTemplate.update("""
+                    UPDATE spd_delivery_package_binding SET returned = 1
+                     WHERE delivery_id = ? AND label_id = ? AND returned = 0 AND recalled = 0
+                    """, deliveryId, labelId) != 1) {
+                throw new IllegalStateException("退回定数包的状态已变化，请刷新重试");
             }
+            support.writePackageEvent(jdbcTemplate, labelId, "delivery_partial_return", "delivered", "available",
+                    packageQuantity.negate(), "delivery " + deliveryNo + " partial signing returned package to center");
+            quotaPackageTraceFlowService.transitionLabel(labelId, "available", "delivery_partial_return",
+                    "部分签收退回一级库", deliveryNo, null, null, "未签定数包退回一级库", 55);
         }
         List<Map<String, Object>> sources = jdbcTemplate.queryForList("""
                 SELECT b.label_id AS labelId, b.product_id AS productId,
@@ -992,7 +1000,7 @@ public class OperationalDeliveryModule {
         for (Long labelId : signedLabelIds) {
             jdbcTemplate.update("UPDATE quota_package_label SET warehouse_id = ?, status = 'signed', version = version + 1 WHERE label_id = ? AND status = 'delivered'",
                     destinationWarehouseId, labelId);
-            writePackageEvent(labelId, "delivery_sign", "delivered", "signed", BigDecimal.ZERO,
+            support.writePackageEvent(jdbcTemplate, labelId, "delivery_sign", "delivered", "signed", BigDecimal.ZERO,
                     "delivery " + deliveryNo + " signed into department warehouse");
             quotaPackageTraceFlowService.completeSign(labelId, deliveryNo);
         }
@@ -1045,7 +1053,7 @@ public class OperationalDeliveryModule {
                 SELECT (
                     SELECT COALESCE(SUM(package_quantity), 0)
                       FROM spd_delivery_package_binding
-                     WHERE requisition_item_id = ? AND recalled = 0
+                     WHERE requisition_item_id = ? AND recalled = 0 AND returned = 0
                   ) + (
                     SELECT COUNT(*)
                       FROM department_requisition_trace_code rt
@@ -1148,7 +1156,7 @@ public class OperationalDeliveryModule {
                     SELECT requisition_item_id, SUM(picked_qty) AS picked_qty
                       FROM (
                         SELECT requisition_item_id, SUM(package_quantity) AS picked_qty
-                          FROM spd_delivery_package_binding WHERE recalled = 0
+                          FROM spd_delivery_package_binding WHERE recalled = 0 AND returned = 0
                          GROUP BY requisition_item_id
                         UNION ALL
                         SELECT rt.requisition_item_id, COUNT(*) AS picked_qty
@@ -1172,13 +1180,7 @@ public class OperationalDeliveryModule {
                 """, remaining != null && remaining.compareTo(BigDecimal.ZERO) <= 0 ? "picked" : "partial_picked", requisitionId);
     }
 
-    private void writePackageEvent(Long labelId, String eventType, String before, String after, BigDecimal qtyChange, String remark) {
-        jdbcTemplate.update("""
-                INSERT INTO quota_package_event (
-                  event_no, label_id, event_type, status_before, status_after, qty_change, remark
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, support.nextNo(QUOTA_PACKAGE_EVENT), labelId, eventType, before, after, qtyChange, remark);
-    }
+
 
     private Map<String, Object> findProduct(String productCode) {
         return jdbcTemplate.queryForMap("""

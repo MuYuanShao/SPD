@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onActivated, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
 import { Teleport } from 'vue'
+import { fetchLabelWarehouses, fetchPackableLooseStock, fetchQuotaTemplates } from '../../api/quotaPackages'
 import { packageReferencePrice } from '../../utils/quotaPackagePricing'
 import { useRoute, useRouter } from 'vue-router'
 import { ElDialog, ElOption, ElSelect } from 'element-plus'
@@ -112,6 +113,8 @@ const packingCreateOpen = ref(false)
 const safetyImporting = ref(false)
 
 const query = reactive({
+  warehouseId: '',
+  labelStatus: '',
   warehouseName: '',
   taskNo: '',
   eventNo: '',
@@ -405,13 +408,15 @@ const labelStat = computed(() => {
 
 /** 是否填写了标签查询条件（用于禁用「重置」） */
 const hasLabelQuery = computed(() =>
-  ['labelNo', 'templateCode', 'productCode', 'productName', 'deptName'].some((key) =>
+  ['labelNo', 'templateCode', 'productCode', 'productName', 'deptName', 'warehouseId', 'labelStatus'].some((key) =>
     String((query as Record<string, unknown>)[key] ?? '').trim()
   )
 )
 
 /** 清空标签查询条件并重新加载 */
 function resetLabelQuery() {
+  query.warehouseId = ''
+  query.labelStatus = ''
   query.labelNo = ''
   query.templateCode = ''
   query.productCode = ''
@@ -1200,15 +1205,15 @@ const QUOTASNAPSHOT_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'warehouseName', label: '库房', width: 150, visible: true, weight: 4, minWidth: 110, maxWidth: 240 },
   { key: 'productCode', label: '商品编码', width: 150, visible: true, weight: 3, minWidth: 120, maxWidth: 210 },
   { key: 'productName', label: '商品名称', width: 190, visible: true, weight: 6, minWidth: 130, maxWidth: 320 },
-  { key: 'systemBatchNo', label: '系统批次', width: 150, visible: true, weight: 4, minWidth: 110, maxWidth: 240 },
-  { key: 'productionBatchNo', label: '生产批号', width: 140, visible: true, weight: 4, minWidth: 110, maxWidth: 230 },
-  { key: 'expireDate', label: '有效期', width: 140, visible: true, weight: 3, minWidth: 110, maxWidth: 200 },
-  { key: 'batchUnitPrice', label: '批次单价', width: 120, visible: true, weight: 2, minWidth: 90, maxWidth: 160 },
+  { key: 'batchCount', label: '批次明细', width: 120, visible: true, weight: 2, minWidth: 95, maxWidth: 150 },
+  { key: 'reservedQty', label: '打包预占量', width: 130, visible: true, weight: 2, minWidth: 110, maxWidth: 160 },
+  { key: 'packageQuantity', label: '每包数量', width: 120, visible: true, weight: 2, minWidth: 100, maxWidth: 160 },
+  { key: 'packableCount', label: '可打包包数', width: 130, visible: true, weight: 2, minWidth: 110, maxWidth: 160 },
   { key: 'availableQty', label: '可用数量', width: 120, visible: true, weight: 2, minWidth: 90, maxWidth: 160, fill: true }
 ]
 
 const quotaSnapshotCols = useListColumns({
-  storageKey: 'spd-quota-snapshot-cols-v1',
+  storageKey: 'spd-quota-snapshot-cols-v2',
   defaults: QUOTASNAPSHOT_COL_DEFAULTS,
   fitMode: 'hybrid',
   reservedWidth: 0
@@ -1234,9 +1239,79 @@ const quotaSnapshotColSettingsPop = useColSettingsPopover({
   popRef: quotaSnapshotColSettingsPopRef
 })
 
+const labelWarehouses = ref<Awaited<ReturnType<typeof fetchLabelWarehouses>>>([])
+watch(() => route.params.code, async code => {
+  if (code !== 'quota-label-unpack') return
+  try {
+    labelWarehouses.value = await fetchLabelWarehouses()
+  } catch {
+    notifyErrorShared('标签库房加载失败，请刷新后重试')
+  }
+}, { immediate: true })
+
+const inspectionOpen = ref(false)
+const inspection = reactive({ history: false, title: '', page: 1, total: 0, loading: false })
+const inspectionRows = ref<unknown[]>([])
+let inspectionParams: Record<string, string> = {}
+let inspectionRequest = 0
+
+function openInspection(kind: 'batch' | 'history', row: Record<string, unknown>) {
+  inspection.history = kind === 'history'
+  inspection.title = inspection.history ? `模板历史版本 · ${row.templateCode}` : `${row.warehouseName} · ${row.productName}`
+  inspectionParams = inspection.history ? { historyCode: String(row.templateCode) }
+    : { warehouseId: String(row.warehouseId), productId: String(row.productId) }
+  inspectionOpen.value = true
+  void loadInspection(1)
+}
+
+async function loadInspection(page: number) {
+  const token = ++inspectionRequest
+  inspection.loading = true
+  inspectionRows.value = []
+  inspection.page = page
+  try {
+    const params = { ...inspectionParams, page: String(page), size: '20' }
+    const data = inspection.history ? await fetchQuotaTemplates(params) : await fetchPackableLooseStock(params)
+    if (token !== inspectionRequest) return
+    inspectionRows.value = data.rows
+    inspection.total = data.total
+  } catch {
+    if (token === inspectionRequest) notifyErrorShared('明细加载失败，请重试')
+  } finally {
+    if (token === inspectionRequest) inspection.loading = false
+  }
+}
 </script>
 
 <template><section class="md-partner-page quota-package-page spd-unified-list">
+    <ElDialog v-model="inspectionOpen" :title="inspection.title" width="min(900px, 95vw)" append-to-body destroy-on-close>
+      <el-table :data="inspectionRows" v-loading="inspection.loading" max-height="52vh" border>
+        <template v-if="inspection.history">
+          <el-table-column prop="versionNo" label="版本" width="80" />
+          <el-table-column prop="templateName" label="模板名称" min-width="160" />
+          <el-table-column prop="quantity" label="每包数量" />
+          <el-table-column prop="unit" label="单位" />
+          <el-table-column label="版本状态"><template #default="{ row }">{{ Number(row.currentVersion) ? row.status : '历史版本' }}</template></el-table-column>
+          <el-table-column prop="createTime" label="创建时间" width="170" />
+        </template>
+        <template v-else>
+          <el-table-column prop="systemBatchNo" label="系统批次" min-width="150" />
+          <el-table-column prop="productionBatchNo" label="生产批号" min-width="130" />
+          <el-table-column prop="expireDate" label="有效期" width="120">
+            <template #default="{ row }">
+              <span class="snp-expire" :class="expiryTone(row.expireDate)" :title="expiryTitle(row.expireDate)">{{ row.expireDate || '未标注' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="batchUnitPrice" label="批次单价">
+            <template #default="{ row }">{{ formatSnapshotPrice(row.batchUnitPrice) }}</template>
+          </el-table-column>
+          <el-table-column prop="reservedQty" label="打包预占量" />
+          <el-table-column prop="availableQty" label="可用数量" />
+        </template>
+      </el-table>
+      <el-pagination v-if="inspection.total > 20" :total="inspection.total" :page-size="20" :current-page="inspection.page"
+        layout="total, prev, pager, next" @current-change="loadInspection" />
+    </ElDialog>
     <!-- 全局横幅已移除：所有操作反馈统一走通用消息接口（Element Plus ElMessage，失败/警告）
          或当前子菜单的就地提示条（成功），不会跨菜单残留。
          请求失败同样以消息弹层抛出，不再渲染 .pt-load-error 内联错误面板。 -->
@@ -1399,7 +1474,9 @@ ref="quotaTemplateColSettingsPopRef"
                   <span class="ulc-th-text">模板编码</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-wrap-text tpl-code">{{ row.templateCode }}</span>
+                  <button class="ulc-action tpl-code" type="button" title="查看模板历史版本" @click="openInspection('history', row)">
+                    {{ row.templateCode }} · 历史
+                  </button>
                 </template>
               </el-table-column>
               <el-table-column
@@ -2385,8 +2462,21 @@ ref="quotaPackingTaskColSettingsPopRef"
             <span>科室</span>
             <input v-model="query.deptName" placeholder="模糊查询科室" />
           </label>
+          <label class="lbl-field">
+            <span>库房</span>
+            <ElSelect v-model="query.warehouseId" filterable clearable placeholder="全部库房" aria-label="标签库房">
+              <ElOption v-for="w in labelWarehouses" :key="w.warehouseId" :value="String(w.warehouseId)"
+                :label="w.warehouseName + '（' + w.warehouseCode + '）'" />
+            </ElSelect>
+          </label>
+          <label class="lbl-field">
+            <span>标签状态</span>
+            <ElSelect v-model="query.labelStatus" clearable placeholder="全部状态" aria-label="标签状态">
+              <ElOption v-for="(name, value) in labelStatusText" :key="value" :value="value" :label="name" />
+            </ElSelect>
+          </label>
           <div class="lbl-filter-actions">
-            <SpdButton label="查询" tone="primary" :disabled="loading" @click="loadData">
+            <SpdButton label="查询" tone="primary" :disabled="loading" @click="quotaPagination.labels.page = 1; loadData()">
           <template #icon><Search :size="16" /></template>
         </SpdButton>
             <SpdButton label="重置" tone="neutral" :disabled="loading || !hasLabelQuery" @click="resetLabelQuery">
@@ -2799,6 +2889,9 @@ ref="quotaLabelEventColSettingsPopRef"
                   <span v-else class="evt-sub">无变化</span>
                 </template>
               </el-table-column>
+              <el-table-column prop="operatorName" label="操作账号" min-width="130">
+                <template #default="{ row }">{{ row.operatorName || '历史未记录' }}</template>
+              </el-table-column>
               <el-table-column
                 column-key="eventTime"
                 v-if="isQuotaLabelEventColVisible('eventTime')"
@@ -2855,11 +2948,11 @@ ref="quotaLabelEventColSettingsPopRef"
           </div>
           <div class="snp-stats">
             <div class="snp-stat">
-              <span class="snp-stat-label">本页批次</span>
+              <span class="snp-stat-label">本页库房商品</span>
               <strong class="snp-stat-value">{{ candidates.length }}</strong>
             </div>
             <div class="snp-stat">
-              <span class="snp-stat-label">累计批次</span>
+              <span class="snp-stat-label">库房商品总数</span>
               <strong class="snp-stat-value">{{ quotaPagination.candidates.total }}</strong>
             </div>
             <div class="snp-stat">
@@ -2945,32 +3038,11 @@ ref="quotaSnapshotColSettingsPopRef"
                     </span>
                   </template>
 
-                  <template v-else-if="snapColumn.key === 'systemBatchNo'">
-                    <span class="ulc-wrap-text snp-batch">{{ row.systemBatchNo || '-' }}</span>
+                  <template v-else-if="snapColumn.key === 'batchCount'">
+                    <button type="button" class="ulc-action" @click="openInspection('batch', row)">{{ row.batchCount }} 个批次</button>
                   </template>
-
-                  <template v-else-if="snapColumn.key === 'expireDate'">
-                    <span
-                      v-if="row.expireDate"
-                      class="ulc-wrap-text snp-expire"
-                      :class="expiryTone(row.expireDate)"
-                      :title="expiryTitle(row.expireDate)"
-                    >
-                      {{ row.expireDate }}
-                    </span>
-                    <span v-else class="snp-sub">-</span>
-                  </template>
-
-                  <template v-else-if="snapColumn.key === 'batchUnitPrice'">
-                    <span class="ulc-wrap-text ulc-number snp-price">¥ {{ formatSnapshotPrice(row.batchUnitPrice) }}</span>
-                  </template>
-
                   <template v-else-if="snapColumn.key === 'availableQty'">
                     <span class="ulc-wrap-text ulc-number snp-qty">{{ formatSnapshotQty(row.availableQty) }}</span>
-                  </template>
-
-                  <template v-else-if="snapColumn.key === 'productionBatchNo'">
-                    <span class="ulc-wrap-text snp-mono">{{ row.productionBatchNo || '-' }}</span>
                   </template>
 
                   <template v-else>
@@ -3136,6 +3208,7 @@ ref="quotaSafetyColSettingsPopRef"
                     {{ row.templateCode }}
                   </span>
                   <span v-else class="saf-sub">未指定</span>
+                  <span v-if="Number(row.needsReview)" class="saf-sub">请复核模板版本及包规</span>
                 </template>
               </el-table-column>
               <el-table-column
@@ -4282,7 +4355,7 @@ ref="quotaSafetyColSettingsPopRef"
 /* ---------- 筛选条 ---------- */
 .lbl-filter {
   display: grid;
-  grid-template-columns: repeat(5, minmax(120px, 1fr)) auto;
+  grid-template-columns: repeat(4, minmax(120px, 1fr));
   gap: 8px;
   align-items: end;
   border: 1px solid var(--lbl-border-soft);

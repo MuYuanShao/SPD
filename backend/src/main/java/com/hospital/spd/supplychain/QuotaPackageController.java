@@ -128,6 +128,11 @@ public class QuotaPackageController {
                 request.receivingNo(), request.quantity()));
     }
 
+    @GetMapping("/labels/warehouses")
+    public ApiResponse<List<Map<String, Object>>> labelWarehouses() {
+        return ApiResponse.ok(packingTaskService.labelWarehouses());
+    }
+
     @GetMapping("/labels")
     public ApiResponse<Map<String, Object>> labels(@RequestParam Map<String, String> params) {
         return ApiResponse.ok(packingTaskService.labels(params));
@@ -140,8 +145,9 @@ public class QuotaPackageController {
     }
 
     @PutMapping("/labels/{labelNo}/print")
-    public ApiResponse<Map<String, Object>> printLabel(@PathVariable String labelNo) {
-        return ApiResponse.ok(packingTaskService.printLabel(labelNo));
+    public ApiResponse<Map<String, Object>> printLabel(@PathVariable String labelNo,
+            @RequestParam int expectedPrintCount) {
+        return ApiResponse.ok(packingTaskService.printLabel(labelNo, expectedPrintCount));
     }
 
     @GetMapping("/events")

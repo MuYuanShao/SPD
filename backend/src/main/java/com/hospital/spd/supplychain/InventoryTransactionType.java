@@ -39,7 +39,7 @@ public enum InventoryTransactionType {
                 && (warehouseType.contains("一级") || warehouseType.contains("中心"))) return PRIMARY_OUT;
         if ("quota_pack_out".equals(eventType)) return QUOTA_PACK_IN;
         if ("quota_unpack_in".equals(eventType) || "quota_terminate_in".equals(eventType)) return QUOTA_UNPACK;
-        if ("high_value_billing_deduct".equals(eventType) || "department_consumption_out".equals(eventType)
+        if ("high_value_binding_deduct".equals(eventType) || "high_value_billing_deduct".equals(eventType) || "department_consumption_out".equals(eventType)
                 || "delivery_loose_out".equals(eventType) || "recall_isolate".equals(eventType)
                 || "stocktaking_loss".equals(eventType)) {
             if (warehouseType == null || warehouseType.contains("一级") || warehouseType.contains("中心")) {

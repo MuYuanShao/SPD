@@ -57,17 +57,11 @@ class HighValueTraceFlowServiceTest {
     }
 
     @Test
-    void patientBindingWritesStableIdentityAndTraceEvent() {
-        when(jdbcTemplate.queryForMap(contains("ibtc.lifecycle_status"), eq("20260723000001")))
-                .thenReturn(Map.of("traceCodeId", 1L, "uniqueCode", "20260723000001", "batchId", 10L,
-                        "lifecycleStatus", "signed"));
-        when(support.nextNo(DocumentKind.UDI_TRACE_EVENT)).thenReturn("UT20260723000001");
-
-        Map<String, Object> result = service.bindPatient(Map.of(
-                "uniqueCode", "20260723000001", "patientNo", "ZY001", "deptName", "骨科"));
-
-        assertThat(result).containsEntry("status", "patient_bound");
-        verify(jdbcTemplate).update(contains("INSERT INTO udi_trace_patient_binding"), any(Object[].class));
-        verify(jdbcTemplate).update(contains("INSERT INTO udi_trace_event"), any(Object[].class));
+    void ambiguousUdiCannotDeductOrBind() {
+        when(jdbcTemplate.queryForList(contains("ibtc.lifecycle_status"), any(Object[].class)))
+                .thenReturn(List.of(Map.of("traceCodeId",1L), Map.of("traceCodeId",2L)));
+        assertThatThrownBy(() -> service.bindPatient(Map.of("udiCode","UDI","patientNo","ZY001")))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("唯一");
+        verifyNoInteractions(support);
     }
 }

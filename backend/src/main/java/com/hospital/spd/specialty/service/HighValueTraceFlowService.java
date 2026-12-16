@@ -2,6 +2,7 @@ package com.hospital.spd.specialty.service;
 
 import com.hospital.spd.common.OperatorContextProvider;
 import com.hospital.spd.supplychain.service.SettlementPointService;
+import com.hospital.spd.supplychain.service.DepartmentRequisitionAccessService;
 import com.hospital.spd.supplychain.SupplyChainSupport;
 import com.hospital.spd.common.service.InventoryEventCommand;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -24,8 +25,20 @@ public class HighValueTraceFlowService {
     private final SupplyChainSupport support;
     private final OperatorContextProvider operatorContextProvider;
 
+    private final SettlementPointService settlement;
+    private final DepartmentRequisitionAccessService access;
+
+    public HighValueTraceFlowService(JdbcTemplate jdbc, SupplyChainSupport stock, OperatorContextProvider operators) {
+        this(jdbc, stock, operators, new SettlementPointService(jdbc, stock),
+                new DepartmentRequisitionAccessService(jdbc, operators));
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public HighValueTraceFlowService(JdbcTemplate jdbcTemplate, SupplyChainSupport support,
-                                     OperatorContextProvider operatorContextProvider) {
+                                     OperatorContextProvider operatorContextProvider, SettlementPointService settlement,
+                                     DepartmentRequisitionAccessService access) {
+        this.settlement = settlement;
+        this.access = access;
         this.jdbcTemplate = jdbcTemplate;
         this.support = support;
         this.operatorContextProvider = operatorContextProvider;
@@ -262,41 +275,70 @@ public class HighValueTraceFlowService {
         return amount;
     }
 
+    @Transactional
     public Map<String, Object> bindPatient(Map<String, Object> body) {
-        String uniqueCode = required(body, "uniqueCode");
         String patientNo = required(body, "patientNo");
-        String departmentName = text(body.get("deptName"));
-        String locationName = text(body.get("roomName"));
-        String patientNameMasked = text(body.get("patientNameMasked"));
-        Map<String, Object> row = jdbcTemplate.queryForMap("""
+        String unique = java.util.Objects.toString(body.get("uniqueCode"),"").trim();
+        String udi = java.util.Objects.toString(body.get("udiCode"),"").trim();
+        if (unique.isBlank() && udi.isBlank()) throw new IllegalArgumentException("请扫描高值唯一码或UDI码");
+        String masked = text(body.get("patientNameMasked"));
+        String room = text(body.get("roomName"));
+        String sql = """
                 SELECT tc.trace_code_id AS traceCodeId, tc.unique_code AS uniqueCode, ibtc.batch_id AS batchId,
-                       ibtc.lifecycle_status AS lifecycleStatus
+                       ibtc.lifecycle_status AS lifecycleStatus, tc.patient_no AS patientNo,
+                       ibtc.current_warehouse_id AS warehouseId, ib.product_id AS productId,
+                       w.dept_id AS deptId, d.dept_name AS deptName, ib.settlement_mode AS mode
                   FROM udi_trace_code tc
-                  JOIN inventory_batch_trace_code ibtc ON ibtc.trace_code_id = tc.trace_code_id
-                 WHERE tc.unique_code = ? AND tc.trace_scope = 'high_value'
-                 FOR UPDATE
-                """, uniqueCode);
+                  JOIN inventory_batch_trace_code ibtc ON ibtc.trace_code_id=tc.trace_code_id
+                  JOIN inventory_batch ib ON ib.batch_id=ibtc.batch_id
+                  JOIN warehouse w ON w.warehouse_id=ibtc.current_warehouse_id AND w.deleted=0 AND w.status=1
+                  JOIN sys_dept d ON d.dept_id=w.dept_id AND d.deleted=0 AND d.status=1
+                 WHERE tc.trace_scope='high_value' AND (?='' OR tc.unique_code=?)
+                   AND (?='' OR tc.udi_code=?) LIMIT 2
+                """;
+        var candidates = jdbcTemplate.queryForList(sql, unique, unique, udi, udi);
+        if (candidates.size()!=1) throw new IllegalArgumentException("未定位唯一科室在库实例，请核对唯一码和UDI码");
+        long product = ((Number)candidates.get(0).get("productId")).longValue();
+        jdbcTemplate.queryForObject("SELECT product_id FROM product WHERE product_id=? FOR UPDATE",Long.class,product);
+        var locked = jdbcTemplate.queryForList(sql+" FOR UPDATE", unique, unique, udi, udi);
+        if (locked.size()!=1 || !locked.get(0).get("traceCodeId").equals(candidates.get(0).get("traceCodeId"))
+                || ((Number)locked.get(0).get("productId")).longValue()!=product)
+            throw new IllegalArgumentException("实例已变化，请重新扫描");
+        var row = locked.get(0);
+        access.requireDepartment(((Number)row.get("deptId")).longValue());
+        String dept = String.valueOf(row.get("deptName"));
+        if (text(body.get("deptName"))!=null && !dept.equals(text(body.get("deptName"))))
+            throw new IllegalArgumentException("绑定科室与实例所在库房不符");
         String status = String.valueOf(row.get("lifecycleStatus"));
-        if (!List.of("signed", "in_stock", "requisitioned").contains(status)) {
-            throw new IllegalArgumentException("唯一码当前状态不允许绑定患者：" + status);
-        }
-        Long traceCodeId = ((Number) row.get("traceCodeId")).longValue();
-        insertPatientBinding(traceCodeId, patientNo, patientNameMasked, departmentName, locationName);
         TraceUnit unit = unit(row);
-        transition(unit, null, "patient_bound", "patient_binding", "绑定患者", patientNo,
-                locationName, departmentName, "高值耗材唯一码绑定患者", 60);
-        updatePatient(traceCodeId, patientNo, patientNameMasked);
-        return Map.of("uniqueCode", uniqueCode, "patientNo", patientNo, "status", "patient_bound");
+        if (List.of("bound_deducted","bound_settled").contains(status) && patientNo.equals(row.get("patientNo")))
+            return Map.of("uniqueCode",row.get("uniqueCode"),"patientNo",patientNo,"status",status,"idempotent",true);
+        if (!List.of("signed","in_stock").contains(status) || !"actual_sale".equals(row.get("mode"))
+                || (text(row.get("patientNo"))!=null && !patientNo.equals(row.get("patientNo"))))
+            throw new IllegalArgumentException("唯一码状态、患者或结算方式不允许绑定");
+        Long trace = unit.traceCodeId();
+        Long warehouse = ((Number)row.get("warehouseId")).longValue();
+        var deduction = support.consumeSpecificBatchEvent(warehouse,product,unit.batchId(),BigDecimal.ONE,
+                "high_value_binding_deduct","high_value_binding",trace,"高值患者绑定扣库");
+        support.linkInventoryEventTraceCodes(deduction.eventId(),List.of(
+                new InventoryEventCommand.TraceLink(trace,"high_value_unit",BigDecimal.ONE)));
+        insertPatientBinding(trace,patientNo,masked,dept,room);
+        transition(unit,null,"bound_deducted","patient_binding","绑定患者并扣库",patientNo,room,dept,"按所在库扣减一件",60);
+        updatePatient(trace,patientNo,masked);
+        var bills = settlement.generateForPatientBinding(trace,unit.batchId(),deduction.eventId());
+        if (bills.isEmpty()) throw new IllegalArgumentException("缺少有效供应商或已结算，绑定已回滚");
+        support.writeAudit("high_value_binding","bind",trace,String.valueOf(row.get("uniqueCode")),"绑定患者并扣库");
+        return Map.of("uniqueCode",row.get("uniqueCode"),"patientNo",patientNo,"status","bound_deducted","settlements",bills);
     }
 
     public void markSettled(Long traceCodeId, String settlementNo) {
         if (traceCodeId == null) return;
         Map<String, Object> row = jdbcTemplate.queryForMap("""
-                SELECT tc.trace_code_id AS traceCodeId, tc.unique_code AS uniqueCode, ibtc.batch_id AS batchId
+                SELECT tc.trace_code_id AS traceCodeId, tc.unique_code AS uniqueCode, ibtc.batch_id AS batchId, ibtc.lifecycle_status AS lifecycleStatus
                   FROM udi_trace_code tc JOIN inventory_batch_trace_code ibtc ON ibtc.trace_code_id = tc.trace_code_id
                  WHERE tc.trace_code_id = ? FOR UPDATE
                 """, traceCodeId);
-        transition(unit(row), null, "settled", "settlement_confirm", "结算确认", settlementNo,
+        transition(unit(row), null, "bound_deducted".equals(row.get("lifecycleStatus")) ? "bound_settled" : "settled", "settlement_confirm", "结算确认", settlementNo,
                 null, null, "高值耗材唯一码完成供应商结算", 90);
     }
 

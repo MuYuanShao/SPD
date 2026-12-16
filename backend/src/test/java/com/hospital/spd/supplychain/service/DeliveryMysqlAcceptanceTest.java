@@ -152,6 +152,145 @@ class DeliveryMysqlAcceptanceTest {
         assertThat(stock(targetId).intValueExact()).isIn(2,3);
     }
 
+    private long highValueAt(long warehouse) {
+        settleOnDepartmentConsumption();
+        jdbc.update("UPDATE inventory_batch SET settlement_mode='actual_sale' WHERE batch_id=?",batchId);
+        jdbc.update("UPDATE inventory_balance SET warehouse_id=?,available_qty=2 WHERE batch_id=?",warehouse,batchId);
+        jdbc.update("UPDATE product SET is_high_value=1,purchase_price=15 WHERE product_id=?",productId);
+        jdbc.update("""
+                INSERT INTO udi_trace_code(udi_code,unique_code,trace_scope,product_code,product_name,current_location,
+                    current_status,risk_level,last_event_time)
+                VALUES (?,?,'high_value',?,'验收耗材',?,'signed','normal',NOW())
+                ""","U"+code,code,code,sourceName);
+        long traceId = id("SELECT trace_code_id FROM udi_trace_code WHERE unique_code=?",code);
+        jdbc.update("INSERT INTO inventory_batch_trace_code(batch_id,trace_code_id,receiving_item_id,current_warehouse_id,lifecycle_status) VALUES (?,?,0,?,'signed')",
+                batchId,traceId,warehouse);
+        return traceId;
+    }
+
+    @Autowired OperationalSettlementModule settlements;
+
+    private StockReturnService.ReturnRequest supplierReturn(String type,long instance) {
+        long supplier = id("SELECT supplier_id FROM inventory_batch WHERE batch_id=?",batchId);
+        return new StockReturnService.ReturnRequest("supplier",targetId,null,supplier,type,"隔离测试",
+                List.of(new StockReturnService.Selection(instance,BigDecimal.ONE)),code.substring(3));
+    }
+
+    @Test void boundOrSettledCannotReturn() {
+        long unit = highValueAt(targetId);
+        jdbc.update("UPDATE warehouse SET warehouse_type='二级库' WHERE warehouse_id=?",targetId);
+        financeOperator();
+        var request = supplierReturn("trace",unit);
+        assertThat(returns.candidates(targetId,"trace",request.supplierId(),"",code)).hasSize(1);
+        highValue.bindPatient(Map.of("uniqueCode",code,"patientNo","fixture"));
+        assertThat(returns.candidates(targetId,"trace",request.supplierId(),"",code)).isEmpty();
+        assertThatThrownBy(()->returns.submit(request)).isInstanceOf(IllegalArgumentException.class);
+        String bill = jdbc.queryForObject("SELECT settlement_no FROM settlement_bill JOIN settlement_bill_item USING(settlement_id) WHERE trace_code_id=?",String.class,unit);
+        settlements.confirmSettlement(bill);
+        assertThat(id("SELECT COUNT(*) FROM inventory_batch_trace_code WHERE trace_code_id=? AND lifecycle_status='bound_settled'",unit)).isOne();
+        highValue.receiveBillingCallback(Map.of("externalChargeNo",code,"uniqueCode",code,"patientNo","fixture","quantity",1));
+        assertThat(stock(targetId)).isEqualByComparingTo("1");
+        assertThat(id("SELECT COUNT(*) FROM settlement_bill_item WHERE trace_code_id=?",unit)).isOne();
+        // Simulate a stale lifecycle flag. The independent settlement guard must still block return.
+        jdbc.update("UPDATE inventory_batch_trace_code SET lifecycle_status='signed' WHERE trace_code_id=?",unit);
+        assertThat(returns.candidates(targetId,"trace",request.supplierId(),"",code)).isEmpty();
+        assertThatThrownBy(()->returns.submit(request)).hasMessageContaining("结算");
+        assertThatThrownBy(()->losses.confirm(new InventoryInstanceLossService.Request(targetId,code,"异常复盘",false)))
+                .hasMessageContaining("结算");
+        assertThatThrownBy(()->highValue.receiveBillingCallback(Map.of("externalChargeNo",code+"-second",
+                "uniqueCode",code,"patientNo","fixture","quantity",1))).hasMessageContaining("绑定扣库");
+        assertThat(stock(targetId)).isEqualByComparingTo("1");
+    }
+
+    @Test void legacyBindingDeductsOnReceipt() {
+        long unit = highValueAt(targetId);
+        jdbc.update("UPDATE inventory_batch_trace_code SET lifecycle_status='patient_bound' WHERE trace_code_id=?",unit);
+        jdbc.update("UPDATE udi_trace_code SET patient_no='fixture',current_status='patient_bound' WHERE trace_code_id=?",unit);
+        var callback = Map.<String,Object>of("externalChargeNo",code,"uniqueCode",code,"patientNo","fixture","quantity",1,"deptName","科室");
+        highValue.receiveBillingCallback(callback);
+        highValue.receiveBillingCallback(callback);
+        assertThat(stock(targetId)).isEqualByComparingTo("1");
+        assertThat(id("SELECT COUNT(*) FROM settlement_bill_item WHERE trace_code_id=?",unit)).isOne();
+    }
+
+    @Test void bindingAndReturnExcludeEachOther() throws Exception {
+        long unit = highValueAt(targetId);
+        jdbc.update("UPDATE warehouse SET warehouse_type='二级库' WHERE warehouse_id=?",targetId);
+        var request = supplierReturn("trace",unit);
+        var first = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var outcomes = concurrent(()->{
+            financeOperator();
+            try {
+                return first.getAndSet(false) ? highValue.bindPatient(Map.of("uniqueCode",code,"patientNo","fixture"))
+                        : returns.submit(request);
+            } finally { clearOperator(); }
+        });
+        assertThat(outcomes.stream().filter(Map.class::isInstance).count()).isOne();
+        assertThat(outcomes.stream().filter(IllegalArgumentException.class::isInstance).count()).isOne();
+        assertThat(stock(targetId)).isEqualByComparingTo("1");
+        assertThat(id("SELECT COUNT(*) FROM inventory_event_trace_code WHERE trace_code_id=?",unit)).isOne();
+    }
+
+    @Test void bindAndBillOnce() throws Exception {
+        long unit = highValueAt(targetId);
+        var input = Map.<String,Object>of("uniqueCode",code,"patientNo","fixture");
+        var results = concurrent(()->highValue.bindPatient(input));
+        assertThat(results).allSatisfy(result -> assertThat(result).isInstanceOf(Map.class));
+        assertThat(stock(targetId)).isEqualByComparingTo("1");
+        assertThat(id("SELECT COUNT(*) FROM high_value_charge WHERE trace_code_id=?",unit)).isZero();
+        assertThatThrownBy(()->highValue.receiveBillingCallback(Map.of("externalChargeNo",code,"uniqueCode",code,
+                "patientNo","wrong","quantity",1))).hasMessageContaining("不一致");
+        var callback = Map.<String,Object>of("externalChargeNo",code,"uniqueCode",code,"patientNo","fixture","quantity",1,"amount",17);
+        highValue.receiveBillingCallback(callback);
+        assertThat(highValue.receiveBillingCallback(callback)).containsEntry("idempotent",true);
+        assertThat(stock(targetId)).isEqualByComparingTo("1");
+        assertThat(id("SELECT SUM(amount) FROM settlement_bill_item WHERE trace_code_id=?",unit)).isEqualTo(10);
+        assertThat(id("SELECT COUNT(*) FROM inventory_event_trace_code WHERE trace_code_id=?",unit)).isOne();
+        assertThat(id("SELECT COUNT(*) FROM udi_trace_patient_binding WHERE trace_code_id=?",unit)).isOne();
+    }
+
+    @Test void bindTertiaryUdi() {
+        long third = warehouse(code+"-3","三级库",deptId);
+        long unit = highValueAt(third);
+        highValue.bindPatient(Map.of("udiCode","U"+code,"patientNo","fixture"));
+        assertThat(stock(third)).isEqualByComparingTo("1");
+        assertThat(stock(targetId)).isZero();
+        assertThat(id("SELECT COUNT(*) FROM settlement_bill_item WHERE trace_code_id=?",unit)).isOne();
+        assertThatThrownBy(()->highValue.bindPatient(Map.of("uniqueCode",code,"patientNo","another")))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test void missingSupplierRollsBackBinding() {
+        long unit = highValueAt(targetId);
+        jdbc.update("UPDATE inventory_batch SET supplier_id=NULL WHERE batch_id=?",batchId);
+        assertThatThrownBy(()->highValue.bindPatient(Map.of("uniqueCode",code,"patientNo","fixture")))
+                .hasMessageContaining("供应商");
+        assertThat(stock(targetId)).isEqualByComparingTo("2");
+        assertThat(id("SELECT COUNT(*) FROM udi_trace_patient_binding WHERE trace_code_id=?",unit)).isZero();
+        assertThat(id("SELECT COUNT(*) FROM inventory_event_trace_code WHERE trace_code_id=?",unit)).isZero();
+    }
+
+    @Test void packageToLooseOnce() {
+        settleOnDepartmentConsumption();
+        long third = warehouse(code+"-3","三级库",deptId);
+        var labels = packages();
+        String no = delivery.confirmPicking(Map.of("requisitionNo",requisitionNo,"itemId",itemId,
+                "warehouseName",sourceName,"labelNos",labels)).get("deliveryNo").toString();
+        delivery.signDelivery(no);
+        long label = id("SELECT label_id FROM quota_package_label WHERE label_no=?",labels.get(0));
+        jdbc.update("UPDATE warehouse SET warehouse_type='二级库' WHERE warehouse_id=?",targetId);
+        financeOperator();
+        var request = supplierReturn("package",label);
+        assertThat(returns.candidates(targetId,"package",request.supplierId(),"",labels.get(0))).hasSize(1);
+        trace.consumeByLabelId(label);
+        assertThat(returns.candidates(targetId,"package",request.supplierId(),"",labels.get(0))).isEmpty();
+        assertThatThrownBy(()->returns.submit(request)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(()->trace.consumeByLabelId(label)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(stock(targetId)).isEqualByComparingTo("2");
+        assertThat(stock(third)).isEqualByComparingTo("2");
+        assertThat(id("SELECT COUNT(*) FROM quota_package_label WHERE label_id=? AND status IN ('available','signed')",label)).isZero();
+    }
+
     @Test void settledHighValueLoss() {
         settleOnDepartmentConsumption();
         financeOperator();

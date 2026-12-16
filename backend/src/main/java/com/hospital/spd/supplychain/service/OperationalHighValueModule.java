@@ -76,8 +76,8 @@ public class OperationalHighValueModule {
     }
 
     /**
-     * AIMS/OR billing callback is the authoritative high-value use trigger for SPD.
-     * SPD deducts inventory and writes UDI trace only after this message arrives.
+     * Binding may already have posted stock and supplier payable.
+     * Legacy bindings and direct billing still deduct on the first receipt.
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, Object> receiveBillingCallback(Map<String, Object> body) {
@@ -119,6 +119,16 @@ public class OperationalHighValueModule {
         String udiCode = text(body, "udiCode", text(trace, "udiCode", ""));
         String uniqueCode = text(body, "uniqueCode", text(trace, "uniqueCode", ""));
         Long productId = ((Number) product.get("productId")).longValue();
+        boolean bound = List.of("bound_deducted","bound_settled").contains(String.valueOf(trace.get("lifecycleStatus")));
+        Object posted = trace.get("bindingPosted");
+        boolean bindingPosted = Boolean.TRUE.equals(posted) || (posted instanceof Number n && n.intValue()==1);
+        if (bound != bindingPosted)
+            throw new IllegalArgumentException("绑定扣库记录与实例状态不符，请核查");
+        String previousPatient = text(trace,"patientNo","");
+        if (!previousPatient.isBlank() && !patientNo.equals(previousPatient))
+            throw new IllegalArgumentException("计费患者与唯一码绑定患者不一致");
+        if (bound && !deptName.equals(text(trace,"currentDepartment","")))
+            throw new IllegalArgumentException("计费科室与绑定科室不一致");
         Long warehouseId = resolveWarehouseId(body, trace, productId, quantity);
 
         String chargeNo = support.nextNo(HIGH_VALUE_CHARGE);
@@ -156,18 +166,19 @@ public class OperationalHighValueModule {
         }
         Long chargeId = Objects.requireNonNull(keyHolder.getKey()).longValue();
 
-        SupplyChainSupport.InventoryDeductionEvent deductionEvent = support.consumeSpecificBatchEvent(
-                warehouseId, productId, ((Number) trace.get("batchId")).longValue(), BigDecimal.ONE,
-                "high_value_billing_deduct", "high_value_charge", chargeId, "billing callback deducts exact unique code");
-        support.linkInventoryEventTraceCodes(deductionEvent.eventId(), List.of(
-                new InventoryEventCommand.TraceLink(((Number) trace.get("traceCodeId")).longValue(),
-                        "high_value_unit", BigDecimal.ONE)));
-
+        if (!bound) {
+            SupplyChainSupport.InventoryDeductionEvent deductionEvent = support.consumeSpecificBatchEvent(
+                    warehouseId, productId, ((Number) trace.get("batchId")).longValue(), BigDecimal.ONE,
+                    "high_value_billing_deduct", "high_value_charge", chargeId, "billing callback deducts exact unique code");
+            support.linkInventoryEventTraceCodes(deductionEvent.eventId(), List.of(
+                    new InventoryEventCommand.TraceLink(((Number) trace.get("traceCodeId")).longValue(),
+                            "high_value_unit", BigDecimal.ONE)));
+        }
         if (!trace.isEmpty()) {
             writeBillingTrace(body, trace, externalChargeNo, deptName, patientNo, patientNameMasked, roomName);
         }
 
-        settlementPointService.generateForHighValueCharge(chargeId);
+        if (!bound) settlementPointService.generateForHighValueCharge(chargeId);
         support.writeAudit("high_value_charge", "billing_callback", chargeId, chargeNo,
                 "AIMS/OR billing callback confirmed high-value consumption");
         return Map.of("chargeNo", chargeNo, "amount", amount, "status", "charged", "idempotent", false);
@@ -183,10 +194,12 @@ public class OperationalHighValueModule {
                   operator_name, event_time, status, remark, sort_order
                 ) VALUES (?, ?, 'high_value_billing', ?, ?, ?, ?, ?, NOW(), 'done', ?, 50)
                 """, traceCodeId, eventNo, BILLING_EVENT_NAME, externalChargeNo, nullIfBlank(roomName), deptName,
-                text(body, "operatorName", "AIMS/OR"), BILLING_EVENT_REMARK);
+                text(body, "operatorName", "AIMS/OR"),
+                List.of("bound_deducted","bound_settled").contains(String.valueOf(trace.get("lifecycleStatus")))
+                        ? "绑定时已扣库并生成应付，本次仅登记计费回执" : BILLING_EVENT_REMARK);
         jdbcTemplate.update("""
                 UPDATE udi_trace_code
-                   SET current_status = 'consumed',
+                   SET current_status = IF(current_status='bound_settled','settled','consumed'),
                        current_location = COALESCE(?, current_location),
                        current_department = ?,
                        patient_no = ?,
@@ -197,9 +210,9 @@ public class OperationalHighValueModule {
                 """, nullIfBlank(roomName), deptName, patientNo, nullIfBlank(patientNameMasked),
                 BILLING_EVENT_NAME, traceCodeId);
         int consumed = jdbcTemplate.update("""
-                UPDATE inventory_batch_trace_code SET lifecycle_status = 'consumed'
+                UPDATE inventory_batch_trace_code SET lifecycle_status = IF(lifecycle_status='bound_settled','settled','consumed')
                  WHERE trace_code_id = ?
-                   AND lifecycle_status IN ('signed', 'patient_bound', 'in_stock', 'requisitioned')
+                   AND lifecycle_status IN ('signed', 'patient_bound', 'in_stock', 'requisitioned', 'bound_deducted', 'bound_settled')
                 """, traceCodeId);
         if (consumed != 1) throw new IllegalArgumentException("该高值唯一码已消耗或状态已变化，不能重复计费");
     }
@@ -240,7 +253,8 @@ public class OperationalHighValueModule {
         if (rows.isEmpty()) {
             throw new IllegalArgumentException("高值耗材追溯码不存在");
         }
-        if (forUpdate && !List.of("signed", "patient_bound", "in_stock", "requisitioned")
+        if (rows.size()!=1) throw new IllegalArgumentException("UDI对应多件耗材，请提供唯一码");
+        if (forUpdate && !List.of("signed", "patient_bound", "in_stock", "requisitioned", "bound_deducted", "bound_settled")
                 .contains(String.valueOf(rows.get(0).get("lifecycleStatus")))) {
             throw new IllegalArgumentException("该高值唯一码已消耗或状态已变化，不能重复计费");
         }
@@ -253,11 +267,14 @@ public class OperationalHighValueModule {
                        tc.product_code AS productCode, tc.current_location AS currentLocation,
                        tc.current_department AS currentDepartment, tc.patient_no AS patientNo,
                        tc.patient_name_masked AS patientNameMasked, ibtc.batch_id AS batchId,
-                       ibtc.current_warehouse_id AS currentWarehouseId, ibtc.lifecycle_status AS lifecycleStatus
+                       ibtc.current_warehouse_id AS currentWarehouseId, ibtc.lifecycle_status AS lifecycleStatus,
+                       EXISTS(SELECT 1 FROM settlement_bill_item settled
+                              WHERE settled.trace_code_id=tc.trace_code_id
+                                AND settled.source_biz_type='high_value_binding') AS bindingPosted
                   FROM udi_trace_code tc
                   JOIN inventory_batch_trace_code ibtc ON ibtc.trace_code_id = tc.trace_code_id
                  WHERE tc.%s AND tc.trace_scope = 'high_value'
-                 LIMIT 1
+                 LIMIT 2
                 """.formatted(predicate);
     }
 

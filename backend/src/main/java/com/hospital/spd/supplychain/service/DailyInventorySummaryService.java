@@ -22,7 +22,7 @@ public class DailyInventorySummaryService {
                 "quota_unpack_in", "quota_terminate_in")),
         RETURN(List.of("supplier_return_out", "warehouse_return_out", "purchase_return_out")),
         REQUISITION(List.of("delivery_out", "delivery_loose_out", "warehouse_transfer_out", "quota_pack_out")),
-        CONSUMPTION(List.of("department_consumption_out", "quota_package_scan_out", "high_value_billing_deduct")),
+        CONSUMPTION(List.of("department_consumption_out", "quota_package_scan_out", "high_value_billing_deduct", "high_value_binding_deduct")),
         SCRAP(List.of("stocktaking_loss", "inventory_scrap_out", "scrap_out"));
 
         private final List<String> eventTypes;

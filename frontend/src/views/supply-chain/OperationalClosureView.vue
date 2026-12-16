@@ -1406,7 +1406,7 @@ async function performAction(action: string, row?: Record<string, unknown>) {
       quantity: 1,
       externalChargeNo: form.externalChargeNo
     })
-    notifySuccess(`高值耗材已按唯一码计费扣减：${result.chargeNo}`)
+    notifySuccess(`已登记高值计费回执：${result.chargeNo}`)
   }
   await loadData()
 }

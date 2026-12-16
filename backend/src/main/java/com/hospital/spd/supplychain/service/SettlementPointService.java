@@ -100,6 +100,8 @@ public class SettlementPointService {
                   JOIN inventory_batch_trace_code ibtc ON ibtc.trace_code_id = hvc.trace_code_id
                   JOIN inventory_batch ib ON ib.batch_id = ibtc.batch_id
                  WHERE hvc.charge_id = ? AND hvc.status = 'charged'
+                   AND NOT EXISTS (SELECT 1 FROM settlement_bill_item bound
+                       WHERE bound.source_biz_type='high_value_binding' AND bound.trace_code_id=hvc.trace_code_id)
                    AND ib.settlement_mode = 'actual_sale'
                    AND NOT EXISTS (
                      SELECT 1 FROM settlement_bill_item sbi
@@ -222,10 +224,31 @@ public class SettlementPointService {
                       FROM high_value_charge hvc
                       JOIN inventory_batch_trace_code ibtc ON ibtc.trace_code_id = hvc.trace_code_id
                       JOIN inventory_batch ib ON ib.batch_id = ibtc.batch_id
-                     WHERE hvc.status = 'charged' AND ib.settlement_mode = 'actual_sale'
+                     WHERE hvc.status = 'charged'
+                   AND NOT EXISTS (SELECT 1 FROM settlement_bill_item bound
+                       WHERE bound.source_biz_type='high_value_binding' AND bound.trace_code_id=hvc.trace_code_id) AND ib.settlement_mode = 'actual_sale'
                        AND hvc.charge_time >= ? AND hvc.charge_time < ?
                     """.replace("__REQUISITION_TYPE__", RequisitionOriginSql.HIGH_VALUE_CHARGE_TYPE);
         };
+    }
+
+    /** Called while the product and the individual unit are locked by the binding transaction. */
+    public List<String> generateForPatientBinding(long trace, long batch, long event) {
+        if (!jdbcTemplate.queryForList("""
+                SELECT item_id FROM settlement_bill_item WHERE trace_code_id=?
+                    OR (batch_id=? AND source_biz_type='receiving_order_item') FOR UPDATE
+                """,Long.class,trace,batch).isEmpty()) throw new IllegalArgumentException("实例已有结算记录，请核查");
+        return createBills(ACTUAL_SALE, jdbcTemplate.queryForList("""
+                SELECT ib.supplier_id supplierId,DATE_FORMAT(e.event_time,'%Y-%m') settlementPeriod,
+                       'high_value_binding' sourceBizType, e.source_biz_id sourceBizId,ib.product_id productId,
+                       ib.batch_id batchId, e.source_biz_id traceCodeId, 1.0000 quantity,ib.batch_unit_price unitPrice,
+                       ib.batch_unit_price amount,1 highValueBatch, __ORIGIN__ requisitionType
+                  FROM inventory_batch ib JOIN inventory_event e ON e.batch_id=ib.batch_id
+                 WHERE ib.batch_id=? AND ib.settlement_mode='actual_sale' AND e.event_id=?
+                   AND e.source_biz_type='high_value_binding' AND e.source_biz_id=?
+                   AND ib.batch_unit_price IS NOT NULL AND ib.batch_unit_price>=0 FOR UPDATE
+                """.replace("__ORIGIN__", RequisitionOriginSql.signedTrace("e.source_biz_id","e.event_time",
+                        "delivery.destination_warehouse_id=e.warehouse_id")),batch,event,trace));
     }
 
     List<String> settleLoss(long lossId) {

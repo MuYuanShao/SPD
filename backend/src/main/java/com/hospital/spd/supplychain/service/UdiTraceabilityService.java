@@ -121,6 +121,8 @@ public class UdiTraceabilityService {
                         Map.of("value", "requisitioned", "label", "已申领"),
                         Map.of("value", "delivery_picked", "label", "已拣配"),
                         Map.of("value", "patient_bound", "label", "已绑定患者"),
+                        Map.of("value", "bound_deducted", "label", "已绑定扣库"),
+                        Map.of("value", "bound_settled", "label", "已绑定结算"),
                         Map.of("value", "delivered", "label", "已配送"),
                         Map.of("value", "signed", "label", "科室签收"),
                         Map.of("value", "consumed", "label", "已消耗"),

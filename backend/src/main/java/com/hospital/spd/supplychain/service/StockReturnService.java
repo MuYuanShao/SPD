@@ -147,6 +147,7 @@ public class StockReturnService {
                      WHERE t.current_warehouse_id=? AND (t.lifecycle_status='signed' OR (? IS NOT NULL AND t.lifecycle_status='in_stock'))
                        AND (? IS NULL OR b.supplier_id=?)
                        AND (?='' OR b.system_batch_no=? OR b.production_batch_no=?)
+                       AND NOT EXISTS (SELECT 1 FROM settlement_bill_item si WHERE si.trace_code_id=t.trace_code_id)
                        AND (u.unique_code LIKE ? OR u.udi_code LIKE ? OR p.product_name LIKE ?)
                      ORDER BY t.trace_code_id
                     """, warehouseId, supplierId, supplierId, supplierId, batch, batch, batch, code, code, code);
@@ -163,7 +164,8 @@ public class StockReturnService {
                              WHERE s.label_id=q.label_id) AS batchNo
                       FROM quota_package_label q JOIN product p ON p.product_id=q.product_id
                       LEFT JOIN manufacturer m ON m.manufacturer_id=p.manufacturer_id
-                     WHERE q.warehouse_id=? AND (q.status='signed' OR (? IS NOT NULL AND q.status='available'))
+                     WHERE q.warehouse_id=? AND NOT EXISTS (SELECT 1 FROM settlement_bill_item si WHERE si.trace_code_id=q.trace_code_id)
+                       AND (q.status='signed' OR (? IS NOT NULL AND q.status='available'))
                        AND (q.label_no LIKE ? OR p.product_name LIKE ?)
                        AND EXISTS (SELECT 1 FROM quota_package_label_source s JOIN inventory_batch b ON b.batch_id=s.batch_id
                                     WHERE s.label_id=q.label_id AND (?='' OR b.system_batch_no=? OR b.production_batch_no=?))
@@ -332,6 +334,11 @@ public class StockReturnService {
         insertItem(returnId, number(row, "productId"), batch, selection.id(), null, null, selection.quantity());
     }
 
+    private void requireUnsettledInstance(long trace) {
+        if (!jdbc.queryForList("SELECT item_id FROM settlement_bill_item WHERE trace_code_id=? FOR UPDATE",
+                Long.class,trace).isEmpty()) throw new IllegalArgumentException("实例已有结算记录，禁止退货，请核查库存状态");
+    }
+
     private void reserveTrace(ReturnRequest request, long returnId, Selection selection, boolean department) {
         var row = requireRow("""
                 SELECT t.lifecycle_status AS status,b.supplier_id AS supplierId,b.product_id AS productId,b.batch_id AS batchId
@@ -344,6 +351,7 @@ public class StockReturnService {
         if (!statuses.contains(String.valueOf(row.get("status")))) throw new IllegalArgumentException("唯一码已被占用或不可退货");
         long product = number(row, "productId");
         long batch = number(row, "batchId");
+        requireUnsettledInstance(selection.id());
         long balance = reserve(request.sourceWarehouseId(), product, batch, BigDecimal.ONE);
         if (department) {
             jdbc.update("UPDATE inventory_batch_trace_code SET lifecycle_status='return_reserved' WHERE trace_code_id=?", selection.id());
@@ -370,6 +378,7 @@ public class StockReturnService {
                 .compareTo((BigDecimal) label.get("quantity")) != 0) throw new IllegalArgumentException("定数包来源数量不完整");
         for (var part : parts) requireSupplier(request, part.get("supplierId"));
         long trace = packages.ensureTrace(selection.id());
+        requireUnsettledInstance(trace);
         long product = number(label, "productId");
         for (var part : parts) {
             long batch = number(part, "batchId");

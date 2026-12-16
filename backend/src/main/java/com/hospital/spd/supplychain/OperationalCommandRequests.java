@@ -99,10 +99,10 @@ public final class OperationalCommandRequests {
         public Map<String, Object> toCompatibilityMap() { return map("deptName", deptName, "patientNo", patientNo, "productCode", productCode, "quantity", quantity); }
     }
 
-    public record HighValuePatientBindingRequest(@NotBlank String uniqueCode, @NotBlank String patientNo,
+    public record HighValuePatientBindingRequest(String uniqueCode, String udiCode, @NotBlank String patientNo,
                                                  String deptName, String roomName, String patientNameMasked)
             implements CompatibleRequest {
-        public Map<String, Object> toCompatibilityMap() { return map("uniqueCode", uniqueCode, "patientNo", patientNo, "deptName", deptName, "roomName", roomName, "patientNameMasked", patientNameMasked); }
+        public Map<String, Object> toCompatibilityMap() { return map("uniqueCode", uniqueCode, "udiCode", udiCode, "patientNo", patientNo, "deptName", deptName, "roomName", roomName, "patientNameMasked", patientNameMasked); }
     }
 
     public record HighValueBillingCallbackRequest(String externalChargeNo, String eventId, String sourceSystem,

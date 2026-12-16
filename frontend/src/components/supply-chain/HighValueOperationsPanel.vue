@@ -23,6 +23,7 @@ const form = reactive({
   patientNo: '',
   patientNameMasked: '',
   uniqueCodes: '',
+  codeType: 'uniqueCode',
   externalChargeNo: ''
 })
 
@@ -48,16 +49,17 @@ async function loadData() {
 
 async function bindPatient() {
   if (!form.patientNo.trim() || !form.uniqueCodes.trim()) {
-    notifyError('请填写患者号和高值唯一码')
+    notifyError('请填写患者号和高值耗材码')
     return
   }
+  if (action.busy || !window.confirm('确认将 ' + form.uniqueCodes + ' 绑定患者 ' + form.patientNo + ' 并扣库一件？')) return
   action.busy = 'bind'
   try {
-    const uniqueCode = form.uniqueCodes.split(/[,，\s]+/).find(Boolean) || ''
+    const uniqueCode = form.uniqueCodes.trim()
     const result = await bindHighValuePatient({
       patientNo: form.patientNo.trim(),
       patientNameMasked: form.patientNameMasked.trim(),
-      uniqueCode
+      [form.codeType]: uniqueCode
     })
     const code = (result as Record<string, unknown>)?.uniqueCode || uniqueCode || ''
     notifyOk(`唯一码 ${code} 已绑定患者 ${form.patientNo}`)
@@ -71,21 +73,21 @@ async function bindPatient() {
 
 async function submitCharge() {
   if (!form.uniqueCodes.trim() || !form.externalChargeNo.trim()) {
-    notifyError('请填写高值唯一码和外部计费流水号')
+    notifyError('请填写高值耗材码和外部计费流水号')
     return
   }
   action.busy = 'charge'
   try {
-    const uniqueCode = form.uniqueCodes.split(/[,，\s]+/).find(Boolean) || ''
+    const uniqueCode = form.uniqueCodes.trim()
     const result = await receiveHighValueBillingCallback({
       patientNo: form.patientNo.trim(),
       patientNameMasked: form.patientNameMasked.trim(),
-      uniqueCode,
+      [form.codeType]: uniqueCode,
       quantity: 1,
       externalChargeNo: form.externalChargeNo.trim()
     })
     const chargeNo = (result as Record<string, unknown>)?.chargeNo || (result as Record<string, unknown>)?.recordNo || ''
-    notifyOk(`高值耗材已按唯一码计费扣减：${chargeNo}`)
+    notifyOk(`已登记高值计费回执：${chargeNo}`)
     form.externalChargeNo = ''
     await loadData()
   } catch (error) {
@@ -116,17 +118,18 @@ onMounted(loadData)
         <ClipboardCheck :size="20" />
         <div>
           <h3>高值患者绑定</h3>
-          <p class="hv-ops-section-description">扫描唯一码并指定患者号，把高值耗材与具体患者绑定后再回传计费</p>
+          <p class="hv-ops-section-description">绑定时从实例所在库房扣减一件并生成供应商应付。请核对患者和耗材。</p>
         </div>
       </div>
       <div class="hv-ops-form">
         <label><span>患者号</span><input v-model.trim="form.patientNo" placeholder="门诊 / 住院号" /></label>
-        <label class="wide-field"><span>高值唯一码</span>
-          <input v-model.trim="form.uniqueCodes" placeholder="扫描或输入唯一码；多码用逗号分隔" />
+        <label><span>码类型</span><select v-model="form.codeType"><option value="uniqueCode">唯一码</option><option value="udiCode">UDI码</option></select></label>
+        <label class="wide-field"><span>高值耗材码</span>
+          <input v-model.trim="form.uniqueCodes" placeholder="每次扫描一个码" />
         </label>
         <label><span>患者姓名</span><input v-model.trim="form.patientNameMasked" placeholder="脱敏姓名" /></label>
         <div class="hv-ops-actions">
-          <SpdButton label="绑定患者" tone="primary" :disabled="action.busy === 'bind' || loading" @click="bindPatient">
+          <SpdButton label="绑定患者" tone="primary" :disabled="!!action.busy || loading" @click="bindPatient">
           <template #icon><ClipboardCheck :size="18" /></template>
         </SpdButton>
         </div>
@@ -138,7 +141,7 @@ onMounted(loadData)
         <FileCheck2 :size="20" />
         <div>
           <h3>HIS / 麻醉 / 手麻计费回传</h3>
-          <p class="hv-ops-section-description">收到 HIS、AIMS、手麻系统计费流水后，按唯一码扣减高值库存并写入计费事件</p>
+          <p class="hv-ops-section-description">已绑定扣库的实例仅登记计费回执，未扣库的实例首次计费时扣库。</p>
         </div>
       </div>
       <div class="hv-ops-form">
@@ -146,9 +149,9 @@ onMounted(loadData)
           <input v-model.trim="form.externalChargeNo" placeholder="HIS / AIMS / 手麻 计费流水号" />
         </label>
         <div class="hv-ops-actions">
-          <SpdButton tone="primary" :disabled="action.busy === 'charge' || loading" @click="submitCharge">
+          <SpdButton tone="primary" :disabled="!!action.busy || loading" @click="submitCharge">
           <template #icon><FileCheck2 :size="18" /></template>
-          {{ action.busy === 'charge' ? '回传中…' : '计费回传并扣减' }}
+          {{ action.busy === 'charge' ? '回传中…' : '登记计费回执' }}
         </SpdButton>
           <SpdButton label="刷新列表" tone="primary" :disabled="loading" @click="loadData">
           <template #icon><RefreshCw :size="16" /></template>

@@ -68,6 +68,11 @@ public class InventoryInstanceLossService {
             throw new IllegalArgumentException("实例状态已变化或缺少追溯关系");
         var row = locked.get(0);
         long trace = id(row,"trace_code_id");
+        if (!db.queryForList("""
+                SELECT item_id FROM settlement_bill_item WHERE trace_code_id=?
+                   AND source_biz_type IN ('high_value_binding','department_consumption_item') FOR UPDATE
+                """,Long.class,trace).isEmpty())
+            throw new IllegalArgumentException("实例已有绑定或消耗结算，请核查库存状态，禁止重复盘亏");
         Long label = r.quotaPackage() ? id(row,"label_id") : null;
         Map<Long,BigDecimal> parts = new TreeMap<>();
         if (label==null) parts.put(id(row,"batch_id"),BigDecimal.ONE);

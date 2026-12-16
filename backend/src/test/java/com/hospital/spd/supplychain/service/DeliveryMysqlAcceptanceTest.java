@@ -270,7 +270,7 @@ class DeliveryMysqlAcceptanceTest {
         assertThat(id("SELECT COUNT(*) FROM inventory_event_trace_code WHERE trace_code_id=?",unit)).isZero();
     }
 
-    @Test void packageToLooseOnce() {
+    @Test void packageToLooseOnce() throws Exception {
         settleOnDepartmentConsumption();
         long third = warehouse(code+"-3","三级库",deptId);
         var labels = packages();
@@ -282,13 +282,25 @@ class DeliveryMysqlAcceptanceTest {
         financeOperator();
         var request = supplierReturn("package",label);
         assertThat(returns.candidates(targetId,"package",request.supplierId(),"",labels.get(0))).hasSize(1);
-        trace.consumeByLabelId(label);
+        var consumed = trace.consumeByLabelId(label);
         assertThat(returns.candidates(targetId,"package",request.supplierId(),"",labels.get(0))).isEmpty();
         assertThatThrownBy(()->returns.submit(request)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(()->trace.consumeByLabelId(label)).isInstanceOf(IllegalArgumentException.class);
         assertThat(stock(targetId)).isEqualByComparingTo("2");
         assertThat(stock(third)).isEqualByComparingTo("2");
         assertThat(id("SELECT COUNT(*) FROM quota_package_label WHERE label_id=? AND status IN ('available','signed')",label)).isZero();
+        String consumptionNo = consumed.get("consumptionNo").toString();
+        jdbc.update("UPDATE inventory_balance SET available_qty=1 WHERE warehouse_id=? AND batch_id=?",third,batchId);
+        assertThatThrownBy(()->consumption.reverseConsumption(consumptionNo)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(id("SELECT COUNT(*) FROM consumption_red_flush WHERE source_consumption_no=?",consumptionNo)).isZero();
+        assertThat(id("SELECT COUNT(*) FROM settlement_bill_item WHERE product_id=?",productId)).isOne();
+        assertThat(stock(targetId)).isEqualByComparingTo("2");
+        jdbc.update("UPDATE inventory_balance SET available_qty=2 WHERE warehouse_id=? AND batch_id=?",third,batchId);
+        var reversals = concurrent(()->consumption.reverseConsumption(consumptionNo));
+        assertThat(reversals.stream().filter(Map.class::isInstance).count()).isOne();
+        assertThat(id("SELECT COUNT(*) FROM consumption_red_flush WHERE source_consumption_no=?",consumptionNo)).isOne();
+        assertThat(stock(third)).isZero();
+        assertThat(stock(targetId)).isEqualByComparingTo("4");
     }
 
     @Test void settledHighValueLoss() {

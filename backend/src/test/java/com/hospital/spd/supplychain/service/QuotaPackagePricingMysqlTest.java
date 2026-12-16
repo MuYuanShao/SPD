@@ -134,7 +134,7 @@ class QuotaPackagePricingMysqlTest {
         assertThat(jdbc.queryForObject("SELECT settlement_unit_price FROM quota_package_label WHERE label_id=2", BigDecimal.class)).isEqualByComparingTo("2");
         assertThat(jdbc.queryForObject("SELECT settlement_unit_price FROM quota_package_label WHERE label_id=3", BigDecimal.class)).isEqualByComparingTo("1.75");
         assertThat(jdbc.queryForObject("SELECT unit_price FROM quota_package_label_source WHERE source_id=1", BigDecimal.class)).isEqualByComparingTo("2");
-        assertThat(jdbc.queryForObject("SELECT amount FROM settlement_bill_item WHERE source_biz_id=3001", BigDecimal.class)).isEqualByComparingTo("30");
+        assertThat(jdbc.queryForObject("SELECT amount FROM settlement_bill_item WHERE source_biz_id=3001", BigDecimal.class)).isEqualByComparingTo("40");
         assertThat(jdbc.queryForObject("SELECT amount FROM settlement_bill_item WHERE source_biz_id=9901", BigDecimal.class)).isEqualByComparingTo("40");
     }
 
@@ -214,9 +214,9 @@ class QuotaPackagePricingMysqlTest {
         jdbc.update("DELETE FROM department_consumption_item WHERE item_id=3001");
         jdbc.update("INSERT INTO department_consumption_item(item_id,consumption_id,product_id,batch_id,trace_code_id,quantity,unit_price,amount) VALUES(89,88,1,101,NULL,20,2,40)");
         var source = Map.<String, Object>of("productId", 1L, "sourceBizType", "department_consumption_item",
-                "sourceBizId", 89L, "quantity", new BigDecimal("20"), "unitPrice", new BigDecimal("2"), "amount", new BigDecimal("40"));
+                "sourceBizId", 89L, "batchId",101L,"supplierId",1L, "quantity", new BigDecimal("20"), "unitPrice", new BigDecimal("2"), "amount", new BigDecimal("40"));
         var priced = tx.execute(status -> pricing.settlementRows(SettlementPointService.DEPARTMENT_CONSUMPTION, List.of(source)));
-        assertThat((BigDecimal) priced.get(0).get("amount")).isEqualByComparingTo("60");
+        assertThat((BigDecimal) priced.get(0).get("amount")).isEqualByComparingTo("40");
         assertThat(priced.get(0).get("traceCodeId")).isEqualTo(1001L);
         assertThat((BigDecimal) source.get("amount")).isEqualByComparingTo("40");
     }
@@ -288,17 +288,17 @@ class QuotaPackagePricingMysqlTest {
             var settlement = executor.submit(() -> tx.execute(status -> {
                 settleStarted.countDown();
                 var rows = pricing.settlementRows(SettlementPointService.DEPARTMENT_CONSUMPTION,
-                        List.of(Map.of("productId", 1L, "traceCodeId", 1001L, "sourceBizId", 3001L, "quantity", new BigDecimal("20"),
+                        List.of(Map.of("productId", 1L, "traceCodeId", 1001L, "sourceBizId", 3001L, "batchId",101L,"supplierId",1L, "quantity", new BigDecimal("20"),
                                 "unitPrice", new BigDecimal("2"), "amount", new BigDecimal("40"))));
                 jdbc.update("INSERT INTO settlement_bill_item(source_biz_type,source_biz_id,trace_code_id,unit_price,amount) VALUES('department_consumption_item',3001,1001,?,?)",
                         rows.get(0).get("unitPrice"), rows.get(0).get("amount"));
                 return rows.get(0);
             }));
             adjustment.get(10, TimeUnit.SECONDS);
-            assertThat((BigDecimal) settlement.get(10, TimeUnit.SECONDS).get("amount")).isEqualByComparingTo("60");
+            assertThat((BigDecimal) settlement.get(10, TimeUnit.SECONDS).get("amount")).isEqualByComparingTo("40");
             change("NEXT", "4");
             assertThat(price(1)).isEqualByComparingTo("3");
-            assertThat(jdbc.queryForObject("SELECT amount FROM settlement_bill_item", BigDecimal.class)).isEqualByComparingTo("60");
+            assertThat(jdbc.queryForObject("SELECT amount FROM settlement_bill_item", BigDecimal.class)).isEqualByComparingTo("40");
         } finally { executor.shutdownNow(); }
     }
 
@@ -310,7 +310,7 @@ class QuotaPackagePricingMysqlTest {
         try {
             var settlement = executor.submit(() -> tx.executeWithoutResult(status -> {
                 var rows = pricing.settlementRows(SettlementPointService.DEPARTMENT_CONSUMPTION,
-                        List.of(Map.of("productId", 1L, "traceCodeId", 1001L, "sourceBizId", 3001L, "quantity", new BigDecimal("20"),
+                        List.of(Map.of("productId", 1L, "traceCodeId", 1001L, "sourceBizId", 3001L, "batchId",101L,"supplierId",1L, "quantity", new BigDecimal("20"),
                                 "unitPrice", new BigDecimal("2"), "amount", new BigDecimal("40"))));
                 jdbc.update("INSERT INTO settlement_bill_item(source_biz_type,source_biz_id,trace_code_id,unit_price,amount) VALUES('department_consumption_item',3001,1001,?,?)",
                         rows.get(0).get("unitPrice"), rows.get(0).get("amount"));
@@ -335,36 +335,46 @@ class QuotaPackagePricingMysqlTest {
         jdbc.update("UPDATE quota_package_label SET package_quantity=2 WHERE label_id=1");
         jdbc.update("UPDATE quota_package_label_source SET source_qty=1 WHERE label_id=1");
         jdbc.update("INSERT INTO inventory_batch(batch_id,receiving_item_id,supplier_id) VALUES(102,202,2)");
-        jdbc.update("INSERT INTO quota_package_label_source VALUES(2,1,102,1,2)");
+        jdbc.update("INSERT INTO quota_package_label_source VALUES(2,1,102,1,3)");
         jdbc.update("UPDATE department_consumption_item SET quantity=1,amount=2 WHERE item_id=3001");
-        jdbc.update("INSERT INTO department_consumption_item(item_id,consumption_id,product_id,batch_id,trace_code_id,quantity,unit_price,amount) VALUES(3002,4001,1,102,1001,1,2,2)");
+        jdbc.update("INSERT INTO department_consumption_item(item_id,consumption_id,product_id,batch_id,trace_code_id,quantity,unit_price,amount) VALUES(3002,4001,1,102,1001,1,3,3)");
         change("WHOLE", "2.0101");
     }
 
     @Test
-    void realConsumptionSettlementConservesPackageAmountAcrossSuppliers() {
+    void oneSupplierGetsSeparateLinesForDifferentPrices() {
+        wholeMixedPackage();
+        jdbc.update("UPDATE inventory_batch SET supplier_id=1 WHERE batch_id=102");
+        assertThat(tx.execute(status -> settlement.generateForConsumption(4001L)).size()).isOne();
+        assertThat(jdbc.queryForList("SELECT amount FROM settlement_bill_item ORDER BY batch_id", BigDecimal.class))
+                .containsExactly(new BigDecimal("2.0000"), new BigDecimal("3.0000"));
+        assertThat(jdbc.queryForObject("SELECT total_amount FROM settlement_bill", BigDecimal.class)).isEqualByComparingTo("5");
+    }
+
+    @Test
+    void realConsumptionSettlementKeepsEachSupplierBatchPrice() {
         wholeMixedPackage();
         var bills = tx.execute(status -> settlement.generateForConsumption(4001L));
         assertThat(bills).hasSize(2);
         BigDecimal target = jdbc.queryForObject("SELECT new_amount FROM quota_package_price_change_item", BigDecimal.class);
         assertThat(target).isEqualByComparingTo("4.0202");
-        assertThat(jdbc.queryForObject("SELECT SUM(total_amount) FROM settlement_bill", BigDecimal.class)).isEqualByComparingTo(target);
+        assertThat(jdbc.queryForObject("SELECT SUM(total_amount) FROM settlement_bill", BigDecimal.class)).isEqualByComparingTo("5");
         assertThat(jdbc.queryForList("SELECT amount FROM settlement_bill_item ORDER BY source_biz_id", BigDecimal.class))
-                .containsExactly(new BigDecimal("2.0101"), new BigDecimal("2.0101"));
-        assertThat(jdbc.queryForObject("SELECT SUM(amount) FROM department_consumption_item", BigDecimal.class)).isEqualByComparingTo("4");
+                .containsExactly(new BigDecimal("2.0000"), new BigDecimal("3.0000"));
+        assertThat(jdbc.queryForObject("SELECT SUM(amount) FROM department_consumption_item", BigDecimal.class)).isEqualByComparingTo("5");
     }
 
     @Test
-    void supplierFilteredCatchupKeepsPreviouslyBilledPartAndConservesWholePackage() {
+    void supplierFilteredCatchupKeepsPreviouslyBilledPartAndUsesOtherBatchPrice() {
         wholeMixedPackage();
         var day = java.time.LocalDate.now();
         tx.executeWithoutResult(status -> settlement.generateMissing(new ManualSettlementGenerationRequest(
                 SettlementMode.DEPARTMENT_CONSUMPTION, day, day, 2L)));
         BigDecimal first = jdbc.queryForObject("SELECT amount FROM settlement_bill_item WHERE source_biz_id=3002", BigDecimal.class);
-        assertThat(first).isEqualByComparingTo("2.0101");
+        assertThat(first).isEqualByComparingTo("3");
         tx.executeWithoutResult(status -> settlement.generateMissing(new ManualSettlementGenerationRequest(
                 SettlementMode.DEPARTMENT_CONSUMPTION, day, day, 1L)));
-        assertThat(jdbc.queryForObject("SELECT SUM(total_amount) FROM settlement_bill", BigDecimal.class)).isEqualByComparingTo("4.0202");
+        assertThat(jdbc.queryForObject("SELECT SUM(total_amount) FROM settlement_bill", BigDecimal.class)).isEqualByComparingTo("5");
         assertThat(jdbc.queryForObject("SELECT amount FROM settlement_bill_item WHERE source_biz_id=3002", BigDecimal.class)).isEqualByComparingTo(first);
     }
 
@@ -396,7 +406,7 @@ class QuotaPackagePricingMysqlTest {
                 }));
                 approval.get(15, TimeUnit.SECONDS);
                 bill.get(15, TimeUnit.SECONDS);
-                assertThat(jdbc.queryForObject("SELECT SUM(total_amount) FROM settlement_bill", BigDecimal.class)).isEqualByComparingTo("60");
+                assertThat(jdbc.queryForObject("SELECT SUM(total_amount) FROM settlement_bill", BigDecimal.class)).isEqualByComparingTo("40");
                 assertThat(price(1)).isEqualByComparingTo("3");
             } finally { sourceRead = null; executor.shutdownNow(); }
         }

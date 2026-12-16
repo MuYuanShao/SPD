@@ -117,6 +117,55 @@ class OperationalHighValueMysqlConcurrencyTest {
                 .isEqualByComparingTo("9");
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={false,true})
+    void mixedSupplierReversalRetainsOriginalBatchLines(boolean legacy) {
+        var f = lowValueDepartmentFixture();
+        long label = signedPackage(f, "10");
+        long supplierB = supplier(String.valueOf(f.get("code")) + "B");
+        String batchNo = f.get("code") + "B";
+        jdbcTemplate.update("INSERT INTO inventory_batch(system_batch_no,product_id,supplier_id,batch_unit_price,settlement_mode) VALUES(?,?,?,3,'department_consumption')",
+                batchNo, f.get("productId"), supplierB);
+        Long batchB = jdbcTemplate.queryForObject("SELECT batch_id FROM inventory_batch WHERE system_batch_no=?", Long.class, batchNo);
+        inventoryMovementService.receiveAvailable(((Number) f.get("warehouseId")).longValue(), ((Number) f.get("productId")).longValue(), batchB,
+                new BigDecimal("6"), "purchase_receive_in", "receiving_order", 1L, "fixture");
+        jdbcTemplate.update("INSERT INTO quota_package_label_source(label_id,batch_id,source_qty,unit_price,warehouse_id) VALUES(?,?,4,2.5,?),(?,?,6,3,?)",
+                label, f.get("batchId"), f.get("warehouseId"), label, batchB, f.get("warehouseId"));
+        String labelNo = jdbcTemplate.queryForObject("SELECT label_no FROM quota_package_label WHERE label_id=?", String.class, label);
+        var consumed = quotaTrace.consumeByCode(Map.of("code", labelNo));
+        Long traceId = jdbcTemplate.queryForObject("SELECT trace_code_id FROM quota_package_label WHERE label_id=?", Long.class, label);
+        assertThat(jdbcTemplate.queryForList("SELECT amount FROM settlement_bill_item WHERE trace_code_id=? ORDER BY batch_id",
+                BigDecimal.class,traceId)).containsExactly(new BigDecimal("10.0000"),new BigDecimal("18.0000"));
+        jdbcTemplate.update("UPDATE product SET purchase_price=99 WHERE product_id=?",f.get("productId"));
+        jdbcTemplate.update("UPDATE inventory_batch SET batch_unit_price=88 WHERE batch_id=?",batchB);
+        if (legacy) {
+            // Historical package allocation had a different price and a residual on the final line.
+            jdbcTemplate.update("""
+                    UPDATE settlement_bill_item i JOIN settlement_bill b ON b.settlement_id=i.settlement_id
+                    SET i.unit_price=2.60, i.amount=15.6001, b.total_amount=15.6001
+                    WHERE i.trace_code_id=? AND i.batch_id=?
+                    """,traceId,batchB);
+        }
+        String no = consumed.get("consumptionNo").toString();
+        var result = consumption.reverseConsumption(no);
+        var detail = readModel.redFlushDetail(result.get("flushNo").toString());
+        assertThat(detail.get("settlements")).asList().hasSize(2);
+        @SuppressWarnings("unchecked")
+        var lines = (java.util.List<Map<String,Object>>)detail.get("settlementLines");
+        assertThat(lines).hasSize(2);
+        var second = lines.stream().filter(l->batchNo.equals(l.get("batchNo"))).findFirst().orElseThrow();
+        assertThat(second.get("labelNo")).isEqualTo(labelNo);
+        assertThat(((Number)second.get("supplierId")).longValue()).isEqualTo(supplierB);
+        assertThat((BigDecimal)second.get("quantity")).isEqualByComparingTo("6");
+        assertThat((BigDecimal)second.get("unitPrice")).isEqualByComparingTo(legacy?"2.60":"3");
+        assertThat((BigDecimal)second.get("amount")).isEqualByComparingTo(legacy?"15.6001":"18");
+        assertThat((BigDecimal)second.get("rounding")).isEqualByComparingTo(legacy?"0.0001":"0");
+        var first = lines.stream().filter(l->!batchNo.equals(l.get("batchNo"))).findFirst().orElseThrow();
+        assertThat((BigDecimal)first.get("amount")).isEqualByComparingTo("10");
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM settlement_bill_item WHERE trace_code_id=?",Integer.class,traceId)).isZero();
+        org.assertj.core.api.Assertions.assertThatThrownBy(()->consumption.reverseConsumption(no)).isInstanceOf(IllegalArgumentException.class);
+    }
+
     @Test
     void mixedSupplierPackageIsSettledOnlyAfterBothBillsAreConfirmed() {
         var f = lowValueDepartmentFixture();
@@ -131,11 +180,13 @@ class OperationalHighValueMysqlConcurrencyTest {
         jdbcTemplate.update("INSERT INTO quota_package_label_source(label_id,batch_id,source_qty,unit_price,warehouse_id) VALUES(?,?,4,2.5,?),(?,?,6,2.5,?)",
                 label, f.get("batchId"), f.get("warehouseId"), label, batchB, f.get("warehouseId"));
         String labelNo = jdbcTemplate.queryForObject("SELECT label_no FROM quota_package_label WHERE label_id=?", String.class, label);
-        quotaTrace.consumeByCode(Map.of("code", labelNo));
+        var consumed = quotaTrace.consumeByCode(Map.of("code", labelNo));
         Long traceId = jdbcTemplate.queryForObject("SELECT trace_code_id FROM quota_package_label WHERE label_id=?", Long.class, label);
         var bills = jdbcTemplate.queryForList("SELECT sb.settlement_no FROM settlement_bill sb JOIN settlement_bill_item i ON i.settlement_id=sb.settlement_id WHERE i.trace_code_id=? ORDER BY sb.settlement_id", String.class, traceId);
         assertThat(bills).hasSize(2);
         settlementModule.confirmSettlement(bills.get(0));
+        org.assertj.core.api.Assertions.assertThatThrownBy(()->consumption.reverseConsumption(consumed.get("consumptionNo").toString()))
+                .hasMessageContaining("已确认结算");
         assertThat(jdbcTemplate.queryForObject("SELECT status FROM quota_package_label WHERE label_id=?", String.class, label)).isEqualTo("consumed");
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM udi_trace_event WHERE trace_code_id=? AND event_type='settlement_confirm'", Integer.class, traceId)).isZero();
         settlementModule.confirmSettlement(bills.get(1));
@@ -254,7 +305,7 @@ class OperationalHighValueMysqlConcurrencyTest {
     }
 
     @Test
-    void consumeRepriceReverseAndConsumeAgainUsesLatestPriceWithoutChangingSourceCost() {
+    void consumeRepriceReverseAndConsumeAgainUsesBatchPriceWithoutChangingSourceCost() {
         Map<String, Object> f = jdbcTemplate.queryForMap("SELECT warehouse_id,product_id,batch_id FROM inventory_balance WHERE balance_id=?", fixtureBalanceId);
         String code = "RV-" + UUID.randomUUID().toString().replace("-", "");
         jdbcTemplate.update("INSERT INTO sys_dept(dept_code,dept_name) VALUES(?,?)", code, code);
@@ -287,7 +338,7 @@ class OperationalHighValueMysqlConcurrencyTest {
         assertThat(jdbcTemplate.queryForObject("SELECT settlement_unit_price FROM quota_package_label WHERE label_id=?", BigDecimal.class, label)).isEqualByComparingTo("3.75");
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM audit_log WHERE operation_type='refresh_reversed_package_price' AND JSON_UNQUOTE(JSON_EXTRACT(after_data,'$.bizNo'))=?", Integer.class, first.get("consumptionNo"))).isEqualTo(1);
         quotaTrace.consumeByCode(Map.of("code", labelNo));
-        assertThat(jdbcTemplate.queryForObject("SELECT amount FROM settlement_bill_item WHERE trace_code_id=?", BigDecimal.class, traceId)).isEqualByComparingTo("37.5");
+        assertThat(jdbcTemplate.queryForObject("SELECT amount FROM settlement_bill_item WHERE trace_code_id=?", BigDecimal.class, traceId)).isEqualByComparingTo("25");
         assertThat(jdbcTemplate.queryForObject("SELECT SUM(source_qty*unit_price) FROM quota_package_label_source WHERE label_id=?", BigDecimal.class, label)).isEqualByComparingTo("25");
     }
 

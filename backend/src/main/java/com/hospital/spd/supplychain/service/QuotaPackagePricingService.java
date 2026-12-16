@@ -12,7 +12,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Comparator;
 
 /** Owns catalog-driven package settlement valuation while retaining immutable source costs. */
 @Service
@@ -254,7 +253,7 @@ public class QuotaPackagePricingService {
         return !received.isEmpty();
     }
 
-    /** Freeze a package's current valuation into new settlement rows; never modify existing bills or source costs. */
+    /** Bill each source at its consumption-time batch price. Label prices are for reference only. */
     public List<Map<String, Object>> settlementRows(String mode, List<Map<String, Object>> rows) {
         rows.forEach(row -> com.hospital.spd.common.QuantityRules.positive((BigDecimal) row.get("quantity"), "结算数量"));
         rows.stream().map(row -> row.get("productId")).filter(Number.class::isInstance)
@@ -262,12 +261,12 @@ public class QuotaPackagePricingService {
         if (!SettlementPointService.DEPARTMENT_CONSUMPTION.equals(mode)) return rows;
         List<Map<String, Object>> result = new ArrayList<>();
         Map<Long, Map<String, Object>> packages = new LinkedHashMap<>();
-        Map<Long, Map<Long, BigDecimal>> allocations = new LinkedHashMap<>();
+        Map<Long, Map<Long, Map<String, Object>>> snapshots = new LinkedHashMap<>();
         for (Long traceId : rows.stream().map(row -> row.get("traceCodeId"))
                 .filter(Number.class::isInstance).map(value -> ((Number) value).longValue())
                 .distinct().sorted().toList()) {
             List<Map<String, Object>> labels = jdbc.queryForList("""
-                    SELECT label_id AS labelId, settlement_unit_price AS unitPrice, product_id AS productId
+                    SELECT label_id AS labelId, product_id AS productId
                       FROM quota_package_label WHERE trace_code_id = ? ORDER BY label_id FOR UPDATE
                     """, traceId);
             if (!labels.isEmpty()) packages.put(traceId, labels.get(0));
@@ -280,7 +279,7 @@ public class QuotaPackagePricingService {
             } else if ("department_consumption_item".equals(row.get("sourceBizType"))
                     && row.get("sourceBizId") instanceof Number sourceId) {
                 List<Map<String, Object>> legacy = jdbc.queryForList("""
-                        SELECT label.label_id AS labelId, label.settlement_unit_price AS unitPrice,
+                        SELECT label.label_id AS labelId,
                                label.trace_code_id AS traceCodeId, label.product_id AS productId
                           FROM department_consumption_item item
                           JOIN department_consumption consumption ON consumption.consumption_id = item.consumption_id
@@ -294,83 +293,67 @@ public class QuotaPackagePricingService {
                     if (label.get("traceCodeId") != null) copy.put("traceCodeId", label.get("traceCodeId"));
                 }
             }
-            if (label != null) copy.put("goodsType", "quota_package");
-            if (label != null && label.get("unitPrice") != null) {
-                if (label.get("productId") instanceof Number productId
-                        && productId.longValue() != ((Number) row.get("productId")).longValue()) {
-                    throw new IllegalArgumentException("结算来源商品与定数包不一致");
-                }
-                BigDecimal unitPrice = decimal(label.get("unitPrice"));
-                copy.put("unitPrice", unitPrice);
+            if (label != null) {
                 long labelId = ((Number) label.get("labelId")).longValue();
-                Map<Long, BigDecimal> amounts = allocations.computeIfAbsent(labelId,
-                        id -> packageSettlementAmounts(id, unitPrice));
-                if (!(row.get("sourceBizId") instanceof Number sourceId) || !amounts.containsKey(sourceId.longValue())) {
-                    throw new IllegalArgumentException("套包结算来源不完整或已结算，请刷新后重试");
-                }
-                copy.put("amount", amounts.get(sourceId.longValue()));
+                long sourceId = ((Number) row.get("sourceBizId")).longValue();
+                var source = snapshots.computeIfAbsent(labelId, id -> packageSources(id, sourceId)).get(sourceId);
+                if (source == null || !sameId(source, row, "productId") || !sameId(source, row, "batchId")
+                        || !sameId(source, row, "supplierId")
+                        || decimal(source.get("quantity")).compareTo(decimal(row.get("quantity"))) != 0)
+                    throw new IllegalArgumentException("定数包结算与原消耗批次、供应商或数量不符");
+                if (!(source.get("unitPrice") instanceof BigDecimal price) || price.signum() < 0)
+                    throw new IllegalArgumentException("定数包来源批次缺少有效消耗单价");
+                copy.put("goodsType", "quota_package");
+                copy.put("unitPrice", price);
+                copy.put("amount", money(price.multiply(decimal(source.get("quantity")))));
             }
             result.add(copy);
         }
         return result;
     }
 
-    /** Allocate the package total once across all sources, including other suppliers and already billed parts. */
-    private Map<Long, BigDecimal> packageSettlementAmounts(long labelId, BigDecimal unitPrice) {
-        List<Map<String, Object>> sources = jdbc.queryForList("""
-                SELECT item.item_id AS itemId, item.quantity, label.package_quantity AS packageQuantity,
-                       bill.amount AS billedAmount
-                  FROM department_consumption_item item
-                  JOIN department_consumption consumption ON consumption.consumption_id = item.consumption_id
-                  JOIN quota_package_label label ON label.label_id = ? AND label.product_id = item.product_id
-                  LEFT JOIN settlement_bill_item bill ON bill.source_biz_type = 'department_consumption_item'
-                                                     AND bill.source_biz_id = item.item_id
-                 WHERE consumption.status = 'confirmed'
-                   AND (item.trace_code_id = label.trace_code_id OR
-                        (consumption.related_biz_type = 'quota_package_label' AND consumption.related_biz_id = label.label_id))
-                 ORDER BY item.item_id FOR UPDATE
-                """, labelId);
-        if (sources.isEmpty()) throw new IllegalArgumentException("套包缺少有效消耗来源，不能生成结算");
-        sources.forEach(row -> {
-            com.hospital.spd.common.QuantityRules.positive(decimal(row.get("quantity")), "来源数量");
-            com.hospital.spd.common.QuantityRules.positive(decimal(row.get("packageQuantity")), "包内数量");
-        });
-        BigDecimal quantity = sources.stream().map(row -> decimal(row.get("quantity"))).reduce(BigDecimal.ZERO, BigDecimal::add);
-        if (quantity.compareTo(decimal(sources.get(0).get("packageQuantity"))) != 0) {
-            throw new IllegalArgumentException("套包消耗来源数量与包内数量不一致，不能自动分摊结算金额");
+    private static boolean sameId(Map<String,Object> source, Map<String,Object> row, String key) {
+        return source.get(key) instanceof Number expected && row.get(key) instanceof Number actual
+                && expected.longValue() == actual.longValue();
+    }
+
+    // Include all suppliers, even for a catch-up run limited to one supplier.
+    private Map<Long, Map<String,Object>> packageSources(long label, long item) {
+        var sources = jdbc.queryForList("""
+                SELECT src.batch_id AS batchId, src.source_qty AS quantity, q.package_quantity AS packageQuantity
+                  FROM quota_package_label_source src JOIN quota_package_label q ON q.label_id=src.label_id
+                 WHERE src.label_id=? ORDER BY src.source_id FOR UPDATE
+                """, label);
+        var items = jdbc.queryForList("""
+                SELECT d.item_id AS itemId, d.product_id AS productId, d.batch_id AS batchId, b.supplier_id AS supplierId,
+                       d.quantity, d.unit_price AS unitPrice
+                  FROM department_consumption_item origin
+                  JOIN department_consumption c ON c.consumption_id=origin.consumption_id
+                  JOIN department_consumption_item d ON d.consumption_id=c.consumption_id
+                  JOIN quota_package_label q ON q.label_id=? AND q.product_id=d.product_id
+                  JOIN inventory_batch b ON b.batch_id=d.batch_id
+                 WHERE origin.item_id=? AND c.status='confirmed'
+                   AND c.related_biz_type='quota_package_label' AND c.related_biz_id=q.label_id
+                   AND (d.trace_code_id IS NULL OR d.trace_code_id=q.trace_code_id)
+                 ORDER BY d.item_id FOR UPDATE
+                """, label, item);
+        Map<Long,BigDecimal> remaining = new LinkedHashMap<>();
+        BigDecimal total = BigDecimal.ZERO;
+        for (var part : sources) {
+            BigDecimal qty = com.hospital.spd.common.QuantityRules.positive(decimal(part.get("quantity")), "来源数量");
+            remaining.merge(((Number)part.get("batchId")).longValue(), qty, BigDecimal::add);
+            total = total.add(qty);
         }
-        BigDecimal total = money(unitPrice.multiply(quantity));
-        BigDecimal billed = sources.stream().filter(row -> row.get("billedAmount") != null)
-                .map(row -> decimal(row.get("billedAmount"))).reduce(BigDecimal.ZERO, BigDecimal::add);
-        List<Map<String, Object>> unpaid = sources.stream().filter(row -> row.get("billedAmount") == null).toList();
-        BigDecimal unpaidQuantity = unpaid.stream().map(row -> decimal(row.get("quantity"))).reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal budget = total.subtract(billed);
-        BigDecimal expected = money(unitPrice.multiply(unpaidQuantity));
-        BigDecimal quantum = new BigDecimal("0.0001");
-        if (budget.signum() < 0 || budget.subtract(expected).abs().compareTo(quantum.multiply(BigDecimal.valueOf(sources.size()))) > 0) {
-            throw new IllegalArgumentException("历史结算金额与套包计价不一致，请通过差额调整流程处理");
+        Map<Long,Map<String,Object>> result = new LinkedHashMap<>();
+        for (var line : items) {
+            BigDecimal qty = com.hospital.spd.common.QuantityRules.positive(decimal(line.get("quantity")), "消耗数量");
+            remaining.merge(((Number)line.get("batchId")).longValue(), qty.negate(), BigDecimal::add);
+            result.put(((Number)line.get("itemId")).longValue(), line);
         }
-        Map<Long, BigDecimal> amounts = new LinkedHashMap<>();
-        if (unpaid.isEmpty()) return amounts;
-        if (unpaidQuantity.signum() <= 0) throw new IllegalArgumentException("套包消耗数量必须大于零");
-        Map<Long, BigDecimal> remainders = new LinkedHashMap<>();
-        BigDecimal allocated = BigDecimal.ZERO;
-        for (Map<String, Object> source : unpaid) {
-            long id = ((Number) source.get("itemId")).longValue();
-            BigDecimal numerator = budget.multiply(decimal(source.get("quantity")));
-            BigDecimal amount = numerator.divide(unpaidQuantity, 4, RoundingMode.DOWN);
-            amounts.put(id, amount);
-            remainders.put(id, numerator.subtract(amount.multiply(unpaidQuantity)));
-            allocated = allocated.add(amount);
-        }
-        int tailUnits = budget.subtract(allocated).movePointRight(4).intValueExact();
-        List<Long> order = amounts.keySet().stream().sorted(
-                Comparator.<Long, BigDecimal>comparing(remainders::get).reversed().thenComparingLong(Long::longValue)).toList();
-        for (int index = 0; index < tailUnits; index++) {
-            long id = order.get(index);
-            amounts.put(id, amounts.get(id).add(quantum));
-        }
-        return amounts;
+        if (sources.isEmpty() || total.compareTo(decimal(sources.get(0).get("packageQuantity"))) != 0
+                || remaining.values().stream().anyMatch(q -> q.signum()!=0))
+            throw new IllegalArgumentException("定数包来源批次与消耗数量不一致，不能生成结算");
+        return result;
     }
 
     private static boolean isTerminal(Object status) {

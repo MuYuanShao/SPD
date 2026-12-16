@@ -244,7 +244,7 @@ public class OperationalConsumptionModule {
                  ORDER BY sb.settlement_id
                  FOR UPDATE
                 """, consumptionId);
-        if (settlements.stream().anyMatch(row -> "confirmed".equals(row.get("status")))) {
+        if (settlements.stream().anyMatch(row -> !"pending_confirm".equals(row.get("status")))) {
             throw new IllegalArgumentException("该消耗已确认结算，不能直接反消耗。请联系财务核对原结算单并处理");
         }
         for (Map<String, Object> bill : settlements) {
@@ -264,13 +264,30 @@ public class OperationalConsumptionModule {
                 UPDATE consumption_red_flush
                    SET affected_settlements = (
                        SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT(
-                               'settlementNo', impacted.settlement_no, 'removedAmount', impacted.removed_amount
+                               'settlementNo', impacted.settlement_no, 'removedAmount', impacted.removed_amount,
+                               'lines', JSON_EXTRACT(impacted.original_lines, '$')
                            )), JSON_ARRAY())
                          FROM (
-                               SELECT sb.settlement_no, SUM(sbi.amount) AS removed_amount
+                               SELECT sb.settlement_no, SUM(sbi.amount) AS removed_amount,
+                                      JSON_ARRAYAGG(JSON_OBJECT(
+                                          'settlementId', sb.settlement_id, 'itemId', sbi.item_id,
+                                          'consumptionItemId', dci.item_id, 'supplierId', sb.supplier_id,
+                                          'supplierName', vendor.supplier_name, 'productId', sbi.product_id,
+                                          'batchId', sbi.batch_id, 'batchNo', batch.system_batch_no,
+                                          'traceCodeId', COALESCE(sbi.trace_code_id,dci.trace_code_id,label.trace_code_id),
+                                          'labelId', label.label_id, 'labelNo', label.label_no,
+                                          'quantity', sbi.quantity, 'unitPrice', sbi.unit_price,
+                                          'amount', sbi.amount,
+                                          'rounding', sbi.amount-ROUND(sbi.quantity*sbi.unit_price,4)
+                                      )) AS original_lines
                                  FROM settlement_bill sb
                                  JOIN settlement_bill_item sbi ON sbi.settlement_id = sb.settlement_id
                                  JOIN department_consumption_item dci ON dci.item_id = sbi.source_biz_id
+                                 JOIN department_consumption doc ON doc.consumption_id=dci.consumption_id
+                                 LEFT JOIN supplier vendor ON vendor.supplier_id=sb.supplier_id
+                                 LEFT JOIN inventory_batch batch ON batch.batch_id=sbi.batch_id
+                                 LEFT JOIN quota_package_label label ON doc.related_biz_type='quota_package_label'
+                                      AND doc.related_biz_id=label.label_id
                                 WHERE dci.consumption_id = ? AND sbi.source_biz_type = 'department_consumption_item'
                                   AND sb.status = 'pending_confirm'
                                 GROUP BY sb.settlement_no

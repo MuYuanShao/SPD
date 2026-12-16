@@ -99,61 +99,46 @@ class QuotaPackagePricingServiceTest {
         verify(jdbc, never()).queryForList(contains("FROM settlement_bill_item"), eq(Long.class), any(), any(), any());
     }
 
-    @Test
-    void newSettlementUsesCurrentPackagePriceWithoutOverwritingConsumptionCost() {
-        when(jdbc.queryForList(contains("WHERE trace_code_id = ?"), eq(10L)))
-                .thenReturn(List.of(Map.of("labelId", 1L, "unitPrice", new BigDecimal("3"))));
-        when(jdbc.queryForList(contains("bill.amount AS billedAmount"), eq(1L)))
-                .thenReturn(List.of(Map.of("itemId", 41L, "quantity", new BigDecimal("20"), "packageQuantity", new BigDecimal("20"))));
-        Map<String, Object> source = Map.of("productId", 1L, "traceCodeId", 10L,
-                "sourceBizId", 41L, "quantity", new BigDecimal("20"), "unitPrice", new BigDecimal("2"), "amount", new BigDecimal("40"));
-        var priced = service.settlementRows(SettlementPointService.DEPARTMENT_CONSUMPTION, List.of(source));
-        assertThat((BigDecimal) priced.get(0).get("amount")).isEqualByComparingTo("60");
-        assertThat((BigDecimal) source.get("amount")).isEqualByComparingTo("40");
-        verify(jdbc, never()).update(anyString(), any(Object[].class));
+    private Map<String,Object> source(long batch, long supplier, String price) {
+        return Map.of("productId",1L,"traceCodeId",10L,"sourceBizId",batch,"itemId",batch,
+                "batchId",batch,"supplierId",supplier,"quantity",BigDecimal.ONE,"unitPrice",new BigDecimal(price));
     }
 
-    @Test
-    void zeroPackagePriceDoesNotFallBackToCost() {
-        when(jdbc.queryForList(contains("WHERE trace_code_id = ?"), eq(10L)))
-                .thenReturn(List.of(Map.of("labelId", 1L, "unitPrice", BigDecimal.ZERO)));
-        when(jdbc.queryForList(contains("bill.amount AS billedAmount"), eq(1L)))
-                .thenReturn(List.of(Map.of("itemId", 42L, "quantity", BigDecimal.TEN, "packageQuantity", BigDecimal.TEN)));
-        var priced = service.settlementRows(SettlementPointService.DEPARTMENT_CONSUMPTION,
-                List.of(Map.of("productId", 1L, "traceCodeId", 10L, "sourceBizId", 42L, "quantity", BigDecimal.TEN,
-                        "unitPrice", BigDecimal.ONE, "amount", BigDecimal.TEN)));
-        assertThat((BigDecimal) priced.get(0).get("amount")).isEqualByComparingTo("0");
+    private void packageRows(List<Map<String,Object>> rows) {
+        when(jdbc.queryForList(contains("WHERE trace_code_id = ?"),eq(10L)))
+                .thenReturn(List.of(Map.of("labelId",1L,"unitPrice",new BigDecimal("2.5"))));
+        when(jdbc.queryForList(contains("FROM quota_package_label_source src"),eq(1L))).thenReturn(List.of(
+                Map.of("batchId",41L,"quantity",BigDecimal.ONE,"packageQuantity",new BigDecimal("2")),
+                Map.of("batchId",42L,"quantity",BigDecimal.ONE,"packageQuantity",new BigDecimal("2"))));
+        when(jdbc.queryForList(contains("FROM department_consumption_item origin"),eq(1L),eq(41L))).thenReturn(rows);
     }
 
-    @Test
-    void mixedSourcesAllocateRoundingOnceForTheWholePackage() {
-        when(jdbc.queryForList(contains("WHERE trace_code_id = ?"), eq(10L)))
-                .thenReturn(List.of(Map.of("labelId", 1L, "unitPrice", new BigDecimal("1.00505"))));
-        when(jdbc.queryForList(contains("bill.amount AS billedAmount"), eq(1L)))
-                .thenReturn(List.of(
-                        Map.of("itemId", 41L, "quantity", BigDecimal.ONE, "packageQuantity", new BigDecimal("2")),
-                        Map.of("itemId", 42L, "quantity", BigDecimal.ONE, "packageQuantity", new BigDecimal("2"))));
-        var priced = service.settlementRows(SettlementPointService.DEPARTMENT_CONSUMPTION, List.of(
-                Map.of("productId", 1L, "traceCodeId", 10L, "sourceBizId", 42L, "quantity", BigDecimal.ONE),
-                Map.of("productId", 1L, "traceCodeId", 10L, "sourceBizId", 41L, "quantity", BigDecimal.ONE)));
-        assertThat((BigDecimal) priced.get(0).get("amount")).isEqualByComparingTo("1.0050");
-        assertThat((BigDecimal) priced.get(1).get("amount")).isEqualByComparingTo("1.0051");
-        assertThat(priced.stream().map(row -> (BigDecimal) row.get("amount")).reduce(BigDecimal.ZERO, BigDecimal::add))
-                .isEqualByComparingTo("2.0101");
+    @Test void differentSuppliersKeepTheirOwnAmounts() {
+        var rows = List.of(source(41,1,"2"),source(42,2,"3"));
+        packageRows(rows);
+        var priced = service.settlementRows(SettlementPointService.DEPARTMENT_CONSUMPTION,rows);
+        assertThat(priced).extracting(r->r.get("amount")).containsExactly(new BigDecimal("2.0000"),new BigDecimal("3.0000"));
+        assertThat(rows.get(0)).doesNotContainKey("amount");
     }
 
-    @Test
-    void partialSettlementKeepsBilledAmountAndAssignsOnlyRemainingBudget() {
-        when(jdbc.queryForList(contains("WHERE trace_code_id = ?"), eq(10L)))
-                .thenReturn(List.of(Map.of("labelId", 1L, "unitPrice", new BigDecimal("1.00505"))));
-        when(jdbc.queryForList(contains("bill.amount AS billedAmount"), eq(1L)))
-                .thenReturn(List.of(
-                        Map.of("itemId", 41L, "quantity", BigDecimal.ONE, "packageQuantity", new BigDecimal("2")),
-                        Map.of("itemId", 42L, "quantity", BigDecimal.ONE, "packageQuantity", new BigDecimal("2"),
-                                "billedAmount", new BigDecimal("1.0051"))));
-        var priced = service.settlementRows(SettlementPointService.DEPARTMENT_CONSUMPTION,
-                List.of(Map.of("productId", 1L, "traceCodeId", 10L, "sourceBizId", 41L, "quantity", BigDecimal.ONE)));
-        assertThat((BigDecimal) priced.get(0).get("amount")).isEqualByComparingTo("1.0050");
-        verify(jdbc, never()).update(anyString(), any(Object[].class));
+    @Test void sameSupplierAndZeroPriceRemainIndependent() {
+        var rows = List.of(source(41,1,"0"),source(42,1,"3"));
+        packageRows(rows);
+        var priced = service.settlementRows(SettlementPointService.DEPARTMENT_CONSUMPTION,rows);
+        assertThat(priced).extracting(r->r.get("amount")).containsExactly(new BigDecimal("0.0000"),new BigDecimal("3.0000"));
+    }
+
+    @Test void supplierCatchupCannotRedistributeEarlierBills() {
+        var first = source(41,1,"2");
+        packageRows(List.of(first,source(42,2,"3")));
+        var priced = service.settlementRows(SettlementPointService.DEPARTMENT_CONSUMPTION,List.of(first));
+        assertThat(priced).singleElement().satisfies(row->assertThat(row.get("amount")).isEqualTo(new BigDecimal("2.0000")));
+    }
+
+    @Test void sameTotalFromWrongBatchesRejected() {
+        var rows = List.of(source(41,1,"2"),source(43,2,"3"));
+        packageRows(rows);
+        assertThatThrownBy(()->service.settlementRows(SettlementPointService.DEPARTMENT_CONSUMPTION,rows))
+                .hasMessageContaining("来源批次");
     }
 }

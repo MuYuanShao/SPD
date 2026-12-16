@@ -91,6 +91,11 @@ export function fetchRedFlushDetail(flushNo: string) {
     record: { flushNo: string; sourceNo: string; deptName?: string; warehouseName?: string; settlementDetailsCaptured: boolean | number }
     items: Array<{ eventId: number; productCode?: string; productName?: string; batchNo?: string; quantity: number; unit?: string }>
     settlements: Array<{ settlementNo: string; removedAmount: number }>
+    settlementLines?: Array<{
+      settlementNo: string; itemId: number; consumptionItemId: number; supplierId: number; supplierName?: string
+      batchId: number; batchNo?: string; traceCodeId?: number; labelNo?: string
+      quantity: number; unitPrice: number; amount: number; rounding: number
+    }>
   }>(`/operational-closure/red-flush/${encodeURIComponent(flushNo)}`)
 }
 

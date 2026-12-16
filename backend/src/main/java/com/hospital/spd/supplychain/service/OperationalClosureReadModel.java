@@ -490,7 +490,24 @@ public class OperationalClosureReadModel {
                                        removed_amount DECIMAL(18,4) PATH '$.removedAmount')) detail
                  WHERE flush.flush_no = ? ORDER BY detail.settlement_no
                 """, flushNo);
-        return Map.of("record", header, "items", items, "settlements", settlements);
+        var lines = jdbcTemplate.queryForList("""
+                SELECT d.bill AS settlementNo, d.line_id AS itemId, d.src AS consumptionItemId,
+                       d.supplier_id AS supplierId, d.vendor AS supplierName, d.batch_id AS batchId,
+                       d.batch_no AS batchNo, d.trace_id AS traceCodeId, d.label_no AS labelNo,
+                       d.qty AS quantity, d.price AS unitPrice, d.amt AS amount, d.delta AS rounding
+                  FROM consumption_red_flush f, JSON_TABLE(f.affected_settlements,
+                   '$[*]' COLUMNS (bill VARCHAR(50) PATH '$.settlementNo',
+                   NESTED PATH '$.lines[*]' COLUMNS (
+                     line_id BIGINT PATH '$.itemId', src BIGINT PATH '$.consumptionItemId',
+                     supplier_id BIGINT PATH '$.supplierId', vendor VARCHAR(255) PATH '$.supplierName',
+                     batch_id BIGINT PATH '$.batchId', batch_no VARCHAR(128) PATH '$.batchNo',
+                     trace_id BIGINT PATH '$.traceCodeId', label_no VARCHAR(128) PATH '$.labelNo',
+                     qty DECIMAL(18,4) PATH '$.quantity', price DECIMAL(18,6) PATH '$.unitPrice',
+                     amt DECIMAL(18,4) PATH '$.amount', delta DECIMAL(24,4) PATH '$.rounding'
+                   ))) d
+                 WHERE f.flush_no=? AND d.line_id IS NOT NULL ORDER BY d.bill,d.line_id
+                """, flushNo);
+        return Map.of("record", header, "items", items, "settlements", settlements, "settlementLines", lines);
     }
 
     private Map<String, Object> redFlushRecords(Map<String, String> params, PageRequest pageReq) {

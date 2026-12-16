@@ -2179,6 +2179,23 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
         </div>
         <EmptyState v-else message="暂无关联库存回补记录" />
         <h4>撤销的待确认结算明细</h4>
+        <div v-if="redFlushDetail.settlementLines?.length" class="table-scroll">
+          <table class="master-table">
+            <thead><tr><th>原结算单号</th><th>原行号</th><th>供应商</th><th>包标签</th><th>来源批次</th>
+              <th>数量</th><th>原结算单价</th><th>尾差</th><th>撤销金额（元）</th></tr></thead>
+            <tbody>
+              <tr v-for="line in redFlushDetail.settlementLines" :key="line.itemId">
+                <td>{{ line.settlementNo }}</td><td>{{ line.itemId }}</td>
+                <td>{{ line.supplierName || line.supplierId }}</td><td>{{ line.labelNo || '—' }}</td>
+                <td>{{ line.batchNo || line.batchId }}</td><td>{{ line.quantity }}</td>
+                <td>{{ Number(line.unitPrice).toFixed(6) }}</td><td>{{ Number(line.rounding).toFixed(4) }}</td>
+                <td>{{ Number(line.amount).toFixed(4) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-else-if="redFlushDetail.settlements.length">历史红冲仅保存了结算单汇总。</p>
+        <h4 v-if="redFlushDetail.settlements.length">按结算单汇总</h4>
         <div v-if="redFlushDetail.settlements.length" class="table-scroll">
           <table class="master-table">
             <thead><tr><th>原结算单号</th><th>撤销金额（元）</th></tr></thead>

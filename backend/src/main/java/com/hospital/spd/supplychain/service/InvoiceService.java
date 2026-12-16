@@ -89,6 +89,7 @@ public class InvoiceService {
         Long supplierCount = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM supplier WHERE supplier_id = ? AND deleted = 0 AND status = 1", Long.class, supplierId);
         if (supplierCount == null || supplierCount == 0) throw new IllegalArgumentException("supplier not found or disabled");
         requireSettlementSupplier(settlementId, supplierId);
+        if (settlementId != null) requireNetPayable(jdbcTemplate, settlementId, amount);
         String invoiceNo = documentNumberService.next(DocumentKind.SUPPLIER_INVOICE);
         jdbcTemplate.update("""
                 INSERT INTO supplier_invoice (
@@ -113,9 +114,24 @@ public class InvoiceService {
         return Map.of("invoiceNo", invoiceNo, "status", "verified");
     }
 
+    // Caller holds the original settlement row lock, serializing invoices and credits.
+    static void requireNetPayable(JdbcTemplate db, long settlement, BigDecimal additional) {
+        BigDecimal gross = db.queryForObject("SELECT total_amount FROM settlement_bill WHERE settlement_id=? FOR UPDATE",
+                BigDecimal.class, settlement);
+        BigDecimal credits = db.queryForList("""
+                SELECT c.amount FROM supplier_return_credit_line c
+                JOIN settlement_bill_item i ON i.item_id=c.original_item_id WHERE i.settlement_id=? FOR UPDATE
+                """,BigDecimal.class,settlement).stream().reduce(BigDecimal.ZERO,BigDecimal::add);
+        BigDecimal invoiced = db.queryForList("""
+                SELECT amount FROM supplier_invoice WHERE settlement_id=? AND status IN ('pending_verification','verified') FOR UPDATE
+                """,BigDecimal.class,settlement).stream().reduce(BigDecimal.ZERO,BigDecimal::add);
+        if (gross==null || gross.subtract(credits).compareTo(invoiced.add(additional))<0)
+            throw new IllegalArgumentException("开票金额超出冲减后应付余额，请先核对发票与红冲金额");
+    }
+
     private void requireSettlementSupplier(Long settlementId, long supplierId) {
         if (settlementId == null) return;
-        List<Long> suppliers = jdbcTemplate.queryForList("SELECT supplier_id FROM settlement_bill WHERE settlement_id = ? FOR SHARE", Long.class, settlementId);
+        List<Long> suppliers = jdbcTemplate.queryForList("SELECT supplier_id FROM settlement_bill WHERE settlement_id = ? FOR UPDATE", Long.class, settlementId);
         if (suppliers.size() != 1 || suppliers.get(0) != supplierId) throw new IllegalArgumentException("发票与结算单必须属于同一供应商");
     }
 

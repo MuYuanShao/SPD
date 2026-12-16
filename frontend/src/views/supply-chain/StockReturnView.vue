@@ -19,7 +19,7 @@ import {
 } from '@lucide/vue'
 import { useFillHeightTable } from '../../composables/useFillHeightTable'
 import {
-  cancelWarehouseReturn, fetchStockReturnCandidates, fetchStockReturnOptions, fetchStockReturns, submitStockReturn,
+  approveReturnCredit, setFinancePeriod, cancelWarehouseReturn, fetchStockReturnCandidates, fetchStockReturnOptions, fetchStockReturns, submitStockReturn,
   type ReturnCandidate, type ReturnRecord, type ReturnSelection
 } from '../../api/stockReturns'
 
@@ -207,9 +207,33 @@ async function submit(confirmed = false) {
     selected.value = {}
     reason.value = ''
     await refresh()
-    notify.success(department ? `已预占库存，退库单 ${result.returnNo} 待确认` : `供应商退货已出库：${result.returnNo}`)
+    notify.success(result.status === 'pending_finance' ? '已预占库存，待财务审核 ' + result.returnNo : department ? `已预占库存，退库单 ${result.returnNo} 待确认` : `供应商退货已出库：${result.returnNo}`)
   } catch (cause) {
     notify.error(cause instanceof Error ? cause.message : '退货操作失败')
+  } finally {
+    submitting.value = false
+  }
+}
+
+const financePeriod = ref('')
+async function financeAction(open: boolean, no?: string) {
+  if (submitting.value || !financePeriod.value) return
+  submitting.value = true
+  const period = financePeriod.value
+  try {
+    if (no) {
+      const { value } = await ElMessageBox.prompt('确认退货出库并冲减 ' + period + ' 应付，请录入财务回执号', no,
+        { inputPattern: /\S/, inputErrorMessage: '请填写回执号' })
+      const result = await approveReturnCredit(no, period, value.trim())
+      notify.success('已生成红冲单 ' + result.settlementNo)
+      await refresh()
+    } else {
+      await ElMessageBox.confirm('确认' + (open ? '开放' : '关闭') + period + ' 退货红冲？', '财务期间')
+      await setFinancePeriod(period, open)
+      notify.success(period + (open ? ' 已开放' : ' 已关闭'))
+    }
+  } catch (error) {
+    if (error instanceof Error) notify.error(error.message)
   } finally {
     submitting.value = false
   }
@@ -376,6 +400,11 @@ const stockReturnItemsColSettingsPop = useColSettingsPopover({
         <span>退货记录 <strong>{{ records.length }}</strong></span>
       </div>
     </header>
+    <div v-if="auth.canWrite('settlement-reconciliation')" class="return-filters">
+      <label>红冲期间 <input v-model="financePeriod" type="month" /></label>
+      <button v-for="open in [true,false]" :key="String(open)" type="button" class="md-btn"
+        :disabled="!financePeriod || submitting" @click="financeAction(open)">{{ open ? '开放期间' : '关闭期间' }}</button>
+    </div>
     <section v-if="canWrite" class="return-workflow-panel" aria-label="登记退货">
       <MdDataTableCard>
         <template #toolbar>
@@ -672,7 +701,7 @@ ref="stockReturnListColSettingsPopRef"
                 <span class="ulc-th-text">状态</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-wrap-text">{{ row.status === 'pending_confirm' ? '待拣配配送确认' : row.status === 'confirmed' ? '已完成' : '已取消' }}</span>
+                <span class="ulc-wrap-text">{{ row.status === 'pending_finance' ? '待财务审核' : row.status === 'pending_confirm' ? '待拣配配送确认' : row.status === 'confirmed' ? '已完成' : '已取消' }}</span>
               </template>
             </el-table-column>
             <el-table-column
@@ -701,8 +730,11 @@ ref="stockReturnListColSettingsPopRef"
               </template>
               <template #default="{ row }">
               <div class="ulc-actions">
-                <button v-if="canWrite && row.status === 'pending_confirm'"
+                <button v-if="canWrite && ['pending_finance', 'pending_confirm'].includes(row.status)"
                 :disabled="submitting" @click="cancel(row)" class="ulc-action md-btn" type="button">取消退库</button>
+                <button v-if="auth.canWrite('settlement-reconciliation') && row.status === 'pending_finance'"
+                  :disabled="submitting || !financePeriod" type="button" class="ulc-action md-btn"
+                  @click="financeAction(true,row.returnNo)">审核红冲</button>
               </div>
               </template>
             </el-table-column>

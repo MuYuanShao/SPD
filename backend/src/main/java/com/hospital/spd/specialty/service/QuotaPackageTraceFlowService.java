@@ -157,17 +157,20 @@ public class QuotaPackageTraceFlowService {
         String code = required(body, "code");
         Map<String, Object> initial = findByCode(code, false);
         Long labelId = ((Number) initial.get("labelId")).longValue();
-        return consumeLabel(labelId,code,initial);
+        String operationId = text(body.get("operationId"));
+        if (operationId != null && operationId.length() > 64) throw new IllegalArgumentException("操作号长度不能超过64位");
+        Long target = body.get("tertiaryWarehouseId") instanceof Number id ? id.longValue() : null;
+        return consumeLabel(labelId, code, initial, operationId, target);
     }
 
     /** Stable mobile identity entry; keeps the current product locks, pricing and settlement workflow. */
     @Transactional
     public Map<String,Object> consumeByLabelId(Long labelId) {
         Map<String,Object> initial=label(labelId,false);
-        return consumeLabel(labelId,String.valueOf(initial.get("labelNo")),initial);
+        return consumeLabel(labelId, String.valueOf(initial.get("labelNo")), initial, null, null);
     }
 
-    private Map<String,Object> consumeLabel(Long labelId,String code,Map<String,Object> initial) {
+    private Map<String,Object> consumeLabel(Long labelId, String code, Map<String,Object> initial, String operationId, Long target) {
         new com.hospital.spd.supplychain.service.QuotaPackagePricingService(jdbcTemplate)
                 .lockProduct(((Number) initial.get("productId")).longValue());
         new com.hospital.spd.masterdata.service.ProductTraceabilityPolicy(jdbcTemplate)
@@ -175,6 +178,32 @@ public class QuotaPackageTraceFlowService {
         Long traceCodeId = ensureTrace(labelId);
         Map<String, Object> quotaPackage = label(labelId, true);
         assertDepartmentScope(quotaPackage);
+        if (operationId != null) {
+            var previous = jdbcTemplate.queryForList("""
+                    SELECT c.consumption_no AS consumptionNo, c.status, c.consume_by AS ownerId,
+                           c.related_biz_id AS labelId, c.related_biz_type AS sourceType,
+                           c.warehouse_id AS warehouseId, i.tertiary_warehouse_id AS targetId,
+                           SUM(i.quantity) AS quantity, SUM(i.amount) AS amount
+                      FROM department_consumption c JOIN department_consumption_item i ON i.consumption_id=c.consumption_id
+                     WHERE c.operation_id = ?
+                     GROUP BY c.consumption_id, i.tertiary_warehouse_id FOR UPDATE
+                    """, operationId);
+            if (!previous.isEmpty()) {
+                var saved = previous.get(0);
+                if (previous.size() != 1 || !"quota_package_label".equals(saved.get("sourceType"))
+                        || !(saved.get("labelId") instanceof Number label) || label.longValue() != labelId
+                        || !(saved.get("ownerId") instanceof Number owner)
+                        || !Objects.equals(operatorContextProvider.current().userId(), owner.longValue())
+                        || !Objects.equals(saved.get("warehouseId"), quotaPackage.get("warehouseId"))
+                        || (target != null && (!(saved.get("targetId") instanceof Number destination)
+                            || destination.longValue() != target))) {
+                    throw new IllegalArgumentException("操作号已用于其他消耗请求");
+                }
+                return Map.of("code", code, "consumptionNo", saved.get("consumptionNo"), "idempotent", true,
+                        "status", saved.get("status"), "quantity", saved.get("quantity"), "amount", saved.get("amount"),
+                        "settlementEligible", "confirmed".equals(saved.get("status")));
+            }
+        }
         if (!"signed".equals(String.valueOf(quotaPackage.get("status")))) {
             throw new IllegalArgumentException("只有已签收入库的定数包才能扫码消耗");
         }
@@ -185,7 +214,7 @@ public class QuotaPackageTraceFlowService {
         Long deptId = ((Number) quotaPackage.get("deptId")).longValue();
         Long warehouseId = ((Number) quotaPackage.get("warehouseId")).longValue();
         Long productId = ((Number) quotaPackage.get("productId")).longValue();
-        Long tertiaryWarehouseId = resolveTertiaryWarehouse(deptId, warehouseId);
+        Long tertiaryWarehouseId = resolveTertiaryWarehouse(deptId, warehouseId, target);
         String consumptionNo = support.nextNo(DEPARTMENT_CONSUMPTION);
         OperatorContext operator = operatorContextProvider.current();
         KeyHolder keyHolder = new GeneratedKeyHolder();
@@ -193,14 +222,15 @@ public class QuotaPackageTraceFlowService {
             PreparedStatement ps = connection.prepareStatement("""
                     INSERT INTO department_consumption (
                       consumption_no, dept_id, warehouse_id, consumption_type,
-                      related_biz_type, related_biz_id, status, consume_by
-                    ) VALUES (?, ?, ?, 'quota_package_scan', 'quota_package_label', ?, 'confirmed', ?)
+                      related_biz_type, related_biz_id, status, consume_by, operation_id
+                    ) VALUES (?, ?, ?, 'quota_package_scan', 'quota_package_label', ?, 'confirmed', ?, ?)
                     """, Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, consumptionNo);
             ps.setLong(2, deptId);
             ps.setLong(3, warehouseId);
             ps.setLong(4, labelId);
             ps.setLong(5, operator.userId());
+            ps.setString(6, operationId);
             return ps;
         }, keyHolder);
         Long consumptionId = Objects.requireNonNull(keyHolder.getKey()).longValue();
@@ -264,7 +294,7 @@ public class QuotaPackageTraceFlowService {
                 "quantity", quotaPackage.get("packageQuantity"), "amount", amount, "settlementEligible", true);
     }
 
-    private Long resolveTertiaryWarehouse(Long deptId, Long warehouseId) {
+    private Long resolveTertiaryWarehouse(Long deptId, Long warehouseId, Long target) {
         String warehouseType = jdbcTemplate.queryForObject(
                 "SELECT warehouse_type FROM warehouse WHERE warehouse_id = ?", String.class, warehouseId);
         if (warehouseType != null && (warehouseType.contains("三级") || warehouseType.equalsIgnoreCase("tertiary"))) {
@@ -276,6 +306,10 @@ public class QuotaPackageTraceFlowService {
                    AND (warehouse_type = 'tertiary' OR warehouse_type LIKE '%三级%')
                  ORDER BY warehouse_id
                 """, Long.class, deptId);
+        if (target != null) {
+            if (!ids.contains(target)) throw new IllegalArgumentException("转入三级库未启用或不属于该科室");
+            return target;
+        }
         if (ids.isEmpty()) return null;
         if (ids.size() > 1) {
             throw new IllegalArgumentException("当前科室存在多个三级库，无法确定定数包解包转入目标");
@@ -443,7 +477,7 @@ public class QuotaPackageTraceFlowService {
 
     private static String traceStatus(String labelStatus) {
         return switch (labelStatus) {
-            case "delivered" -> "delivered";
+            case "lost", "return_pending", "delivered" -> labelStatus;
             case "signed" -> "signed";
             case "consumed" -> "consumed";
             case "settled" -> "settled";
@@ -455,7 +489,7 @@ public class QuotaPackageTraceFlowService {
     private static String labelStatus(String traceStatus) {
         return switch (traceStatus) {
             case "delivery_picked", "delivered" -> "delivered";
-            case "signed", "consumed", "settled", "returned", "return_reserved" -> traceStatus;
+            case "lost", "signed", "consumed", "settled", "returned", "return_pending", "return_reserved" -> traceStatus;
             case "unpacked" -> "void";
             default -> "available";
         };

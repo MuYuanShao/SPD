@@ -40,9 +40,13 @@ class OperationalShortageModuleTest {
 
     @Test
     void generatesShortageFromExplicitValues() {
+        when(jdbcTemplate.queryForList(contains("ORDER BY w.warehouse_id"), eq(String.class), eq("Surgery")))
+                .thenReturn(List.of("Main Warehouse"));
+        when(jdbcTemplate.queryForObject(contains("FROM inventory_balance"), eq(BigDecimal.class),
+                eq("Surgery"), eq("Main Warehouse"), eq(100L))).thenReturn(BigDecimal.valueOf(3));
         when(jdbcTemplate.queryForMap(contains("FROM product WHERE product_code = ?"), anyString()))
                 .thenReturn(Map.of("productId", 100L, "productCode", "PC001", "productName", "Syringe"));
-        when(jdbcTemplate.queryForObject(contains("department_consumption"), eq(BigDecimal.class), any(), any(), any()))
+        when(jdbcTemplate.queryForObject(contains("department_consumption"), eq(BigDecimal.class), any(), any(), any(), any()))
                 .thenReturn(BigDecimal.valueOf(21));
         when(support.nextNo(DocumentKind.SHORTAGE_REPLENISHMENT_TASK)).thenReturn("QH20260601001");
 
@@ -50,7 +54,7 @@ class OperationalShortageModuleTest {
                 "deptName", "Surgery",
                 "productCode", "PC001",
                 "minQty", BigDecimal.valueOf(10),
-                "currentQty", BigDecimal.valueOf(3),
+                "currentQty", BigDecimal.valueOf(999),
                 "replenishmentDays", 7,
                 "replenishQty", BigDecimal.valueOf(8)
         ));
@@ -72,9 +76,13 @@ class OperationalShortageModuleTest {
 
     @Test
     void defaultsReplenishQuantityFromPeriodIssueAndCurrentStock() {
+        when(jdbcTemplate.queryForList(contains("ORDER BY w.warehouse_id"), eq(String.class), eq("Internal Medicine")))
+                .thenReturn(List.of("Main Warehouse"));
+        when(jdbcTemplate.queryForObject(contains("FROM inventory_balance"), eq(BigDecimal.class),
+                eq("Internal Medicine"), eq("Main Warehouse"), eq(100L))).thenReturn(BigDecimal.valueOf(0));
         when(jdbcTemplate.queryForMap(contains("FROM product WHERE product_code = ?"), anyString()))
                 .thenReturn(Map.of("productId", 100L, "productCode", "PC001", "productName", "Gauze"));
-        when(jdbcTemplate.queryForObject(contains("department_consumption"), eq(BigDecimal.class), any(), any(), any()))
+        when(jdbcTemplate.queryForObject(contains("department_consumption"), eq(BigDecimal.class), any(), any(), any(), any()))
                 .thenReturn(BigDecimal.valueOf(15));
         when(support.nextNo(DocumentKind.SHORTAGE_REPLENISHMENT_TASK)).thenReturn("QH20260601002");
 
@@ -150,6 +158,14 @@ class OperationalShortageModuleTest {
                 "selectedPeriodDays", 7
         ))).isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("所选库房未关联当前科室");
+    }
+
+    @Test
+    void refusesToGuessAmongMultipleWarehouses() {
+        when(jdbcTemplate.queryForList(contains("ORDER BY w.warehouse_id"), eq(String.class), eq("Surgery")))
+                .thenReturn(List.of("A", "B"));
+        assertThatThrownBy(() -> module.smartAnalyze(Map.of("deptName", "Surgery")))
+                .hasMessageContaining("多个匹配库房");
     }
 
     @Test

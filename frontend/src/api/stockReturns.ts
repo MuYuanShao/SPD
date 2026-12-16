@@ -32,3 +32,8 @@ export const confirmWarehouseReturn = (no: string) =>
   putData<{ returnNo: string; status: string }>(`/stock-returns/${encodeURIComponent(no)}/warehouse-confirm`)
 export const cancelWarehouseReturn = (no: string) =>
   putData<{ returnNo: string; status: string }>(`/stock-returns/${encodeURIComponent(no)}/cancel`)
+
+export const setFinancePeriod = (period: string, open: boolean) =>
+  putData('/stock-returns/periods/' + encodeURIComponent(period), { open })
+export const approveReturnCredit = (no: string, period: string, receiptNo: string) =>
+  putData<{ settlementNo: string }>('/stock-returns/' + encodeURIComponent(no) + '/credit', { period, receiptNo })

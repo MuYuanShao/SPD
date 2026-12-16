@@ -96,7 +96,7 @@ class OperationalHighValueModuleTest {
                         "amount", new BigDecimal("120.0000"))));
         var retry = module.receiveBillingCallback(Map.of("externalChargeNo", "EXT-RETRY",
                 "uniqueCode", " UID-1 ", "quantity", new BigDecimal("1.0000")));
-        assertThat(retry).containsEntry("idempotent", true).containsEntry("chargeNo", "GZ-ORIGINAL");
+        assertThat(retry).containsKey("amount").containsEntry("idempotent", true).containsEntry("chargeNo", "GZ-ORIGINAL");
         verify(jdbcTemplate, org.mockito.Mockito.never()).queryForMap(anyString(), anyString());
         org.mockito.Mockito.verifyNoInteractions(support);
     }

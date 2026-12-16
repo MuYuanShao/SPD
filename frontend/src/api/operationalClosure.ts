@@ -254,6 +254,10 @@ export async function confirmPicking(payload: Record<string, unknown>) {
  * @param deliveryNo - 配送单编号
  * @returns 签收结果
  */
+export function verifyDeliveryReturn(deliveryNo: string, code: string, quantity: number) {
+  return putData<Record<string, unknown>>(`/operational-closure/deliveries/${encodeURIComponent(deliveryNo)}/verify-return`, { code, quantity })
+}
+
 export async function signDelivery(deliveryNo: string, payload?: Record<string, unknown>) {
   return putData<Record<string, unknown>>(`/operational-closure/deliveries/${deliveryNo}/sign`, payload)
 }

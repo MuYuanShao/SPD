@@ -45,6 +45,27 @@ public class BatchPriceAdjustmentService {
         this.quotaPricing = new QuotaPackagePricingService(jdbcTemplate);
     }
 
+    // 调价改变整个批次，只有全部持仓库房均在授权范围内时才能处理。
+    private String visibleBatch(String batchColumn, List<Object> args) {
+        if (operatorContextProvider.current().canViewAllData()) return "";
+        StringBuilder scope = new StringBuilder(" WHERE w.warehouse_id = bal.warehouse_id");
+        new com.hospital.spd.common.DataScopeService(operatorContextProvider)
+                .appendScope(scope, args, "w.dept_id", null);
+        return " WHERE EXISTS (SELECT 1 FROM inventory_balance bal WHERE bal.batch_id = " + batchColumn
+                + ") AND NOT EXISTS (SELECT 1 FROM inventory_balance bal WHERE bal.batch_id = " + batchColumn
+                + " AND NOT EXISTS (SELECT 1 FROM warehouse w" + scope + "))";
+    }
+
+    private void requireBatchScope(Object batchId) {
+        if (operatorContextProvider.current().canViewAllData()) return;
+        List<Object> args = new java.util.ArrayList<>();
+        String where = visibleBatch("ib.batch_id", args);
+        args.add(batchId);
+        if (jdbcTemplate.queryForList("SELECT ib.batch_id FROM inventory_batch ib" + where
+                + " AND ib.batch_id = ?", Long.class, args.toArray()).size() != 1)
+            throw new org.springframework.security.access.AccessDeniedException("无权调整该批次全部库房的价格");
+    }
+
     @Transactional
     public Map<String, Object> create(BatchPriceAdjustmentRequest request) {
         if (request.systemBatchNo() == null || request.systemBatchNo().isBlank()) {
@@ -59,6 +80,7 @@ public class BatchPriceAdjustmentService {
                   FROM inventory_batch
                  WHERE system_batch_no = ?
                 """, request.systemBatchNo().trim());
+        requireBatchScope(batch.get("batchId"));
         BigDecimal affectedQty = jdbcTemplate.queryForObject(
                 "SELECT COALESCE(SUM(available_qty + locked_qty + in_transit_qty + isolated_qty), 0) FROM inventory_balance WHERE batch_id = ?",
                 BigDecimal.class, batch.get("batchId"));
@@ -85,6 +107,7 @@ public class BatchPriceAdjustmentService {
                  WHERE adjustment_no = ?
                  FOR UPDATE
                 """, adjustmentNo);
+        requireBatchScope(adjustment.get("batchId"));
         if (!"draft".equals(String.valueOf(adjustment.get("status")))) {
             throw new IllegalArgumentException("调价单已处理");
         }
@@ -125,7 +148,11 @@ public class BatchPriceAdjustmentService {
 
     public Map<String, Object> list(Map<String, String> params) {
         PageRequest page = PageRequest.from(params);
-        Long total = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM batch_price_adjustment", Long.class);
+        List<Object> args = new java.util.ArrayList<>();
+        String scope = visibleBatch("pa.batch_id", args);
+        Long total = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM batch_price_adjustment pa" + scope, Long.class, args.toArray());
+        args.add(page.size());
+        args.add(page.offset());
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
                 SELECT pa.adjustment_no AS adjustmentNo, ib.system_batch_no AS systemBatchNo,
                        pa.old_unit_price AS oldUnitPrice, pa.new_unit_price AS newUnitPrice,
@@ -133,9 +160,10 @@ public class BatchPriceAdjustmentService {
                        DATE_FORMAT(pa.create_time, '%Y-%m-%d %H:%i') AS createTime
                   FROM batch_price_adjustment pa
                   JOIN inventory_batch ib ON ib.batch_id = pa.batch_id
+                """ + scope + """
                  ORDER BY pa.create_time DESC
                  LIMIT ? OFFSET ?
-                """, page.size(), page.offset());
+                """, args.toArray());
         return PageResponse.of(rows, total == null ? 0 : total, page);
     }
 

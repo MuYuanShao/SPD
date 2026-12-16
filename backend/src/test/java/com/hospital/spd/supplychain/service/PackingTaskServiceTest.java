@@ -53,6 +53,17 @@ class PackingTaskServiceTest {
     }
 
     @Test
+    void mixedSuppliersMustNotShareOnePackage() {
+        Map<String, Object> first = reservation(1L, 1L, 1L, BigDecimal.valueOf(4));
+        Map<String, Object> second = new java.util.HashMap<>(reservation(2L, 2L, 2L, BigDecimal.valueOf(6)));
+        second.put("supplierId", 2L);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                PackingTaskService.requireCompatiblePackageSources(List.of(first, second), BigDecimal.TEN))
+                .hasMessageContaining("配送商");
+        PackingTaskService.requireCompatiblePackageSources(List.of(first, second), BigDecimal.valueOf(2));
+    }
+
+    @Test
     void tasksSortByCreationTimeBeforePagination() {
         when(jdbcTemplate.queryForObject(anyString(), eq(Long.class), any(Object[].class))).thenReturn(25L);
 
@@ -542,6 +553,7 @@ class PackingTaskServiceTest {
                 "balanceId", balanceId,
                 "batchId", batchId,
                 "reservedQty", qty,
+                "supplierId", 1L, "ownershipType", "hospital_owned", "settlementMode", "purchase_in",
                 "deductQty", qty,
                 "lockedQty", lockedQty,
                 "unitPrice", BigDecimal.valueOf(5)

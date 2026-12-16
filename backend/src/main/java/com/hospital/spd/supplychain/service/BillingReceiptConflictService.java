@@ -1,0 +1,23 @@
+package com.hospital.spd.supplychain.service;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class BillingReceiptConflictService {
+    private final JdbcTemplate jdbc;
+
+    public BillingReceiptConflictService(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void record(String chargeNo) {
+        jdbc.update("""
+                INSERT INTO billing_receipt_conflict(charge_no) VALUES (?)
+                ON DUPLICATE KEY UPDATE occurrences=occurrences+1,last_seen=NOW()
+                """,chargeNo);
+    }
+}

@@ -267,8 +267,8 @@ class ReceivingOrderServiceTest {
         }
 
         @Test
-        @DisplayName("收货数量不是最小采购量整数倍时拒绝")
-        void shouldRejectQuantityThatIsNotMultipleOfMinimumPurchaseQuantity() {
+        @DisplayName("按基础单位验收，允许部分不合格及后续补送")
+        void acceptsReceiptsBelowOrderStep() {
             when(jdbcTemplate.queryForList(contains("FROM purchase_order po"), eq(50L), eq("P001")))
                     .thenReturn(List.of(Map.of("orderStatus", "sent", "remainingQuantity", BigDecimal.valueOf(30))));
             when(jdbcTemplate.queryForList(anyString(), anyString()))
@@ -278,12 +278,10 @@ class ReceivingOrderServiceTest {
                     "CG20260601001", "测试供应商", "主仓库", "normal", false, "加急收货",
                     List.of(new ReceivingItemRequest("P001", "BATCH001", null,
                             "2026-06-01", "2028-06-01",
-                            new BigDecimal("15"), new BigDecimal("15"), BigDecimal.ZERO))
+                            BigDecimal.TEN, BigDecimal.valueOf(8), BigDecimal.valueOf(2)))
             );
 
-            assertThatThrownBy(() -> service.create(request))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("最小采购量 10 的正整数倍");
+            assertThat(service.create(request)).containsKey("receivingNo");
         }
 
     }
@@ -532,7 +530,7 @@ class ReceivingOrderServiceTest {
                                     "productionDate", Date.valueOf(LocalDate.of(2026, 6, 1)),
                                     "expireDate", Date.valueOf(LocalDate.of(2028, 6, 1)),
                                     "quantity", BigDecimal.TEN, "qualifiedQuantity", BigDecimal.TEN,
-                                    "latestCatalogPrice", BigDecimal.valueOf(200),
+                                    "receiptUnitPrice", BigDecimal.valueOf(200),
                                     "previewUnitPrice", BigDecimal.valueOf(200),
                                     "unitPrice", BigDecimal.valueOf(200))
                     ), List.of(Map.of("productId", 20L, "remainingQuantity", BigDecimal.TEN)),
@@ -570,6 +568,17 @@ class ReceivingOrderServiceTest {
         }
 
         @Test
+        void disabledProductBlocksApprovalBeforeBatchCreation() {
+            when(jdbcTemplate.queryForMap(anyString(), eq("RK-OFF"))).thenReturn(Map.of(
+                    "receivingOrderId", 100L, "warehouseId", 20L, "supplierId", 1L, "receivingStatus", "draft"));
+            when(jdbcTemplate.queryForList(contains("AS productBlocked"), eq(1L), eq(100L))).thenReturn(List.of(Map.of(
+                    "productId", 30L, "quantity", BigDecimal.ONE, "qualifiedQuantity", BigDecimal.ONE, "productBlocked", 1)));
+            assertThatThrownBy(() -> service.action("RK-OFF", new ReceivingActionRequest("approve", "审核")))
+                    .hasMessageContaining("商品已停用");
+            verify(support, never()).nextNo(DocumentKind.INVENTORY_BATCH);
+        }
+
+        @Test
         void secondaryReceiptRecordsPrimaryStockInThenTransfersTheSameBatch() {
             when(jdbcTemplate.queryForMap(anyString(), eq("RK-SECONDARY"))).thenReturn(Map.of(
                     "receivingOrderId", 100L, "warehouseId", 20L, "supplierId", 1L, "receivingStatus", "draft",
@@ -577,7 +586,7 @@ class ReceivingOrderServiceTest {
             when(jdbcTemplate.queryForList(contains("roi.item_id AS itemId"), eq(1L), eq(100L))).thenReturn(List.of(Map.of(
                     "itemId", 1L, "productId", 30L, "quantity", BigDecimal.TEN, "qualifiedQuantity", BigDecimal.ONE,
                     "productionDate", Date.valueOf(LocalDate.now().minusDays(1)), "expireDate", Date.valueOf(LocalDate.now().plusYears(1)),
-                    "latestCatalogPrice", BigDecimal.ONE)));
+                    "receiptUnitPrice", BigDecimal.ONE)));
             when(jdbcTemplate.queryForList(contains("warehouse_id AS id, warehouse_code AS code"), eq("主院区")))
                     .thenReturn(List.of(Map.of("id", 10L, "code", "WH-PARENT"), Map.of("id", 11L, "code", "WH-CENTER")));
             when(support.nextNo(DocumentKind.INVENTORY_BATCH)).thenReturn("PC-SECONDARY");
@@ -638,7 +647,7 @@ class ReceivingOrderServiceTest {
                             Map.entry("productionDate", Date.valueOf(LocalDate.of(2026, 7, 23))),
                             Map.entry("expireDate", Date.valueOf(LocalDate.of(2028, 7, 23))),
                             Map.entry("quantity", BigDecimal.TEN), Map.entry("qualifiedQuantity", BigDecimal.TEN),
-                            Map.entry("latestCatalogPrice", BigDecimal.valueOf(200)),
+                            Map.entry("receiptUnitPrice", BigDecimal.valueOf(200)),
                             Map.entry("previewUnitPrice", BigDecimal.valueOf(200)))),
                             List.of(Map.of("productId", 20L, "remainingQuantity", BigDecimal.TEN)),
                             List.of(Map.of("itemId", 99L, "remainingQuantity", BigDecimal.TEN)));
@@ -709,7 +718,7 @@ class ReceivingOrderServiceTest {
                             Map.entry("specModel", "1根/支"), Map.entry("highValue", 1),
                             Map.entry("udiCode", "UDI-ONE"), Map.entry("quantity", BigDecimal.valueOf(2)),
                             Map.entry("qualifiedQuantity", BigDecimal.valueOf(2)),
-                            Map.entry("latestCatalogPrice", BigDecimal.valueOf(200)),
+                            Map.entry("receiptUnitPrice", BigDecimal.valueOf(200)),
                             Map.entry("previewUnitPrice", BigDecimal.valueOf(200)))));
 
             assertThatThrownBy(() -> service.action("RK001",

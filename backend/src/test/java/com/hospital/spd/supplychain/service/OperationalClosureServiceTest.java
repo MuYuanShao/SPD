@@ -194,8 +194,12 @@ class OperationalClosureServiceTest {
         when(jdbcTemplate.queryForMap(contains("FROM product WHERE product_code = ?"), anyString()))
                 .thenReturn(Map.of("productId", 100L, "productCode", "PC001",
                         "productName", "注射器"));
+        when(jdbcTemplate.queryForList(contains("ORDER BY w.warehouse_id"), eq(String.class), eq("外科")))
+                .thenReturn(List.of("外科库"));
+        when(jdbcTemplate.queryForObject(contains("FROM inventory_balance"), eq(BigDecimal.class),
+                eq("外科"), eq("外科库"), eq(100L))).thenReturn(BigDecimal.valueOf(3));
         when(jdbcTemplate.queryForObject(contains("department_consumption"),
-                eq(BigDecimal.class), any(), any(), any()))
+                eq(BigDecimal.class), any(), any(), any(), any()))
                 .thenReturn(BigDecimal.ZERO);
 
         when(support.nextNo(eq("QH"), eq("shortage_replenishment_task"), eq("task_no")))
@@ -226,6 +230,11 @@ class OperationalClosureServiceTest {
     @Test
     @DisplayName("创建科室申领——成功创建并返回申领单号")
     void shouldCreateRequisitionSuccessfully() throws Exception {
+            when(jdbcTemplate.queryForList(contains("FROM approval_flow WHERE"), anyString(), anyString()))
+                    .thenReturn(List.of(Map.of("flowId", 99L, "scopeType", "global", "dataScope", 1)));
+            when(jdbcTemplate.queryForList(contains("FROM approval_flow_step"), eq(99L)))
+                    .thenReturn(List.of(Map.of("stepOrder", 1, "approverType", "role", "roleCode", "buyer",
+                            "minApprovals", 2, "allowSelfApprove", 0, "dataScope", 1)));
         Map<String, Object> body = Map.of(
                 "deptName", "外科",
                 "warehouseName", "外科库",
@@ -449,7 +458,7 @@ class OperationalClosureServiceTest {
         when(jdbcTemplate.queryForObject(contains("spd_delivery_package_binding"), eq(Integer.class), eq(1L)))
                 .thenReturn(0);
 
-        when(jdbcTemplate.update(contains("UPDATE spd_delivery_order"), eq(2L), eq(deliveryNo))).thenReturn(1);
+        when(jdbcTemplate.update(contains("UPDATE spd_delivery_order"), any(BigDecimal.class), eq(2L), anyString(), anyString(), eq(deliveryNo))).thenReturn(1);
 
         Map<String, Object> result = service.signDelivery(deliveryNo);
 

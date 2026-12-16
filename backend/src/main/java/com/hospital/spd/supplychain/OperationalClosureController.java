@@ -1,6 +1,7 @@
 package com.hospital.spd.supplychain;
 
 import com.hospital.spd.common.PageRequest;
+import com.hospital.spd.supplychain.service.OperationalDeliveryModule.SignConflict;
 import com.hospital.spd.common.PageResponse;
 import com.hospital.spd.common.ApiResponse;
 import com.hospital.spd.supplychain.service.OperationalClosureService;
@@ -154,10 +155,23 @@ public class OperationalClosureController {
         return ApiResponse.ok(service.confirmPicking(request));
     }
 
+    public record ReturnCheck(String code, java.math.BigDecimal quantity) {}
+
+    @PutMapping("/deliveries/{deliveryNo}/verify-return")
+    public ApiResponse<Map<String, Object>> verifyReturn(@PathVariable String deliveryNo, @RequestBody ReturnCheck check) {
+        return ApiResponse.ok(service.verifyReturn(deliveryNo, check.code(), check.quantity()));
+    }
+
     @PutMapping("/deliveries/{deliveryNo}/sign")
     public ApiResponse<Map<String, Object>> signDelivery(@PathVariable String deliveryNo,
                                                          @RequestBody(required = false) Map<String, Object> body) {
         return ApiResponse.ok(service.signDelivery(deliveryNo, body));
+    }
+
+    @ExceptionHandler(SignConflict.class)
+    @ResponseStatus(org.springframework.http.HttpStatus.CONFLICT)
+    public ApiResponse<Map<String, Object>> signConflict(SignConflict conflict) {
+        return new ApiResponse<>(409, conflict.getMessage(), conflict.receipt, java.time.OffsetDateTime.now());
     }
 
     @PostMapping("/consumptions")

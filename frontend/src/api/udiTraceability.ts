@@ -90,7 +90,7 @@ export async function signQuotaPackageByCode(code: string) {
   )
 }
 
-export async function consumeQuotaPackageByCode(payload: { code: string; deptName?: string }) {
+export async function consumeQuotaPackageByCode(payload: { code: string; deptName?: string; operationId?: string; tertiaryWarehouseId?: number }) {
   return postData<{
     code: string
     consumptionNo: string

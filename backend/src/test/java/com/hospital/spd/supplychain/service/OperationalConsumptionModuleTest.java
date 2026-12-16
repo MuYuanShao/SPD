@@ -159,9 +159,12 @@ class OperationalConsumptionModuleTest {
         when(jdbcTemplate.queryForList(contains("tc.trace_code_id IN"), any(Object[].class)))
                 .thenReturn(List.of(Map.of("traceCodeId", 501L, "uniqueCode", "U1", "batchId", 300L,
                         "lifecycleStatus", "signed")));
-        when(support.transferSpecificBatch(eq(20L), eq(30L), eq(100L), eq(300L), eq(BigDecimal.ONE),
-                eq("department_consumption"), eq(88L), anyString()))
-                .thenReturn(new SupplyChainSupport.InventoryDeduction(300L, BigDecimal.ONE, BigDecimal.valueOf(500)));
+        when(support.consumeSpecificBatchEvent(eq(20L), eq(100L), eq(300L), eq(BigDecimal.ONE),
+                eq("warehouse_transfer_out"), eq("department_consumption"), eq(88L), anyString()))
+                .thenReturn(new SupplyChainSupport.InventoryDeductionEvent(
+                        new SupplyChainSupport.InventoryDeduction(300L, BigDecimal.ONE, BigDecimal.valueOf(500)), 901L));
+        when(support.receiveAvailable(eq(30L), eq(100L), eq(300L), eq(BigDecimal.ONE),
+                eq("tertiary_in"), eq("department_consumption"), eq(88L), anyString())).thenReturn(902L);
         when(support.nextNo(DocumentKind.DEPARTMENT_CONSUMPTION)).thenReturn("XH20260601002");
         when(support.nextNo(DocumentKind.UDI_TRACE_EVENT)).thenReturn("UT001");
         mockGeneratedKey(88L);
@@ -178,15 +181,21 @@ class OperationalConsumptionModuleTest {
                 .containsEntry("status", "tertiary_transfer")
                 .containsEntry("tertiaryWarehouseId", 30L)
                 .containsEntry("settlementEligible", false);
-        verify(support).transferSpecificBatch(eq(20L), eq(30L), eq(100L), eq(300L), eq(BigDecimal.ONE),
-                eq("department_consumption"), eq(88L), anyString());
+        verify(support).linkInventoryEventTraceCodes(eq(901L), any());
+        verify(support).linkInventoryEventTraceCodes(eq(902L), any());
+        verify(jdbcTemplate).update(contains("tertiary_in_event_id"), eq(88L), eq(100L), eq(300L), eq(501L),
+                eq(BigDecimal.ONE), eq(BigDecimal.valueOf(500)), eq(BigDecimal.ZERO), eq(901L), eq(30L), eq(902L));
     }
 
     @Test
     void returnsExistingConsumptionForRepeatedOperationId() {
+        mockExistingDepartment(10L);
+        when(jdbcTemplate.queryForList(contains("SELECT warehouse_id FROM warehouse"), eq(Long.class), eq(10L)))
+                .thenReturn(List.of());
         when(jdbcTemplate.queryForList(contains("WHERE c.operation_id = ?"), eq("OP-1")))
                 .thenReturn(List.of(Map.of("consumptionNo", "XH001", "status", "confirmed",
-                        "amount", BigDecimal.valueOf(150))));
+                        "amount", BigDecimal.valueOf(150), "ownerId", 1L, "deptId", 10L, "warehouseId", 20L,
+                        "productCode", "PC001", "quantity", BigDecimal.TEN)));
 
         Map<String, Object> result = module.createConsumption(Map.of(
                 "deptName", "Surgery",
@@ -218,6 +227,29 @@ class OperationalConsumptionModuleTest {
         verify(support, never()).nextNo(DocumentKind.DEPARTMENT_CONSUMPTION);
         verify(support, never()).consumeAvailableFifo(
                 anyLong(), anyLong(), any(), anyString(), anyString(), anyLong(), anyString());
+    }
+
+    @Test
+    void reversesTheExactTertiaryBatchBeforeRestoringSource() {
+        mockReversalProductLock();
+        when(jdbcTemplate.queryForMap(contains("FROM department_consumption"), eq("XH001")))
+                .thenReturn(Map.of("consumptionId", 1L, "warehouseId", 20L, "deptId", 10L, "warehouseDeptId", 10L, "status", "confirmed"));
+        when(jdbcTemplate.queryForList(contains("FROM department_consumption_item"), eq(1L)))
+                .thenReturn(List.of(Map.of("productId", 100L, "batchId", 300L, "quantity", BigDecimal.TEN,
+                        "tertiaryId", 30L, "tertiaryEventId", 44L)));
+        when(jdbcTemplate.queryForList(contains("SELECT warehouse_id FROM warehouse"), eq(Long.class), eq(30L), eq(10L)))
+                .thenReturn(List.of(30L));
+        when(jdbcTemplate.queryForList(contains("SELECT event_id FROM inventory_event"), eq(Long.class), eq(44L),
+                eq(30L), eq(100L), eq(300L), eq(BigDecimal.TEN), eq(1L))).thenReturn(List.of(44L));
+        when(jdbcTemplate.queryForList(contains("SELECT sb.settlement_id"), eq(1L))).thenReturn(List.of());
+        when(jdbcTemplate.update(contains("UPDATE department_consumption SET status = 'reversed'"), eq("XH001"))).thenReturn(1);
+        mockRedFlushSnapshot();
+        module.reverseConsumption("XH001");
+        InOrder order = inOrder(support);
+        order.verify(support).consumeSpecificBatchEvent(eq(30L), eq(100L), eq(300L), eq(BigDecimal.TEN),
+                eq("warehouse_transfer_out"), eq("department_consumption"), eq(1L), anyString());
+        order.verify(support).receiveAvailable(eq(20L), eq(100L), eq(300L), eq(BigDecimal.TEN),
+                eq("department_consumption_reverse_in"), eq("department_consumption"), eq(1L), anyString());
     }
 
     @Test

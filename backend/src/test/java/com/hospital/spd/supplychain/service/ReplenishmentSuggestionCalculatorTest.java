@@ -10,6 +10,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ReplenishmentSuggestionCalculatorTest {
 
     @Test
+    void purchaseRoundsUpToOrderStepOnlyWhenThereIsDemand() {
+        for (int gap : new int[]{0, 1, 10, 11}) {
+            var result = ReplenishmentSuggestionCalculator.calculate(
+                    Map.of(5, BigDecimal.valueOf(gap)), 5, BigDecimal.ZERO, BigDecimal.TEN, true);
+            assertThat(result.recommendedQty()).isEqualByComparingTo(BigDecimal.valueOf((gap + 9) / 10 * 10));
+        }
+    }
+
+    @Test
     void calculatesSelectedPeriodAndNonNegativeRecommendation() {
         ReplenishmentSuggestionCalculator.Result result = ReplenishmentSuggestionCalculator.calculate(
                 Map.of(5, BigDecimal.valueOf(5), 7, BigDecimal.valueOf(9)),

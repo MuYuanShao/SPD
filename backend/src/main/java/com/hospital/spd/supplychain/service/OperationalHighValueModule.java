@@ -273,7 +273,10 @@ public class OperationalHighValueModule {
                 """, sourceSystem, externalChargeNo);
     }
 
-    private static Map<String, Object> idempotentResult(Map<String, Object> existing, Map<String, Object> body) {
+    @Autowired
+    private BillingReceiptConflictService conflicts;
+
+    private Map<String, Object> idempotentResult(Map<String, Object> existing, Map<String, Object> body) {
         boolean matches = text(body, "sourceSystem", "AIMS").equals(text(existing, "sourceSystem", "AIMS"));
         for (String field : List.of("uniqueCode", "udiCode", "productCode", "patientNo", "deptName", "operationNo")) {
             String provided = text(body, field, "");
@@ -286,10 +289,12 @@ public class OperationalHighValueModule {
         if (amount != null && (amount.signum() < 0
                 || billingMoney(amount).compareTo(decimal(existing, "amount", BigDecimal.ZERO)) != 0)) matches = false;
         if (!matches) {
+            if (conflicts != null) conflicts.record(String.valueOf(existing.get("chargeNo")));
             throw new IllegalArgumentException("外部计费流水已存在，但来源系统、唯一码、患者或计费内容不一致，请核对后重试");
         }
         return Map.of(
                 "chargeNo", existing.get("chargeNo"),
+                "amount", decimal(existing, "amount", BigDecimal.ZERO),
                 "status", existing.get("status"),
                 "idempotent", true);
     }

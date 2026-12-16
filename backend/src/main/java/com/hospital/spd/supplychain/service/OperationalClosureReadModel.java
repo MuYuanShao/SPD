@@ -103,7 +103,7 @@ public class OperationalClosureReadModel {
     }
 
     private List<Map<String, Object>> warehouseOptions(String keyword, boolean includeType) {
-        String columns = "warehouse_name AS warehouseName" + (includeType ? ", warehouse_type AS warehouseType" : "");
+        String columns = "warehouse_id AS warehouseId, warehouse_name AS warehouseName" + (includeType ? ", warehouse_type AS warehouseType" : "");
         String sql = "SELECT " + columns + " FROM warehouse WHERE deleted = 0 AND status = 1";
         if (keyword.isEmpty()) return jdbcTemplate.queryForList(sql + " ORDER BY warehouse_id LIMIT 80");
         return jdbcTemplate.queryForList(sql + """
@@ -401,7 +401,7 @@ public class OperationalClosureReadModel {
         String owner;
         String order;
         if ("shortage".equals(type)) {
-            select = "task.task_no AS bizNo, task.dept_name AS deptName, task.product_code AS productCode, task.product_name AS productName, task.replenish_qty AS quantity, task.min_qty AS minQty, task.current_qty AS currentQty, task.period_days AS periodDays, task.period_issue_qty AS periodIssueQty, task.avg_daily_issue_qty AS avgDailyIssueQty, task.formula_replenish_qty AS formulaReplenishQty, task.manual_adjusted AS manualAdjusted, task.formula_text AS formulaText, task.status, DATE_FORMAT(task.create_time, '%Y-%m-%d %H:%i') AS createTime";
+            select = "task.task_no AS bizNo, task.dept_name AS deptName, task.product_code AS productCode, task.product_name AS productName, task.fulfilled_qty AS fulfilledQty, task.replenish_qty-task.fulfilled_qty AS remainingQty, task.replenish_qty AS quantity, task.min_qty AS minQty, task.current_qty AS currentQty, task.period_days AS periodDays, task.period_issue_qty AS periodIssueQty, task.avg_daily_issue_qty AS avgDailyIssueQty, task.formula_replenish_qty AS formulaReplenishQty, task.manual_adjusted AS manualAdjusted, task.formula_text AS formulaText, task.status, DATE_FORMAT(task.create_time, '%Y-%m-%d %H:%i') AS createTime";
             from = " FROM shortage_replenishment_task task";
             dept = "(SELECT CASE WHEN COUNT(*) = 1 THEN MIN(d.dept_id) ELSE NULL END FROM sys_dept d WHERE d.dept_name = task.dept_name AND d.deleted = 0)";
             owner = null; order = "task.create_time DESC, task.task_id DESC";
@@ -605,6 +605,11 @@ public class OperationalClosureReadModel {
                        COALESCE(requisition_option.option_label, d.requisition_type, dr.requisition_type) AS requisitionTypeLabel,
                        d.warehouse_name AS warehouseName, d.product_code AS productCode, d.product_name AS productName,
                        d.quantity, d.status, d.delivery_type AS deliveryType,
+                       (EXISTS(SELECT 1 FROM spd_delivery_reservation r WHERE r.delivery_id=d.delivery_id AND r.status='return_pending')
+                        OR EXISTS(SELECT 1 FROM spd_delivery_package_binding b JOIN quota_package_label q ON q.label_id=b.label_id
+                           WHERE b.delivery_id=d.delivery_id AND b.returned=1 AND b.recalled=0 AND q.status='return_pending'
+                             AND NOT EXISTS(SELECT 1 FROM spd_delivery_package_binding n WHERE n.label_id=b.label_id AND n.binding_id>b.binding_id)))
+                       AS returnPending,
                        DATE_FORMAT(dr.approve_time, '%Y-%m-%d %H:%i:%s') AS requisitionCreatedAt,
                        CASE WHEN dr.status IN ('picked', 'signed') THEN (
                            SELECT DATE_FORMAT(MAX(outgoing.create_time), '%Y-%m-%d %H:%i:%s')

@@ -62,6 +62,10 @@ final class PurchaseFlowCommandRunner {
                 (BigDecimal) quantities.get("receivedQuantity"),
                 request.opinion()
         );
+        if ("submit".equals(action)) {
+            approvalFlowGuard.snapshotOnSubmit("purchase-management", "order-approval", orderNo,
+                    number(order.get("deptId")), number(order.get("createBy")));
+        }
         if ("void".equals(action)) {
             requireNoBlockingReceivingForVoid(orderId);
         }

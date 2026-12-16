@@ -40,7 +40,7 @@ class DeliverySigningRegressionTest {
                 .thenReturn(java.util.List.of(Map.of("productId", 5L, "batchId", 6L, "sourceWarehouseId", 10L,
                         "quantity", new java.math.BigDecimal("4"))));
         when(jdbc.queryForObject(contains("COUNT(*) FROM spd_delivery"), eq(Integer.class), eq(2L))).thenReturn(0);
-        when(jdbc.update(startsWith("UPDATE spd_delivery_order"), eq(20L), eq("PS002"))).thenReturn(1);
+        when(jdbc.update(startsWith("UPDATE spd_delivery_order"), org.mockito.ArgumentMatchers.any(java.math.BigDecimal.class), eq(20L), eq("delivery:PS002"), org.mockito.ArgumentMatchers.anyString(), eq("PS002"))).thenReturn(1);
         assertThat(new OperationalDeliveryModule(jdbc, support).signDelivery("PS002")).containsEntry("status", "signed");
         verify(support).receiveAvailable(eq(20L), eq(5L), eq(6L), eq(new java.math.BigDecimal("4")),
                 eq("delivery_sign_in"), eq("spd_delivery_order"), eq(2L), anyString());

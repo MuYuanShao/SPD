@@ -435,6 +435,12 @@ class PurchaseOrderServiceTest {
         @Test
         @DisplayName("submit：草稿 -> 待审批")
         void shouldSubmitFromDraftToPendingApproval() {
+            when(jdbcTemplate.queryForList(contains("FROM purchase_order po JOIN"), eq("CG001"))).thenReturn(List.of());
+            when(jdbcTemplate.queryForList(contains("FROM approval_flow WHERE"), anyString(), anyString()))
+                    .thenReturn(List.of(Map.of("flowId", 99L, "scopeType", "global", "dataScope", 1)));
+            when(jdbcTemplate.queryForList(contains("FROM approval_flow_step"), eq(99L)))
+                    .thenReturn(List.of(Map.of("stepOrder", 1, "approverType", "role", "roleCode", "buyer",
+                            "minApprovals", 2, "allowSelfApprove", 0, "dataScope", 1)));
             stubOrder("draft", BigDecimal.TEN, BigDecimal.ZERO);
             when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
 
@@ -695,14 +701,14 @@ class PurchaseOrderServiceTest {
             assertThat(result).containsEntry("selectedPeriodDays", 30);
             assertThat(result.get("periodDays")).isEqualTo(List.of(5, 15, 30, 45, 60));
             assertThat(result.get("totalFormulaQty")).isEqualTo(BigDecimal.valueOf(13));
-            assertThat(result.get("totalRecommendedQty")).isEqualTo(new BigDecimal("13"));
+            assertThat(result.get("totalRecommendedQty")).isEqualTo(new BigDecimal("20"));
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> rows = (List<Map<String, Object>>) result.get("rows");
             assertThat(rows).hasSize(1);
             assertThat(rows.get(0))
                     .containsEntry("selectedIssueQty", BigDecimal.valueOf(25))
                     .containsEntry("formulaReplenishQty", BigDecimal.valueOf(13))
-                    .containsEntry("recommendedQty", new BigDecimal("13"));
+                    .containsEntry("recommendedQty", new BigDecimal("20"));
             org.mockito.Mockito.verify(jdbcTemplate).update(contains("INSERT INTO purchase_replenishment_analysis_item"), any(Object[].class));
         }
 

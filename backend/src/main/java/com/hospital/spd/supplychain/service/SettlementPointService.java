@@ -228,6 +228,25 @@ public class SettlementPointService {
         };
     }
 
+    List<String> settleLoss(long lossId) {
+        var rows = jdbcTemplate.queryForList("""
+                SELECT b.supplier_id supplierId, DATE_FORMAT(h.loss_time,'%Y-%m') settlementPeriod,
+                       'inventory_instance_loss' sourceBizType, l.line_id sourceBizId, h.product_id productId,
+                       l.batch_id batchId, h.trace_code_id traceCodeId, l.quantity, l.unit_price unitPrice,
+                       l.amount, IF(h.label_id IS NULL,'high_value','quota_package') goodsType,
+                       (h.label_id IS NULL) highValueBatch
+                  FROM inventory_instance_loss_line l JOIN inventory_instance_loss h USING(loss_id)
+                  JOIN inventory_batch b ON b.batch_id=l.batch_id
+                 WHERE l.loss_id=? AND l.existing_settlement_item_id IS NULL FOR UPDATE
+                """, lossId);
+        if (rows.isEmpty()) return List.of();
+        if (rows.stream().anyMatch(row -> !(row.get("supplierId") instanceof Number)))
+            throw new IllegalArgumentException("盘亏批次缺少供应商，无法补生成结算单");
+        var bills = createBills("stocktaking_loss", rows);
+        if (bills.isEmpty()) throw new IllegalStateException("盘亏结算未生成");
+        return bills;
+    }
+
     private List<String> createBills(String settlementPoint, List<Map<String, Object>> eligible) {
         return createBills(settlementPoint, eligible, "auto_generate");
     }

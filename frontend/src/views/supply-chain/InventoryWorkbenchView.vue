@@ -55,6 +55,26 @@ const stocktakingScopeOptions = [
   { key: 'nonChargeable', label: '不可收费耗材' },
   { key: 'quotaPackage', label: '定数包' }
 ] as const
+import { postData as postInstanceData } from '../../api/http'
+const loss = reactive({ code: '', reason: '', quotaPackage: false, busy: false })
+async function confirmLoss() {
+  const matches = stocktakingOptions.value.warehouses.filter(w => w.warehouseName === stocktakingSheetForm.warehouseName)
+  const warehouseId = matches.length === 1 ? matches[0]?.warehouseId : undefined
+  if (!warehouseId || !loss.code.trim() || !loss.reason.trim()) return notify.warning('请选择唯一库房并填入实例编码和盘亏原因')
+  if (loss.busy || !window.confirm('确认盘亏 ' + loss.code + '？缺少结算数据时将同时生成结算单。')) return
+  loss.busy = true
+  try {
+    const result = await postInstanceData<{ lossNo: string; settlements: string[] }>('/inventory/stocktaking/instances/loss',
+      { warehouseId, code: loss.code.trim(), reason: loss.reason.trim(), quotaPackage: loss.quotaPackage })
+    notify.success('盘亏单 ' + result.lossNo + '，新增结算单 ' + result.settlements.length + ' 张')
+    loss.code = loss.reason = ''
+    await loadStocktakingPreview()
+  } catch (err) {
+    notify.error(err instanceof Error ? err.message : '盘亏失败')
+  } finally {
+    loss.busy = false
+  }
+}
 const stocktakingSheetOpen = ref(false)
 const stocktakingSheetForm = reactive({
   warehouseName: '',
@@ -70,10 +90,10 @@ const stocktakingDetailSaving = ref(false)
 const stocktakingPreviewRows = ref<StocktakingSheetItem[]>([])
 const stocktakingPreviewLoading = ref(false)
 
-/** 盘点明细差异数量 = 库存数量 - 盘点数量 */
+/** 盘点明细差异数量 = 实盘数量 - 账面数量 */
 function stocktakingRowDiff(row: StocktakingSheetItem) {
   if (row.actualQty == null) return null
-  return Number(row.systemQty) - Number(row.actualQty)
+  return Number(row.actualQty) - Number(row.systemQty)
 }
 
 function toggleSheetScope(key: string) {
@@ -2200,6 +2220,15 @@ ref="invPriceAdjustColSettingsPopRef"
           <template #icon><X :size="18" /></template>
         </SpdButton>
         </header>
+        <details>
+          <summary>按下方盘点库房单独确认实例盘亏</summary>
+          <form class="supplier-form-grid compact" @submit.prevent="confirmLoss">
+            <label>实例类型<select v-model="loss.quotaPackage"><option :value="false">高值</option><option :value="true">定数包</option></select></label>
+            <label>唯一码或包标签<input v-model="loss.code" required /></label>
+            <label>盘亏原因<input v-model="loss.reason" required maxlength="500" /></label>
+            <button class="md-btn" type="submit" :disabled="loss.busy">确认实例盘亏</button>
+          </form>
+        </details>
         <form @submit.prevent="submitStocktakingSheet">
           <div class="supplier-form-grid compact">
             <label>
@@ -2325,7 +2354,7 @@ ref="invPriceAdjustColSettingsPopRef"
                     placeholder="待盘点"
                   />
                 </td>
-                <td class="number-cell" :class="{ profit: stocktakingRowDiff(row) !== null && Number(stocktakingRowDiff(row)) < 0, loss: stocktakingRowDiff(row) !== null && Number(stocktakingRowDiff(row)) > 0 }">
+                <td class="number-cell" :class="{ profit: stocktakingRowDiff(row) !== null && Number(stocktakingRowDiff(row)) > 0, loss: stocktakingRowDiff(row) !== null && Number(stocktakingRowDiff(row)) < 0 }">
                   {{ stocktakingRowDiff(row) == null ? '-' : stocktakingRowDiff(row) }}
                 </td>
               </tr>

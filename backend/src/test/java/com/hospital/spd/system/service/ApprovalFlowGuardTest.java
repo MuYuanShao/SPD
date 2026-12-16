@@ -39,6 +39,25 @@ class ApprovalFlowGuardTest {
     }
 
     @Test
+    void firstVoteUsesFrozenQuorumWithoutReadingLiveConfiguration() {
+        String key = "purchase-management:order-approval:PO1";
+        when(operatorContextProvider.current()).thenReturn(new OperatorContext(
+                7L, "reviewer", "127.0.0.1", List.of("ROLE_APPROVER"), 3L, OperatorContext.DATA_SCOPE_ALL));
+        when(jdbcTemplate.queryForList(contains("FROM business_approval_run"), eq(key)))
+                .thenReturn(List.of(Map.of("currentOrder",1,"status","pending","flowDataScope",OperatorContext.DATA_SCOPE_ALL)));
+        var step = new java.util.HashMap<>(roleStep("approver",0));
+        step.put("minApprovals",2);
+        when(jdbcTemplate.queryForMap(contains("FROM business_approval_step"),eq(key),eq(1))).thenReturn(step);
+        when(jdbcTemplate.queryForList(contains("FROM business_approval_vote"),eq(Long.class),eq(key),eq(1),eq(7L)))
+                .thenReturn(List.of());
+        when(jdbcTemplate.queryForObject(contains("COUNT(*) FROM business_approval_vote"),eq(Long.class),eq(key),eq(1)))
+                .thenReturn(1L);
+        assertThat(guard.recordDecision("purchase-management","order-approval","PO1",null,99L,true)).isFalse();
+        org.mockito.Mockito.verify(jdbcTemplate,org.mockito.Mockito.never())
+                .queryForList(contains("FROM approval_flow"),eq("purchase-management"),eq("order-approval"));
+    }
+
+    @Test
     @DisplayName("allows a user whose role matches an enabled approval step")
     void should_allow_matching_role_step() {
         when(operatorContextProvider.current()).thenReturn(new OperatorContext(

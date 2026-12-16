@@ -133,6 +133,18 @@ export function searchReceivingSuppliers(keyword: string) {
   return getServerPage<PageResult<SupplierOption>>('/receiving-orders/options/suppliers', { params: { keyword, page: 1, size: 50 } })
 }
 
+export interface ReceivingPurchaseOrder {
+  orderNo: string
+  supplierName: string
+  supplierId: number
+}
+
+export function searchReceivingOrders(keyword: string) {
+  return getServerPage<PageResult<ReceivingPurchaseOrder>>('/receiving-orders/options/purchase-orders', {
+    params: { keyword: keyword.trim(), page: 1, size: 50 }
+  })
+}
+
 export async function fetchReceivingOptions() {
   const [warehouses, products, suppliers] = await Promise.all([
     getData<PageResult<ReceivingOptionRow>>('/receiving-orders/options/warehouses', { params: { page: 1, size: 200 } }),
@@ -153,6 +165,6 @@ export async function fetchReceivingOrderItems(receivingNo: string, params: { pa
  */
 export async function fetchPurchaseOrderReceivingItems(orderNo: string) {
   return getData<{ order: Record<string, unknown>; items: Record<string, unknown>[] }>(
-    `/receiving-orders/purchase-order/${orderNo}/items`
+    `/receiving-orders/purchase-order/${encodeURIComponent(orderNo)}/items`
   )
 }

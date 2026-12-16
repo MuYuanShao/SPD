@@ -84,7 +84,7 @@ export function useReceivingOrderForm(options: {
   }
 
   function resetForm() {
-    form.sourceType = 'temporary'
+    form.sourceType = 'purchase_order'
     form.purchaseOrderNo = ''
     form.supplierId = undefined
     form.supplierName = ''

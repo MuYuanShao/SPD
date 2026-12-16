@@ -34,6 +34,20 @@ class InvoiceServiceTest {
     }
 
     @Test
+    void creditsAndPendingInvoicesReduceAvailableAmount() {
+        when(jdbcTemplate.queryForObject(contains("SELECT total_amount"),eq(BigDecimal.class),eq(9L)))
+                .thenReturn(BigDecimal.TEN);
+        when(jdbcTemplate.queryForList(contains("supplier_return_credit_line"),eq(BigDecimal.class),eq(9L)))
+                .thenReturn(List.of(new BigDecimal("3.50")));
+        when(jdbcTemplate.queryForList(contains("supplier_invoice"),eq(BigDecimal.class),eq(9L)))
+                .thenReturn(List.of(new BigDecimal("5.50")));
+        InvoiceService.requireNetPayable(jdbcTemplate,9L,BigDecimal.ONE);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                InvoiceService.requireNetPayable(jdbcTemplate,9L,new BigDecimal("1.01")))
+                .hasMessageContaining("冲减后应付余额");
+    }
+
+    @Test
     void listsInvoicesFromDedicatedInvoiceTable() {
         when(jdbcTemplate.queryForList(contains("FROM supplier_invoice si"), eq(20), eq(0))).thenReturn(List.of(Map.of("invoiceNo", "FP001")));
         when(jdbcTemplate.queryForObject(contains("supplier_invoice"), eq(Long.class))).thenReturn(1L);

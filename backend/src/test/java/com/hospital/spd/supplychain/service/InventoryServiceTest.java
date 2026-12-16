@@ -41,6 +41,15 @@ class InventoryServiceTest {
     }
 
     @Test
+    void blocksOutOfScopeStocktakingBeforeLoadingItems() {
+        var operator = new com.hospital.spd.common.OperatorContext(8L, "user", "127.0.0.1",
+                java.util.List.of("ROLE_DEPT_USER"), 12L, 2);
+        var scoped = new InventoryService(jdbcTemplate, support, () -> operator);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> scoped.stocktakingItems("OTHER"))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    }
+
+    @Test
     void inventoryListsAndSummaryUseTheSameDepartmentScope() {
         var department = new OperatorContext(8L, "dept-test", "127.0.0.1",
                 List.of("dept_user"), 7L, OperatorContext.DATA_SCOPE_DEPT);

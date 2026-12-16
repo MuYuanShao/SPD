@@ -27,7 +27,8 @@ public final class ReplenishmentSuggestionCalculator {
         if (formulaQty.signum() > 0) {
             recommendedQty = formulaQty.max(defaultZero(minimumRecommendedQty));
             if (roundToWholeUnits) {
-                recommendedQty = recommendedQty.setScale(0, RoundingMode.CEILING);
+                BigDecimal step = defaultZero(minimumRecommendedQty).max(BigDecimal.ONE);
+                recommendedQty = recommendedQty.divide(step, 0, RoundingMode.CEILING).multiply(step);
             }
         }
         return new Result(defaultZero(selectedIssueQty), formulaQty, recommendedQty);

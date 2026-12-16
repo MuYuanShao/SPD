@@ -99,6 +99,45 @@ public class ReceivingOrderService {
 
     // ===== 公开方法 =====
 
+    private void appendScope(StringBuilder sql, List<Object> args, String dept, String owner) {
+        new com.hospital.spd.common.DataScopeService(operatorContextProvider).appendScope(sql, args, dept, owner);
+    }
+
+    private void requireReceiptAccess(String receivingNo) {
+        if (operatorContextProvider.current().canViewAllData()) return;
+        StringBuilder sql = new StringBuilder("""
+                SELECT ro.receiving_order_id FROM receiving_order ro
+                  JOIN warehouse w ON w.warehouse_id = ro.warehouse_id WHERE ro.receiving_no = ?
+                """);
+        List<Object> args = new ArrayList<>();
+        args.add(receivingNo);
+        appendScope(sql, args, "w.dept_id", "ro.receiver_id");
+        requireVisible(sql, args);
+    }
+
+    private void requirePurchaseAccess(String orderNo) {
+        if (isBlank(orderNo) || operatorContextProvider.current().canViewAllData()) return;
+        StringBuilder sql = new StringBuilder("SELECT po.purchase_order_id FROM purchase_order po WHERE po.order_no = ?");
+        List<Object> args = new ArrayList<>();
+        args.add(orderNo);
+        appendScope(sql, args, "po.dept_id", "po.create_by");
+        requireVisible(sql, args);
+    }
+
+    private void requireWarehouseAccess(Long warehouseId) {
+        if (operatorContextProvider.current().canViewAllData()) return;
+        StringBuilder sql = new StringBuilder("SELECT warehouse_id FROM warehouse WHERE warehouse_id = ?");
+        List<Object> args = new ArrayList<>();
+        args.add(warehouseId);
+        appendScope(sql, args, "dept_id", null);
+        requireVisible(sql, args);
+    }
+
+    private void requireVisible(StringBuilder sql, List<Object> args) {
+        if (jdbcTemplate.queryForList(sql.toString(), Long.class, args.toArray()).size() != 1)
+            throw new org.springframework.security.access.AccessDeniedException("无权访问该收货单、采购订单或库房");
+    }
+
     public Map<String, Object> list(Map<String, String> params) {
         permissionGuard.require("receiving-order:read");
         PageRequest pageReq = PageRequest.from(params);
@@ -106,6 +145,16 @@ public class ReceivingOrderService {
         StringBuilder where = new StringBuilder("""
                  WHERE 1 = 1
                 """);
+        appendScope(where, args, "w.dept_id", "ro.receiver_id");
+        appendLike(where, args, "w.warehouse_name", params.get("warehouseName"));
+        if (!isBlank(params.get("startDate"))) {
+            where.append(" AND ro.create_time >= ?");
+            args.add(java.sql.Date.valueOf(params.get("startDate")));
+        }
+        if (!isBlank(params.get("endDate"))) {
+            where.append(" AND ro.create_time < DATE_ADD(?, INTERVAL 1 DAY)");
+            args.add(java.sql.Date.valueOf(params.get("endDate")));
+        }
         appendLike(where, args, "ro.receiving_no", params.get("receivingNo"));
         appendLike(where, args, "po.order_no", params.get("purchaseOrderNo"));
         appendLike(where, args, "s.supplier_name", params.get("supplierName"));
@@ -180,6 +229,7 @@ public class ReceivingOrderService {
     }
 
     public Map<String, Object> detail(String receivingNo, Map<String, String> params) {
+        requireReceiptAccess(receivingNo);
         permissionGuard.require("receiving-order:read");
         PageRequest pageReq = PageRequest.from(params);
         Map<String, Object> order = jdbcTemplate.queryForMap("""
@@ -270,6 +320,7 @@ public class ReceivingOrderService {
         ReceivingType receivingType = ReceivingType.resolve(request.receivingType(), request.isAgent());
         ReceivingSourceType sourceType = ReceivingSourceType.resolve(request.sourceType(), request.purchaseOrderNo());
         validateSource(sourceType, request.purchaseOrderNo());
+        requirePurchaseAccess(request.purchaseOrderNo());
         OperatorContext operator = operatorContextProvider.current();
         Long purchaseOrderId = sourceType == ReceivingSourceType.PURCHASE_ORDER
                 ? findPurchaseOrderId(request.purchaseOrderNo()) : null;
@@ -281,6 +332,7 @@ public class ReceivingOrderService {
         validatePurchaseOrderItems(purchaseOrderId, request.items());
         Long supplierId = findSupplierId(request.supplierId(), request.supplierName(), purchaseOrderId);
         Long warehouseId = findWarehouseId(request.warehouseCode(), request.warehouseName());
+        requireWarehouseAccess(warehouseId);
         String receivingNo = support.nextNo(RECEIVING_ORDER);
 
         KeyHolder keyHolder = new GeneratedKeyHolder();
@@ -313,11 +365,13 @@ public class ReceivingOrderService {
 
     @Transactional
     public Map<String, Object> update(String receivingNo, ReceivingOrderRequest request) {
+        requireReceiptAccess(receivingNo);
         permissionGuard.require("receiving-order:update");
         validateRequest(request);
         ReceivingType receivingType = ReceivingType.resolve(request.receivingType(), request.isAgent());
         ReceivingSourceType sourceType = ReceivingSourceType.resolve(request.sourceType(), request.purchaseOrderNo());
         validateSource(sourceType, request.purchaseOrderNo());
+        requirePurchaseAccess(request.purchaseOrderNo());
         Map<String, Object> orderRef = jdbcTemplate.queryForMap("""
                 SELECT receiving_order_id AS receivingOrderId, purchase_order_id AS purchaseOrderId
                   FROM receiving_order
@@ -350,6 +404,7 @@ public class ReceivingOrderService {
         validatePurchaseOrderItems(purchaseOrderId, request.items());
         Long supplierId = findSupplierId(request.supplierId(), request.supplierName(), purchaseOrderId);
         Long warehouseId = findWarehouseId(request.warehouseCode(), request.warehouseName());
+        requireWarehouseAccess(warehouseId);
 
         jdbcTemplate.update("""
                 UPDATE receiving_order
@@ -368,6 +423,7 @@ public class ReceivingOrderService {
 
     @Transactional
     public Map<String, Object> action(String receivingNo, ReceivingActionRequest request) {
+        requireReceiptAccess(receivingNo);
         ReceivingAction action = ReceivingAction.from(request.action());
         Map<String, Object> orderRef = jdbcTemplate.queryForMap("""
                 SELECT purchase_order_id AS purchaseOrderId
@@ -468,32 +524,15 @@ public class ReceivingOrderService {
                 """, nullIfBlank(request.opinion()), receivingNo);
         requireSingleStateChange(updated);
         settlementPointService.generateForReceivingOrder(receivingOrderId);
-        writeAudit("approve", receivingOrderId, receivingNo, "验收审核通过，按最新医院目录采购价生成系统批次");
+        writeAudit("approve", receivingOrderId, receivingNo, "验收审核通过，按验收计价依据生成系统批次");
         return Map.of("receivingNo", receivingNo, "status", "approved");
     }
 
     public Map<String, Object> options() {
         permissionGuard.require("receiving-order:read");
-        List<Map<String, Object>> purchaseOrders = jdbcTemplate.queryForList("""
-                SELECT po.order_no AS orderNo, s.supplier_name AS supplierName, po.order_status AS orderStatus
-                  FROM purchase_order po
-                  JOIN supplier s ON s.supplier_id = po.supplier_id AND s.deleted = 0 AND s.status = 1
-                 WHERE po.order_status IN ('approved', 'sent')
-                   AND EXISTS (
-                       SELECT 1 FROM purchase_order_item poi
-                        WHERE poi.purchase_order_id = po.purchase_order_id
-                          AND poi.received_quantity < poi.quantity
-                   )
-                 ORDER BY po.create_time DESC
-                 LIMIT 100
-                """);
-        List<Map<String, Object>> warehouses = jdbcTemplate.queryForList("""
-                SELECT warehouse_code AS warehouseCode, warehouse_name AS warehouseName
-                  FROM warehouse
-                 WHERE deleted = 0 AND status = 1 AND receiving_enabled = 1
-                 ORDER BY warehouse_id DESC
-                 LIMIT 100
-                """);
+        Map<String, String> firstPage = Map.of("page", "1", "size", "100");
+        Object purchaseOrders = purchaseOrderOptions(firstPage).get("rows");
+        Object warehouses = warehouseOptions(firstPage).get("rows");
         List<Map<String, Object>> products = jdbcTemplate.queryForList("""
                 SELECT product_code AS productCode, product_name AS productName, spec_model AS specModel,
                        unit, purchase_price AS purchasePrice
@@ -516,6 +555,7 @@ public class ReceivingOrderService {
         PageRequest pageReq = PageRequest.from(params);
         List<Object> args = new ArrayList<>();
         StringBuilder where = new StringBuilder(" WHERE po.order_status IN ('approved', 'sent') AND s.deleted = 0 AND s.status = 1");
+        appendScope(where, args, "po.dept_id", "po.create_by");
         appendLike(where, args, "CONCAT(po.order_no, ' ', s.supplier_name)", params.get("keyword"));
         if (!isBlank(params.get("supplierId"))) {
             where.append(" AND po.supplier_id = ?");
@@ -551,6 +591,7 @@ public class ReceivingOrderService {
         permissionGuard.require("receiving-order:read");
         String supplierId = params.get("supplierId");
         String purchaseOrderNo = params.get("purchaseOrderNo");
+        requirePurchaseAccess(purchaseOrderNo);
         String where = "deleted = 0 AND status = 1";
         List<Object> args = new ArrayList<>();
         if (!isBlank(supplierId)) {
@@ -589,6 +630,7 @@ public class ReceivingOrderService {
         PageRequest pageReq = PageRequest.from(params);
         List<Object> args = new ArrayList<>(List.of(fixedArgs));
         StringBuilder where = new StringBuilder(" WHERE ").append(fixedWhere);
+        if ("warehouse".equals(table)) appendScope(where, args, "dept_id", null);
         appendLike(where, args, searchExpression, params.get("keyword"));
         Long total = jdbcTemplate.queryForObject("SELECT COUNT(" + idColumn + ") FROM " + table + where,
                 Long.class, args.toArray());
@@ -602,6 +644,7 @@ public class ReceivingOrderService {
     }
 
     public Map<String, Object> purchaseOrderItems(String orderNo) {
+        requirePurchaseAccess(orderNo);
         permissionGuard.require("receiving-order:read");
         List<Map<String, Object>> orders = jdbcTemplate.queryForList("""
                 SELECT po.purchase_order_id AS orderId, po.order_no AS orderNo,
@@ -617,6 +660,7 @@ public class ReceivingOrderService {
         List<Map<String, Object>> items = jdbcTemplate.queryForList("""
                 SELECT p.product_code AS productCode, p.product_name AS productName, p.spec_model AS specModel,
                        poi.item_id AS purchaseOrderItemId, poi.quantity - poi.received_quantity AS pendingQuantity,
+                       p.product_id AS productId, p.min_purchase_qty AS minPurchaseQty, p.is_high_value AS highValue,
                        poi.unit, poi.estimated_unit_price AS estimatedUnitPrice,
                        p.purchase_price AS latestCatalogPrice
                   FROM purchase_order_item poi
@@ -639,11 +683,22 @@ public class ReceivingOrderService {
                        roi.production_date AS productionDate, roi.expire_date AS expireDate,
                        roi.quantity, roi.qualified_quantity AS qualifiedQuantity,
                        p.product_code AS productCode, p.product_name AS productName, p.spec_model AS specModel,
-                       p.min_purchase_qty AS minPurchaseQty,
+                       CASE WHEN p.deleted = 0 AND p.status = 1 THEN 0 ELSE 1 END AS productBlocked,
                        p.is_high_value AS highValue, p.is_quota_managed AS quotaManaged, m.manufacturer_name AS manufacturerName,
-                       s.supplier_name AS supplierName, p.purchase_price AS latestCatalogPrice,
-                       roi.unit_price AS previewUnitPrice
+                       s.supplier_name AS supplierName,
+                       CASE WHEN ro.purchase_order_id IS NULL THEN p.purchase_price
+                            WHEN roi.purchase_order_item_id IS NOT NULL THEN line.estimated_unit_price
+                            ELSE (SELECT CASE WHEN MIN(pi.estimated_unit_price) = MAX(pi.estimated_unit_price)
+                                                   AND COUNT(*) = COUNT(pi.estimated_unit_price)
+                                              THEN MIN(pi.estimated_unit_price) END
+                                    FROM purchase_order_item pi
+                                   WHERE pi.purchase_order_id = ro.purchase_order_id
+                                     AND pi.product_id = roi.product_id AND pi.quantity > pi.received_quantity)
+                       END AS receiptUnitPrice, roi.unit_price AS previewUnitPrice
                   FROM receiving_order_item roi
+                  JOIN receiving_order ro ON ro.receiving_order_id = roi.receiving_order_id
+                  LEFT JOIN purchase_order_item line ON line.item_id = roi.purchase_order_item_id
+                       AND line.purchase_order_id = ro.purchase_order_id AND line.product_id = roi.product_id
                   JOIN product p ON p.product_id = roi.product_id
                   LEFT JOIN manufacturer m ON m.manufacturer_id = p.manufacturer_id
                   LEFT JOIN supplier s ON s.supplier_id = ?
@@ -654,18 +709,16 @@ public class ReceivingOrderService {
                 .map(item -> (BigDecimal) item.get("qualifiedQuantity"))
                 .filter(Objects::nonNull)
                 .anyMatch(quantity -> quantity.compareTo(BigDecimal.ZERO) > 0);
-        if (!hasQualifiedInventory) {
-            return false;
-        }
+        if (!hasQualifiedInventory) return false;
 
         for (var item : items) {
             com.hospital.spd.common.QuantityRules.positive((BigDecimal) item.get("quantity"), "收货数量");
             com.hospital.spd.common.QuantityRules.nonNegative((BigDecimal) item.get("qualifiedQuantity"), "合格数量");
-            com.hospital.spd.common.QuantityRules.positiveMultipleOf((BigDecimal) item.get("quantity"),
-                    (BigDecimal) item.get("minPurchaseQty"), "收货数量");
-            if (((BigDecimal) item.get("qualifiedQuantity")).signum() > 0) {
-                com.hospital.spd.common.QuantityRules.positiveMultipleOf((BigDecimal) item.get("qualifiedQuantity"),
-                        (BigDecimal) item.get("minPurchaseQty"), "验收合格数量");
+            if (asBoolean(item.get("productBlocked"))) {
+                throw new IllegalArgumentException("商品已停用或删除，不能审核入库：" + item.get("productCode"));
+            }
+            if (((BigDecimal) item.get("qualifiedQuantity")).compareTo((BigDecimal) item.get("quantity")) > 0) {
+                throw new IllegalArgumentException("合格数量不能大于收货数量");
             }
             if (((BigDecimal) item.get("qualifiedQuantity")).signum() > 0) {
                 validateDates((Date) item.get("productionDate"), (Date) item.get("expireDate"), true);
@@ -680,7 +733,8 @@ public class ReceivingOrderService {
             Long productId = ((Number) item.get("productId")).longValue();
             BigDecimal qualifiedQty = (BigDecimal) item.get("qualifiedQuantity");
             int highValueUnitCount = isHighValue(item) ? exactHighValueUnitCount(qualifiedQty) : 0;
-            BigDecimal latestPrice = (BigDecimal) item.get("latestCatalogPrice");
+            BigDecimal latestPrice = (BigDecimal) item.get("receiptUnitPrice");
+            if (latestPrice == null) throw new IllegalArgumentException("验收单价缺失或同商品订单价格不唯一，请核对采购明细");
             BigDecimal previewPrice = (BigDecimal) item.get("previewUnitPrice");
             jdbcTemplate.update("UPDATE receiving_order_item SET unit_price = ?, amount = qualified_quantity * ? WHERE item_id = ?",
                     latestPrice, latestPrice, itemId);
@@ -718,8 +772,7 @@ public class ReceivingOrderService {
         Map<Long, BigDecimal> receivingByProduct = new java.util.LinkedHashMap<>();
         for (Map<String, Object> item : receivingItems) {
             Long productId = ((Number) item.get("productId")).longValue();
-            BigDecimal qualified = (BigDecimal) item.get("qualifiedQuantity");
-            receivingByProduct.merge(productId, qualified, BigDecimal::add);
+            receivingByProduct.merge(productId, (BigDecimal) item.get("quantity"), BigDecimal::add);
         }
         List<Map<String, Object>> purchaseItems = jdbcTemplate.queryForList("""
                 SELECT product_id AS productId,
@@ -743,7 +796,7 @@ public class ReceivingOrderService {
         var explicit=new java.util.LinkedHashMap<Long,BigDecimal>();
         var lineProducts=new java.util.HashMap<Long,Long>();
         for(var item:receivingItems) if(item.get("purchaseOrderItemId") instanceof Number id) {
-            explicit.merge(id.longValue(),(BigDecimal)item.get("qualifiedQuantity"),BigDecimal::add);
+            explicit.merge(id.longValue(),(BigDecimal)item.get("quantity"),BigDecimal::add);
             lineProducts.put(id.longValue(),((Number)item.get("productId")).longValue());
         }
         for(var entry:explicit.entrySet()) {
@@ -933,12 +986,6 @@ public class ReceivingOrderService {
             com.hospital.spd.common.QuantityRules.positive(item.quantity(), "收货数量");
             BigDecimal qualified = item.qualifiedQuantity() == null ? quantity : item.qualifiedQuantity();
             BigDecimal unqualified = item.unqualifiedQuantity() == null ? BigDecimal.ZERO : item.unqualifiedQuantity();
-            com.hospital.spd.common.QuantityRules.positiveMultipleOf(quantity,
-                    (BigDecimal) product.get("minPurchaseQty"), "收货数量");
-            if (qualified.signum() > 0) {
-                com.hospital.spd.common.QuantityRules.positiveMultipleOf(qualified,
-                        (BigDecimal) product.get("minPurchaseQty"), "验收合格数量");
-            }
             BigDecimal latestPrice = (BigDecimal) product.get("purchasePrice");
             jdbcTemplate.update("""
                     INSERT INTO receiving_order_item (
@@ -1007,14 +1054,14 @@ public class ReceivingOrderService {
             if (rows.isEmpty()) throw new IllegalArgumentException("收货商品不在采购订单明细中");
             String status = String.valueOf(rows.get(0).get("orderStatus"));
             if (!"approved".equals(status) && !"sent".equals(status)) throw new IllegalArgumentException("采购订单当前状态不允许收货");
-            BigDecimal qualified = item.qualifiedQuantity() == null ? item.quantity() : item.qualifiedQuantity();
+            BigDecimal received = com.hospital.spd.common.QuantityRules.positive(item.quantity(), "收货数量");
             BigDecimal allRemaining = rows.stream().map(row -> (BigDecimal) row.get("remainingQuantity")).reduce(BigDecimal.ZERO, BigDecimal::add);
-            if (totals.merge(item.productCode(), qualified, BigDecimal::add).compareTo(allRemaining) > 0) throw new IllegalArgumentException("验收合格数量超过采购订单剩余可收数量");
+            if (totals.merge(item.productCode(), received, BigDecimal::add).compareTo(allRemaining) > 0) throw new IllegalArgumentException("收货数量超过采购订单剩余可收数量");
             if (item.purchaseOrderItemId() != null) {
                 BigDecimal remaining = rows.stream().filter(row -> row.get("purchaseOrderItemId") instanceof Number id && id.longValue() == item.purchaseOrderItemId())
                         .map(row -> (BigDecimal) row.get("remainingQuantity")).findFirst()
                         .orElseThrow(() -> new IllegalArgumentException("指定采购明细与收货订单或商品不一致"));
-                if (explicit.merge(item.purchaseOrderItemId(), qualified, BigDecimal::add).compareTo(remaining) > 0) throw new IllegalArgumentException("指定采购明细剩余可收数量不足");
+                if (explicit.merge(item.purchaseOrderItemId(), received, BigDecimal::add).compareTo(remaining) > 0) throw new IllegalArgumentException("指定采购明细剩余可收数量不足");
             }
         }
     }
@@ -1115,7 +1162,7 @@ public class ReceivingOrderService {
 
     private void writePriceDiffAudit(Long receivingOrderId, String receivingNo, Long productId, BigDecimal previewPrice, BigDecimal latestPrice) {
         auditLogService.record("receiving_order", "price_diff_notice", receivingOrderId, receivingNo,
-                "商品ID " + productId + " 订单预览价 " + previewPrice + "，最新目录价 " + latestPrice);
+                "商品ID " + productId + " 订单预览价 " + previewPrice + "，验收入库价 " + latestPrice);
     }
 
     private static void validateRequest(ReceivingOrderRequest request) {

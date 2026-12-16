@@ -49,8 +49,8 @@ export function useReceivingOrderCreateActions(options: {
     submitting.value = true
     try {
       const result = options.editingReceivingNo.value
-        ? await updateReceivingOrder(options.editingReceivingNo.value, { ...options.form, isAgent: undefined })
-        : await createReceivingOrder({ ...options.form, isAgent: undefined })
+        ? await updateReceivingOrder(options.editingReceivingNo.value, { ...options.form, isAgent: options.form.receivingType === 'agent' })
+        : await createReceivingOrder({ ...options.form, isAgent: options.form.receivingType === 'agent' })
       if (options.editingReceivingNo.value) {
         notify.success(`${options.editingReceivingNo.value} 已修改`)
       } else {
@@ -70,7 +70,7 @@ export function useReceivingOrderCreateActions(options: {
     if (submitting.value) return
     submitting.value = true
     try {
-      const result = await createReceivingOrder({ ...options.form, isAgent: undefined })
+      const result = await createReceivingOrder({ ...options.form, isAgent: options.form.receivingType === 'agent' })
       notify.success(`收货验收单已创建：${result.receivingNo}`)
       options.resetForm()
       await options.reload()

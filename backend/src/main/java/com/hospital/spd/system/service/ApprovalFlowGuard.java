@@ -82,46 +82,64 @@ public class ApprovalFlowGuard {
         if (count != null && count > 0) throw new IllegalArgumentException("单据已开始审批，不能修改审批内容");
     }
 
+    private static boolean requiresSnapshot(String feature, String node) {
+        return ("purchase-management".equals(feature) && "order-approval".equals(node))
+                || ("department-requisition".equals(feature) && "requisition-approval".equals(node));
+    }
+
+    /** Called once under the document creation/submission transaction. No vote is cast here. */
+    public void snapshotOnSubmit(String feature, String node, String documentNo, Long department, Long owner) {
+        if (!requiresSnapshot(feature, node)) throw new IllegalArgumentException("审批节点未设置提交快照");
+        freezeSteps(feature, node, feature + ":" + node + ":" + documentNo,
+                department, owner, operatorContextProvider.current(), true);
+    }
+
+    private Map<String, Object> freezeSteps(String feature, String node, String key, Long deptId, Long ownerId,
+                                             OperatorContext operator, boolean submitting) {
+        List<String> roles = normalizedRoleCodes(operator);
+        Map<String, Object> flow = jdbcTemplate.queryForList("""
+                SELECT flow_id AS flowId, scope_type AS scopeType, scope_id AS scopeId,
+                       data_scope AS dataScope, dept_id AS deptId
+                  FROM approval_flow WHERE feature_code = ? AND node_code = ? AND status = 1 AND deleted = 0
+                  ORDER BY flow_id FOR SHARE
+                """, feature, node).stream()
+                .filter(candidate -> flowApplies(candidate, roles, deptId, operator))
+                .filter(candidate -> submitting || dataScopeAllows(integer(candidate.get("dataScope")), deptId, ownerId, operator))
+                .sorted(Comparator.comparingInt(ApprovalFlowGuard::flowSpecificity).reversed())
+                .findFirst().orElseThrow(() -> new IllegalArgumentException("当前节点未配置适用的审批流程"));
+        List<Map<String, Object>> steps = jdbcTemplate.queryForList("""
+                SELECT s.step_order AS stepOrder, s.approver_type AS approverType, r.role_code AS roleCode,
+                       s.user_id AS userId, s.dept_id AS deptId, s.min_approvals AS minApprovals,
+                       s.allow_self_approve AS allowSelfApprove, s.data_scope AS dataScope
+                  FROM approval_flow_step s LEFT JOIN sys_role r ON r.role_id = s.role_id
+                 WHERE s.flow_id = ? AND s.status = 1
+                 ORDER BY s.step_order, s.step_id FOR SHARE
+                """, flow.get("flowId"));
+        if (steps.isEmpty()) throw new IllegalArgumentException("审批流程没有启用步骤");
+        int flowScope = integer(flow.get("dataScope")) == null ? OperatorContext.DATA_SCOPE_ALL : integer(flow.get("dataScope"));
+        jdbcTemplate.update("INSERT INTO business_approval_run (document_key, current_order, status, flow_data_scope) VALUES (?, ?, 'pending', ?)",
+                key, steps.get(0).get("stepOrder"), flowScope);
+        for (Map<String, Object> step : steps) {
+            jdbcTemplate.update("""
+                    INSERT INTO business_approval_step
+                    (document_key, step_order, approver_type, role_code, user_id, dept_id, min_approvals, allow_self_approve, data_scope)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, key, step.get("stepOrder"), step.get("approverType"), step.get("roleCode"), step.get("userId"),
+                    step.get("deptId"), step.get("minApprovals"), step.get("allowSelfApprove"), step.get("dataScope"));
+        }
+        return Map.of("currentOrder", steps.get(0).get("stepOrder"), "status", "pending", "flowDataScope", flowScope);
+    }
+
     /** Caller holds its business document lock; votes and downstream effects share the same transaction. */
     public boolean recordDecision(String feature, String node, String documentNo, Long deptId, Long ownerId, boolean approve) {
         OperatorContext operator = operatorContextProvider.current();
-        if (isGlobalApprovalAdmin(operator)) return true;
+        if (isGlobalApprovalAdmin(operator) && !requiresSnapshot(feature, node)) return true;
         String key = feature + ":" + node + ":" + documentNo;
         List<Map<String, Object>> runs = jdbcTemplate.queryForList(
                 "SELECT current_order AS currentOrder, status, flow_data_scope AS flowDataScope FROM business_approval_run WHERE document_key = ? FOR UPDATE", key);
         if (runs.isEmpty()) {
-            List<String> roles = normalizedRoleCodes(operator);
-            Map<String, Object> flow = jdbcTemplate.queryForList("""
-                    SELECT flow_id AS flowId, scope_type AS scopeType, scope_id AS scopeId,
-                           data_scope AS dataScope, dept_id AS deptId
-                      FROM approval_flow WHERE feature_code = ? AND node_code = ? AND status = 1 AND deleted = 0
-                      ORDER BY flow_id FOR SHARE
-                    """, feature, node).stream()
-                    .filter(candidate -> flowApplies(candidate, roles, deptId, operator))
-                    .filter(candidate -> dataScopeAllows(integer(candidate.get("dataScope")), deptId, ownerId, operator))
-                    .sorted(Comparator.comparingInt(ApprovalFlowGuard::flowSpecificity).reversed())
-                    .findFirst().orElseThrow(() -> new IllegalArgumentException("当前节点未配置适用的审批流程"));
-            List<Map<String, Object>> steps = jdbcTemplate.queryForList("""
-                    SELECT s.step_order AS stepOrder, s.approver_type AS approverType, r.role_code AS roleCode,
-                           s.user_id AS userId, s.dept_id AS deptId, s.min_approvals AS minApprovals,
-                           s.allow_self_approve AS allowSelfApprove, s.data_scope AS dataScope
-                      FROM approval_flow_step s LEFT JOIN sys_role r ON r.role_id = s.role_id
-                     WHERE s.flow_id = ? AND s.status = 1
-                     ORDER BY s.step_order, s.step_id FOR SHARE
-                    """, flow.get("flowId"));
-            if (steps.isEmpty()) throw new IllegalArgumentException("审批流程没有启用步骤");
-            int flowScope = integer(flow.get("dataScope")) == null ? OperatorContext.DATA_SCOPE_ALL : integer(flow.get("dataScope"));
-            jdbcTemplate.update("INSERT INTO business_approval_run (document_key, current_order, status, flow_data_scope) VALUES (?, ?, 'pending', ?)",
-                    key, steps.get(0).get("stepOrder"), flowScope);
-            for (Map<String, Object> step : steps) {
-                jdbcTemplate.update("""
-                        INSERT INTO business_approval_step
-                        (document_key, step_order, approver_type, role_code, user_id, dept_id, min_approvals, allow_self_approve, data_scope)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """, key, step.get("stepOrder"), step.get("approverType"), step.get("roleCode"), step.get("userId"),
-                        step.get("deptId"), step.get("minApprovals"), step.get("allowSelfApprove"), step.get("dataScope"));
-            }
-            runs = List.of(Map.of("currentOrder", steps.get(0).get("stepOrder"), "status", "pending", "flowDataScope", flowScope));
+            if (isGlobalApprovalAdmin(operator)) return true;
+            runs = List.of(freezeSteps(feature, node, key, deptId, ownerId, operator, false));
         }
         Map<String, Object> run = runs.get(0);
         if (!"pending".equals(run.get("status"))) throw new IllegalArgumentException("该单据审批已完成");
@@ -132,10 +150,10 @@ public class ApprovalFlowGuard {
                   FROM business_approval_step WHERE document_key = ? AND step_order = ?
                 """, key, run.get("currentOrder"));
         List<String> roles = normalizedRoleCodes(operator);
-        if (!dataScopeAllows(integer(run.get("flowDataScope")), deptId, ownerId, operator)
+        if (!isGlobalApprovalAdmin(operator) && (!dataScopeAllows(integer(run.get("flowDataScope")), deptId, ownerId, operator)
                 || !selfApprovalAllows(step.get("allowSelfApprove"), ownerId, operator, roles)
                 || !dataScopeAllows(integer(step.get("dataScope")), deptId, ownerId, operator)
-                || !approverAllows(step, roles, deptId, operator)) throw new IllegalArgumentException("当前用户无权审批当前步骤");
+                || !approverAllows(step, roles, deptId, operator))) throw new IllegalArgumentException("当前用户无权审批当前步骤");
         if (!approve) {
             jdbcTemplate.update("UPDATE business_approval_run SET status = 'rejected' WHERE document_key = ?", key);
             return true;

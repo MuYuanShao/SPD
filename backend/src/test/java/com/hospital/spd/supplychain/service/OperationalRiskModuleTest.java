@@ -34,6 +34,8 @@ class OperationalRiskModuleTest {
         module = new OperationalRiskModule(jdbcTemplate, support, mock(com.hospital.spd.common.DataScopeService.class));
         org.mockito.Mockito.lenient().when(jdbcTemplate.queryForMap(contains("FROM product WHERE product_id = ?"), org.mockito.ArgumentMatchers.anyLong()))
                 .thenReturn(Map.of("productId", 100L));
+        org.mockito.Mockito.lenient().when(jdbcTemplate.queryForList(contains("FROM spd_delivery_reservation r"), any(Object[].class)))
+                .thenReturn(java.util.List.of());
         org.mockito.Mockito.lenient().when(jdbcTemplate.queryForList(contains("FROM quota_packing_task_reservation r"), any(Object[].class)))
                 .thenReturn(java.util.List.of());
         org.mockito.Mockito.lenient().when(jdbcTemplate.queryForList(contains("SELECT trace.trace_code_id"), eq(Long.class), any(Object[].class)))
@@ -54,12 +56,18 @@ class OperationalRiskModuleTest {
         when(jdbcTemplate.queryForList(contains("converted_stock"), any(Object[].class)))
                 .thenReturn(java.util.List.of(Map.of("warehouseId", 20L, "warehouseName", "二级库", "batchId", 66L,
                         "looseQty", BigDecimal.valueOf(5), "packageQty", BigDecimal.ZERO, "totalQty", BigDecimal.valueOf(5))));
+        when(jdbcTemplate.queryForList(contains("FROM spd_delivery_reservation r"), eq(20L), eq(100L), eq(66L)))
+                .thenReturn(java.util.List.of(Map.of("reservationId", 22L, "deliveryId", 31L, "balanceId", 111L,
+                        "quantity", BigDecimal.valueOf(3), "deliveryType", "loose")));
+        when(jdbcTemplate.update(contains("UPDATE spd_delivery_reservation"), eq(22L))).thenReturn(1);
         when(support.nextNo(DocumentKind.RECALL_EVENT)).thenReturn("ZH-ISOLATE");
         PurchaseOrderServiceTest.mockKeyHolderInsert(jdbcTemplate, 99L);
 
         module.createRecall(Map.of("businessType", "isolate", "scope", "secondary", "warehouseName", "二级库",
                 "productCode", "PC001", "batchNo", "B001", "reason", "质量异常"));
 
+        verify(support).releaseLockedToAvailable(111L, BigDecimal.valueOf(3));
+        verify(jdbcTemplate).update(contains("UPDATE spd_delivery_order d SET quantity"), eq(31L));
         verify(support).isolateSpecificBatch(20L, 100L, 66L, BigDecimal.valueOf(5), "recall_event", 99L, "质量异常");
         verify(support, never()).transferSpecificBatch(any(), any(), any(), any(), any(), anyString(), any(), anyString());
         verify(jdbcTemplate, never()).queryForMap(contains("warehouse_type LIKE '%一级%'"));

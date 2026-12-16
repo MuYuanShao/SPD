@@ -216,11 +216,29 @@ const form = reactive({
   temperature: 9,
   severity: 'high',
   reason: '召回隔离',
-  patientNo: 'MZ-0001',
+  patientNo: '',
   patientNameMasked: '',
   uniqueCodes: '',
   externalChargeNo: ''
 })
+
+let pendingConsumption: { key: string; operationId: string } | undefined
+const tertiaryTarget = ref<number>()
+const tertiaryChoices = computed(() => {
+  const current = linkedWarehouses.value.find(item => item.warehouseId === form.warehouseId)
+  if (!current || /三级|tertiary/i.test(current.type)) return []
+  return linkedWarehouses.value.filter(item => item.warehouseId && /三级|tertiary/i.test(item.type))
+})
+watch([() => form.warehouseId, () => form.deptCode], () => { tertiaryTarget.value = undefined })
+
+function consumptionOperationId(payload: object) {
+  const key = JSON.stringify(payload)
+  if (pendingConsumption?.key !== key) {
+    const operationId = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
+    pendingConsumption = { key, operationId }
+  }
+  return pendingConsumption.operationId
+}
 
 const consumptionQueryCode = ref('')
 const consumptionResolved = ref<Record<string, unknown> | null>(null)
@@ -1329,15 +1347,18 @@ async function performAction(action: string, row?: Record<string, unknown>) {
     if (!Number.isInteger(Number(form.quantity)) || Number(form.quantity) <= 0) throw new Error('消耗数量必须为正整数，不支持小数')
     if (consumptionQueryCode.value.trim() && !consumptionResolved.value) throw new Error('请先查询扫码结果，再登记消耗')
     if (consumptionResolved.value?.sourceType === 'package') {
-      result = await consumeQuotaPackageByCode({
-        code: consumptionQueryCode.value.trim(),
-        deptName: form.deptName || undefined
-      })
+      const payload = { code: consumptionQueryCode.value.trim(), deptName: form.deptName || undefined,
+        tertiaryWarehouseId: tertiaryTarget.value }
+      result = await consumeQuotaPackageByCode({ ...payload, operationId: consumptionOperationId(payload) })
+      pendingConsumption = undefined
     } else {
-      result = await createConsumption({
-        ...form,
+      const payload = {
+        deptName: form.deptName, deptCode: form.deptCode, warehouseName: form.warehouseName,
+        tertiaryWarehouseId: tertiaryTarget.value, warehouseId: form.warehouseId || undefined, productCode: form.productCode, quantity: form.quantity,
         uniqueCode: Number(consumptionResolved.value?.highValue) === 1 ? consumptionResolved.value?.uniqueCode : undefined
-      })
+      }
+      result = await createConsumption({ ...payload, operationId: consumptionOperationId(payload) })
+      pendingConsumption = undefined
     }
     const settlementNos = Array.isArray(result.settlementNos) ? result.settlementNos : []
     notifySuccess(`科室消耗已登记：${result.consumptionNo}${settlementNos.length ? `，结算单：${settlementNos.join('、')}` : ''}`)
@@ -2283,6 +2304,15 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
           </select>
         </label>
         <template v-if="type === 'consumption'">
+          <label v-if="tertiaryChoices.length > 1">
+            <span>转入三级库</span>
+            <select v-model="tertiaryTarget">
+              <option :value="undefined">请选择转入库房</option>
+              <option v-for="warehouse in tertiaryChoices" :key="warehouse.code" :value="warehouse.warehouseId">
+                {{ warehouse.name }}
+              </option>
+            </select>
+          </label>
           <label class="consumption-scan-field">
             <span>扫码识别耗材</span>
             <div class="consumption-code-search">

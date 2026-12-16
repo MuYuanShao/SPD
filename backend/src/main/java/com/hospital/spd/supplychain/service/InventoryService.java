@@ -363,6 +363,7 @@ public class InventoryService {
         StringBuilder where = new StringBuilder("""
                  WHERE 1 = 1
                 """);
+        dataScopes.appendScope(where, args, "w.dept_id", null);
         appendLike(where, args, "ib.system_batch_no", params.get("systemBatchNo"));
         appendLike(where, args, "p.product_name", params.get("productName"));
 
@@ -370,6 +371,7 @@ public class InventoryService {
                   FROM inventory_batch ib
                   JOIN product p ON p.product_id = ib.product_id
                   LEFT JOIN inventory_balance bal ON bal.batch_id = ib.batch_id
+                  LEFT JOIN warehouse w ON w.warehouse_id = bal.warehouse_id
                 """;
         Long total = jdbcTemplate.queryForObject("SELECT COUNT(DISTINCT ib.batch_id) " + fromClause + where,
                 Long.class, args.toArray());
@@ -388,6 +390,7 @@ public class InventoryService {
                   FROM inventory_batch ib
                   JOIN product p ON p.product_id = ib.product_id
                   LEFT JOIN inventory_balance bal ON bal.batch_id = ib.batch_id
+                  LEFT JOIN warehouse w ON w.warehouse_id = bal.warehouse_id
                 """ + where + " GROUP BY ib.batch_id ORDER BY ib.create_time DESC LIMIT ? OFFSET ?",
                 queryArgs.toArray());
         return PageResponse.of(rows, total == null ? 0 : total, pageReq);
@@ -396,6 +399,7 @@ public class InventoryService {
     @Transactional(isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public Map<String, Object> createStocktaking(StocktakingRequest request) {
         Map<String, Object> row = findBalance(request.warehouseName(), request.systemBatchNo());
+        requireStocktakingScope(((Number) row.get("warehouseId")).longValue(), null);
         requireNoReservations(((Number) row.get("warehouseId")).longValue(), ((Number) row.get("productId")).longValue());
         BigDecimal systemQty = (BigDecimal) row.get("availableQty");
         BigDecimal actualQty = com.hospital.spd.common.QuantityRules.nonNegative(request.actualQty() == null ? BigDecimal.ZERO : request.actualQty(), "实盘数量");
@@ -516,14 +520,35 @@ public class InventoryService {
         if (request == null || request.warehouseName() == null || request.warehouseName().isBlank()) {
             throw new IllegalArgumentException("请选择盘点库房");
         }
-        return jdbcTemplate.queryForObject("""
+        Long warehouseId = jdbcTemplate.queryForObject("""
                 SELECT warehouse_id FROM warehouse
                  WHERE warehouse_name = ? AND deleted = 0 AND status = 1 LIMIT 1
                 """, Long.class, request.warehouseName().trim());
+        requireStocktakingScope(warehouseId, null);
+        return warehouseId;
     }
 
-    /** 盘点表明细：商品、库存数量、盘点数量；差异数量由库存数量减盘点数量计算得出。 */
+    private void requireStocktakingScope(Long warehouseId, String documentNo) {
+        if (operatorContextProvider.current().canViewAllData()) return;
+        StringBuilder where = new StringBuilder(" WHERE w.deleted = 0");
+        List<Object> args = new ArrayList<>();
+        if (documentNo != null) {
+            where.append(" AND EXISTS (SELECT 1 FROM inventory_stocktaking st WHERE st.warehouse_id = w.warehouse_id AND st.stocktaking_no = ?)");
+            args.add(documentNo.trim());
+        } else {
+            where.append(" AND w.warehouse_id = ?");
+            args.add(warehouseId);
+        }
+        dataScopes.appendScope(where, args, "w.dept_id", null);
+        if (jdbcTemplate.queryForList("SELECT w.warehouse_id FROM warehouse w" + where + " FOR SHARE",
+                Long.class, args.toArray()).size() != 1) {
+            throw new org.springframework.security.access.AccessDeniedException("无权操作该库房的盘点数据");
+        }
+    }
+
+    /** 盘点表明细：商品、库存数量、盘点数量；差异数量由实盘数量减账面数量计算得出。 */
     public Map<String, Object> stocktakingItems(String stocktakingNo) {
+        requireStocktakingScope(null, stocktakingNo);
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
                 SELECT si.item_id AS itemId, p.product_code AS productCode, p.product_name AS productName,
                        p.spec_model AS specModel, COALESCE(m.manufacturer_name, '-') AS manufacturerName,
@@ -545,6 +570,7 @@ public class InventoryService {
     /** 保存盘点数量：写入实盘数量并计算差异（差异 = 实盘 - 库存，正数盘盈负数盘亏）。 */
     @Transactional
     public Map<String, Object> updateStocktakingItems(String stocktakingNo, StocktakingItemsUpdateRequest request) {
+        requireStocktakingScope(null, stocktakingNo);
         Map<String, Object> doc = jdbcTemplate.queryForMap("""
                 SELECT stocktaking_id AS stocktakingId, status
                   FROM inventory_stocktaking
@@ -632,9 +658,11 @@ public class InventoryService {
 
     @Transactional
     public Map<String, Object> approveStocktaking(String stocktakingNo) {
+        requireStocktakingScope(null, stocktakingNo);
         OperatorContext operator = operatorContextProvider.current();
         Map<String, Object> doc = jdbcTemplate.queryForMap("""
-                SELECT stocktaking_id AS stocktakingId, warehouse_id AS warehouseId, status
+                SELECT stocktaking_id AS stocktakingId, warehouse_id AS warehouseId, status,
+                       (SELECT w.dept_id FROM warehouse w WHERE w.warehouse_id = inventory_stocktaking.warehouse_id) AS deptId
                   FROM inventory_stocktaking
                  WHERE stocktaking_no = ?
                  FOR UPDATE
@@ -658,7 +686,8 @@ public class InventoryService {
         for (Map<String, Object> item : items) {
             requireStocktakingSnapshot(item, ((Number) doc.get("warehouseId")).longValue());
         }
-        if (!approvalFlowGuard.recordDecision("stocktaking-management", "stocktaking-approval", stocktakingNo, null, null, true))
+        if (!approvalFlowGuard.recordDecision("stocktaking-management", "stocktaking-approval", stocktakingNo,
+                doc.get("deptId") instanceof Number department ? department.longValue() : null, null, true))
             return Map.of("stocktakingNo", stocktakingNo, "status", "draft", "approvalRecorded", true);
         for (Map<String, Object> item : items) {
             BigDecimal diffQty = (BigDecimal) item.get("diffQty");
@@ -667,7 +696,7 @@ public class InventoryService {
             }
             Long productId = ((Number) item.get("productId")).longValue();
             if (item.get("balanceId") == null) {
-                // 范围盘点明细按商品汇总：盘亏按 FIFO 扣减，盘盈计入该商品最近批次
+                // 范围盘点按商品汇总，盘盈必须唯一确定本库房来源批次
                 if (diffQty.compareTo(BigDecimal.ZERO) < 0) {
                     support.consumeAvailableFifo(((Number) doc.get("warehouseId")).longValue(), productId,
                             diffQty.negate(), "stocktaking_loss", "inventory_stocktaking",
@@ -711,21 +740,24 @@ public class InventoryService {
                   JOIN warehouse w ON w.warehouse_id = st.warehouse_id
                   LEFT JOIN inventory_stocktaking_item si ON si.stocktaking_id = st.stocktaking_id
                 """;
-        Long total = jdbcTemplate.queryForObject("SELECT COUNT(DISTINCT st.stocktaking_id) " + fromClause, Long.class);
-
+        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        List<Object> args = new ArrayList<>();
+        dataScopes.appendScope(where, args, "w.dept_id", null);
+        Long total = jdbcTemplate.queryForObject("SELECT COUNT(DISTINCT st.stocktaking_id) " + fromClause + where,
+                Long.class, args.toArray());
+        args.add(pageReq.size());
+        args.add(pageReq.offset());
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
                 SELECT st.stocktaking_no AS stocktakingNo, w.warehouse_name AS warehouseName,
                        st.dept_name AS deptName,
                        st.stocktaking_type AS stocktakingType, st.status, st.reason,
                        DATE_FORMAT(st.create_time, '%Y-%m-%d %H:%i') AS createTime,
                        COALESCE(SUM(si.diff_qty), 0) AS diffQty
-                  FROM inventory_stocktaking st
-                  JOIN warehouse w ON w.warehouse_id = st.warehouse_id
-                  LEFT JOIN inventory_stocktaking_item si ON si.stocktaking_id = st.stocktaking_id
+                """ + fromClause + where + """
                  GROUP BY st.stocktaking_id
                  ORDER BY st.create_time DESC
                  LIMIT ? OFFSET ?
-                """, pageReq.size(), pageReq.offset());
+                """, args.toArray());
         return PageResponse.of(rows, total == null ? 0 : total, pageReq);
     }
 

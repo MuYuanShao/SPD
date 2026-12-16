@@ -266,7 +266,7 @@ public class PackingTaskService {
         if (expected.signum() <= 0 || expected.compareTo(planned) != 0) {
             throw new IllegalStateException("计划散货数量与包数、包规不一致，请核对任务");
         }
-        validateLockedReservations(((Number) task.get("taskId")).longValue(), planned);
+        validateLockedReservations(((Number) task.get("taskId")).longValue(), planned, (BigDecimal) task.get("packageQuantity"));
         List<Map<String, Object>> consumed = consumeReservedLoose(((Number) task.get("taskId")).longValue());
         int packageCount = ((BigDecimal) task.get("packageCount")).intValueExact();
         List<BigDecimal> sourceRemaining = new ArrayList<>();
@@ -825,10 +825,11 @@ public class PackingTaskService {
         return tasks.get(0);
     }
 
-    private void validateLockedReservations(Long taskId, BigDecimal plannedLooseQty) {
+    private void validateLockedReservations(Long taskId, BigDecimal plannedLooseQty, BigDecimal packageQuantity) {
         List<Map<String, Object>> reservations = jdbcTemplate.queryForList("""
                 SELECT qptr.reservation_id AS reservationId, qptr.reserved_qty AS reservedQty,
-                       bal.locked_qty AS lockedQty
+                       bal.locked_qty AS lockedQty, ib.supplier_id AS supplierId,
+                       ib.ownership_type AS ownershipType, ib.settlement_mode AS settlementMode
                   FROM quota_packing_task_reservation qptr
                   JOIN inventory_balance bal ON bal.balance_id = qptr.balance_id AND bal.batch_id=qptr.batch_id
                   JOIN quota_packing_task task ON task.task_id=qptr.task_id AND task.product_id=bal.product_id
@@ -848,8 +849,26 @@ public class PackingTaskService {
             }
             reservedTotal = reservedTotal.add(reservedQty);
         }
+        requireCompatiblePackageSources(reservations, packageQuantity);
         if (reservedTotal.compareTo(plannedLooseQty) != 0) {
             throw new IllegalArgumentException("打包任务预占明细不完整，请先重算打包任务");
+        }
+    }
+
+    // 来源按预占序号分包。仅在同一包内检查一致性，允许不同整包来自不同供方。
+    static void requireCompatiblePackageSources(List<Map<String, Object>> sources, BigDecimal packageQuantity) {
+        BigDecimal filled = BigDecimal.ZERO;
+        Map<String, Object> previous = null;
+        for (var row : sources) {
+            if (filled.signum() != 0 && previous != null) {
+                for (String key : List.of("supplierId", "ownershipType", "settlementMode")) {
+                    if (row.get(key) == null || !java.util.Objects.equals(previous.get(key), row.get(key))) {
+                        throw new IllegalArgumentException("同一包来源的配送商、货权和结算模式必须明确且一致，请调整预占批次");
+                    }
+                }
+            }
+            filled = filled.add((BigDecimal) row.get("reservedQty")).remainder(packageQuantity);
+            previous = row;
         }
     }
 

@@ -300,6 +300,14 @@ public class HighValueTraceFlowService {
                 null, null, "高值耗材唯一码完成供应商结算", 90);
     }
 
+    public void reverseTertiaryTransfer(Long traceId, Long productId, Long batchId, Long tertiaryId,
+                                        Long sourceId, String consumptionNo) {
+        TraceUnit unit = requireUnitsByIds(List.of(traceId), productId, tertiaryId, List.of("signed")).get(0);
+        if (!batchId.equals(unit.batchId())) throw new IllegalArgumentException("唯一码所属批次已变化，不能撤回领用");
+        transition(unit, sourceId, "signed", "tertiary_reverse", "撤回三级库领用", consumptionNo,
+                null, null, "按原领用单退回二级库", 46);
+    }
+
     public void restoreSignedConsumption(Long traceCodeId, Long productId, Long warehouseId, String consumptionNo) {
         TraceUnit unit = requireUnitsByIds(List.of(traceCodeId), productId, warehouseId, List.of("consumed")).get(0);
         transition(unit, warehouseId, "signed", "consumption_reverse", "科室反消耗",

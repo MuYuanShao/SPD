@@ -168,6 +168,8 @@ public class OperationalRequisitionModule {
                     item.packageCount(),
                     item.product().get("unit"), item.unitPrice(), item.amount(), "department requisition");
         }
+        approvalFlowGuard.snapshotOnSubmit("department-requisition", "requisition-approval", requisitionNo,
+                deptId, operator.userId());
         support.writeAudit("department_requisition", "create", requisitionId, requisitionNo,
                 "创建科室申领，明细数：" + items.size());
         return Map.of("requisitionNo", requisitionNo, "status", "pending_approval", "itemCount", items.size());

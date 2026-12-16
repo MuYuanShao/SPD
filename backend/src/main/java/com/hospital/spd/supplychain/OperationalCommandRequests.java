@@ -29,9 +29,9 @@ public final class OperationalCommandRequests {
 
     public record ShortageRequest(@NotBlank String deptName, @NotBlank String productCode,
                                   @NotNull @Positive @com.hospital.spd.common.WholeQuantity BigDecimal minQty, @PositiveOrZero @com.hospital.spd.common.WholeQuantity BigDecimal currentQty,
-                                  @PositiveOrZero @com.hospital.spd.common.WholeQuantity BigDecimal replenishQty, @Positive Integer replenishmentDays)
+                                  @PositiveOrZero @com.hospital.spd.common.WholeQuantity BigDecimal replenishQty, @Positive Integer replenishmentDays, String warehouseName)
             implements CompatibleRequest {
-        public Map<String, Object> toCompatibilityMap() { return map("deptName", deptName, "productCode", productCode, "minQty", minQty, "currentQty", currentQty, "replenishQty", replenishQty, "replenishmentDays", replenishmentDays); }
+        public Map<String, Object> toCompatibilityMap() { return map("deptName", deptName, "productCode", productCode, "minQty", minQty, "currentQty", currentQty, "replenishQty", replenishQty, "replenishmentDays", replenishmentDays, "warehouseName", warehouseName); }
     }
 
     public record SmartAnalysisRequest(String deptName, String warehouseName, @Positive Integer selectedPeriodDays)
@@ -66,12 +66,15 @@ public final class OperationalCommandRequests {
                                      @NotBlank(message = "库房名称不能为空") String warehouseName,
                                      @NotBlank(message = "商品编码不能为空") String productCode,
                                      @NotNull(message = "消耗数量不能为空") @Positive(message = "消耗数量必须大于零") @com.hospital.spd.common.WholeQuantity BigDecimal quantity,
-                                     String deptCode, Long warehouseId, String uniqueCode)
+                                     String deptCode, Long warehouseId, String uniqueCode,
+                                     @jakarta.validation.constraints.Size(max = 64) String operationId,
+                                     String patientNo, @Positive Long tertiaryWarehouseId)
             implements CompatibleRequest {
         public ConsumptionRequest(String deptName, String warehouseName, String productCode, @com.hospital.spd.common.WholeQuantity BigDecimal quantity) {
-            this(deptName, warehouseName, productCode, quantity, null, null, null);
+            this(deptName, warehouseName, productCode, quantity, null, null, null, null, null, null);
         }
-        public Map<String, Object> toCompatibilityMap() { return map("deptName", deptName, "warehouseName", warehouseName, "productCode", productCode, "quantity", quantity, "deptCode", deptCode, "warehouseId", warehouseId, "uniqueCode", uniqueCode); }
+        public Map<String, Object> toCompatibilityMap() { return map("deptName", deptName, "warehouseName", warehouseName, "productCode", productCode, "quantity", quantity, "deptCode", deptCode, "warehouseId", warehouseId, "uniqueCode", uniqueCode,
+                "operationId", operationId, "patientNo", patientNo, "tertiaryWarehouseId", tertiaryWarehouseId); }
     }
 
     public record PdaUploadRequest(String deviceNo, String operationType) implements CompatibleRequest {

@@ -264,6 +264,9 @@ public class OperationalRiskModule {
             Long eventId = support.receiveAvailable(destination, ((Number) row.get("productId")).longValue(),
                     ((Number) row.get("batchId")).longValue(), (BigDecimal) row.get("quantity"),
                     "warehouse_transfer_in", "recall_event", recallId, "中心库签收召回退库：" + recallNo);
+            support.isolateSpecificBatch(destination, ((Number) row.get("productId")).longValue(),
+                    ((Number) row.get("batchId")).longValue(), (BigDecimal) row.get("quantity"),
+                    "recall_event", recallId, "召回签收后继续隔离：" + recallNo);
             List<Long> traces = jdbcTemplate.queryForList("""
                     SELECT trace_code_id FROM inventory_event_trace_code
                      WHERE event_id = ? AND trace_type = 'high_value_unit' ORDER BY trace_code_id
@@ -271,16 +274,16 @@ public class OperationalRiskModule {
             for (Long traceId : traces) {
                 int changed = jdbcTemplate.update("""
                         UPDATE inventory_batch_trace_code
-                           SET current_warehouse_id = ?, lifecycle_status = 'in_stock'
+                           SET current_warehouse_id = ?, lifecycle_status = 'isolated'
                          WHERE trace_code_id = ? AND current_warehouse_id = ? AND lifecycle_status = 'recall_in_transit'
                         """, destination, traceId, row.get("sourceId"));
                 if (changed != 1) throw new IllegalArgumentException("召回唯一码状态已变化，不能签收入库");
                 jdbcTemplate.update("""
-                        UPDATE udi_trace_code SET current_status = 'in_stock', current_location = ?,
-                               current_department = NULL, last_event_name = '召回签收入库', last_event_time = NOW()
+                        UPDATE udi_trace_code SET current_status = 'isolated', current_location = ?,
+                               current_department = NULL, last_event_name = '召回签收隔离', last_event_time = NOW()
                          WHERE trace_code_id = ?
                         """, destinationName, traceId);
-                writeRecallTraceEvent(traceId, recallNo, "recall_receipt", "召回签收入库", "中心库确认签收");
+                writeRecallTraceEvent(traceId, recallNo, "recall_receipt", "召回签收隔离", "中心库确认签收并隔离");
             }
             if (!traces.isEmpty()) support.linkInventoryEventTraceCodes(eventId, traceLinks(traces));
         }
@@ -401,6 +404,30 @@ public class OperationalRiskModule {
 
     private void releaseRecallReservations(List<Map<String, Object>> candidates, Long productId) {
         for (Map<String, Object> candidate : candidates) {
+            var deliveries = jdbcTemplate.queryForList("""
+                    SELECT r.reservation_id AS reservationId, r.delivery_id AS deliveryId,
+                           r.balance_id AS balanceId, r.quantity, d.delivery_type AS deliveryType
+                      FROM spd_delivery_reservation r
+                      JOIN spd_delivery_order d ON d.delivery_id = r.delivery_id
+                     WHERE r.warehouse_id = ? AND r.product_id = ? AND r.batch_id = ?
+                       AND r.status = 'reserved' AND d.status = 'picked'
+                     ORDER BY r.delivery_id, r.reservation_id FOR UPDATE
+                    """, candidate.get("warehouseId"), productId, candidate.get("batchId"));
+            var looseDeliveries = new java.util.LinkedHashSet<Long>();
+            for (var reservation : deliveries) {
+                if (jdbcTemplate.update("""
+                        UPDATE spd_delivery_reservation SET status = 'released'
+                         WHERE reservation_id = ? AND status = 'reserved'
+                        """, reservation.get("reservationId")) != 1) {
+                    throw new IllegalArgumentException("配送预占已变化，请刷新后重新处理召回");
+                }
+                support.releaseLockedToAvailable(((Number) reservation.get("balanceId")).longValue(),
+                        (BigDecimal) reservation.get("quantity"));
+                if ("loose".equals(reservation.get("deliveryType"))) {
+                    looseDeliveries.add(((Number) reservation.get("deliveryId")).longValue());
+                }
+            }
+            looseDeliveries.forEach(this::reconcileRecallDelivery);
             List<Map<String, Object>> reserved = jdbcTemplate.queryForList("""
                     SELECT r.reservation_id AS reservationId, r.task_id AS taskId,
                            r.balance_id AS balanceId, r.reserved_qty AS quantity
@@ -461,7 +488,10 @@ public class OperationalRiskModule {
     private void reconcileRecallDelivery(Long deliveryId) {
         jdbcTemplate.update("""
                 UPDATE spd_delivery_order d SET quantity =
-                  CASE WHEN d.delivery_type = 'package' THEN
+                  CASE WHEN d.delivery_type = 'loose' THEN
+                    (SELECT COALESCE(SUM(r.quantity), 0) FROM spd_delivery_reservation r
+                      WHERE r.delivery_id = d.delivery_id AND r.status = 'reserved')
+                  WHEN d.delivery_type = 'package' THEN
                     (SELECT COALESCE(SUM(b.package_quantity), 0) FROM spd_delivery_package_binding b WHERE b.delivery_id = d.delivery_id AND b.recalled = 0 AND b.returned = 0)
                   ELSE (SELECT COUNT(*) FROM spd_delivery_trace_code t WHERE t.delivery_id = d.delivery_id AND t.recalled = 0) END
                  WHERE d.delivery_id = ? AND d.status = 'picked'

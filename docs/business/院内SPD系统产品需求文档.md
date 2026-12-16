@@ -5,7 +5,7 @@
 | 文档名称 | 院内 SPD 供应链管理系统产品需求文档 |
 | 文档版本 | v2.12（缺货单与到货优先分配口径版） |
 | 产品版本 | VL1.10（页面版本取自 `frontend/src/config/appVersion.ts`） |
-| 数据库基线 | Flyway `V131__purchase_order_dept.sql` |
+| 数据库基线 | Flyway `V134__finance_returns_and_instance_losses.sql` |
 | 编写日期 | 2026-12-03（v2.12 更新于 2026-12-15） |
 | 文档状态 | 评审稿（供院方耗材管理、采购、库房、财务、信息科及研发测试评审） |
 | 适用范围 | 院内 SPD 管理端（Web）、移动端/PDA 接口、MCP 对接中的院内一侧 |
@@ -24,7 +24,7 @@
 
 - **产品**：院内 SPD 供应链管理系统，覆盖「主数据准入 → 采购 → 收货 → 库存 → 定数包 → 科室申领 → 拣配签收 → 消耗/计费 → 结算 → 报表追溯」全链路。
 - **范围**：7 大菜单组、11 个功能域、**317 条功能需求（FR）**、**51 项待确认差距（Q）**；同时给出库存、审批、追溯、结算、权限、幂等六类底层原理。
-- **基线**：产品版本 VL1.10，数据库 Flyway V131；所有状态枚举、接口路径、表名与约束均按当前代码核对，标注「已实现 / 部分实现 / 待建」。
+- **基线**：产品版本 VL1.10，数据库 Flyway V134；所有状态枚举、接口路径、表名与约束均按当前代码核对，标注「已实现 / 部分实现 / 待建」。
 - **关键结论**：
   1. 库存与追溯主链路完整：批次、余额、不可变事件、FEFO 扣减、`trace_code_id` 追溯、高值计费后才扣减。
   2. 采购、收货、申领、拣配、签收、消耗、结算均可端到端运行；结算点前移到批次是核心设计。
@@ -2106,7 +2106,7 @@ erDiagram
 | 主数据 | `campus` / `warehouse` / `warehouse_location` | 院区、库房、货位 | 库房编码唯一；货位同库房编码唯一 |
 | 主数据 | `warehouse_product_binding` | 库房可管理商品 | `(warehouse_id, product_id)` 唯一 |
 | 主数据 | `department_warehouse_catalog` | 科室可申领目录 | `(dept_id, warehouse_id, product_id, deleted)` 唯一 |
-| 主数据 | `pending_product_application` | 目录申请 | `application_no` 唯一；状态机；三项采购数量 > 0 |
+| 主数据 | `pending_product_application` | 目录申请 | `application_no` 唯一；状态机；三项采购数量 > 0；V132 保留历史逐步审批意见 `step_opinions`（可空 JSON），现行审批仍以动作记录为准 |
 | 主数据 | `pending_product_approval_action` / `pending_product_approval_route_step` | 审批动作、路由快照 | 动作唯一键；轮次 + 步骤唯一 |
 | 主数据 | `license_document` / `license_revision` | 证照与不可变版本 | 证照+版本号唯一 |
 | 主数据 | `campus_supply_grant` | 跨院区供货授权 | 源库 + 目标院区/科室/库房；`valid_from <= valid_until`；`scope_type` 与目标字段组合约束 |

@@ -5,7 +5,7 @@ import EmptyState from '../../components/common/EmptyState.vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
 import StatusMessage from '../../components/common/StatusMessage.vue'
-import { fetchPickingRecords, signDelivery } from '../../api/operationalClosure'
+import { fetchPickingRecords, signDelivery, verifyDeliveryReturn } from '../../api/operationalClosure'
 import { formatStatusText } from '../../utils/chineseDisplay'
 import { formatDateTime } from '../../utils/dateTime'
 import { useNotify } from '../../composables/useNotify'
@@ -29,6 +29,21 @@ const auth = useAuthStore()
 const loading = ref(false)
 const message = ref('')
 const signingNo = ref('')
+const returnForm = reactive({ open: false, no: '', code: '', quantity: 1, busy: false })
+async function verifyPhysicalReturn() {
+  if (returnForm.busy || !returnForm.code.trim() || !Number.isSafeInteger(returnForm.quantity) || returnForm.quantity < 1) return
+  returnForm.busy = true
+  try {
+    await verifyDeliveryReturn(returnForm.no, returnForm.code.trim(), returnForm.quantity)
+    returnForm.open = false
+    await loadRecords()
+    notify.success('返仓实物已核验')
+  } catch (e) {
+    notify.error(e instanceof Error ? e.message : '返仓核验失败')
+  } finally {
+    returnForm.busy = false
+  }
+}
 type PickingRecord = Record<string, unknown> & { labelCodes: string[] }
 
 const rows = ref<PickingRecord[]>([])
@@ -154,7 +169,7 @@ async function submitSign() {
   const deliveryNo = String(row.bizNo || '')
   if (!deliveryNo) return
   const type = String(row.deliveryType || '')
-  const payload: Record<string, unknown> = {}
+  const payload: Record<string, unknown> = { operationId: 'delivery:' + deliveryNo }
   if (type === 'loose') {
     const quantity = Number(signQuantity.value)
     if (!Number.isInteger(quantity) || quantity <= 0 || quantity > Number(row.quantity || 0)) {
@@ -541,6 +556,9 @@ ref="pickingRecordsColSettingsPopRef"
               </template>
               <template #default="{ row }">
               <div class="ulc-actions">
+                <button v-if="Number(row.returnPending) && auth.canWrite('picking-delivery')" type="button"
+                  class="ulc-action btn-sm" :disabled="returnForm.busy"
+                  @click="Object.assign(returnForm, {open: true, no: row.bizNo, code: '', quantity: 1})">返仓核验</button>
                 <button v-if="row.status === 'picked'"
                   :disabled="loading || Boolean(signingNo)" @click="confirmReceipt(row)" class="ulc-action btn-sm" type="button">{{ signingNo === row.bizNo ? '签收中…' : '确认签收' }}</button>
               </div>
@@ -565,6 +583,15 @@ ref="pickingRecordsColSettingsPopRef"
       </MdDataTableCard>
     </section>
 
+    <el-dialog v-model="returnForm.open" title="返仓实物核验" width="min(480px, 92vw)" append-to-body>
+      <p>配送单 {{ returnForm.no }} · 仅在实物已回到来源库后核验。</p>
+      <label>系统批号、标签号或唯一码<el-input v-model.trim="returnForm.code" :disabled="returnForm.busy" /></label>
+      <label>实收件数（整包填包内件数）<el-input-number v-model="returnForm.quantity" :min="1" :step="1" step-strictly /></label>
+      <template #footer>
+        <el-button @click="returnForm.open=false">取消</el-button>
+        <el-button type="primary" :loading="returnForm.busy" :disabled="!returnForm.code" @click="verifyPhysicalReturn">核验并恢复可用</el-button>
+      </template>
+    </el-dialog>
     <el-dialog v-model="signDialogOpen" title="确认签收" width="min(560px, 92vw)" append-to-body destroy-on-close>
       <template v-if="signRow">
         <p class="label-detail-summary">配送单 {{ signRow.bizNo }} · {{ signRow.productName || '' }} · 配送数量 {{ signRow.quantity }}</p>

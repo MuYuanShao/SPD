@@ -109,7 +109,7 @@ public class PurchaseOrderService {
             args.add(keyword);
         }
 
-        dataScopeService.appendScope(where, args, "(SELECT owner.dept_id FROM sys_user owner WHERE owner.user_id = po.create_by)", "po.create_by");
+        dataScopeService.appendScope(where, args, "po.dept_id", "po.create_by");
         String fromClause = """
                   FROM purchase_order po
                   JOIN supplier s ON s.supplier_id = po.supplier_id
@@ -148,7 +148,7 @@ public class PurchaseOrderService {
 
         StringBuilder summaryScope = new StringBuilder(" WHERE 1 = 1");
         List<Object> summaryArgs = new ArrayList<>();
-        dataScopeService.appendScope(summaryScope, summaryArgs, "(SELECT owner.dept_id FROM sys_user owner WHERE owner.user_id = po.create_by)", "po.create_by");
+        dataScopeService.appendScope(summaryScope, summaryArgs, "po.dept_id", "po.create_by");
         String summarySql = """
                 SELECT COUNT(*) AS totalOrders, COALESCE(SUM(total_amount), 0) AS totalAmount,
                        SUM(CASE WHEN order_status = 'pending_approval' THEN 1 ELSE 0 END) AS pendingApproval,
@@ -161,15 +161,19 @@ public class PurchaseOrderService {
         return PageResponse.of(rows, total == null ? 0 : total, pageReq, summary);
     }
 
-    public Map<String, Object> getDetail(String orderNo) {
+    private void requireOrderScope(String orderNo) {
         StringBuilder allowed = new StringBuilder(" WHERE po.order_no = ?");
         List<Object> allowedArgs = new ArrayList<>(); allowedArgs.add(orderNo);
-        dataScopeService.appendScope(allowed, allowedArgs, "(SELECT owner.dept_id FROM sys_user owner WHERE owner.user_id = po.create_by)", "po.create_by");
+        dataScopeService.appendScope(allowed, allowedArgs, "po.dept_id", "po.create_by");
         if (!operatorContextProvider.current().canViewAllData()) {
             Long visible = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM purchase_order po" + allowed, Long.class, allowedArgs.toArray());
             if (visible == null || visible != 1) throw new org.springframework.security.access.AccessDeniedException("无权访问该采购单");
         }
 
+    }
+
+    public Map<String, Object> getDetail(String orderNo) {
+        requireOrderScope(orderNo);
         Map<String, Object> order = jdbcTemplate.queryForMap("""
                 SELECT po.purchase_order_id AS orderId, po.order_no AS orderNo,
                        s.supplier_name AS supplierName, po.order_source AS orderSource,
@@ -262,6 +266,7 @@ public class PurchaseOrderService {
     @Transactional
     public Map<String, Object> performAction(String orderNo, PurchaseOrderActionRequest request) {
         permissionGuard.require(orderActionPermission(request.action()));
+        requireOrderScope(orderNo);
         if (List.of("submit", "approve", "send").contains(String.valueOf(request.action()).trim().toLowerCase(java.util.Locale.ROOT))) {
             new com.hospital.spd.licenses.LicenseEligibilityService(jdbcTemplate).requirePurchaseOrder(orderNo);
         }
@@ -271,6 +276,7 @@ public class PurchaseOrderService {
     @Transactional
     public Map<String, Object> addRemark(String orderNo, String remark) {
         permissionGuard.require("purchase-order:remark");
+        requireOrderScope(orderNo);
         if (isBlank(remark)) {
             throw new IllegalArgumentException("请填写订单备注");
         }

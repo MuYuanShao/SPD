@@ -74,7 +74,7 @@ public class OperationalSettlementModule {
                 """, settlementNo);
         if (updated != 1) throw new IllegalArgumentException("结算单已被处理，请刷新后重试");
         List<Long> traceCodeIds = jdbcTemplate.queryForList(
-                "SELECT DISTINCT trace_code_id FROM settlement_bill_item WHERE settlement_id = ? AND trace_code_id IS NOT NULL",
+                "SELECT DISTINCT trace_code_id FROM settlement_bill_item WHERE settlement_id = ? AND trace_code_id IS NOT NULL AND source_biz_type <> 'inventory_instance_loss'",
                 Long.class, settlement.get("settlementId"));
         for (Long traceCodeId : traceCodeIds) {
             if (quotaPackageTraceFlowService.isQuotaPackageTrace(traceCodeId)) {

@@ -235,6 +235,20 @@ public class StockReturnService {
                 default -> throw new IllegalStateException("Invalid selection type");
             }
         }
+        if (!department && !jdbc.queryForList("""
+                SELECT s.item_id FROM stock_return_item i
+                  JOIN settlement_bill_item s ON s.batch_id=i.batch_id
+                 WHERE i.return_id=? AND (s.source_biz_type='receiving_order_item' OR s.trace_code_id=i.trace_code_id)
+                 FOR UPDATE
+                """,Long.class,returnId).isEmpty()) {
+            if (request.items().size()!=1) throw new IllegalArgumentException("涉及结算的退货请按单批次提交");
+            if (!"batch".equals(request.selectionType())) {
+                throw new IllegalArgumentException("已结算的追溯实例退货须先核对原始结算来源，不能按普通散货冲减");
+            }
+            jdbc.update("UPDATE stock_return_order SET status='pending_finance' WHERE return_id=?",returnId);
+            stock.writeAudit(SOURCE,"request_credit",returnId,no,request.reason());
+            return Map.of("returnNo",no,"status","pending_finance");
+        }
         if (!department) finalizeOrder(returnId, no, request.sourceWarehouseId(), null, false);
         stock.writeAudit(SOURCE, department ? "reserve" : "supplier_return", returnId, no, request.reason().trim());
         return Map.of("returnNo", no, "status", department ? "pending_confirm" : "confirmed");
@@ -261,7 +275,7 @@ public class StockReturnService {
 
     @Transactional
     public Map<String, Object> cancelWarehouseReturn(String no) {
-        var order = requireRow("SELECT * FROM stock_return_order WHERE return_no=? AND return_kind='department' FOR UPDATE", no);
+        var order = requireRow("SELECT * FROM stock_return_order WHERE return_no=? FOR UPDATE", no);
         if (order.get("dept_id") instanceof Number dept) access.requireDepartment(dept.longValue());
         else if (!access.isUnrestricted()) throw new AccessDeniedException("无权取消该退库单");
         var operator = operators.current();
@@ -269,7 +283,7 @@ public class StockReturnService {
                 && (operator.userId() == null || number(order, "created_by") != operator.userId())) {
             throw new AccessDeniedException("只能取消本人登记的退库单");
         }
-        if (!"pending_confirm".equals(order.get("status"))) throw new IllegalArgumentException("退库单已处理");
+        if (!("supplier".equals(order.get("return_kind")) ? "pending_finance" : "pending_confirm").equals(order.get("status"))) throw new IllegalArgumentException("退库单已处理");
         long id = number(order, "return_id");
         var items = items(id);
         pricing.lockProducts(items.stream().map(row -> number(row, "product_id")).toList());
@@ -287,7 +301,7 @@ public class StockReturnService {
             }
         }
         jdbc.update("UPDATE stock_return_order SET status='cancelled' WHERE return_id=?", id);
-        stock.writeAudit(SOURCE, "cancel", id, no, "取消科室退库预占");
+        stock.writeAudit(SOURCE, "cancel", id, no, "取消退货预占");
         return Map.of("returnNo", no, "status", "cancelled");
     }
 
@@ -372,6 +386,87 @@ public class StockReturnService {
         jdbc.update("UPDATE quota_package_label SET status=?,version=version+1 WHERE label_id=?", status, selection.id());
         packages.transitionLabel(selection.id(), status, department ? "stock_return_reserve" : "supplier_return",
                 department ? "科室定数包退库预占" : "定数包退还供应商", no, null, null, request.reason(), 90);
+    }
+
+    @Transactional
+    public Map<String,Object> setPeriod(String period, boolean open) {
+        requireFinance();
+        if (!period.matches("[0-9]{4}-(0[1-9]|1[0-2])")) throw new IllegalArgumentException("请选择有效结算月份");
+        jdbc.update("""
+                INSERT INTO finance_open_period(period_code,is_open,changed_by) VALUES (?,?,?)
+                ON DUPLICATE KEY UPDATE is_open=?,changed_by=?
+                """,period,open,operators.current().userId(),open,operators.current().userId());
+        stock.writeAudit("finance_open_period",open?"open":"close",null,period,"财务调整开放期");
+        return Map.of("period",period,"open",open);
+    }
+
+    private void requireFinance() {
+        access.requirePermission("settlement-reconciliation:write");
+        if (!access.isUnrestricted()) throw new AccessDeniedException("跨库红冲需全院结算权限");
+    }
+
+    @Transactional
+    public Map<String,Object> approveCredit(String no,String period,String receipt) {
+        requireFinance();
+        if (receipt==null || receipt.isBlank() || receipt.length()>96) throw new IllegalArgumentException("请输入有效财务回执号");
+        receipt=receipt.trim();
+        var order=requireRow("SELECT * FROM stock_return_order WHERE return_no=? AND return_kind='supplier' FOR UPDATE",no);
+        long id=number(order,"return_id");
+        if ("confirmed".equals(order.get("status"))) {
+            var done=requireRow("""
+                    SELECT c.receipt_no,b.settlement_period,b.settlement_no FROM supplier_return_credit c
+                      JOIN settlement_bill b ON b.settlement_id=c.settlement_id WHERE c.return_id=?
+                    """,id);
+            if (!receipt.equals(done.get("receipt_no")) || !period.equals(done.get("settlement_period")))
+                throw new IllegalArgumentException("退货已审核，回执或期间不一致");
+            return Map.of("returnNo",no,"settlementNo",done.get("settlement_no"),"status","confirmed");
+        }
+        if (!"pending_finance".equals(order.get("status"))) throw new IllegalArgumentException("退货单不在待财务审核状态");
+        if (jdbc.queryForList("SELECT period_code FROM finance_open_period WHERE period_code=? AND is_open=1 FOR UPDATE",String.class,period).isEmpty())
+            throw new IllegalArgumentException("所选期间未开放");
+        var lines=items(id);
+        pricing.lockProducts(lines.stream().map(row->number(row,"product_id")).toList());
+        String bill=stock.nextNo(com.hospital.spd.common.service.DocumentKind.SETTLEMENT_BILL);
+        jdbc.update("""
+                INSERT INTO settlement_bill(settlement_no,supplier_id,settlement_period,settlement_mode,total_amount,status,confirm_time)
+                VALUES (?,?,?,'purchase_in',0,'confirmed',NOW())
+                """,bill,order.get("supplier_id"),period);
+        long billId=jdbc.queryForObject("SELECT LAST_INSERT_ID()",Long.class);
+        jdbc.update("INSERT INTO supplier_return_credit(return_id,settlement_id,receipt_no,approved_by) VALUES (?,?,?,?)",
+                id,billId,receipt,operators.current().userId());
+        BigDecimal total=BigDecimal.ZERO;
+        for (var item:lines) {
+            var originals=jdbc.queryForList("""
+                    SELECT i.settlement_id,i.item_id,i.quantity,i.unit_price,i.amount,i.goods_type FROM settlement_bill_item i
+                      JOIN settlement_bill b ON b.settlement_id=i.settlement_id
+                     WHERE i.batch_id=? AND i.product_id=? AND b.supplier_id=? AND i.source_biz_type='receiving_order_item'
+                       AND b.status IN ('pending_confirm','confirmed') FOR UPDATE
+                    """,item.get("batch_id"),item.get("product_id"),order.get("supplier_id"));
+            if (originals.size()!=1) throw new IllegalArgumentException("无法唯一定位原采购应付行，请按结算来源分单");
+            var original=originals.get(0);
+            BigDecimal quantity=(BigDecimal)item.get("quantity");
+            BigDecimal price=(BigDecimal)original.get("unit_price");
+            BigDecimal amount=quantity.multiply(price).setScale(4,java.math.RoundingMode.HALF_UP);
+            var used=jdbc.queryForMap("""
+                    SELECT COALESCE(SUM(quantity),0) qty,COALESCE(SUM(amount),0) amt
+                    FROM supplier_return_credit_line WHERE original_item_id=? FOR UPDATE
+                    """,original.get("item_id"));
+            if (amount.signum()<=0 || quantity.add((BigDecimal)used.get("qty")).compareTo((BigDecimal)original.get("quantity"))>0
+                    || amount.add((BigDecimal)used.get("amt")).compareTo((BigDecimal)original.get("amount"))>0)
+                throw new IllegalArgumentException("累计退货数量或金额超出原应付行");
+            InvoiceService.requireNetPayable(jdbc,number(original,"settlement_id"),amount);
+            jdbc.update("INSERT INTO supplier_return_credit_line(return_item_id,original_item_id,quantity,amount) VALUES (?,?,?,?)",
+                    item.get("item_id"),original.get("item_id"),quantity,amount);
+            jdbc.update("""
+                    INSERT INTO settlement_bill_item(settlement_id,source_biz_type,source_biz_id,product_id,batch_id,quantity,unit_price,amount,goods_type)
+                    VALUES (?,'supplier_return_credit',?,?,?,?,?,?,?)
+                    """,billId,item.get("item_id"),item.get("product_id"),item.get("batch_id"),quantity.negate(),price,amount.negate(),original.get("goods_type"));
+            total=total.add(amount);
+        }
+        jdbc.update("UPDATE settlement_bill SET total_amount=? WHERE settlement_id=?",total.negate(),billId);
+        finalizeOrder(id,no,number(order,"source_warehouse_id"),null,false);
+        stock.writeAudit(SOURCE,"approve_credit",id,no,"红冲单 "+bill+" 期间 "+period+" 金额 "+total);
+        return Map.of("returnNo",no,"settlementNo",bill,"status","confirmed");
     }
 
     private void finalizeOrder(long id, String no, long source, Long destination, boolean department) {

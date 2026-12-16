@@ -60,6 +60,166 @@ class DeliveryMysqlAcceptanceTest {
         itemId = id("SELECT item_id FROM department_requisition_item WHERE requisition_id = ?", requisitionId);
     }
 
+    @Autowired InventoryInstanceLossService losses;
+    @Autowired StockReturnService returns;
+
+    private void financeOperator() {
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.setAttribute("currentUserId",1L);
+        request.setAttribute("currentUsername","fixture");
+        request.setAttribute("currentRoles",List.of("ROLE_ADMIN"));
+        request.setAttribute("currentDataScope",1);
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+    }
+
+    @org.junit.jupiter.api.AfterEach void clearOperator() {
+        org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+    }
+
+    @Autowired OperationalHighValueModule highValue;
+    @Autowired com.hospital.spd.system.service.ApprovalFlowGuard approval;
+
+    @Test void conflictingBillingReceiptSurvivesRollback() {
+        jdbc.update("""
+                INSERT INTO high_value_charge(charge_no,source_system,external_charge_no,dept_name,patient_no,
+                    product_code,product_name,quantity,amount,status,charge_time)
+                VALUES (?,'AIMS',?,'验收科室','fixture',?,'耗材',1,10,'charged',NOW())
+                """,code,code,code);
+        var replay = highValue.receiveBillingCallback(Map.of("externalChargeNo",code,"quantity",1));
+        assertThat((BigDecimal)replay.get("amount")).isEqualByComparingTo("10");
+        assertThatThrownBy(()->highValue.receiveBillingCallback(Map.of("externalChargeNo",code,"quantity",1,"amount",11)))
+                .hasMessageContaining("不一致");
+        assertThat(id("SELECT occurrences FROM billing_receipt_conflict WHERE charge_no=?",code)).isOne();
+        assertThat(id("SELECT amount FROM high_value_charge WHERE charge_no=?",code)).isEqualTo(10);
+    }
+
+    @Test void frozenApprovalQuorum() {
+        financeOperator();
+        long step = id("""
+                SELECT s.step_id FROM approval_flow_step s JOIN approval_flow f USING(flow_id)
+                 WHERE f.feature_code='purchase-management' AND f.node_code='order-approval' AND f.status=1
+                   AND f.deleted=0 AND s.status=1 AND f.scope_type='global' ORDER BY f.flow_id,s.step_order LIMIT 1
+                """);
+        long original = id("SELECT min_approvals FROM approval_flow_step WHERE step_id=?",step);
+        try {
+            jdbc.update("UPDATE approval_flow_step SET min_approvals=2 WHERE step_id=?",step);
+            approval.snapshotOnSubmit("purchase-management","order-approval",code,null,99L);
+            jdbc.update("UPDATE approval_flow_step SET min_approvals=1 WHERE step_id=?",step);
+            assertThat(approval.recordDecision("purchase-management","order-approval",code,null,99L,true)).isFalse();
+            assertThat(id("SELECT min_approvals FROM business_approval_step WHERE document_key=? ORDER BY step_order LIMIT 1",
+                    "purchase-management:order-approval:"+code)).isEqualTo(2);
+        } finally {
+            jdbc.update("UPDATE approval_flow_step SET min_approvals=? WHERE step_id=?",original,step);
+        }
+    }
+
+    @Test void olderLooseDemandHasPriorityEvenThroughDirectPicking() {
+        jdbc.update("UPDATE department_requisition SET approve_time=NOW() WHERE requisition_id=?",requisitionId);
+        jdbc.update("""
+                INSERT INTO department_requisition(requisition_no,dept_id,warehouse_id,source_warehouse_id,
+                   requisition_type,status,applicant_id,approve_time)
+                VALUES (?,?,?,?,'normal','approved',1,DATE_SUB(NOW(),INTERVAL 1 DAY))
+                """,code+"-old",deptId,targetId,sourceId);
+        long earlier = id("SELECT requisition_id FROM department_requisition WHERE requisition_no=?",code+"-old");
+        jdbc.update("INSERT INTO department_requisition_item(requisition_id,product_id,quantity,unit,item_type) VALUES (?,?,8,'个','loose')",
+                earlier,productId);
+        assertThatThrownBy(()->pickLoose(3)).hasMessageContaining("优先");
+        assertThat(stock(sourceId)).isEqualByComparingTo("10");
+        pickLoose(2);
+        assertThat(stock(sourceId)).isEqualByComparingTo("8");
+    }
+
+    @Test void signedStockFillsOldestShortageOnce() {
+        for (int n=0;n<2;n++) jdbc.update("""
+                INSERT INTO shortage_replenishment_task(task_no,dept_name,product_code,product_name,min_qty,current_qty,
+                    replenish_qty,status,target_warehouse_id,product_id)
+                VALUES (?, '验收科室', ?, '耗材',1,0,3,'pending_replenish',?,?)
+                """,code+n,code,targetId,productId);
+        String no = pickLoose(4);
+        delivery.signDelivery(no);
+        delivery.signDelivery(no);
+        assertThat(id("SELECT fulfilled_qty FROM shortage_replenishment_task WHERE task_no=? AND status='closed'",code+0)).isEqualTo(3);
+        assertThat(id("SELECT fulfilled_qty FROM shortage_replenishment_task WHERE task_no=? AND status='pending_replenish'",code+1)).isOne();
+    }
+
+    @Test void conflictingSignatures() throws Exception {
+        String no = pickLoose(4);
+        var qty = new java.util.concurrent.atomic.AtomicInteger(1);
+        var results = concurrent(() -> delivery.signDelivery(no, Map.of("signedQuantity",qty.incrementAndGet())));
+        assertThat(results.stream().filter(Map.class::isInstance).count()).isOne();
+        assertThat(events(no,"delivery_sign_in")).isOne();
+        assertThat(stock(targetId).intValueExact()).isIn(2,3);
+    }
+
+    @Test void settledHighValueLoss() {
+        settleOnDepartmentConsumption();
+        financeOperator();
+        jdbc.update("UPDATE product SET is_high_value=1 WHERE product_id=?",productId);
+        jdbc.update("""
+                INSERT INTO udi_trace_code(udi_code,unique_code,trace_scope,product_code,product_name,current_location,
+                    current_status,risk_level,last_event_time)
+                VALUES (?,?,'high_value',?,'验收耗材',?,'in_stock','normal',NOW())
+                """,code,code,code,sourceName);
+        long traceId = id("SELECT trace_code_id FROM udi_trace_code WHERE unique_code=?",code);
+        jdbc.update("INSERT INTO inventory_batch_trace_code(batch_id,trace_code_id,receiving_item_id,current_warehouse_id,lifecycle_status) VALUES (?,?,0,?,'in_stock')",
+                batchId,traceId,sourceId);
+        jdbc.update("""
+                INSERT INTO settlement_bill(settlement_no,supplier_id,settlement_period,settlement_mode,total_amount,status)
+                SELECT ?,supplier_id,'2026-01','actual_sale',10,'confirmed' FROM inventory_batch WHERE batch_id=?
+                """,code,batchId);
+        long bill = id("SELECT settlement_id FROM settlement_bill WHERE settlement_no=?",code);
+        jdbc.update("""
+                INSERT INTO settlement_bill_item(settlement_id,source_biz_type,source_biz_id,product_id,batch_id,trace_code_id,quantity,unit_price,amount,goods_type)
+                VALUES (?,'high_value_charge',?,?,?,?,1,10,10,'high_value')
+                """,bill,traceId,productId,batchId,traceId);
+        losses.confirm(new InventoryInstanceLossService.Request(sourceId,code,"已结算盘亏",false));
+        assertThat(stock(sourceId)).isEqualByComparingTo("9");
+        assertThat(id("SELECT COUNT(*) FROM settlement_bill_item WHERE trace_code_id=?",traceId)).isOne();
+        assertThat(id("SELECT COUNT(*) FROM inventory_event_trace_code WHERE trace_code_id=?",traceId)).isOne();
+    }
+
+    @Test void signedPackageLoss() {
+        settleOnDepartmentConsumption();
+        var labels = packages();
+        var no = delivery.confirmPicking(Map.of("requisitionNo",requisitionNo,"itemId",itemId,
+                "warehouseName",sourceName,"labelNos",labels)).get("deliveryNo").toString();
+        delivery.signDelivery(no);
+        financeOperator();
+        var request = new InventoryInstanceLossService.Request(targetId,labels.get(0),"盘亏验收",true);
+        losses.confirm(request);
+        assertThatThrownBy(()->losses.confirm(request)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(stock(targetId)).isEqualByComparingTo("2");
+        assertThat(id("SELECT COUNT(*) FROM settlement_bill_item WHERE product_id=? AND source_biz_type='inventory_instance_loss'",productId)).isOne();
+    }
+
+    @Test void financeCredit() {
+        settleOnDepartmentConsumption();
+        financeOperator();
+        long supplier = id("SELECT supplier_id FROM inventory_batch WHERE batch_id=?",batchId);
+        jdbc.update("INSERT INTO settlement_bill(settlement_no,supplier_id,settlement_period,settlement_mode,total_amount,status) VALUES (?,?,'2025-11','purchase_in',100,'confirmed')",code,supplier);
+        long bill = id("SELECT settlement_id FROM settlement_bill WHERE settlement_no=?",code);
+        jdbc.update("""
+                INSERT INTO settlement_bill_item(settlement_id,source_biz_type,source_biz_id,product_id,batch_id,quantity,unit_price,amount,goods_type)
+                VALUES (?,'receiving_order_item',?,?,?,10,10,100,'loose')
+                """,bill,batchId,productId,batchId);
+        long balance = id("SELECT balance_id FROM inventory_balance WHERE batch_id=?",batchId);
+        var result = returns.submit(new StockReturnService.ReturnRequest("supplier",sourceId,null,supplier,"batch","测试",
+                List.of(new StockReturnService.Selection(balance,BigDecimal.ONE)),code.substring(3)));
+        assertThat(result.get("status")).isEqualTo("pending_finance");
+        String no = result.get("returnNo").toString();
+        returns.setPeriod("2026-01",false);
+        assertThatThrownBy(()->returns.approveCredit(no,"2026-01",code)).hasMessageContaining("未开放");
+        returns.setPeriod("2026-01",true);
+        var credit = returns.approveCredit(no,"2026-01",code);
+        assertThat(returns.approveCredit(no,"2026-01",code)).isEqualTo(credit);
+        assertThat(stock(sourceId)).isEqualByComparingTo("9");
+        assertThat(id("SELECT SUM(total_amount) FROM settlement_bill WHERE supplier_id=?",supplier)).isEqualTo(90);
+        assertThatThrownBy(() -> jdbc.update("UPDATE settlement_bill_item SET quantity=-1,amount=-10 WHERE settlement_id=?",bill))
+                .hasStackTraceContaining("ck_settlement_item_values_v134");
+        assertThatThrownBy(()->returns.approveCredit(no,"2026-01",code+"-changed")).hasMessageContaining("回执或期间不一致");
+    }
+
     @Test void concurrentAndRepeatedSigningReceivesOnlyOnceIntoSavedWarehouse() throws Exception {
         String no = pickLoose(4);
         assertThat(stock(sourceId)).isEqualByComparingTo("6");
@@ -257,12 +417,17 @@ class DeliveryMysqlAcceptanceTest {
                 """, String.class, labelId)).isEqualTo("urgent");
     }
 
-    @Test void partialSigningSendsSignedQuantityToDepartmentAndReleasesTheRest() {
+    @Test void partialSigningRequiresVerifiedReturn() throws Exception {
         String no = pickLoose(4);
         assertThat(stock(sourceId)).isEqualByComparingTo("6");
 
         delivery.signDelivery(no, Map.of("signedQuantity", 2));
 
+        assertThat(stock(sourceId)).isEqualByComparingTo("6");
+        String code = jdbc.queryForObject("SELECT system_batch_no FROM inventory_batch WHERE batch_id=?",String.class,batchId);
+        assertThatThrownBy(() -> delivery.verifyReturn(no,code,BigDecimal.ONE)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(concurrent(() -> delivery.verifyReturn(no,code,BigDecimal.valueOf(2))).stream()
+                .filter(Map.class::isInstance).count()).isOne();
         assertThat(stock(sourceId)).isEqualByComparingTo("8");
         assertThat(stock(targetId)).isEqualByComparingTo("2");
         assertThat(jdbc.queryForObject(
@@ -431,13 +596,22 @@ class DeliveryMysqlAcceptanceTest {
         delivery.signDelivery(no,Map.of("labelNos",List.of(labels.get(0))));
         assertThat(stock(targetId)).isEqualByComparingTo("2");
         assertThat(delivery.availablePackageLabels(Map.of("requisitionNo",requisitionNo,"itemId",String.valueOf(itemId)))
+                .get("rows").toString()).doesNotContain(labels.get(1));
+        assertThat(concurrent(() -> delivery.verifyReturn(no,labels.get(1),BigDecimal.valueOf(2))).stream()
+                .filter(Map.class::isInstance).count()).isOne();
+        assertThat(delivery.availablePackageLabels(Map.of("requisitionNo",requisitionNo,"itemId",String.valueOf(itemId)))
                 .get("rows").toString()).contains(labels.get(1)).doesNotContain(labels.get(0));
         var attempts = concurrent(() -> delivery.confirmPicking(Map.of("requisitionNo",requisitionNo,"itemId",itemId,
                 "warehouseName",sourceName,"labelNos",List.of(labels.get(1)))));
         assertThat(attempts.stream().filter(Map.class::isInstance).count()).isOne();
         String next = ((Map<?,?>)attempts.stream().filter(Map.class::isInstance).findFirst().orElseThrow())
                 .get("deliveryNo").toString();
-        delivery.signDelivery(no);
+        assertThatThrownBy(() -> delivery.signDelivery(no))
+                .isInstanceOf(OperationalDeliveryModule.SignConflict.class);
+        assertThatThrownBy(() -> delivery.signDelivery(no, Map.of("labelNos", List.of(labels.get(1)))))
+                .isInstanceOf(OperationalDeliveryModule.SignConflict.class);
+        delivery.signDelivery(no, Map.of("labelNos", List.of(labels.get(0))));
+        assertThat(stock(targetId)).isEqualByComparingTo("2");
         delivery.signDelivery(next);
         delivery.signDelivery(next);
         assertThat(stock(targetId)).isEqualByComparingTo("4");

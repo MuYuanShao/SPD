@@ -128,6 +128,7 @@ public class RbacAuthorizationService {
         }
         if (path.equals("/stock-returns") || path.startsWith("/stock-returns/")) {
             if (("/stock-returns/picking-queue".equals(path) || "/stock-returns/picking-queue/page".equals(path)) && "GET".equals(verb)) return "picking-delivery:write";
+            if ("PUT".equals(verb) && path.matches("/stock-returns/(periods/[^/]+|[^/]+/credit)")) return "settlement-reconciliation:write";
             if (path.matches("/stock-returns/[^/]+/warehouse-confirm") && "PUT".equals(verb)) return "picking-delivery:write";
             return "GET".equals(verb) ? "stock-return" : "stock-return:write";
         }

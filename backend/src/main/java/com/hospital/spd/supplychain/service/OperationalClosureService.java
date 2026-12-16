@@ -210,6 +210,11 @@ public class OperationalClosureService {
     }
 
     @Transactional
+    public Map<String, Object> verifyReturn(String deliveryNo, String code, java.math.BigDecimal quantity) {
+        return deliveryModule.verifyReturn(deliveryNo, code, quantity);
+    }
+
+    @Transactional
     public Map<String, Object> signDelivery(String deliveryNo) {
         return deliveryModule.signDelivery(deliveryNo);
     }

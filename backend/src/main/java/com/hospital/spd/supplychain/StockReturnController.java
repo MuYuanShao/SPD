@@ -26,6 +26,21 @@ public class StockReturnController {
         this.returns = returns;
     }
 
+    public record PeriodChange(@jakarta.validation.constraints.NotNull Boolean open) {}
+    public record CreditRequest(@jakarta.validation.constraints.NotBlank String period, String receiptNo) {}
+
+    @PutMapping("/periods/{period}")
+    public ApiResponse<Map<String,Object>> period(@PathVariable String period,
+            @jakarta.validation.Valid @RequestBody PeriodChange body) {
+        return ApiResponse.ok(returns.setPeriod(period,body.open()));
+    }
+
+    @PutMapping("/{no}/credit")
+    public ApiResponse<Map<String,Object>> credit(@PathVariable String no,
+            @jakarta.validation.Valid @RequestBody CreditRequest body) {
+        return ApiResponse.ok(returns.approveCredit(no,body.period(),body.receiptNo()));
+    }
+
     @GetMapping("/options")
     public ApiResponse<Map<String, Object>> options() {
         return ApiResponse.ok(returns.options());

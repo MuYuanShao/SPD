@@ -249,7 +249,7 @@ public class OperationalDeliveryModule {
                         "quantity", existing.get("quantity"), "idempotent", true);
             }
         }
-        reserveActualLooseStock(warehouseId, productId, quantity, deliveryId, requisitionNo, deliveryNo);
+        reserveActualLooseStock(warehouseId, productId, quantity, deliveryId, itemId, deliveryNo);
         updateRequisitionPickStatus(requisitionId);
         support.writeAudit("delivery", "confirm_loose_picking", deliveryId, deliveryNo,
                 "picked loose stock for requisition " + requisitionNo);
@@ -257,7 +257,7 @@ public class OperationalDeliveryModule {
     }
 
     private void reserveActualLooseStock(Long warehouseId, Long productId, BigDecimal quantity, Long deliveryId,
-                                         String requisitionNo, String deliveryNo) {
+                                         Long itemId, String deliveryNo) {
         List<Map<String, Object>> balances = jdbcTemplate.queryForList("""
                 SELECT bal.batch_id AS batchId,
                        GREATEST(bal.available_qty - COALESCE(packaged.package_qty, 0), 0) AS looseQty
@@ -277,6 +277,29 @@ public class OperationalDeliveryModule {
                  ORDER BY ib.expire_date IS NULL, ib.expire_date, ib.batch_id
                  FOR UPDATE
                 """, warehouseId, productId);
+        var earlier = jdbcTemplate.queryForList("""
+                SELECT i.item_id,i.quantity FROM department_requisition_item i
+                  JOIN department_requisition r ON r.requisition_id=i.requisition_id
+                  JOIN department_requisition_item mine ON mine.item_id=?
+                  JOIN department_requisition m ON m.requisition_id=mine.requisition_id
+                 WHERE r.source_warehouse_id=? AND i.product_id=? AND i.item_type='loose'
+                   AND r.status IN ('approved','partial_picked')
+                   AND (COALESCE(r.approve_time,'1000-01-01'),r.requisition_id,i.item_id)
+                     < (COALESCE(m.approve_time,'1000-01-01'),m.requisition_id,mine.item_id)
+                 ORDER BY r.approve_time,r.requisition_id,i.item_id FOR UPDATE
+                """,itemId,warehouseId,productId);
+        BigDecimal available = balances.stream().map(row -> (BigDecimal)row.get("looseQty"))
+                .reduce(BigDecimal.ZERO,BigDecimal::add);
+        for (var demand : earlier) {
+            var issued = jdbcTemplate.queryForList("""
+                    SELECT quantity FROM spd_delivery_order
+                     WHERE requisition_item_id=? AND delivery_type='loose' FOR UPDATE
+                    """,BigDecimal.class,demand.get("item_id"));
+            BigDecimal outstanding = ((BigDecimal)demand.get("quantity"))
+                    .subtract(issued.stream().reduce(BigDecimal.ZERO,BigDecimal::add)).max(BigDecimal.ZERO);
+            available = available.subtract(outstanding);
+            if (available.compareTo(quantity)<0) throw new IllegalArgumentException("可用库存需优先满足更早审批的缺货申领");
+        }
         BigDecimal remaining = quantity;
         for (Map<String, Object> balance : balances) {
             if (remaining.signum() <= 0) break;
@@ -367,7 +390,7 @@ public class OperationalDeliveryModule {
                   ) picked ON picked.requisition_item_id = dri.item_id
                 """ + scope + """
                  HAVING remainingQty > 0
-                 ORDER BY dr.approve_time DESC, dr.requisition_id DESC, dri.item_id
+                 ORDER BY dr.approve_time, dr.requisition_id, dri.item_id
                  LIMIT 100
                 """;
         List<Map<String, Object>> rows = scopeArgs.isEmpty()
@@ -595,7 +618,7 @@ public class OperationalDeliveryModule {
 
     @Transactional
     public Map<String, Object> signDelivery(String deliveryNo) {
-        return signDelivery(deliveryNo, Map.of());
+        return signDelivery(deliveryNo, Map.of("signMode", "all"));
     }
 
     @Transactional
@@ -604,14 +627,27 @@ public class OperationalDeliveryModule {
                 SELECT delivery_id AS deliveryId, delivery_no AS deliveryNo, warehouse_name AS warehouseName,
                        requisition_no AS requisitionNo,
                        dept_name AS deptName, product_code AS productCode, quantity, status,
-                       destination_warehouse_id AS destinationWarehouseId
+                       destination_warehouse_id AS destinationWarehouseId, signed_quantity AS signedQuantity,
+                       sign_operation_id AS signOperationId, sign_payload_hash AS signPayloadHash
                   FROM spd_delivery_order WHERE delivery_no = ?
                  FOR UPDATE
                 """, deliveryNo);
         String deliveryStatus = String.valueOf(delivery.get("status"));
         Long deliveryId = ((Number) delivery.get("deliveryId")).longValue();
+        String operation = body == null ? "" : Objects.toString(body.get("operationId"), "").trim();
+        if (operation.isEmpty()) operation = "delivery:" + deliveryNo;
+        if (operation.length() > 96) throw new IllegalArgumentException("签收操作号过长");
         if ("signed".equals(deliveryStatus)) {
-            return Map.of("deliveryNo", deliveryNo, "status", "signed");
+            if (delivery.get("signPayloadHash") == null) {
+                return Map.of("deliveryNo", deliveryNo, "status", "signed", "legacyReceipt", true);
+            }
+            var receipt = Map.<String, Object>of("deliveryNo", deliveryNo, "status", "signed",
+                    "signedQuantity", delivery.get("signedQuantity"));
+            if (!operation.equals(delivery.get("signOperationId")) ||
+                    !delivery.get("signPayloadHash").equals(signDigest(body))) {
+                throw new SignConflict(receipt);
+            }
+            return receipt;
         }
         if (!"picked".equals(deliveryStatus)) {
             throw new IllegalArgumentException("只有已拣配的配送单才能签收");
@@ -626,6 +662,8 @@ public class OperationalDeliveryModule {
                 "SELECT COUNT(*) FROM spd_delivery_package_binding WHERE delivery_id = ? AND recalled = 0 AND returned = 0", Integer.class, deliveryId);
         Integer traceBindingCount = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM spd_delivery_trace_code WHERE delivery_id = ? AND recalled = 0", Integer.class, deliveryId);
+        validateSignSelection(body, packageBindingCount != null && packageBindingCount > 0,
+                traceBindingCount != null && traceBindingCount > 0);
         BigDecimal requestedSigned = signedQuantity(body, (BigDecimal) delivery.get("quantity"));
         BigDecimal signedTotal;
         if (traceBindingCount != null && traceBindingCount > 0) {
@@ -675,17 +713,11 @@ public class OperationalDeliveryModule {
                     destinationWarehouseId, (BigDecimal) delivery.get("quantity"), requestedSigned);
             signedTotal = requestedSigned;
         }
-        int updated;
-        if (signedTotal.compareTo((BigDecimal) delivery.get("quantity")) == 0) {
-            updated = jdbcTemplate.update("UPDATE spd_delivery_order SET status = 'signed', sign_time = NOW(), destination_warehouse_id = ? WHERE delivery_no = ? AND status = 'picked'",
-                    destinationWarehouseId, deliveryNo);
-        } else {
-            updated = jdbcTemplate.update("""
-                    UPDATE spd_delivery_order SET status = 'signed', signed_quantity = ?, sign_time = NOW(),
-                           destination_warehouse_id = ?
-                     WHERE delivery_no = ? AND status = 'picked'
-                    """, signedTotal, destinationWarehouseId, deliveryNo);
-        }
+        int updated = jdbcTemplate.update("""
+                UPDATE spd_delivery_order SET status = 'signed', signed_quantity = ?, sign_time = NOW(),
+                       destination_warehouse_id = ?, sign_operation_id = ?, sign_payload_hash = ?
+                 WHERE delivery_no = ? AND status = 'picked'
+                """, signedTotal, destinationWarehouseId, operation, signDigest(body), deliveryNo);
         if (updated != 1) {
             throw new IllegalArgumentException("配送单已被处理，请刷新后重试");
         }
@@ -696,7 +728,157 @@ public class OperationalDeliveryModule {
                      WHERE requisition_no=? AND status='picked'
                     """, delivery.get("requisitionNo"));
         }
+        allocateSignedStock(deliveryId, destinationWarehouseId, String.valueOf(delivery.get("productCode")), signedTotal);
         return Map.of("deliveryNo", deliveryNo, "status", "signed", "signedQuantity", signedTotal);
+    }
+
+    private void allocateSignedStock(Long delivery, Long warehouse, String product, BigDecimal signed) {
+        if (signed.signum()<=0) return;
+        var tasks = jdbcTemplate.queryForList("""
+                SELECT t.task_id, t.replenish_qty-t.fulfilled_qty AS remaining
+                  FROM shortage_replenishment_task t JOIN product p ON p.product_id=t.product_id
+                 WHERE t.target_warehouse_id=? AND p.product_code=? AND t.status='pending_replenish'
+                   AND t.fulfilled_qty<t.replenish_qty ORDER BY t.task_id FOR UPDATE
+                """,warehouse,product);
+        BigDecimal left = signed;
+        for (var task : tasks) {
+            if (left.signum()==0) break;
+            BigDecimal remaining = (BigDecimal)task.get("remaining");
+            BigDecimal allocated = remaining.min(left);
+            jdbcTemplate.update("INSERT INTO shortage_delivery_allocation(task_id,delivery_id,quantity) VALUES (?,?,?)",
+                    task.get("task_id"),delivery,allocated);
+            jdbcTemplate.update("UPDATE shortage_replenishment_task SET status=?,fulfilled_qty=fulfilled_qty+? WHERE task_id=?",
+                    allocated.compareTo(remaining)==0?"closed":"pending_replenish",allocated,task.get("task_id"));
+            left = left.subtract(allocated);
+        }
+    }
+
+    /** 只按来源库实际扫描的标识和清点数量释放。配送单锁串行化并发复核。 */
+    @Transactional
+    public Map<String, Object> verifyReturn(String deliveryNo, String code, BigDecimal quantity) {
+        quantity = com.hospital.spd.common.QuantityRules.positive(quantity, "实收退回数量");
+        if (code == null || code.isBlank()) throw new IllegalArgumentException("请扫描返仓实物标识");
+        code = code.trim();
+        var orders = jdbcTemplate.queryForList("""
+                SELECT d.delivery_id AS id, d.delivery_type AS kind, d.dept_name AS deptName,
+                       w.warehouse_id AS sourceId, w.dept_id AS deptId
+                  FROM spd_delivery_order d
+                  JOIN department_requisition dr ON dr.requisition_no=d.requisition_no
+                  JOIN warehouse w ON w.warehouse_id=dr.source_warehouse_id AND w.status=1 AND w.deleted=0
+                 WHERE d.delivery_no=? AND d.status='signed' FOR UPDATE
+                """, deliveryNo);
+        if (orders.size()!=1) throw new IllegalArgumentException("找不到可核验的原配送单");
+        var order = orders.get(0);
+        if (!accessService.isUnrestricted()) {
+            if (!(order.get("deptId") instanceof Number dept))
+                throw new org.springframework.security.access.AccessDeniedException("无来源库权限");
+            accessService.requireDepartment(dept.longValue());
+        }
+        long id = ((Number) order.get("id")).longValue();
+        long source = ((Number) order.get("sourceId")).longValue();
+        if ("package".equals(order.get("kind"))) {
+            var labels = jdbcTemplate.queryForList("""
+                    SELECT q.label_id FROM quota_package_label q
+                      JOIN spd_delivery_package_binding b ON b.label_id=q.label_id
+                     WHERE b.delivery_id=? AND b.returned=1 AND b.recalled=0 AND q.warehouse_id=?
+                       AND q.status='return_pending' AND BINARY q.label_no=? AND q.package_quantity=?
+                       AND NOT EXISTS (SELECT 1 FROM spd_delivery_package_binding n
+                                        WHERE n.label_id=q.label_id AND n.binding_id>b.binding_id)
+                       AND NOT EXISTS (SELECT 1 FROM quota_package_label_source src JOIN inventory_batch ib
+                                        ON ib.batch_id=src.batch_id WHERE src.label_id=q.label_id AND ib.expire_date<CURRENT_DATE)
+                     FOR UPDATE
+                    """,Long.class,id,source,code,quantity);
+            if (labels.size()!=1) throw new IllegalArgumentException("未匹配待退回标签、数量或批次已过期");
+            Long label = labels.get(0);
+            if (jdbcTemplate.update("UPDATE quota_package_label SET status='available',version=version+1 WHERE label_id=? AND status='return_pending'",label)!=1)
+                throw new IllegalStateException("标签已处理");
+            support.writePackageEvent(jdbcTemplate,label,"return_verified","return_pending","available",quantity,"实物返仓核验 "+deliveryNo);
+            quotaPackageTraceFlowService.transitionLabel(label,"available","return_verified","返仓核验",deliveryNo,null,null,"实物核验通过",56);
+        } else {
+            var rows = jdbcTemplate.queryForList("""
+                    SELECT r.reservation_id AS id,r.balance_id AS balanceId,r.trace_code_id AS traceId,r.quantity
+                      FROM spd_delivery_reservation r
+                      JOIN inventory_batch ib ON ib.batch_id=r.batch_id AND ib.product_id=r.product_id
+                      JOIN inventory_balance bal ON bal.balance_id=r.balance_id AND bal.warehouse_id=r.warehouse_id
+                           AND bal.batch_id=r.batch_id AND bal.product_id=r.product_id
+                      LEFT JOIN udi_trace_code tc ON tc.trace_code_id=r.trace_code_id
+                     WHERE r.delivery_id=? AND r.warehouse_id=? AND r.status='return_pending'
+                       AND (ib.expire_date IS NULL OR ib.expire_date>=CURRENT_DATE)
+                       AND BINARY IF(r.trace_code_id IS NULL,ib.system_batch_no,tc.unique_code)=?
+                     ORDER BY r.reservation_id FOR UPDATE
+                    """,id,source,code);
+            if (rows.isEmpty() || quantity.compareTo(rows.stream().map(r -> (BigDecimal)r.get("quantity"))
+                    .reduce(BigDecimal.ZERO,BigDecimal::add))!=0) throw new IllegalArgumentException("待退回批次、唯一码或数量不符");
+            for (var row : rows) {
+                if (row.get("traceId") instanceof Number trace) {
+                    if (jdbcTemplate.queryForList("""
+                            SELECT trace_code_id FROM inventory_batch_trace_code WHERE trace_code_id=?
+                               AND current_warehouse_id=? AND lifecycle_status='delivery_picked' FOR UPDATE
+                            """,Long.class,trace.longValue(),source).size()!=1) throw new IllegalArgumentException("唯一码状态异常");
+                    traceFlowService.returnPickedUnit(id,trace.longValue(),source,deliveryNo,String.valueOf(order.get("deptName")));
+                }
+                if (jdbcTemplate.update("UPDATE spd_delivery_reservation SET status='released' WHERE reservation_id=? AND status='return_pending'",row.get("id"))!=1)
+                    throw new IllegalStateException("预占已处理");
+                support.releaseLockedToAvailable(((Number)row.get("balanceId")).longValue(),(BigDecimal)row.get("quantity"));
+            }
+        }
+        support.writeAudit("delivery","verify_return",id,deliveryNo,"实物返仓核验 "+code+" 数量 "+quantity);
+        return Map.of("deliveryNo",deliveryNo,"verifiedQuantity",quantity);
+    }
+
+    public static final class SignConflict extends RuntimeException {
+        public final Map<String, Object> receipt;
+        SignConflict(Map<String, Object> receipt) {
+            super("签收请求与原回执不一致，请核对配送单");
+            this.receipt = receipt;
+        }
+    }
+
+    static String signDigest(Map<String, Object> body) {
+        if (body == null) return "";
+        StringBuilder canonical = new StringBuilder(Objects.toString(body.get("signMode"), "partial"));
+        for (String key : List.of("labelNos", "uniqueCodes", "traceCodeIds", "signedQuantity")) {
+            if (!body.containsKey(key)) continue;
+            canonical.append('|').append(key);
+            Object value = body.get(key);
+            if (value instanceof List<?> codes) {
+                codes.stream().map(String::valueOf).map(String::trim).sorted()
+                        .forEach(code -> canonical.append(':').append(code.length()).append(':').append(code));
+            } else if ("signedQuantity".equals(key) && value != null) {
+                canonical.append(':').append(new BigDecimal(value.toString()).stripTrailingZeros());
+            } else return "";
+        }
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(canonical.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    static void validateSignSelection(Map<String, Object> body, boolean packages, boolean highValue) {
+        if (body == null) throw new IllegalArgumentException("请明确签收方式");
+        boolean all = "all".equals(body.get("signMode"));
+        if (body.containsKey("signMode") && !all && !"partial".equals(body.get("signMode"))) {
+            throw new IllegalArgumentException("签收方式无效");
+        }
+        int supplied = 0;
+        for (String key : List.of("labelNos", "uniqueCodes", "traceCodeIds", "signedQuantity")) {
+            if (!body.containsKey(key)) continue;
+            supplied++;
+            boolean expected = packages ? "labelNos".equals(key) : highValue
+                    ? ("uniqueCodes".equals(key) || "traceCodeIds".equals(key)) : "signedQuantity".equals(key);
+            if (!expected || body.get(key) == null) throw new IllegalArgumentException("签收明细与配送类型不符");
+            if ("signedQuantity".equals(key)) {
+                if (body.get(key).toString().isBlank()) throw new IllegalArgumentException("请填写签收数量");
+            } else if (!(body.get(key) instanceof List<?> codes) || codes.isEmpty()
+                    || codes.stream().anyMatch(code -> "traceCodeIds".equals(key)
+                        ? !(code instanceof Integer || code instanceof Long) : !(code instanceof String s) || s.isBlank())
+                    || stringList(codes).size() != codes.size()) {
+                throw new IllegalArgumentException("签收清单不能为空、重复或包含无效标识");
+            }
+        }
+        if (supplied != (all ? 0 : 1)) throw new IllegalArgumentException("请明确整单签收或指定一种签收明细");
     }
 
     private List<Long> selectedTraceIds(Map<String, Object> body, List<Map<String, Object>> bound) {
@@ -736,10 +918,8 @@ public class OperationalDeliveryModule {
             BigDecimal quantity = (BigDecimal) reservation.get("quantity");
             boolean take = selectedTraceIds == null || selectedTraceIds.contains(traceCodeId);
             if (!take) {
-                support.releaseLockedToAvailable(balanceId, quantity);
-                jdbcTemplate.update("UPDATE spd_delivery_reservation SET status = 'released' WHERE reservation_id = ?",
+                jdbcTemplate.update("UPDATE spd_delivery_reservation SET status = 'return_pending' WHERE reservation_id = ?",
                         reservationId);
-                traceFlowService.returnPickedUnit(deliveryId, traceCodeId, sourceWarehouseId, deliveryNo, deptName);
                 continue;
             }
             Long outEvent = support.consumeLocked(balanceId, sourceWarehouseId, productId, batchId, quantity,
@@ -840,15 +1020,14 @@ public class OperationalDeliveryModule {
             }
             BigDecimal released = reserved.subtract(take);
             if (released.signum() > 0) {
-                support.releaseLockedToAvailable(balanceId, released);
                 if (take.signum() == 0) {
-                    jdbcTemplate.update("UPDATE spd_delivery_reservation SET status='released' WHERE reservation_id=?",
+                    jdbcTemplate.update("UPDATE spd_delivery_reservation SET status='return_pending' WHERE reservation_id=?",
                             reservationId);
                 } else {
                     jdbcTemplate.update("""
                             INSERT INTO spd_delivery_reservation
                               (delivery_id, warehouse_id, product_id, batch_id, balance_id, quantity, status, created_at)
-                            SELECT delivery_id, warehouse_id, product_id, batch_id, balance_id, ?, 'released', created_at
+                            SELECT delivery_id, warehouse_id, product_id, batch_id, balance_id, ?, 'return_pending', created_at
                               FROM spd_delivery_reservation WHERE reservation_id=?
                             """, released, reservationId);
                 }
@@ -947,7 +1126,7 @@ public class OperationalDeliveryModule {
             if (selected.contains(labelId)) continue;
             BigDecimal packageQuantity = (BigDecimal) binding.get("packageQuantity");
             int returned = jdbcTemplate.update("""
-                    UPDATE quota_package_label SET status = 'available', version = version + 1
+                    UPDATE quota_package_label SET status = 'return_pending', version = version + 1
                      WHERE label_id = ? AND status = 'delivered'
                     """, labelId);
             if (returned != 1 || jdbcTemplate.update("""
@@ -956,10 +1135,10 @@ public class OperationalDeliveryModule {
                     """, deliveryId, labelId) != 1) {
                 throw new IllegalStateException("退回定数包的状态已变化，请刷新重试");
             }
-            support.writePackageEvent(jdbcTemplate, labelId, "delivery_partial_return", "delivered", "available",
-                    packageQuantity.negate(), "delivery " + deliveryNo + " partial signing returned package to center");
-            quotaPackageTraceFlowService.transitionLabel(labelId, "available", "delivery_partial_return",
-                    "部分签收退回一级库", deliveryNo, null, null, "未签定数包退回一级库", 55);
+            support.writePackageEvent(jdbcTemplate, labelId, "delivery_partial_return", "delivered", "return_pending",
+                    packageQuantity.negate(), "delivery " + deliveryNo + " partial signing pending return");
+            quotaPackageTraceFlowService.transitionLabel(labelId, "return_pending", "delivery_partial_return",
+                    "部分签收待核验", deliveryNo, null, null, "未签定数包待实物返仓核验", 55);
         }
         List<Map<String, Object>> sources = jdbcTemplate.queryForList("""
                 SELECT b.label_id AS labelId, b.product_id AS productId,

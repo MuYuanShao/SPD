@@ -59,6 +59,32 @@ class OperationalDeliveryModuleTest {
     }
 
     @Test
+    void signedReceiptAcceptsReorderedLabelsButRejectsChangedSubset() {
+        Map<String, Object> original = Map.of("operationId", "K", "labelNos", List.of("A", "B"));
+        when(jdbcTemplate.queryForMap(contains("FROM spd_delivery_order WHERE delivery_no = ?"), eq("PS001")))
+                .thenReturn(Map.of("deliveryId", 10L, "status", "signed", "signedQuantity", BigDecimal.TEN,
+                        "signOperationId", "K", "signPayloadHash", OperationalDeliveryModule.signDigest(original)));
+        assertThat(module.signDelivery("PS001", Map.of("operationId", "K", "labelNos", List.of("B", "A"))))
+                .containsEntry("signedQuantity", BigDecimal.TEN);
+        assertThatThrownBy(() -> module.signDelivery("PS001", Map.of("operationId", "K", "labelNos", List.of("A", "C"))))
+                .isInstanceOf(OperationalDeliveryModule.SignConflict.class);
+        org.mockito.Mockito.verifyNoInteractions(support);
+    }
+
+    @Test
+    void emptyOrMismatchedSelectionNeverMeansSignAll() {
+        assertThatThrownBy(() -> OperationalDeliveryModule.validateSignSelection(
+                Map.of("labelNos", List.of()), true, false)).hasMessageContaining("清单");
+        assertThatThrownBy(() -> OperationalDeliveryModule.validateSignSelection(
+                Map.of("uniqueCodes", List.of(" ")), false, true)).hasMessageContaining("清单");
+        assertThatThrownBy(() -> OperationalDeliveryModule.validateSignSelection(
+                Map.of("signedQuantity", 2), true, false)).hasMessageContaining("类型");
+        assertThatThrownBy(() -> OperationalDeliveryModule.validateSignSelection(
+                Map.of(), false, false)).hasMessageContaining("明确");
+        OperationalDeliveryModule.validateSignSelection(Map.of("signMode", "all"), true, false);
+    }
+
+    @Test
     void bindsHighValueCodesAtPickingAndKeepsPartialRequisitionOpen() throws Exception {
         module = new OperationalDeliveryModule(jdbcTemplate, support, highValueTraceFlowService,
                 quotaPackageTraceFlowService, accessService);
@@ -214,7 +240,7 @@ class OperationalDeliveryModuleTest {
 
         verify(jdbcTemplate).queryForList(argThat(sql -> sql.contains("sd.dept_code = ?")
                         && sql.contains("dr.approve_time >= ? AND dr.approve_time < ?")
-                        && sql.contains("ORDER BY dr.approve_time DESC, dr.requisition_id DESC, dri.item_id")
+                        && sql.contains("ORDER BY dr.approve_time, dr.requisition_id, dri.item_id")
                         && sql.contains("AS requisitionCreatedAt") && sql.contains("AS partialPickingCompletedAt")
                         && sql.contains("AS sourceWarehouseName")),
                 eq("DEP-1"), eq(java.time.LocalDateTime.of(2026, 11, 18, 0, 0)),
@@ -226,7 +252,7 @@ class OperationalDeliveryModuleTest {
         mockPickedDelivery();
         mockRoute();
         mockLooseBatches();
-        when(jdbcTemplate.update(contains("UPDATE spd_delivery_order SET status = 'signed'"), eq(2L), eq("PS001")))
+        when(jdbcTemplate.update(contains("UPDATE spd_delivery_order SET status = 'signed'"), any(BigDecimal.class), eq(2L), anyString(), anyString(), eq("PS001")))
                 .thenReturn(1);
 
         Map<String, Object> result = module.signDelivery("PS001");
@@ -253,7 +279,7 @@ class OperationalDeliveryModuleTest {
                 .thenReturn(Map.of("productId", 100L));
         when(support.consumeLocked(eq(501L), eq(1L), eq(100L), eq(200L), eq(BigDecimal.valueOf(6)),
                 anyString(), anyString(), eq(10L), anyString())).thenReturn(900L);
-        when(jdbcTemplate.update(contains("signed_quantity"), eq(BigDecimal.valueOf(6)), eq(2L), eq("PS001")))
+        when(jdbcTemplate.update(contains("signed_quantity"), eq(BigDecimal.valueOf(6)), eq(2L), anyString(), anyString(), eq("PS001")))
                 .thenReturn(1);
 
         Map<String, Object> result = module.signDelivery("PS001", Map.of("signedQuantity", 6));
@@ -264,10 +290,10 @@ class OperationalDeliveryModuleTest {
                 eq("delivery_loose_out"), eq("spd_delivery_order"), eq(10L), anyString());
         verify(support).receiveAvailable(eq(2L), eq(100L), eq(200L), eq(BigDecimal.valueOf(6)),
                 eq("delivery_sign_in"), eq("spd_delivery_order"), eq(10L), anyString());
-        verify(support).releaseLockedToAvailable(eq(502L), eq(BigDecimal.valueOf(4)));
+        verify(support, never()).releaseLockedToAvailable(eq(502L), eq(BigDecimal.valueOf(4)));
         verify(jdbcTemplate).update(contains("SET quantity=?, status='signed'"), eq(BigDecimal.valueOf(6)), eq(1L));
-        verify(jdbcTemplate).update(contains("SET status='released'"), eq(2L));
-        verify(jdbcTemplate).update(contains("signed_quantity"), eq(BigDecimal.valueOf(6)), eq(2L), eq("PS001"));
+        verify(jdbcTemplate).update(contains("SET status='return_pending'"), eq(2L));
+        verify(jdbcTemplate).update(contains("signed_quantity"), eq(BigDecimal.valueOf(6)), eq(2L), eq("delivery:PS001"), anyString(), eq("PS001"));
     }
 
     @Test
@@ -302,7 +328,7 @@ class OperationalDeliveryModuleTest {
                         "batchId", 200L,
                         "sourceQty", BigDecimal.TEN, "traceCodeId", 88L
                 )));
-        org.mockito.Mockito.lenient().when(jdbcTemplate.update(contains("UPDATE spd_delivery_order SET status = 'signed'"), eq(2L), eq("PS001")))
+        org.mockito.Mockito.lenient().when(jdbcTemplate.update(contains("UPDATE spd_delivery_order SET status = 'signed'"), any(BigDecimal.class), eq(2L), anyString(), anyString(), eq("PS001")))
                 .thenReturn(1);
 
         Map<String, Object> result = module.signDelivery("PS001");
@@ -342,9 +368,9 @@ class OperationalDeliveryModuleTest {
                                 "sourceQty", BigDecimal.TEN, "traceCodeId", 88L),
                         Map.of("labelId", 9L, "productId", 100L, "batchId", 201L,
                                 "sourceQty", BigDecimal.TEN, "traceCodeId", 89L)));
-        when(jdbcTemplate.update(contains("SET status = 'available'"), eq(9L))).thenReturn(1);
+        when(jdbcTemplate.update(contains("SET status = 'return_pending'"), eq(9L))).thenReturn(1);
         when(jdbcTemplate.update(contains("SET returned = 1"), eq(10L), eq(9L))).thenReturn(1);
-        when(jdbcTemplate.update(contains("signed_quantity"), eq(BigDecimal.TEN), eq(2L), eq("PS001")))
+        when(jdbcTemplate.update(contains("signed_quantity"), eq(BigDecimal.TEN), eq(2L), anyString(), anyString(), eq("PS001")))
                 .thenReturn(1);
 
         Map<String, Object> result = module.signDelivery("PS001", Map.of("labelNos", List.of("D001")));
@@ -355,9 +381,9 @@ class OperationalDeliveryModuleTest {
         verify(support, never()).receiveAvailable(eq(2L), eq(100L), eq(201L), any(), anyString(),
                 anyString(), anyLong(), anyString());
         verify(jdbcTemplate).update(contains("SET returned = 1"), eq(10L), eq(9L));
-        verify(quotaPackageTraceFlowService).transitionLabel(eq(9L), eq("available"),
+        verify(quotaPackageTraceFlowService).transitionLabel(eq(9L), eq("return_pending"),
                 eq("delivery_partial_return"), anyString(), eq("PS001"), any(), any(), anyString(), eq(55));
-        verify(jdbcTemplate).update(contains("signed_quantity"), eq(BigDecimal.TEN), eq(2L), eq("PS001"));
+        verify(jdbcTemplate).update(contains("signed_quantity"), eq(BigDecimal.TEN), eq(2L), eq("delivery:PS001"), anyString(), eq("PS001"));
     }
 
     @Test
@@ -383,14 +409,14 @@ class OperationalDeliveryModuleTest {
                         Map.of("traceCodeId", 502L, "uniqueCode", "U2")));
         when(highValueTraceFlowService.signDelivery(eq(10L), eq("PS001"), eq(100L), eq(1L), eq(2L),
                 eq("Surgery"), eq("Surgery"), eq(List.of(501L)))).thenReturn(1);
-        when(jdbcTemplate.update(contains("signed_quantity"), eq(BigDecimal.ONE), eq(2L), eq("PS001")))
+        when(jdbcTemplate.update(contains("signed_quantity"), eq(BigDecimal.ONE), eq(2L), anyString(), anyString(), eq("PS001")))
                 .thenReturn(1);
 
         Map<String, Object> result = module.signDelivery("PS001", Map.of("uniqueCodes", List.of("U1")));
 
         assertThat(result).containsEntry("signedQuantity", BigDecimal.ONE);
         verify(highValueTraceFlowService).returnPickedUnit(eq(10L), eq(502L), eq(1L), eq("PS001"), eq("Surgery"));
-        verify(jdbcTemplate).update(contains("signed_quantity"), eq(BigDecimal.ONE), eq(2L), eq("PS001"));
+        verify(jdbcTemplate).update(contains("signed_quantity"), eq(BigDecimal.ONE), eq(2L), eq("delivery:PS001"), anyString(), eq("PS001"));
     }
     @Test
     void rejectsAlreadySignedDeliveryBeforeInventoryMovement() {

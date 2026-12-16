@@ -21,6 +21,9 @@ import {
 import {
   fetchReceivingOptions,
   fetchReceivingOrders,
+  fetchPurchaseOrderReceivingItems,
+  searchReceivingOrders,
+  type ReceivingPurchaseOrder,
   fetchReceivingSupplierProducts,
   updateReceivingAction,
   type ReceivingOptionRow,
@@ -126,10 +129,13 @@ const query = reactive({
   receivingNo: '',
   purchaseOrderNo: '',
   supplierName: '',
+  warehouseName: '',
+  startDate: '',
+  endDate: '',
   status: ''
 })
 function resetReceivingSearch() {
-  Object.assign(query, { receivingNo: '', purchaseOrderNo: '', supplierName: '', status: '' })
+  Object.assign(query, { receivingNo: '', purchaseOrderNo: '', supplierName: '', warehouseName: '', startDate: '', endDate: '', status: '' })
   void searchOrders()
 }
 
@@ -250,6 +256,86 @@ async function ensureOptions() {
     optionsLoading.value = false
   }
 }
+
+const receivableOrders = ref<ReceivingPurchaseOrder[]>([])
+const orderLines = ref(new Map<number, { remaining: number; name: string; minimum: number; high: boolean }>())
+const orderLoading = ref(false)
+let orderLookup = 0
+let lineLookup = 0
+async function lookupOrders(keyword = '') {
+  const id = ++orderLookup
+  try {
+    const page = await searchReceivingOrders(keyword)
+    if (id === orderLookup) receivableOrders.value = page.rows
+  } catch (error) {
+    if (id === orderLookup) notify.error(error instanceof Error ? error.message : '采购订单查询失败')
+  }
+}
+
+function resetOrderLines() {
+  ++lineLookup
+  orderLoading.value = false
+  orderLines.value.clear()
+  form.items = []
+  selectedItemIndexes.value = []
+  clearSupplier()
+}
+
+function switchSource() {
+  form.purchaseOrderNo = ''
+  resetOrderLines()
+  if (form.sourceType === 'purchase_order') void lookupOrders()
+}
+
+watch(showCreateModal, open => {
+  ++lineLookup
+  orderLoading.value = false
+  orderLines.value.clear()
+  if (open && !editingReceivingNo.value) void lookupOrders()
+}, { flush: 'sync' })
+
+async function loadOrderLines(orderNo: string) {
+  resetOrderLines()
+  if (!orderNo) return
+  const id = ++lineLookup
+  orderLoading.value = true
+  try {
+    const { order, items } = await fetchPurchaseOrderReceivingItems(orderNo)
+    if (id !== lineLookup) return
+    if (!items.length) throw new Error('该订单已无可收数量，请重新选择')
+    form.supplierId = Number(order.supplierId)
+    form.supplierName = supplierSearchQuery.value = String(order.supplierName)
+    form.items = items.map(row => {
+      const lineId = Number(row.purchaseOrderItemId)
+      const quantity = Number(row.pendingQuantity)
+      orderLines.value.set(lineId, {
+        remaining: quantity, name: String(row.productName), minimum: Number(row.minPurchaseQty || 1),
+        high: Number(row.highValue) === 1
+      })
+      return { ...createEmptyItemDraft(), productCode: String(row.productCode), purchaseOrderItemId: lineId,
+        quantity, qualifiedQuantity: quantity }
+    })
+  } catch (error) {
+    if (id !== lineLookup) return
+    form.purchaseOrderNo = ''
+    notify.error(error instanceof Error ? error.message : '订单明细加载失败')
+  } finally {
+    if (id === lineLookup) orderLoading.value = false
+  }
+}
+
+const orderLimitExceeded = computed(() => {
+  const totals = new Map<number, number>()
+  return form.items.some(item => {
+    const id = item.purchaseOrderItemId
+    if (!id) return false
+    const total = (totals.get(id) || 0) + Number(item.quantity)
+    totals.set(id, total)
+    return total > (orderLines.value.get(id)?.remaining ?? Infinity)
+  })
+})
+const saveDisabled = computed(() => submitting.value || orderLoading.value || !form.items.length ||
+  quantityMismatch.value || orderLimitExceeded.value || (form.sourceType === 'purchase_order' && !form.purchaseOrderNo))
 
 async function openCreateModal() {
   await ensureOptions()
@@ -565,6 +651,9 @@ const receivingListColSettingsPop = useColSettingsPopover({
         <label><span>收货单号</span><input v-model="query.receivingNo" class="md-input" placeholder="RK2026..." /></label>
         <label><span>采购订单</span><input v-model="query.purchaseOrderNo" class="md-input" placeholder="CG2026..." /></label>
         <label><span>供应商</span><input v-model="query.supplierName" class="md-input" placeholder="模糊查询供应商" /></label>
+        <label><span>收货库房</span><input v-model="query.warehouseName" class="md-input" placeholder="库房名称" /></label>
+        <label><span>创建日期从</span><input v-model="query.startDate" type="date" :max="query.endDate" class="md-input" /></label>
+        <label><span>至</span><input v-model="query.endDate" type="date" :min="query.startDate" class="md-input" /></label>
         <label v-if="activeTab === 'completed'">
           <span>状态</span>
           <el-select v-model="query.status" popper-class="spd-select-popper">
@@ -876,6 +965,29 @@ ref="receivingListColSettingsPopRef"
 
         <div class="receiving-create-body">
           <div class="receiving-form-grid receiving-entry-fields">
+            <label v-if="!editingReceivingNo">
+              <span>收货来源</span>
+              <el-select v-model="form.sourceType" @change="switchSource">
+                <el-option label="采购收货" value="purchase_order" />
+                <el-option label="临时收货" value="temporary" />
+              </el-select>
+            </label>
+            <label v-if="form.sourceType === 'purchase_order'" class="required">
+              <span>采购订单</span>
+              <el-select v-model="form.purchaseOrderNo" filterable remote :remote-method="lookupOrders"
+                placeholder="搜索订单号或配送商" :disabled="!!editingReceivingNo" :loading="orderLoading"
+                @change="loadOrderLines" @visible-change="(open: boolean) => open && lookupOrders()">
+                <el-option v-for="po in receivableOrders" :key="po.orderNo" :value="po.orderNo"
+                  :label="po.orderNo + ' · ' + po.supplierName" />
+              </el-select>
+            </label>
+            <label class="required">
+              <span>收货类型</span>
+              <el-select v-model="form.receivingType">
+                <el-option label="正常收货" value="normal" />
+                <el-option label="代理商直送" value="agent" />
+              </el-select>
+            </label>
             <label class="required">
               <span>收货库房</span>
               <el-select v-model="form.warehouseCode" popper-class="spd-select-popper" placeholder="请选择收货库房">
@@ -886,7 +998,7 @@ ref="receivingListColSettingsPopRef"
             <label class="required supplier-field">
               <span>配送商</span>
               <div class="supplier-select-wrapper" @focusout="onSupplierFocusOut">
-                <input v-model="supplierSearchQuery" :disabled="!!form.purchaseOrderNo" placeholder="输入供应商名称或编码"
+                <input v-model="supplierSearchQuery" :disabled="form.sourceType === 'purchase_order'" placeholder="输入供应商名称或编码"
                   :aria-expanded="showSupplierDropdown" aria-controls="receiving-supplier-results"
                   @focus="searchSuppliers('')" @input="searchSuppliers(($event.target as HTMLInputElement).value)"
                   @keydown.esc.stop="closeSupplierDropdown" />
@@ -910,7 +1022,10 @@ ref="receivingListColSettingsPopRef"
           </div>
 
           <div class="receiving-entry-toolbar">
-            <SpdButton label="新增明细" tone="primary" @click="openSupplierPicker">
+            <SpdButton v-if="form.sourceType === 'temporary'" label="新增明细" tone="primary" @click="openSupplierPicker">
+              <template #icon><Plus :size="16" /></template>
+            </SpdButton>
+            <SpdButton v-else-if="!editingReceivingNo" label="重新带入订单" :disabled="!form.purchaseOrderNo || orderLoading" @click="loadOrderLines(form.purchaseOrderNo)">
               <template #icon><Plus :size="16" /></template>
             </SpdButton>
             <SpdButton label="删除勾选" tone="danger" :disabled="!selectedItemIndexes.length" title="请先勾选明细" @click="deleteSelectedItems">
@@ -919,7 +1034,7 @@ ref="receivingListColSettingsPopRef"
             <SpdButton label="复制细单" tone="neutral" variant="ghost" :disabled="!selectedItemIndexes.length" title="请先勾选明细" @click="copySelectedItems">
               <template #icon><CopyPlus :size="16" /></template>
             </SpdButton>
-            <label class="barcode-field">
+            <label v-if="form.sourceType === 'temporary'" class="barcode-field">
               <span>商品码扫描</span>
               <span class="receiving-scan-input">
                 <ScanLine :size="15" aria-hidden="true" />
@@ -952,7 +1067,13 @@ ref="receivingListColSettingsPopRef"
                       <input v-model="selectedItemIndexes" type="checkbox" :value="index" :aria-label="`选择明细 ${index + 1}`" />
                     </label></td>
                     <td :class="{ 'text-muted': !item.productCode }">{{ item.productCode || '—' }}</td>
-                    <td :class="{ 'text-muted': !item.productCode }">{{ getProductName(item.productCode) }}</td>
+                    <td :class="{ 'text-muted': !item.productCode }">
+                      {{ orderLines.get(item.purchaseOrderItemId || 0)?.name || getProductName(item.productCode) }}
+                      <div v-if="orderLines.has(item.purchaseOrderItemId || 0)" class="text-muted">
+                        待收 {{ orderLines.get(item.purchaseOrderItemId || 0)?.remaining }} · 起订 {{ orderLines.get(item.purchaseOrderItemId || 0)?.minimum }}
+                        <span v-if="orderLines.get(item.purchaseOrderItemId || 0)?.high"> · 高值，请核对 UDI</span>
+                      </div>
+                    </td>
                     <td><input v-model.trim="item.productionBatchNo" :aria-label="`生产批号 ${index + 1}`" /></td>
                     <td><input v-model.trim="item.udiCode" :aria-label="`UDI ${index + 1}`" /></td>
                     <td><input v-model="item.productionDate" type="date" :aria-label="`生产日期 ${index + 1}`" /></td>
@@ -975,7 +1096,7 @@ ref="receivingListColSettingsPopRef"
                         <Package :size="22" aria-hidden="true" />
                         <strong>暂无收货明细</strong>
                         <p>{{ form.sourceType === 'purchase_order' ? '从关联采购订单选择可收货商品。' : '从配送商目录选择商品，或扫描商品码添加。' }}</p>
-                        <SpdButton label="新增明细" tone="primary" variant="ghost" @click="openSupplierPicker">
+                        <SpdButton v-if="form.sourceType === 'temporary'" label="新增明细" tone="primary" variant="ghost" @click="openSupplierPicker">
                           <template #icon><Plus :size="15" /></template>
                         </SpdButton>
                       </div>
@@ -984,6 +1105,7 @@ ref="receivingListColSettingsPopRef"
                 </tbody>
               </table>
             </div>
+            <StatusMessage v-if="orderLimitExceeded" message="同一采购行的累计实收数量不能超过待收数量" tone="error" />
             <StatusMessage v-if="quantityMismatch" message="请输入有效整数，合格数量与不合格数量之和必须等于收货数量" tone="error" />
           </section>
         </div>
@@ -996,10 +1118,10 @@ ref="receivingListColSettingsPopRef"
           </div>
           <div class="receiving-footer-actions">
             <SpdButton label="取消" tone="neutral" @click="confirmCloseCreateModal" />
-            <SpdButton v-if="!editingReceivingNo" label="保存并继续" tone="neutral" variant="ghost" :disabled="submitting || quantityMismatch" @click="submitCreateAndContinue">
+            <SpdButton v-if="!editingReceivingNo" label="保存并继续" tone="neutral" variant="ghost" :disabled="saveDisabled" @click="submitCreateAndContinue">
               <template #icon><Save :size="16" /></template>
             </SpdButton>
-            <SpdButton label="保存" tone="success" :disabled="submitting || quantityMismatch" :loading="submitting" @click="submitCreate">
+            <SpdButton label="保存" tone="success" :disabled="saveDisabled" :loading="submitting" @click="submitCreate">
               <template #icon><Save :size="16" /></template>
             </SpdButton>
           </div>

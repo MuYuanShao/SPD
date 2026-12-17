@@ -13,6 +13,7 @@
 - 本地后端管理命令为 `npm run backend:start`、`npm run backend:restart`、`npm run backend:status`、`npm run backend:stop`。
 - 后端修改先运行专项测试，条件允许时再运行完整后端测试。库存或单据编号变更按风险提供并发验证结果。真实 MySQL 并发测试会写入和清理数据，仅显式启用。
 - 前端构建后检查 `frontend/src` 中是否生成同名 `*.js` 或 `*.vue.js`。浏览器冒烟测试位于 `tests/e2e`。
+- 测试脚本或临时命令启动的隔离/临时 `mysqld`（`--no-defaults` + 独立 `--datadir`）必须在测试结束前关闭：用 `try/finally` 兜底，按 `--datadir`/PID 确认归属后先 `mysqladmin ... shutdown`，约 10 秒未退出再只强杀自有 PID，并确认端口释放；严禁误停 3306 的 `MySQL84` 服务。细则见 [AGENTS.md](AGENTS.md) 的 “Temporary MySQL Test Instances”。
 
 ## 协作资料
 

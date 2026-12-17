@@ -202,6 +202,27 @@ For frontend/backend integration changes, verify:
 - backend data is read from or written to the database
 - frontend uses real API clients instead of static mock data
 
+## Temporary MySQL Test Instances
+
+Any script or ad-hoc command that starts an isolated or temporary `mysqld` (test harness, acceptance run, fixture bootstrap, agent verification) must shut that instance down before it exits. On Windows a child `mysqld.exe` does not exit with its parent; a test run that ends without cleanup leaves an orphaned server that keeps its port and permanently holds several hundred MB of private memory (measured 673–737 MB per leaked instance).
+
+Why this is a rule: on 2026-12-17, eight orphaned `output\dictionary-test-*` instances (started 11:39–12:37 by test runs whose launchers had already exited) held about 5.7 GB of private memory and contributed to system commit exhaustion that crashed unrelated processes.
+
+Requirements:
+
+- Start the temporary `mysqld` from a script, never as a bare interactive one-liner, and register cleanup in `try { ... } finally { ... }` (PowerShell) or `try/finally` (Python, Node) before or immediately after launch.
+- Cleanup must run on every exit path: test pass, test failure, thrown exception, timeout. Do not rely on the test framework's normal teardown alone. When a JUnit test starts `mysqld` from `@BeforeAll`, register a JVM shutdown hook (or equivalent) so an abnormal exit still shuts it down.
+- Never sweep all `mysqld.exe` processes. Identify your own instance by its unique `--datadir` (and the PID returned by `Start-Process` / `subprocess.Popen`), and only touch processes whose `ExecutablePath` and `CommandLine` match that data directory. The shared `MySQL84` service on port 3306 is the development database and must not be stopped.
+- Shut down gracefully first: `mysqladmin --no-defaults --protocol=TCP --host=127.0.0.1 --port=<port> --user=root shutdown` (with the test password when one was set), then wait for the process to exit.
+- If the process has not exited after about 10 seconds, force-kill only the owned PID (`$process.Kill()` / `taskkill /PID <pid> /T /F`), then confirm the port is no longer listening.
+- After any isolated-MySQL run, check for leftovers:
+
+```powershell
+Get-CimInstance Win32_Process -Filter "Name='mysqld.exe'" | Select-Object ProcessId, CreationDate, CommandLine
+```
+
+Only the `MySQL84` service processes (no `--datadir` argument) may remain. Canonical reference implementation: `scripts/test-mobile-isolated.ps1` (cleanup block in `finally`) — ownership check by data directory, `mysqladmin shutdown`, 10-second wait, then kill only the owned PIDs.
+
 ## Text And Encoding
 
 Store source, SQL migrations, and docs as UTF-8. Mojibake in PowerShell output is not enough evidence that the file itself is corrupted.

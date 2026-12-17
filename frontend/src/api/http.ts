@@ -1,3 +1,4 @@
+import { dictionaryKeys } from '../config/insuranceFields'
 import axios, { type AxiosRequestConfig, type AxiosResponse } from 'axios'
 import { collectSortedRows, isSortablePage, sortBusinessData, type SortablePage } from '../utils/businessListSort'
 import { getSessionAdapter } from './session'
@@ -90,6 +91,12 @@ http.interceptors.request.use(
       const freeText = config.freeTextFields
       if (freeText?.length && isPlainRecord(data)) {
         for (const [field, value] of Object.entries(data)) {
+          if (field === 'additionalFields' && freeText.includes('productName') && isPlainRecord(value)) {
+            for (const [key, entry] of Object.entries(value)) {
+              if (!dictionaryKeys.has(key) || typeof entry !== 'string') validateWriteFields(entry)
+            }
+            continue
+          }
           if (!freeText.includes(field) || typeof value !== 'string') validateWriteFields(value)
         }
       } else {

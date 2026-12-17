@@ -43,7 +43,8 @@ class SystemNoticeMysqlTest {
             jdbc.update("INSERT INTO sys_user (user_id) VALUES (1)");
             new ResourceDatabasePopulator(
                     new ClassPathResource("db/migration/V110__system_notices.sql"),
-                    new ClassPathResource("db/migration/V111__system_notice_login_delivery.sql")
+                    new ClassPathResource("db/migration/V111__system_notice_login_delivery.sql"),
+                    new ClassPathResource("db/migration/V139__insurance_directory_sync.sql")
             ).execute(dataSource);
             var service = new SystemNoticeService(jdbc, OperatorContext::system, mock(AuditLogService.class));
             var transaction = new TransactionTemplate(new DataSourceTransactionManager(dataSource));

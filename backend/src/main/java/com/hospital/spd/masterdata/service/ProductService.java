@@ -145,7 +145,9 @@ public class ProductService {
                        CASE p.is_chargeable WHEN 1 THEN '是' ELSE '否' END AS chargeable,
                        CASE p.is_key_monitored WHEN 1 THEN '是' ELSE '否' END AS keyMonitored,
                        COALESCE(p.tender_sub_code, '-') AS tenderSubCode,
-                       p.unit AS unit, p.purchase_price AS price, p.additional_fields,
+                       p.unit AS unit, p.purchase_price AS price,
+                       IF(p.medical_insurance_code IS NULL, p.additional_fields,
+                          JSON_SET(COALESCE(p.additional_fields,JSON_OBJECT()), '$.medicalInsuranceCode',p.medical_insurance_code)) AS additional_fields,
                        p.conversion_rate AS conversionRate, p.purchase_unit AS purchaseUnit,
                        CASE p.status WHEN 1 THEN '启用' ELSE '停用' END AS status,
                        DATE_FORMAT(p.create_time, '%Y-%m-%d %H:%i:%s') AS createTime,
@@ -298,7 +300,9 @@ public class ProductService {
     public ProductDetail hospitalProductDetail(String productCode) {
         try {
             return jdbcTemplate.queryForObject("""
-                SELECT p.product_id AS product_id, p.product_code, p.product_name, p.generic_name, p.alias_name, p.spec_model, p.additional_fields,
+                SELECT p.product_id AS product_id, p.product_code, p.product_name, p.generic_name, p.alias_name, p.spec_model,
+                       IF(p.medical_insurance_code IS NULL, p.additional_fields,
+                          JSON_SET(COALESCE(p.additional_fields,JSON_OBJECT()), '$.medicalInsuranceCode',p.medical_insurance_code)) AS additional_fields,
                        p.brand, COALESCE(c.category_name, '-') AS category_name,
                        COALESCE(m.manufacturer_name, '-') AS manufacturer_name,
                        COALESCE(s.supplier_name, '-') AS supplier_name,

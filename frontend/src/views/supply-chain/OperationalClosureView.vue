@@ -64,7 +64,6 @@ import {
   resolveConsumptionProduct,
   reverseConsumption,
   smartReplenishmentAnalysis,
-  uploadPdaOffline,
   type ClosureOptions,
   type PackageLabelDetail
 } from '../../api/operationalClosure'
@@ -1367,8 +1366,7 @@ async function performAction(action: string, row?: Record<string, unknown>) {
     if (!Number.isInteger(Number(form.quantity)) || Number(form.quantity) <= 0) throw new Error('消耗数量必须为正整数，不支持小数')
     if (consumptionQueryCode.value.trim() && !consumptionResolved.value) throw new Error('请先查询扫码结果，再登记消耗')
     if (consumptionResolved.value?.sourceType === 'package') {
-      const payload = { code: consumptionQueryCode.value.trim(), deptName: form.deptName || undefined,
-        tertiaryWarehouseId: tertiaryTarget.value }
+      const payload = { code: consumptionQueryCode.value.trim(), tertiaryWarehouseId: tertiaryTarget.value }
       result = await consumeQuotaPackageByCode({ ...payload, operationId: consumptionOperationId(payload) })
       pendingConsumption = undefined
     } else {
@@ -1392,8 +1390,7 @@ async function performAction(action: string, row?: Record<string, unknown>) {
     notifySuccess(`反消耗红冲已生成：${result.flushNo}`)
   }
   if (action === 'pda') {
-    result = await uploadPdaOffline(form)
-    notifySuccess(`PDA 离线记录已补传：${result.recordNo}`)
+    throw new Error('PDA 离线补传暂未开放，请联网后直接办理业务')
   }
   if (action === 'cold') {
     result = await createColdChainException(form)
@@ -2141,9 +2138,7 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
       >
         <template #actions>
           <span class="md-chip primary">共 {{ totalItems }} 条</span>
-          <SpdButton label="离线补传" tone="primary" v-if="type === 'pda'" @click="runAction('pda')">
-          <template #icon><Smartphone :size="16" /></template>
-        </SpdButton>
+          <span v-if="type === 'pda'" class="md-chip warning">离线补传暂未开放，请联网后直接办理业务</span>
           <SpdButton label="召回隔离" tone="primary" v-else-if="auth.hasPermission('recall-isolation:write')" @click="openRecallDialog">
           <template #icon><RotateCcw :size="16" /></template>
         </SpdButton>
@@ -2377,7 +2372,6 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
           </label>
         </template>
         <label v-if="!['shortage', 'delivery'].includes(type) && !isRecallPage"><span>数量</span><input v-integer-quantity v-model.number="form.quantity" type="number" min="1" :readonly="type === 'consumption' && (consumptionResolved?.sourceType === 'package' || Number(consumptionResolved?.highValue) === 1)" /></label>
-        <label v-if="type === 'pda'"><span>设备号</span><input v-model="form.deviceNo" /></label>
         <template v-if="type === 'risk'">
           <label v-if="!isRecallPage"><span>温度（冷链）</span><input v-model="form.temperature" type="number" placeholder="冷链异常温度" /></label>
           <label v-if="!isRecallPage">
@@ -4583,9 +4577,8 @@ ref="ocClosureDocColSettingsPopRef"
               <template #empty>
                 <div v-if="type === 'pda' && !loading" class="oc-pda-empty">
                   <Smartphone :size="34" aria-hidden="true" />
-                  <strong>暂无离线记录</strong>
-                  <small>PDA 暂存的业务单据补传后，可在这里核对。</small>
-                  <SpdButton label="开始离线补传" tone="neutral" @click="runAction('pda')" />
+                  <strong>离线补传暂未开放</strong>
+                  <small>当前版本不会重放 PDA 离线请求，请在网络可用时直接办理业务。</small>
                 </div>
                 <div v-else-if="type === 'shortage'" class="replenishment-task-empty">
                   <span>{{ loading ? '正在查询补货任务…' : '暂无符合条件的补货任务' }}</span>

@@ -3,8 +3,9 @@ package com.hospital.spd.supplychain;
 import java.util.List;
 
 public record StocktakingSheetRequest(
-        String warehouseName,
-        String deptName,
-        List<String> scopes
+        Long warehouseId,
+        Long deptId,
+        List<String> scopes,
+        boolean includeZeroStock
 ) {
 }

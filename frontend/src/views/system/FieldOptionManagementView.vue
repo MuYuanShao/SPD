@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InsuranceDictionaryDialog from './InsuranceDictionaryDialog.vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { Teleport } from 'vue'
 import {
@@ -292,6 +293,7 @@ const fieldOptionColSettingsPop = useColSettingsPopover({
         />
       </div>
       <div class="sys-toolbar-actions">
+        <InsuranceDictionaryDialog />
         <SpdButton label="重置" tone="neutral" @click="resetFilter">
           <template #icon><RefreshCw :size="15" /></template>
         </SpdButton>

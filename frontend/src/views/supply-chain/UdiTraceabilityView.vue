@@ -287,8 +287,7 @@ async function consumeQuotaPackage() {
   packageActionLoading.value = true
   try {
     const result = await consumeQuotaPackageByCode({
-      code: packageAction.code.trim(),
-      deptName: packageAction.deptName.trim() || undefined
+      code: packageAction.code.trim()
     })
     query.keyword = packageAction.code.trim()
     await loadRecords()
@@ -542,7 +541,7 @@ const udiTraceColSettingsPop = useColSettingsPopover({
         </label>
         <label>
           <span class="quota-label-tag is-dept"><Building2 :size="13" /> 消耗科室</span>
-          <input v-model.trim="packageAction.deptName" placeholder="可自动识别，留空将按规则推导" />
+          <input v-model.trim="packageAction.deptName" readonly placeholder="按定数包绑定科室自动识别" />
         </label>
         <div class="quota-card-actions">
           <SpdButton v-if="auth.hasPermission('udi-traceability:write')" label="签收入库" tone="primary" class="quota-action-sign" :disabled="packageActionLoading"

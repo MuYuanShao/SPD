@@ -44,8 +44,22 @@ public class SystemNoticeService {
         audit.record("system_notice", "publish", id, String.valueOf(id), normalizedTitle);
     }
 
+    /** One private inbox entry per eligible account, including users with multiple roles. */
+    public void notifyDictionaryAdmins(String title, String content) {
+        jdbc.update("""
+                INSERT INTO system_notice(title,content,published_by,recipient_id)
+                SELECT DISTINCT ?, ?, ?, u.user_id
+                  FROM sys_user u JOIN sys_user_role ur ON ur.user_id=u.user_id
+                  JOIN sys_role r ON r.role_id=ur.role_id AND r.deleted=0 AND r.status=1
+                  LEFT JOIN sys_role_perm rp ON rp.role_id=r.role_id
+                  LEFT JOIN sys_permission p ON p.perm_id=rp.perm_id AND p.deleted=0 AND p.status=1
+                 WHERE u.deleted=0 AND u.status=1
+                   AND (r.role_code='ROLE_ADMIN' OR p.perm_code='field-option-management:write')
+                """,title, content, operators.current().userId());
+    }
+
     public List<Notice> recent() {
-        return queryNotices(" ORDER BY n.notice_id DESC LIMIT 20");
+        return queryNotices(" WHERE n.recipient_id IS NULL OR n.recipient_id=? ORDER BY n.notice_id DESC LIMIT 20", operators.current().userId());
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -63,9 +77,9 @@ public class SystemNoticeService {
                   FROM system_notice n
                   LEFT JOIN system_notice_read r ON r.notice_id = n.notice_id AND r.user_id = ?
                   LEFT JOIN system_notice_delivery d ON d.notice_id = n.notice_id AND d.user_id = ?
-                 WHERE r.notice_id IS NULL AND d.notice_id IS NULL
+                 WHERE r.notice_id IS NULL AND d.notice_id IS NULL AND (n.recipient_id IS NULL OR n.recipient_id=?)
                  ORDER BY n.notice_id DESC LIMIT 1
-                """, userId, key, userId, userId);
+                """, userId, key, userId, userId, userId);
         return claimedNotices(userId, key).stream().findFirst().orElse(null);
     }
 
@@ -74,7 +88,7 @@ public class SystemNoticeService {
                   JOIN system_notice_delivery d ON d.notice_id = n.notice_id
                        AND d.user_id = ? AND d.login_id = ?
                   LEFT JOIN system_notice_read r ON r.notice_id = n.notice_id AND r.user_id = d.user_id
-                 WHERE r.notice_id IS NULL
+                 WHERE r.notice_id IS NULL AND (n.recipient_id IS NULL OR n.recipient_id=d.user_id)
                  ORDER BY n.notice_id DESC
                 """, userId, key);
     }
@@ -88,8 +102,8 @@ public class SystemNoticeService {
     public void acknowledge(long noticeId) {
         jdbc.update("""
                 INSERT INTO system_notice_read (user_id, notice_id)
-                SELECT ?, n.notice_id FROM system_notice n WHERE n.notice_id = ?
+                SELECT ?, n.notice_id FROM system_notice n WHERE n.notice_id = ? AND (n.recipient_id IS NULL OR n.recipient_id=?)
                 ON DUPLICATE KEY UPDATE read_at = system_notice_read.read_at
-                """, operators.current().userId(), noticeId);
+                """, operators.current().userId(), noticeId, operators.current().userId());
     }
 }

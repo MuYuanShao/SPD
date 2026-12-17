@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import InsuranceClassification from './InsuranceClassification.vue'
+import { dictionaryKeys } from '../../api/insuranceDictionary'
 import { useId } from 'vue'
 import { catalogAdditionalFieldGroups, displayCatalogAdditionalField } from '../../config/catalogAdditionalFields'
 
@@ -17,7 +19,8 @@ function update(key: string, event: Event) {
     <h3 class="catalog-additional-title">商品扩展信息</h3>
     <fieldset v-for="group in catalogAdditionalFieldGroups" :key="group.label" class="catalog-additional-group">
       <legend>{{ group.label }}</legend>
-      <label v-for="field in group.fields" :key="field.key">
+      <InsuranceClassification v-if="group.label === '医保分类与支付'" v-model="fields" :readonly="readonly" />
+      <label v-for="field in group.fields.filter(f => f.key !== 'medicalInsuranceCode' && !dictionaryKeys.has(f.key))" :key="field.key">
         <span :id="`${labelPrefix}-${field.key}`">{{ field.label }}</span>
         <span v-if="readonly" class="catalog-additional-value">{{ displayCatalogAdditionalField(fields, field.key, field.type) }}</span>
         <select v-else-if="field.type === 'b'" :aria-labelledby="`${labelPrefix}-${field.key}`"

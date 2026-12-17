@@ -1,6 +1,5 @@
 package com.hospital.spd.supplychain.service;
 
-import com.hospital.spd.common.service.DocumentKind;
 import com.hospital.spd.supplychain.SupplyChainSupport;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -11,11 +10,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.Map;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.contains;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 @ExtendWith(MockitoExtension.class)
 class OperationalPdaModuleTest {
@@ -33,31 +29,19 @@ class OperationalPdaModuleTest {
     }
 
     @Test
-    void uploadsPdaRecordWithExplicitDeviceAndOperation() {
-        when(support.nextNo(DocumentKind.PDA_OFFLINE_RECORD)).thenReturn("PDA20260601001");
-
-        Map<String, Object> result = module.uploadPda(Map.of(
+    void rejectsOfflineUploadWithoutWritingOrGeneratingDocumentNumber() {
+        assertThatThrownBy(() -> module.uploadPda(Map.of(
                 "deviceNo", "PDA-009",
                 "operationType", "inventory_count"
-        ));
-
-        assertThat(result)
-                .containsEntry("recordNo", "PDA20260601001")
-                .containsEntry("status", "replayed");
-        verify(jdbcTemplate).update(contains("INSERT INTO pda_offline_record"),
-                eq("PDA20260601001"), eq("PDA-009"), eq("inventory_count"),
-                eq("{\"source\":\"offline\",\"result\":\"replayed\"}"));
+        ))).isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("离线补传暂未开放");
+        verifyNoInteractions(jdbcTemplate, support);
     }
 
     @Test
-    void defaultsPdaRecordWhenBodyIsEmpty() {
-        when(support.nextNo(DocumentKind.PDA_OFFLINE_RECORD)).thenReturn("PDA20260601002");
-
-        Map<String, Object> result = module.uploadPda(Map.of());
-
-        assertThat(result).containsEntry("status", "replayed");
-        verify(jdbcTemplate).update(contains("INSERT INTO pda_offline_record"),
-                eq("PDA20260601002"), eq("PDA-001"), eq("delivery_sign"),
-                eq("{\"source\":\"offline\",\"result\":\"replayed\"}"));
+    void rejectsOfflineUploadWhenBodyIsEmpty() {
+        assertThatThrownBy(() -> module.uploadPda(Map.of())).isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("离线补传暂未开放");
+        verifyNoInteractions(jdbcTemplate, support);
     }
 }

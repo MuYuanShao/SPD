@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { Teleport } from 'vue'
 import { ElDialog } from 'element-plus/es/components/dialog/index.mjs'
 import 'element-plus/theme-chalk/el-dialog.css'
@@ -12,6 +12,9 @@ import type { SpdStatusChipTone } from '../../components/common/SpdStatusChip.vu
 import {
   approveBatchPriceAdjustment,
   approveStocktaking,
+  scanStocktaking,
+  type StocktakingScan,
+  rejectStocktaking,
   createBatchPriceAdjustment,
   createStocktakingSheet,
   fetchBatchPriceAdjustments,
@@ -28,7 +31,7 @@ import {
   type InventoryBalanceRow,
   type StocktakingSheetItem
 } from '../../api/inventory'
-import { fetchClosureOptions, type ClosureOptions } from '../../api/operationalClosure'
+import { fetchStocktakingOptions, type StocktakingOptions } from '../../api/inventory'
 import { useNotify } from '../../composables/useNotify'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
 import { useActionColumnFix } from '../../composables/useActionColumnFix'
@@ -58,8 +61,7 @@ const stocktakingScopeOptions = [
 import { postData as postInstanceData } from '../../api/http'
 const loss = reactive({ code: '', reason: '', quotaPackage: false, busy: false })
 async function confirmLoss() {
-  const matches = stocktakingOptions.value.warehouses.filter(w => w.warehouseName === stocktakingSheetForm.warehouseName)
-  const warehouseId = matches.length === 1 ? matches[0]?.warehouseId : undefined
+  const warehouseId = stocktakingSheetForm.warehouseId
   if (!warehouseId || !loss.code.trim() || !loss.reason.trim()) return notify.warning('请选择唯一库房并填入实例编码和盘亏原因')
   if (loss.busy || !window.confirm('确认盘亏 ' + loss.code + '？缺少结算数据时将同时生成结算单。')) return
   loss.busy = true
@@ -77,11 +79,34 @@ async function confirmLoss() {
 }
 const stocktakingSheetOpen = ref(false)
 const stocktakingSheetForm = reactive({
-  warehouseName: '',
-  deptName: '',
+  warehouseId: 0,
+  deptId: undefined as number | undefined,
+  includeZeroStock: false,
   scopes: [] as string[]
 })
-const stocktakingOptions = ref<ClosureOptions>({ departments: [], warehouses: [], products: [], balances: [] })
+const stocktakingOptions = ref<StocktakingOptions>({ departments: [], warehouses: [] })
+const selectedWarehouse = computed(() => stocktakingOptions.value.warehouses.find(
+  w => w.warehouseId === stocktakingSheetForm.warehouseId
+))
+const departmentBound = computed(() => Boolean(selectedWarehouse.value?.departmentBound))
+const departmentUnavailable = computed(() => departmentBound.value && !stocktakingOptions.value.departments.some(
+  d => d.deptId === selectedWarehouse.value?.deptId
+))
+const departmentChoices = computed(() => {
+  const departments = stocktakingOptions.value.departments
+  const counts = new Map<string, number>()
+  for (const d of departments) counts.set(d.deptName, (counts.get(d.deptName) || 0) + 1)
+  return departments.map(d => ({
+    id: d.deptId,
+    label: counts.get(d.deptName) === 1 ? d.deptName : d.deptName + '（' + d.deptCode + '）'
+  }))
+})
+
+function changeStocktakingWarehouse() {
+  stocktakingSheetForm.deptId = departmentBound.value && !departmentUnavailable.value
+    ? selectedWarehouse.value?.deptId : undefined
+  void loadStocktakingPreview()
+}
 const stocktakingDetailOpen = ref(false)
 const stocktakingDetailNo = ref('')
 const stocktakingDetailRows = ref<StocktakingSheetItem[]>([])
@@ -92,7 +117,7 @@ const stocktakingPreviewLoading = ref(false)
 
 /** 盘点明细差异数量 = 实盘数量 - 账面数量 */
 function stocktakingRowDiff(row: StocktakingSheetItem) {
-  if (row.actualQty == null) return null
+  if (row.actualQty == null || String(row.actualQty) === '') return null
   return Number(row.actualQty) - Number(row.systemQty)
 }
 
@@ -107,21 +132,26 @@ function toggleSheetScope(key: string) {
   void loadStocktakingPreview()
 }
 
+let previewVersion = 0
 async function loadStocktakingPreview() {
+  const version = ++previewVersion
+  stocktakingPreviewLoading.value = false
   stocktakingPreviewRows.value = []
-  if (!stocktakingSheetForm.warehouseName || !stocktakingSheetForm.scopes.length) return
+  if (!stocktakingSheetForm.warehouseId || departmentUnavailable.value || !stocktakingSheetForm.scopes.length) return
   stocktakingPreviewLoading.value = true
   try {
     const result = await previewStocktakingSheet({
-      warehouseName: stocktakingSheetForm.warehouseName,
-      deptName: stocktakingSheetForm.deptName || undefined,
+      warehouseId: stocktakingSheetForm.warehouseId,
+      deptId: stocktakingSheetForm.deptId || undefined,
+      includeZeroStock: stocktakingSheetForm.includeZeroStock,
       scopes: stocktakingSheetForm.scopes
     })
-    stocktakingPreviewRows.value = result.rows
+    if (version === previewVersion) stocktakingPreviewRows.value = result.rows
   } catch (err) {
+    if (version !== previewVersion) return
     notify.error(err instanceof Error ? err.message : '当前库存明细加载失败')
   } finally {
-    stocktakingPreviewLoading.value = false
+    if (version === previewVersion) stocktakingPreviewLoading.value = false
   }
 }
 
@@ -131,22 +161,21 @@ const selectedScopeLabels = computed(() =>
 )
 
 async function openStocktakingSheet() {
-  if (!stocktakingOptions.value.warehouses.length) {
-    try {
-      stocktakingOptions.value = await fetchClosureOptions()
-    } catch {
-      stocktakingOptions.value = { departments: [], warehouses: [], products: [], balances: [] }
-    }
+  try {
+    stocktakingOptions.value = await fetchStocktakingOptions()
+  } catch (err) {
+    notify.error(err instanceof Error ? err.message : '盘点库房及科室加载失败')
+    return
   }
-  stocktakingSheetForm.warehouseName = stocktakingOptions.value.warehouses[0]?.warehouseName || ''
-  stocktakingSheetForm.deptName = stocktakingOptions.value.departments[0]?.deptName || ''
+  stocktakingSheetForm.warehouseId = stocktakingOptions.value.warehouses[0]?.warehouseId || 0
+  stocktakingSheetForm.includeZeroStock = false
   stocktakingSheetForm.scopes = []
-  stocktakingPreviewRows.value = []
+  changeStocktakingWarehouse()
   stocktakingSheetOpen.value = true
 }
 
 async function submitStocktakingSheet() {
-  if (!stocktakingSheetForm.warehouseName) {
+  if (!stocktakingSheetForm.warehouseId || departmentUnavailable.value) {
     notify.warning('请选择盘点库房')
     return
   }
@@ -156,8 +185,9 @@ async function submitStocktakingSheet() {
   }
   try {
     const result = await createStocktakingSheet({
-      warehouseName: stocktakingSheetForm.warehouseName,
-      deptName: stocktakingSheetForm.deptName || undefined,
+      warehouseId: stocktakingSheetForm.warehouseId,
+      deptId: stocktakingSheetForm.deptId || undefined,
+      includeZeroStock: stocktakingSheetForm.includeZeroStock,
       scopes: stocktakingSheetForm.scopes
     })
     stocktakingSheetOpen.value = false
@@ -169,37 +199,135 @@ async function submitStocktakingSheet() {
   }
 }
 
+let detailVersion = 0
 async function openStocktakingDetail(stocktakingNo: string) {
+  const version = ++detailVersion
   stocktakingDetailOpen.value = true
   stocktakingDetailNo.value = stocktakingNo
   stocktakingDetailLoading.value = true
   stocktakingDetailRows.value = []
+  scanHistory.value = []
+  scanText.value = ''
+  scanFeedback.value = ''
+  scanErrors.value = []
   try {
     const result = await fetchStocktakingItems(stocktakingNo)
+    if (version !== detailVersion) return
     stocktakingDetailRows.value = result.rows
+    scanHistory.value = result.scans || []
+    await nextTick()
+    scanInput.value?.focus()
   } catch (err) {
+    if (version !== detailVersion) return
+    stocktakingDetailOpen.value = false
     notify.error(err instanceof Error ? err.message : '盘点明细加载失败')
   } finally {
-    stocktakingDetailLoading.value = false
+    if (version === detailVersion) stocktakingDetailLoading.value = false
   }
 }
 
-async function saveStocktakingDetail() {
-  const items = stocktakingDetailRows.value
-    .filter((row) => row.actualQty != null)
-    .map((row) => ({ itemId: row.itemId, actualQty: Number(row.actualQty) }))
-  if (!items.length) {
-    notify.warning('请至少填写一条盘点数量')
-    return
+const sheet = computed(() => stocktakingDetailRows.value[0])
+const sheetStatus = computed(() => sheet.value?.status)
+const scanText = ref('')
+const scanInput = ref<HTMLInputElement>()
+const scanFeedback = ref('')
+const scanErrors = ref<string[]>([])
+const scanHistory = ref<StocktakingScan[]>([])
+const scanQueue = ref<string[]>([])
+const scanning = ref(false)
+const detailBusy = computed(() => scanning.value || stocktakingDetailSaving.value)
+const requiresScan = (row: StocktakingSheetItem) => row.scanMode === 'high' || row.scanMode === 'quota'
+const hasScanItems = computed(() => stocktakingDetailRows.value.some(requiresScan))
+const scanRows = computed(() => new Map(stocktakingDetailRows.value.map(r => [r.itemId, r])))
+
+async function enqueueScan() {
+  const code = scanText.value.trim()
+  if (!code || sheetStatus.value !== 'draft' || stocktakingDetailSaving.value) return
+  scanText.value = ''
+  scanQueue.value.push(code)
+  scanInput.value?.focus()
+  if (scanning.value) return
+  scanning.value = true
+  try {
+    while (scanQueue.value.length) {
+      const next = scanQueue.value.shift()!
+      try {
+        const result = await scanStocktaking(stocktakingDetailNo.value, next, sheet.value!.reviewRound!)
+        const row = scanRows.value.get(result.itemId)
+        if (!row) throw new Error('明细已变化，请重新打开盘点单')
+        row.actualQty = result.actualQty
+        scanHistory.value.unshift(result)
+        scanFeedback.value = row.productName + ' +' + result.quantity + row.unit + '，累计 ' + result.actualQty + row.unit
+      } catch (err) {
+        scanErrors.value.unshift(next + ' · ' + (err instanceof Error ? err.message : '扫码失败，请核对记录'))
+        scanFeedback.value = ''
+      }
+    }
+  } finally {
+    scanning.value = false
   }
+}
+
+const sheetLabel = (status: unknown) => status === 'draft' ? '草稿' : status === 'pending' ? '待复核' : status === 'approved' ? '已完成' : formatStatusText(String(status))
+const differenceSummary = computed(() => {
+  const profit = new Map<string, number>()
+  const loss = new Map<string, number>()
+  const summarize = (label: string, totals: Map<string, number>, rows: number) =>
+    label + ' ' + rows + ' 项' + (rows ? ' / ' + Array.from(totals, ([unit, qty]) => qty + unit).join('、') : '')
+  let gains = 0
+  let losses = 0
+  let blank = 0
+  let same = 0
+  for (const row of stocktakingDetailRows.value) {
+    const diff = stocktakingRowDiff(row)
+    if (diff == null) blank++
+    else if (!diff) same++
+    else {
+      const totals = diff > 0 ? profit : loss
+      if (diff > 0) gains++
+      else losses++
+      const unit = row.unit || ''
+      totals.set(unit, (totals.get(unit) || 0) + Math.abs(diff))
+    }
+  }
+  return [summarize('盘盈', profit, gains), summarize('盘亏', loss, losses),
+    '无差异 ' + same + ' 项', '未盘 ' + blank + ' 项'].join(' · ')
+})
+
+async function processSheet(action: 'items' | 'submit' | 'approve' | 'reject') {
+  if (!sheet.value || detailBusy.value) return
+  if (scanText.value.trim()) return notify.warning('请先回车核对输入框中的条码')
+  const no = stocktakingDetailNo.value
+  const round = sheet.value.reviewRound!
+  const items = stocktakingDetailRows.value.map(row => ({
+    itemId: row.itemId, actualQty: stocktakingRowDiff(row) == null ? null : Number(row.actualQty)
+  }))
+  if (items.some(i => i.actualQty != null && (!Number.isSafeInteger(i.actualQty) || i.actualQty < 0)))
+    return notify.warning('盘点数量必须为非负整数')
+  if (action === 'submit' && items.some(i => i.actualQty == null))
+    return notify.warning('请完成全部明细，扫码项请逐件或逐包扫码，手录项为零请填 0')
+  if (action === 'approve' && !window.confirm(no + '  ' + differenceSummary.value + '\n最终复核通过将按差异调整库存，确认通过？')) return
+  const reason = action === 'reject' ? window.prompt('请输入驳回原因，单据将退回草稿（最多500字）') : ''
+  if (reason == null) return
+  if (action === 'reject' && (!reason.trim() || reason.length > 500)) return notify.warning('请填写驳回原因，最多500字')
   stocktakingDetailSaving.value = true
   try {
-    const result = await updateStocktakingItems(stocktakingDetailNo.value, items)
-    notify.success(`盘点数量已保存：${result.stocktakingNo}，共 ${result.updatedRows} 条明细`)
+    let message: string
+    if (action === 'approve') {
+      const result = await approveStocktaking(no, round)
+      message = result.status === 'approved' ? '已完成复核，库存已按差异处理' : '已记录本次复核，等待后续审批，库存未变'
+    } else if (action === 'reject') {
+      await rejectStocktaking(no, round, reason.trim())
+      message = '已驳回至草稿，库存未变'
+    } else {
+      await updateStocktakingItems(no, items, action)
+      message = action === 'submit' ? '已提交复核，库存未变' : '草稿已暂存，可继续编辑'
+    }
+    stocktakingDetailOpen.value = false
+    notify.success(no + ' ' + message)
     await loadData()
-    await openStocktakingDetail(stocktakingDetailNo.value)
   } catch (err) {
-    notify.error(err instanceof Error ? err.message : '盘点数量保存失败')
+    notify.error(err instanceof Error ? err.message : '盘点操作失败')
   } finally {
     stocktakingDetailSaving.value = false
   }
@@ -290,10 +418,10 @@ const title = computed(() => {
 
 /**
  * 盘点单状态 → 全站通用状态条色调（SpdStatusChip 的 tone）。
- * 草稿待复核 → warning；已复核归档 → success。
+ * 仅最终通过的盘点单显示完成。
  */
 function stocktakingTone(status: unknown): SpdStatusChipTone {
-  if (String(status || '') === 'draft') return 'warning'
+  if (status !== 'approved') return 'warning'
   return 'success'
 }
 async function loadLooseStock() {
@@ -433,12 +561,6 @@ function changeInventoryTab(tab: InventoryTab) {
   inventoryPagination.quotaStock.page = 1
   inventoryPagination.codeStock.page = 1
   void loadData()
-}
-
-async function approveStocktakingRow(no: string) {
-  const result = await approveStocktaking(no)
-  notify.success(`${result.stocktakingNo} 已复核通过并生成库存事件`)
-  await loadData()
 }
 
 async function submitPriceAdjustment() {
@@ -1910,7 +2032,7 @@ ref="invStocktakingColSettingsPopRef"
                 <span class="ulc-th-text">科室</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-wrap-text">{{ row.deptName || '—' }}</span>
+                <span class="ulc-wrap-text">{{ row.deptName || '—' }}{{ row.deptCode ? '（' + row.deptCode + '）' : '' }}</span>
               </template>
             </el-table-column>
             <el-table-column
@@ -1950,7 +2072,7 @@ ref="invStocktakingColSettingsPopRef"
                 <span class="ulc-th-text">状态</span>
               </template>
               <template #default="{ row }">
-                <SpdStatusChip :tone="stocktakingTone(row.status)" dot size="sm" :label="formatStatusText(row.status)" />
+                <SpdStatusChip :tone="stocktakingTone(row.status)" dot size="sm" :label="sheetLabel(row.status)" />
               </template>
             </el-table-column>
             <el-table-column
@@ -1992,8 +2114,9 @@ ref="invStocktakingColSettingsPopRef"
               </template>
               <template #default="{ row }">
               <div class="ulc-actions">
-                <button @click="openStocktakingDetail(String(row.stocktakingNo))" class="ulc-action" type="button"><Eye :size="15" /> 明细</button>
-                <button v-if="row.status === 'draft'" @click="approveStocktakingRow(String(row.stocktakingNo))" class="ulc-action stocktaking-approve-btn" type="button"><CheckCircle2 :size="15" /> 复核</button>
+                <button @click="openStocktakingDetail(String(row.stocktakingNo))" class="ulc-action" type="button">
+                  <Eye :size="15" /> {{ row.status === 'pending' ? '复核' : row.status === 'draft' ? '编辑' : '明细' }}
+                </button>
               </div>
               </template>
             </el-table-column>
@@ -2233,23 +2356,25 @@ ref="invPriceAdjustColSettingsPopRef"
           <div class="supplier-form-grid compact">
             <label>
               <span>盘点库房</span>
-              <el-select v-model="stocktakingSheetForm.warehouseName" popper-class="spd-select-popper" placeholder="请选择库房" @change="loadStocktakingPreview">
-                <el-option label="" value="" />
-                <el-option v-for="item in stocktakingOptions.warehouses" :key="item.warehouseName" :label="item.warehouseName" :value="item.warehouseName" />
+              <el-select v-model="stocktakingSheetForm.warehouseId" popper-class="spd-select-popper" placeholder="请选择库房" @change="changeStocktakingWarehouse">
+                <el-option v-for="item in stocktakingOptions.warehouses" :key="item.warehouseId" :label="item.warehouseName + '（' + item.warehouseCode + '）'" :value="item.warehouseId" />
               </el-select>
             </label>
             <label>
               <span>盘点科室</span>
-              <el-select v-model="stocktakingSheetForm.deptName" popper-class="spd-select-popper" placeholder="全院">
-                <el-option label="全院" value="" />
-                <el-option v-for="item in stocktakingOptions.departments" :key="item.deptCode" :label="item.deptName" :value="item.deptName" />
+              <el-select v-model="stocktakingSheetForm.deptId" :disabled="departmentBound" popper-class="spd-select-popper"
+                :placeholder="departmentUnavailable ? '所属科室未绑定或不可用' : '全院'" @change="loadStocktakingPreview">
+                <el-option v-if="!departmentBound" label="全院" :value="0" />
+                <el-option v-for="item in departmentChoices" :key="item.id" :label="item.label" :value="item.id" />
               </el-select>
             </label>
           </div>
           <div class="stocktaking-scope-picker">
             <div class="stocktaking-scope-head">
               <strong>选择商品范围（可多选）</strong>
-              <span>按所选范围生成盘点明细，支持多个范围合并盘点</span>
+              <el-checkbox v-model="stocktakingSheetForm.includeZeroStock" @change="loadStocktakingPreview">
+                包含零库存耗材
+              </el-checkbox>
             </div>
             <div class="stocktaking-scope-options">
               <label v-for="option in stocktakingScopeOptions" :key="option.key" class="stocktaking-scope-option">
@@ -2278,7 +2403,11 @@ ref="invPriceAdjustColSettingsPopRef"
               </thead>
               <tbody>
                 <tr v-if="stocktakingPreviewLoading"><td colspan="6" class="approval-empty">正在加载当前库房库存...</td></tr>
+                <tr v-else-if="departmentUnavailable"><td colspan="6" class="approval-empty">所属科室未绑定或不可用，请检查库房配置和科室权限</td></tr>
                 <tr v-else-if="!stocktakingSheetForm.scopes.length"><td colspan="6" class="approval-empty">选择商品范围后展示当前库存明细</td></tr>
+                <tr v-else-if="!stocktakingPreviewRows.length">
+                  <td colspan="6" class="approval-empty">{{ stocktakingSheetForm.includeZeroStock ? '所选范围暂无可盘点耗材' : '所选范围暂无非零库存耗材，可勾选“包含零库存耗材”' }}</td>
+                </tr>
                 <tr v-for="row in stocktakingPreviewRows" v-else :key="row.productCode">
                   <td class="stocktaking-code-cell">{{ row.productCode }}</td><td>{{ row.productName }}</td><td>{{ row.specModel || '-' }}</td>
                   <td>{{ row.manufacturerName || '-' }}</td><td>{{ row.unit || '-' }}</td><td class="stocktaking-qty-cell">{{ row.systemQty }}</td>
@@ -2288,7 +2417,7 @@ ref="invPriceAdjustColSettingsPopRef"
           </div>
           <div class="dialog-actions">
             <SpdButton label="取消" tone="neutral" @click="stocktakingSheetOpen = false"></SpdButton>
-            <SpdButton label="确认生成盘点明细" tone="primary" type="submit">
+            <SpdButton label="确认生成盘点明细" :disabled="stocktakingPreviewLoading || !stocktakingPreviewRows.length" tone="primary" type="submit">
           <template #icon><CheckCircle2 :size="16" /></template>
         </SpdButton>
           </div>
@@ -2309,17 +2438,39 @@ ref="invPriceAdjustColSettingsPopRef"
     </ElDialog>
 
     <Teleport to="body">
-    <div v-if="stocktakingDetailOpen" class="attachment-preview-mask" @click.self="stocktakingDetailOpen = false">
+    <div v-if="stocktakingDetailOpen" class="attachment-preview-mask" @click.self="!detailBusy && (stocktakingDetailOpen = false)">
       <section class="supplier-dialog stocktaking-detail-dialog" role="dialog" aria-modal="true">
         <header>
           <div>
-            <p>盘点明细</p>
+            <p>盘点明细 · {{ sheetStatus ? sheetLabel(sheetStatus) : '加载中' }}</p>
+            <p v-if="sheet?.rejectionReason">驳回原因：{{ sheet.rejectionReason }}</p>
             <h3>{{ stocktakingDetailNo }}</h3>
           </div>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" @click="stocktakingDetailOpen = false">
+          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" @click="!detailBusy && (stocktakingDetailOpen = false)">
           <template #icon><X :size="18" /></template>
         </SpdButton>
         </header>
+        <div v-if="hasScanItems" class="stocktake-scan">
+          <div v-if="sheetStatus === 'draft'" class="scan-line">
+            <input ref="scanInput" v-model="scanText" type="text" autocomplete="off" maxlength="512"
+              aria-label="扫码盘点" placeholder="扫描唯一码、定数包码或 UDI，回车核对"
+              :disabled="stocktakingDetailSaving" @keydown.enter.prevent="enqueueScan" />
+            <SpdButton label="扫码核对" tone="primary" :disabled="!scanText.trim() || stocktakingDetailSaving" @click="enqueueScan" />
+            <span aria-live="polite">{{ scanning ? '核对中…' : scanFeedback || '扫码自动保存，定数包按包内数量累计' }}</span>
+          </div>
+          <div v-if="scanErrors.length" role="alert" class="scan-errors">
+            <button type="button" @click="scanErrors = []">清除提示</button>
+            <div v-for="(error, index) in scanErrors" :key="index">{{ error }}</div>
+          </div>
+          <details v-if="scanHistory.length">
+            <summary>扫码记录（{{ scanHistory.length }}）</summary>
+            <div class="scan-log">
+              <div v-for="entry in scanHistory" :key="entry.code">
+                {{ entry.code }} · {{ scanRows.get(entry.itemId)?.productName }} +{{ entry.quantity }}{{ scanRows.get(entry.itemId)?.unit }}
+              </div>
+            </div>
+          </details>
+        </div>
         <div class="table-scroll stocktaking-detail-scroll">
           <table class="master-table stocktaking-detail-table">
             <thead>
@@ -2346,8 +2497,12 @@ ref="invPriceAdjustColSettingsPopRef"
                 <td>{{ row.unit || '-' }}</td>
                 <td class="number-cell">{{ row.systemQty }}</td>
                 <td>
-                  <input v-integer-quantity
+                  <span v-if="requiresScan(row)">
+                    {{ row.scanMode === 'quota' ? '定数包' : '高值' }} · {{ row.actualQty ?? '待扫码' }}
+                  </span>
+                  <input v-else v-integer-quantity
                     v-model.number="row.actualQty"
+                    :disabled="sheetStatus !== 'draft' || detailBusy"
                     class="stocktaking-qty-input"
                     type="number"
                     min="0" step="1"
@@ -2361,12 +2516,17 @@ ref="invPriceAdjustColSettingsPopRef"
             </tbody>
           </table>
         </div>
-        <div class="dialog-actions">
-          <SpdButton label="关闭" tone="neutral" @click="stocktakingDetailOpen = false"></SpdButton>
-          <SpdButton tone="primary" :disabled="stocktakingDetailSaving" @click="saveStocktakingDetail">
-          <template #icon><Save :size="15" /></template>
-          {{ stocktakingDetailSaving ? '保存中...' : '保存盘点数量' }}
-        </SpdButton>
+        <div class="dialog-actions" style="flex-wrap: wrap">
+          <span v-if="sheet" style="margin-right: auto">{{ differenceSummary }}</span>
+          <SpdButton label="关闭" tone="neutral" :disabled="detailBusy" @click="stocktakingDetailOpen = false" />
+          <template v-if="sheetStatus === 'draft'">
+            <SpdButton label="暂存草稿" tone="neutral" :disabled="detailBusy" @click="processSheet('items')" />
+            <SpdButton label="提交复核" tone="primary" :disabled="detailBusy" @click="processSheet('submit')" />
+          </template>
+          <template v-if="sheetStatus === 'pending'">
+            <SpdButton label="驳回" tone="neutral" :disabled="detailBusy" @click="processSheet('reject')" />
+            <SpdButton label="复核通过" tone="primary" :disabled="detailBusy" @click="processSheet('approve')" />
+          </template>
         </div>
       </section>
     </div>
@@ -2589,6 +2749,36 @@ ref="invPriceAdjustColSettingsPopRef"
   border: 1px solid var(--spd-p-info-border);
   border-radius: 999px;
 }
+
+.stocktake-scan {
+  padding: 8px 16px;
+  display: grid;
+  gap: 6px;
+}
+.scan-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.scan-line input {
+  flex: 1 1 320px;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--spd-p-border, #b6caca);
+  border-radius: 4px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+}
+.scan-log, .scan-errors {
+  max-height: 90px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.scan-errors { color: var(--el-color-danger); }
+.scan-errors button { float: right; }
+.stocktake-scan summary { cursor: pointer; }
 
 .stocktaking-detail-scroll {
   flex: 1 1 auto;

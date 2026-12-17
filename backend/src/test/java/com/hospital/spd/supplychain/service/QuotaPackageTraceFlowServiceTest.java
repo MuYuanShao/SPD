@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
@@ -111,6 +112,26 @@ class QuotaPackageTraceFlowServiceTest {
         verify(jdbcTemplate).update(contains("UPDATE udi_trace_code"),
                 eq("consumed"), eq("consumed"), eq("Department Warehouse"), eq("Surgery"),
                 eq("nurse01"), eq("定数包扫码消耗"), eq(88L));
+    }
+
+    @Test
+    void rejectsConsumptionWhenSubmittedDepartmentDiffersFromPackageDepartment() {
+        when(jdbcTemplate.queryForMap(contains("FROM product WHERE product_id"), eq(100L)))
+                .thenReturn(Map.of("productId", 100L));
+        when(jdbcTemplate.queryForList(contains("qpl.label_no = ?"), eq("QP001"), eq("QP001"), eq("QP001")))
+                .thenReturn(List.of(Map.of(
+                        "labelId", 8L, "labelNo", "QP001", "status", "signed", "traceCodeId", 88L, "productId", 100L)));
+        when(jdbcTemplate.queryForMap(contains("WHERE qpl.label_id = ?"), eq(8L))).thenReturn(Map.of(
+                "labelId", 8L, "labelNo", "QP001", "traceCodeId", 88L, "status", "signed",
+                "warehouseId", 20L, "productId", 100L, "packageQuantity", BigDecimal.TEN,
+                "deptId", 10L, "deptName", "Surgery"));
+
+        assertThatThrownBy(() -> service.consumeByCode(Map.of("code", "QP001", "deptName", "Cardiology")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("不能跨科室消耗");
+
+        org.mockito.Mockito.verify(support, org.mockito.Mockito.never()).consumeSpecificBatchEvent(
+                any(), any(), any(), any(), anyString(), anyString(), any(), anyString());
     }
 
     private void mockGeneratedKey(Long key) throws Exception {

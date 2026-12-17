@@ -401,6 +401,8 @@ public class InventoryService {
         Map<String, Object> row = findBalance(request.warehouseName(), request.systemBatchNo());
         requireStocktakingScope(((Number) row.get("warehouseId")).longValue(), null);
         requireNoReservations(((Number) row.get("warehouseId")).longValue(), ((Number) row.get("productId")).longValue());
+        if (row.get("scanRequired") instanceof Number required && required.intValue() != 0)
+            throw new IllegalArgumentException("高值耗材和定数包请通过新增盘点表扫码盘点");
         BigDecimal systemQty = (BigDecimal) row.get("availableQty");
         BigDecimal actualQty = com.hospital.spd.common.QuantityRules.nonNegative(request.actualQty() == null ? BigDecimal.ZERO : request.actualQty(), "实盘数量");
         BigDecimal diffQty = actualQty.subtract(systemQty);
@@ -430,12 +432,13 @@ public class InventoryService {
 
     /**
      * 新增盘点表：按所选商品范围（高值耗材/可收费耗材/不可收费耗材/定数包）生成该库房散货商品的
-     * 盘点明细，库存数量 = 无货位可用余额合计；盘点数量由盘点人录入，差异数量 = 库存数量 - 盘点数量。
+     * 盘点明细，库存数量 = 无货位可用余额合计；盘点数量由盘点人录入，差异数量 = 盘点数量 - 库存数量。
      */
     @Transactional(isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public Map<String, Object> createStocktakingSheet(StocktakingSheetRequest request) {
+        StocktakingLocation location = stocktakingLocation(request);
+        Long warehouseId = request.warehouseId();
         List<Map<String, Object>> balances = loadStocktakingSheetBalances(request);
-        Long warehouseId = findStocktakingWarehouseId(request);
         if (balances.isEmpty()) throw new IllegalArgumentException("所选范围没有可盘点的库房目录商品");
         for (Map<String, Object> balance : balances) {
             requireNoReservations(warehouseId, ((Number) balance.get("productId")).longValue());
@@ -444,22 +447,23 @@ public class InventoryService {
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcTemplate.update(connection -> {
             PreparedStatement ps = connection.prepareStatement("""
-                    INSERT INTO inventory_stocktaking (stocktaking_no, warehouse_id, dept_name, stocktaking_type, status, reason)
-                    VALUES (?, ?, ?, '范围盘点', 'draft', NULL)
+                    INSERT INTO inventory_stocktaking (stocktaking_no, warehouse_id, dept_name, dept_id, stocktaking_type, status, reason)
+                    VALUES (?, ?, ?, ?, '范围盘点', 'draft', NULL)
                     """, Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, stocktakingNo);
             ps.setLong(2, warehouseId);
-            ps.setString(3, nullIfBlank(request.deptName()));
+            ps.setString(3, location.name());
+            ps.setObject(4, location.id());
             return ps;
         }, keyHolder);
         Long stocktakingId = Objects.requireNonNull(keyHolder.getKey()).longValue();
         for (Map<String, Object> balance : balances) {
             jdbcTemplate.update("""
                     INSERT INTO inventory_stocktaking_item (
-                      stocktaking_id, balance_id, product_id, batch_id, system_qty, actual_qty, diff_qty, diff_reason
-                    ) VALUES (?, NULL, ?, NULL, ?, NULL, NULL, NULL)
+                      stocktaking_id, balance_id, product_id, batch_id, system_qty, actual_qty, diff_qty, diff_reason, scan_mode
+                    ) VALUES (?, NULL, ?, NULL, ?, NULL, NULL, NULL, ?)
                     """, stocktakingId, ((Number) balance.get("productId")).longValue(),
-                    (BigDecimal) balance.get("systemQty"));
+                    (BigDecimal) balance.get("systemQty"), balance.get("scanMode"));
         }
         captureStocktakingSnapshot(stocktakingId);
         writeAudit("create_stocktaking_sheet", stocktakingId, stocktakingNo,
@@ -469,6 +473,7 @@ public class InventoryService {
 
     /** 选择盘点范围时预览当前库房库存，不创建盘点单。 */
     public Map<String, Object> previewStocktakingSheet(StocktakingSheetRequest request) {
+        stocktakingLocation(request);
         return Map.of("rows", loadStocktakingSheetBalances(request));
     }
 
@@ -476,7 +481,7 @@ public class InventoryService {
         if (request == null || request.scopes() == null || request.scopes().isEmpty()) {
             throw new IllegalArgumentException("请至少选择一个盘点商品范围");
         }
-        Long warehouseId = findStocktakingWarehouseId(request);
+        Long warehouseId = request.warehouseId();
         StringBuilder scopeWhere = new StringBuilder();
         List<Object> scopeArgs = new ArrayList<>();
         for (String scope : request.scopes()) {
@@ -500,32 +505,81 @@ public class InventoryService {
         return jdbcTemplate.queryForList("""
                 SELECT p.product_id AS productId, p.product_code AS productCode, p.product_name AS productName,
                        p.spec_model AS specModel, COALESCE(m.manufacturer_name, '-') AS manufacturerName,
-                       p.unit, COALESCE(SUM(bal.available_qty), 0) AS systemQty
+                       p.unit, CASE WHEN p.is_high_value = 1 THEN 'high'
+                                    WHEN p.is_quota_managed = 1 THEN 'quota' ELSE 'manual' END AS scanMode,
+                       CASE WHEN p.is_quota_managed = 1 AND p.is_high_value = 0 THEN COALESCE(MAX(pkg.qty), 0)
+                            ELSE COALESCE(SUM(bal.available_qty), 0) END AS systemQty
                   FROM product p
+                  LEFT JOIN (
+                       SELECT product_id, SUM(package_quantity) AS qty FROM quota_package_label
+                        WHERE warehouse_id = ? AND status IN ('pending_print','available','signed') GROUP BY product_id
+                  ) pkg ON pkg.product_id = p.product_id
                   LEFT JOIN inventory_balance bal ON bal.product_id = p.product_id
                     AND bal.warehouse_id = ? AND bal.location_id IS NULL
                   LEFT JOIN manufacturer m ON m.manufacturer_id = p.manufacturer_id
                  WHERE p.deleted = 0 AND p.status = 1
-                   AND (bal.balance_id IS NOT NULL
+                   AND (bal.balance_id IS NOT NULL OR pkg.product_id IS NOT NULL
                      OR EXISTS(SELECT 1 FROM warehouse_product_binding binding
                        WHERE binding.product_id = p.product_id AND binding.warehouse_id = ? AND binding.deleted = 0 AND binding.status = 1)
                      OR EXISTS(SELECT 1 FROM department_warehouse_catalog catalog
                        WHERE catalog.product_id = p.product_id AND catalog.warehouse_id = ? AND catalog.deleted = 0 AND catalog.status = 1))
                    AND (
-                """ + scopeWhere + " ) GROUP BY p.product_id, p.product_code, p.product_name, p.spec_model, m.manufacturer_name, p.unit ORDER BY p.product_code",
-                new Object[] {warehouseId, warehouseId, warehouseId});
+                """ + scopeWhere + " ) GROUP BY p.product_id, p.product_code, p.product_name, p.spec_model, m.manufacturer_name, p.unit, p.is_high_value, p.is_quota_managed"
+                + (request.includeZeroStock() ? "" : " HAVING systemQty <> 0")
+                + " ORDER BY p.product_code",
+                new Object[] {warehouseId, warehouseId, warehouseId, warehouseId});
     }
 
-    private Long findStocktakingWarehouseId(StocktakingSheetRequest request) {
-        if (request == null || request.warehouseName() == null || request.warehouseName().isBlank()) {
-            throw new IllegalArgumentException("请选择盘点库房");
+    private static final String STOCKTAKING_WAREHOUSES = """
+            SELECT w.warehouse_id AS warehouseId, w.warehouse_name AS warehouseName, w.warehouse_code AS warehouseCode,
+                   w.dept_id AS deptId,
+                   CASE WHEN w.warehouse_type LIKE '%二级%' OR w.warehouse_type LIKE '%三级%'
+                          OR w.warehouse_type LIKE '%科室库%' THEN 1 ELSE 0 END AS departmentBound
+              FROM warehouse w WHERE w.deleted = 0 AND w.status = 1
+            """;
+
+    public Map<String, Object> stocktakingOptions() {
+        StringBuilder warehouses = new StringBuilder(STOCKTAKING_WAREHOUSES);
+        List<Object> args = new ArrayList<>();
+        dataScopes.appendScope(warehouses, args, "w.dept_id", null);
+        return Map.of("warehouses", jdbcTemplate.queryForList(warehouses + " ORDER BY w.warehouse_id", args.toArray()),
+                "departments", stocktakingDepartments(null));
+    }
+
+    private List<Map<String, Object>> stocktakingDepartments(Long id) {
+        StringBuilder sql = new StringBuilder("""
+                SELECT dept_id AS deptId, dept_code AS deptCode, dept_name AS deptName
+                  FROM sys_dept WHERE deleted = 0 AND status = 1
+                """);
+        List<Object> args = new ArrayList<>();
+        if (id != null) {
+            sql.append(" AND dept_id = ?");
+            args.add(id);
         }
-        Long warehouseId = jdbcTemplate.queryForObject("""
-                SELECT warehouse_id FROM warehouse
-                 WHERE warehouse_name = ? AND deleted = 0 AND status = 1 LIMIT 1
-                """, Long.class, request.warehouseName().trim());
-        requireStocktakingScope(warehouseId, null);
-        return warehouseId;
+        dataScopes.appendScope(sql, args, "dept_id", null);
+        return jdbcTemplate.queryForList(sql + " ORDER BY dept_name, dept_code", args.toArray());
+    }
+
+    private record StocktakingLocation(Long id, String name) {}
+
+    private StocktakingLocation stocktakingLocation(StocktakingSheetRequest request) {
+        if (request == null || request.warehouseId() == null) throw new IllegalArgumentException("请选择盘点库房");
+        requireStocktakingScope(request.warehouseId(), null);
+        var warehouses = jdbcTemplate.queryForList(STOCKTAKING_WAREHOUSES + " AND w.warehouse_id = ? FOR SHARE", request.warehouseId());
+        if (warehouses.isEmpty()) throw new IllegalArgumentException("盘点库房不存在或已停用");
+        var warehouse = warehouses.get(0);
+        Long id = request.deptId();
+        if (((Number) warehouse.get("departmentBound")).intValue() == 1) {
+            if (!(warehouse.get("deptId") instanceof Number owner))
+                throw new IllegalArgumentException("请先为科室库绑定所属科室");
+            if (id != null && id.longValue() != owner.longValue())
+                throw new IllegalArgumentException("盘点科室与库房所属科室不一致，请重新选择");
+            id = owner.longValue();
+        }
+        if (id == null) return new StocktakingLocation(null, "全院");
+        var departments = stocktakingDepartments(id);
+        if (departments.size() != 1) throw new IllegalArgumentException("盘点科室不可用或无权访问");
+        return new StocktakingLocation(id, (String) departments.get(0).get("deptName"));
     }
 
     private void requireStocktakingScope(Long warehouseId, String documentNo) {
@@ -550,9 +604,12 @@ public class InventoryService {
     public Map<String, Object> stocktakingItems(String stocktakingNo) {
         requireStocktakingScope(null, stocktakingNo);
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
-                SELECT si.item_id AS itemId, p.product_code AS productCode, p.product_name AS productName,
+                SELECT st.status, st.review_round AS reviewRound, st.rejection_reason AS rejectionReason, si.item_id AS itemId, p.product_code AS productCode, p.product_name AS productName,
                        p.spec_model AS specModel, COALESCE(m.manufacturer_name, '-') AS manufacturerName,
-                       p.unit, si.system_qty AS systemQty, si.actual_qty AS actualQty,
+                       p.unit, si.system_qty AS systemQty, si.scan_mode AS scanMode,
+                       CASE WHEN st.status = 'draft' AND si.scan_mode <> 'manual'
+                            THEN COALESCE((SELECT SUM(quantity) FROM inventory_stocktaking_scan sc WHERE sc.item_id = si.item_id), IF(si.system_qty = 0, 0, NULL))
+                            ELSE si.actual_qty END AS actualQty,
                        si.diff_qty AS diffQty
                   FROM inventory_stocktaking st
                   JOIN inventory_stocktaking_item si ON si.stocktaking_id = st.stocktaking_id
@@ -564,38 +621,71 @@ public class InventoryService {
         if (rows.isEmpty()) {
             throw new IllegalArgumentException("盘点表不存在或没有明细");
         }
-        return Map.of("rows", rows);
+        var scans = jdbcTemplate.queryForList("""
+                SELECT sc.item_id AS itemId, sc.scanned_code AS code, sc.quantity
+                  FROM inventory_stocktaking_scan sc JOIN inventory_stocktaking st ON st.stocktaking_id = sc.stocktaking_id
+                 WHERE st.stocktaking_no = ? ORDER BY sc.scan_id DESC
+                """, stocktakingNo);
+        return Map.of("rows", rows, "scans", scans);
     }
 
-    /** 保存盘点数量：写入实盘数量并计算差异（差异 = 实盘 - 库存，正数盘盈负数盘亏）。 */
-    @Transactional
-    public Map<String, Object> updateStocktakingItems(String stocktakingNo, StocktakingItemsUpdateRequest request) {
+    private Map<String, Object> lockStocktakingDraft(String stocktakingNo) {
         requireStocktakingScope(null, stocktakingNo);
         Map<String, Object> doc = jdbcTemplate.queryForMap("""
-                SELECT stocktaking_id AS stocktakingId, status
+                SELECT stocktaking_id AS stocktakingId, status, review_round AS reviewRound
                   FROM inventory_stocktaking
                  WHERE stocktaking_no = ?
                  FOR UPDATE
                 """, stocktakingNo.trim());
-        approvalFlowGuard.requireNotStarted("stocktaking-management", "stocktaking-approval", stocktakingNo);
+        approvalFlowGuard.requireNotStarted("stocktaking-management", "stocktaking-approval", reviewKey(stocktakingNo, doc));
         if (!"draft".equals(String.valueOf(doc.get("status")))) {
-            throw new IllegalArgumentException("盘点表已复核，不能再保存盘点数量");
+            throw new IllegalArgumentException("只有草稿可以修改盘点数量");
         }
+        return doc;
+    }
+
+    @Transactional
+    public Map<String, Object> scanStocktaking(String no, String code, int round) {
+        var doc = lockStocktakingDraft(no);
+        if (((Number) doc.get("reviewRound")).intValue() != round)
+            throw new IllegalArgumentException("盘点轮次已变化，请重新打开明细");
+        return new StocktakingScanner(jdbcTemplate).scan(((Number) doc.get("stocktakingId")).longValue(),
+                code, operatorContextProvider.current().userId());
+    }
+
+    @Transactional
+    public Map<String, Object> updateStocktakingItems(String stocktakingNo, StocktakingItemsUpdateRequest request) {
+        var doc = lockStocktakingDraft(stocktakingNo);
         if (request.items() == null || request.items().isEmpty()) {
             throw new IllegalArgumentException("请至少填写一条盘点数量");
         }
+        var scanTotals = new HashMap<Long, BigDecimal>();
+        jdbcTemplate.queryForList("""
+                SELECT i.item_id AS itemId, COALESCE(SUM(sc.quantity), IF(i.system_qty = 0, 0, NULL)) AS counted
+                  FROM inventory_stocktaking_item i LEFT JOIN inventory_stocktaking_scan sc ON sc.item_id = i.item_id
+                 WHERE i.stocktaking_id = ? AND i.scan_mode <> 'manual' GROUP BY i.item_id
+                """, doc.get("stocktakingId")).forEach(r ->
+                scanTotals.put(((Number) r.get("itemId")).longValue(), (BigDecimal) r.get("counted")));
+        var seen = new java.util.HashSet<Long>();
         int updated = 0;
         for (StocktakingItemsUpdateRequest.Item item : request.items()) {
-            if (item == null || item.itemId() == null) {
-                continue;
+            if (item == null || item.itemId() == null || !seen.add(item.itemId())) {
+                throw new IllegalArgumentException("盘点明细缺失或重复");
             }
-            BigDecimal actualQty = com.hospital.spd.common.QuantityRules.nonNegative(item.actualQty() == null ? BigDecimal.ZERO : item.actualQty(), "实盘数量");
+            BigDecimal actualQty = item.actualQty() == null ? null : com.hospital.spd.common.QuantityRules.nonNegative(item.actualQty(), "实盘数量");
+            if (scanTotals.containsKey(item.itemId())) {
+                BigDecimal counted = scanTotals.get(item.itemId());
+                if (counted == null ? actualQty != null : actualQty == null || actualQty.compareTo(counted) != 0)
+                    throw new IllegalArgumentException("扫码数量与记录不一致，请重新打开明细核对");
+                actualQty = counted;
+            }
             int changed = jdbcTemplate.update("""
                     UPDATE inventory_stocktaking_item si
                     JOIN inventory_stocktaking st ON st.stocktaking_id = si.stocktaking_id
                        SET si.actual_qty = ?, si.diff_qty = ? - si.system_qty
                      WHERE st.stocktaking_no = ? AND si.item_id = ? AND st.status = 'draft'
                     """, actualQty, actualQty, stocktakingNo.trim(), item.itemId());
+            requireSingleStateChange(changed, "明细不存在或盘点状态已变化");
             updated += changed;
         }
         return Map.of("stocktakingNo", stocktakingNo, "updatedRows", updated);
@@ -657,21 +747,65 @@ public class InventoryService {
     }
 
     @Transactional
-    public Map<String, Object> approveStocktaking(String stocktakingNo) {
-        requireStocktakingScope(null, stocktakingNo);
-        OperatorContext operator = operatorContextProvider.current();
+    public Map<String, Object> submitStocktaking(String no, StocktakingItemsUpdateRequest request) {
+        if (request.items() == null || request.items().stream().anyMatch(i -> i == null || i.actualQty() == null))
+            throw new IllegalArgumentException("请填写全部实盘数量后再提交");
+        updateStocktakingItems(no, request);
         Map<String, Object> doc = jdbcTemplate.queryForMap("""
-                SELECT stocktaking_id AS stocktakingId, warehouse_id AS warehouseId, status,
+                SELECT st.stocktaking_id AS stocktakingId, COUNT(si.item_id) AS itemCount
+                  FROM inventory_stocktaking st JOIN inventory_stocktaking_item si ON si.stocktaking_id = st.stocktaking_id
+                 WHERE st.stocktaking_no = ? GROUP BY st.stocktaking_id
+                """, no);
+        if (((Number) doc.get("itemCount")).intValue() != request.items().size())
+            throw new IllegalArgumentException("请核对全部盘点明细后再提交");
+        requireSingleStateChange(jdbcTemplate.update("""
+                UPDATE inventory_stocktaking SET status = 'pending', rejection_reason = NULL
+                 WHERE stocktaking_no = ? AND status = 'draft'
+                """, no), "仅草稿可提交复核");
+        writeAudit("submit_stocktaking", ((Number) doc.get("stocktakingId")).longValue(), no, "提交盘点复核");
+        return Map.of("stocktakingNo", no, "status", "pending");
+    }
+
+    private String reviewKey(String no, Map<String, Object> doc) {
+        int round = ((Number) doc.get("reviewRound")).intValue();
+        return round == 1 ? no : no + ":" + round;
+    }
+
+    private Map<String, Object> lockPendingStocktaking(String stocktakingNo, int round) {
+        requireStocktakingScope(null, stocktakingNo);
+        Map<String, Object> doc = jdbcTemplate.queryForMap("""
+                SELECT stocktaking_id AS stocktakingId, warehouse_id AS warehouseId, status, review_round AS reviewRound,
                        (SELECT w.dept_id FROM warehouse w WHERE w.warehouse_id = inventory_stocktaking.warehouse_id) AS deptId
                   FROM inventory_stocktaking
                  WHERE stocktaking_no = ?
                  FOR UPDATE
                 """, stocktakingNo);
-        if (!"draft".equals(String.valueOf(doc.get("status")))) {
-            throw new IllegalArgumentException("stocktaking document has already been processed");
-        }
+        if (!"pending".equals(doc.get("status")) || ((Number) doc.get("reviewRound")).intValue() != round)
+            throw new IllegalArgumentException("仅可处理当前轮次的待复核盘点单，请刷新");
+        return doc;
+    }
+
+    @Transactional
+    public Map<String, Object> rejectStocktaking(String no, int round, String reason) {
+        if (reason == null || reason.isBlank() || reason.length() > 500)
+            throw new IllegalArgumentException("请填写驳回原因，最多500字");
+        Map<String, Object> doc = lockPendingStocktaking(no, round);
+        approvalFlowGuard.recordDecision("stocktaking-management", "stocktaking-approval", reviewKey(no, doc),
+                doc.get("deptId") instanceof Number department ? department.longValue() : null, null, false);
+        requireSingleStateChange(jdbcTemplate.update("""
+                UPDATE inventory_stocktaking SET status = 'draft', rejection_reason = ?, review_round = review_round + 1
+                 WHERE stocktaking_no = ? AND status = 'pending'
+                """, reason.strip(), no), "盘点状态已变化");
+        writeAudit("reject_stocktaking", ((Number) doc.get("stocktakingId")).longValue(), no, reason.strip());
+        return Map.of("stocktakingNo", no, "status", "draft");
+    }
+
+    @Transactional
+    public Map<String, Object> approveStocktaking(String stocktakingNo, int round) {
+        Map<String, Object> doc = lockPendingStocktaking(stocktakingNo, round);
+        OperatorContext operator = operatorContextProvider.current();
         List<Map<String, Object>> items = jdbcTemplate.queryForList("""
-                SELECT item_id AS itemId, balance_id AS balanceId, product_id AS productId,
+                SELECT item_id AS itemId, scan_mode AS scanMode, balance_id AS balanceId, product_id AS productId,
                        batch_id AS batchId, diff_qty AS diffQty, actual_qty AS actualQty, snapshot_event_id AS snapshotEventId
                   FROM inventory_stocktaking_item
                  WHERE stocktaking_id = ?
@@ -685,10 +819,12 @@ public class InventoryService {
         new QuotaPackagePricingService(jdbcTemplate).lockProducts(productIds);
         for (Map<String, Object> item : items) {
             requireStocktakingSnapshot(item, ((Number) doc.get("warehouseId")).longValue());
+            if (item.get("scanMode") != null && !"manual".equals(item.get("scanMode")))
+                new StocktakingScanner(jdbcTemplate).verify(((Number) doc.get("stocktakingId")).longValue(), item);
         }
-        if (!approvalFlowGuard.recordDecision("stocktaking-management", "stocktaking-approval", stocktakingNo,
+        if (!approvalFlowGuard.recordDecision("stocktaking-management", "stocktaking-approval", reviewKey(stocktakingNo, doc),
                 doc.get("deptId") instanceof Number department ? department.longValue() : null, null, true))
-            return Map.of("stocktakingNo", stocktakingNo, "status", "draft", "approvalRecorded", true);
+            return Map.of("stocktakingNo", stocktakingNo, "status", "pending", "approvalRecorded", true);
         for (Map<String, Object> item : items) {
             BigDecimal diffQty = (BigDecimal) item.get("diffQty");
             if (diffQty == null || diffQty.compareTo(BigDecimal.ZERO) == 0) {
@@ -726,7 +862,7 @@ public class InventoryService {
                     "inventory_stocktaking", ((Number) doc.get("stocktakingId")).longValue(),
                     "stocktaking approval generated inventory adjustment");
         }
-        int updated = jdbcTemplate.update("UPDATE inventory_stocktaking SET status = 'approved', approve_time = NOW(), approve_by = ? WHERE stocktaking_no = ? AND status = 'draft'",
+        int updated = jdbcTemplate.update("UPDATE inventory_stocktaking SET status = 'approved', approve_time = NOW(), approve_by = ? WHERE stocktaking_no = ? AND status = 'pending'",
                 operator.userId(), stocktakingNo);
         requireSingleStateChange(updated, "stocktaking document has already been processed");
         writeAudit("approve_stocktaking", ((Number) doc.get("stocktakingId")).longValue(), stocktakingNo, "盘点复核通过");
@@ -749,8 +885,9 @@ public class InventoryService {
         args.add(pageReq.offset());
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
                 SELECT st.stocktaking_no AS stocktakingNo, w.warehouse_name AS warehouseName,
-                       st.dept_name AS deptName,
-                       st.stocktaking_type AS stocktakingType, st.status, st.reason,
+                       st.dept_name AS deptName, st.dept_id AS deptId,
+                       (SELECT dept_code FROM sys_dept WHERE dept_id = st.dept_id) AS deptCode,
+                       st.stocktaking_type AS stocktakingType, st.status, COALESCE(st.rejection_reason, st.reason) AS reason,
                        DATE_FORMAT(st.create_time, '%Y-%m-%d %H:%i') AS createTime,
                        COALESCE(SUM(si.diff_qty), 0) AS diffQty
                 """ + fromClause + where + """
@@ -767,8 +904,9 @@ public class InventoryService {
         return jdbcTemplate.queryForMap("""
                 SELECT bal.balance_id AS balanceId, bal.warehouse_id AS warehouseId,
                        bal.product_id AS productId, bal.batch_id AS batchId,
-                       bal.available_qty AS availableQty
+                       bal.available_qty AS availableQty, CASE WHEN p.is_high_value = 1 OR p.is_quota_managed = 1 THEN 1 ELSE 0 END AS scanRequired
                   FROM inventory_balance bal
+                  JOIN product p ON p.product_id = bal.product_id
                   JOIN warehouse w ON w.warehouse_id = bal.warehouse_id
                   JOIN inventory_batch ib ON ib.batch_id = bal.batch_id
                  WHERE w.warehouse_name = ? AND ib.system_batch_no = ?

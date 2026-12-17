@@ -160,23 +160,27 @@ public class QuotaPackageTraceFlowService {
         String operationId = text(body.get("operationId"));
         if (operationId != null && operationId.length() > 64) throw new IllegalArgumentException("操作号长度不能超过64位");
         Long target = body.get("tertiaryWarehouseId") instanceof Number id ? id.longValue() : null;
-        return consumeLabel(labelId, code, initial, operationId, target);
+        return consumeLabel(labelId, code, initial, operationId, target, text(body.get("deptName")));
     }
 
     /** Stable mobile identity entry; keeps the current product locks, pricing and settlement workflow. */
     @Transactional
     public Map<String,Object> consumeByLabelId(Long labelId) {
         Map<String,Object> initial=label(labelId,false);
-        return consumeLabel(labelId, String.valueOf(initial.get("labelNo")), initial, null, null);
+        return consumeLabel(labelId, String.valueOf(initial.get("labelNo")), initial, null, null, null);
     }
 
-    private Map<String,Object> consumeLabel(Long labelId, String code, Map<String,Object> initial, String operationId, Long target) {
+    private Map<String,Object> consumeLabel(Long labelId, String code, Map<String,Object> initial, String operationId, Long target,
+                                             String requestedDeptName) {
         new com.hospital.spd.supplychain.service.QuotaPackagePricingService(jdbcTemplate)
                 .lockProduct(((Number) initial.get("productId")).longValue());
         new com.hospital.spd.masterdata.service.ProductTraceabilityPolicy(jdbcTemplate)
                 .requirePackageProduct(((Number) initial.get("productId")).longValue());
         Long traceCodeId = ensureTrace(labelId);
         Map<String, Object> quotaPackage = label(labelId, true);
+        if (requestedDeptName != null && !requestedDeptName.equals(text(quotaPackage.get("deptName")))) {
+            throw new IllegalArgumentException("消耗科室与定数包绑定科室不一致，不能跨科室消耗");
+        }
         assertDepartmentScope(quotaPackage);
         if (operationId != null) {
             var previous = jdbcTemplate.queryForList("""

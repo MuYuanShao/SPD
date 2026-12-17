@@ -53,6 +53,11 @@ public class InventoryController {
         return ApiResponse.ok(service.createStocktaking(request));
     }
 
+    @GetMapping("/stocktaking/options")
+    public ApiResponse<Map<String, Object>> stocktakingOptions() {
+        return ApiResponse.ok(service.stocktakingOptions());
+    }
+
     @PostMapping("/stocktaking/sheets")
     public ApiResponse<Map<String, Object>> createStocktakingSheet(@jakarta.validation.Valid @RequestBody StocktakingSheetRequest request) {
         return ApiResponse.ok(service.createStocktakingSheet(request));
@@ -68,15 +73,34 @@ public class InventoryController {
         return ApiResponse.ok(service.stocktakingItems(stocktakingNo));
     }
 
+    public record ScanRequest(String code, int round) {}
+
+    @PostMapping("/stocktaking/{stocktakingNo}/scan")
+    public ApiResponse<Map<String, Object>> scanStocktaking(@PathVariable String stocktakingNo, @RequestBody ScanRequest request) {
+        return ApiResponse.ok(service.scanStocktaking(stocktakingNo, request.code(), request.round()));
+    }
+
     @PutMapping("/stocktaking/{stocktakingNo}/items")
     public ApiResponse<Map<String, Object>> updateStocktakingItems(@PathVariable String stocktakingNo,
                                                                    @jakarta.validation.Valid @RequestBody StocktakingItemsUpdateRequest request) {
         return ApiResponse.ok(service.updateStocktakingItems(stocktakingNo, request));
     }
 
+    @PutMapping("/stocktaking/{stocktakingNo}/submit")
+    public ApiResponse<Map<String, Object>> submitStocktaking(@PathVariable String stocktakingNo,
+            @jakarta.validation.Valid @RequestBody StocktakingItemsUpdateRequest request) {
+        return ApiResponse.ok(service.submitStocktaking(stocktakingNo, request));
+    }
+
+    @PutMapping("/stocktaking/{stocktakingNo}/reject")
+    public ApiResponse<Map<String, Object>> rejectStocktaking(@PathVariable String stocktakingNo,
+            @RequestParam int round, @RequestBody Map<String, String> request) {
+        return ApiResponse.ok(service.rejectStocktaking(stocktakingNo, round, request.get("reason")));
+    }
+
     @PutMapping("/stocktaking/{stocktakingNo}/approve")
-    public ApiResponse<Map<String, Object>> approveStocktaking(@PathVariable String stocktakingNo) {
-        return ApiResponse.ok(service.approveStocktaking(stocktakingNo));
+    public ApiResponse<Map<String, Object>> approveStocktaking(@PathVariable String stocktakingNo, @RequestParam int round) {
+        return ApiResponse.ok(service.approveStocktaking(stocktakingNo, round));
     }
 
     @PostMapping("/batch-price-adjustments")

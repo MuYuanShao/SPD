@@ -4,6 +4,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.mockito.ArgumentCaptor;
+import com.hospital.spd.common.DataScopeService;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -45,5 +48,43 @@ class AuditLogQueryServiceTest {
                 .thenReturn(java.util.List.of());
         var result = new AuditLogQueryService(jdbc).detail(999L);
         assertThat(result).containsKey("audit").containsEntry("audit", null);
+    }
+
+    @Test
+    void masksSensitiveFieldsRecursivelyBeforeReturningAuditPayload() {
+        Object masked = AuditLogQueryService.maskSensitive(Map.of(
+                "username", "nurse",
+                "Password", "p@ss",
+                "nested", List.of(Map.of("access_token", "abc", "safe", "ok")),
+                "salt", "random"));
+
+        assertThat((Map<Object, Object>) masked)
+                .containsEntry("username", "nurse")
+                .containsEntry("Password", "***")
+                .containsEntry("salt", "***");
+        Map<Object, Object> nested = (Map<Object, Object>) ((List<?>) ((Map<?, ?>) masked).get("nested")).get(0);
+        assertThat(nested).containsEntry("access_token", "***").containsEntry("safe", "ok");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void detailAppliesOperatorDataScope() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        DataScopeService scope = mock(DataScopeService.class);
+        doAnswer(invocation -> {
+            ((StringBuilder) invocation.getArgument(0)).append(" AND u.dept_id = ?");
+            ((List<Object>) invocation.getArgument(1)).add(8L);
+            return null;
+        }).when(scope).appendScope(any(StringBuilder.class), anyList(), eq("u.dept_id"), eq("u.user_id"));
+        when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<Map<String, Object>>>any(), any(Object[].class)))
+                .thenReturn(List.of());
+
+        new AuditLogQueryService(jdbc, scope).detail(1L);
+
+        var sql = ArgumentCaptor.forClass(String.class);
+        var args = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbc).query(sql.capture(), org.mockito.ArgumentMatchers.<RowMapper<Map<String, Object>>>any(), args.capture());
+        assertThat(sql.getValue()).contains("LEFT JOIN sys_user u", "AND u.dept_id = ?", "AND a.audit_id = ?");
+        assertThat(args.getValue()).containsExactly(8L, 1L);
     }
 }

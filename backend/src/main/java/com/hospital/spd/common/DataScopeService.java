@@ -54,6 +54,24 @@ public class DataScopeService {
         }
     }
 
+    /**
+     * Adds a fail-closed scope predicate for legacy tables that only store a department name.
+     * A null or unknown department is hidden from restricted operators.
+     */
+    public void appendDepartmentNameScope(StringBuilder where, List<Object> args, String deptNameColumn) {
+        OperatorContext operator = operatorContextProvider.current();
+        if (operator.canViewAllData()) return;
+        StringBuilder exists = new StringBuilder("""
+                 AND EXISTS (SELECT 1 FROM sys_dept scope_d
+                              WHERE scope_d.deleted = 0 AND scope_d.status = 1
+                                AND scope_d.dept_name = """).append(deptNameColumn);
+        List<Object> scopeArgs = new ArrayList<>();
+        appendScope(exists, scopeArgs, "scope_d.dept_id", null, true, false);
+        exists.append(")");
+        where.append(exists);
+        args.addAll(scopeArgs);
+    }
+
     private static void addPredicate(List<String> predicates, List<Object> args, OperatorContext operator,
                                      int scope, String deptColumn, String ownerColumn,
                                      boolean selfUsesDepartment, boolean ownerRequiresDepartment) {

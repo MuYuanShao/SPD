@@ -215,9 +215,9 @@ export async function createStocktaking(payload: { warehouseName: string; system
  * @param stocktakingNo - 盘点编号
  * @returns 审批后的盘点状态
  */
-export async function approveStocktaking(stocktakingNo: string) {
+export async function approveStocktaking(stocktakingNo: string, round: number) {
   return putData<{ stocktakingNo: string; status: string }>(
-    `/inventory/stocktaking/${stocktakingNo}/approve`
+    `/inventory/stocktaking/${stocktakingNo}/approve?round=${round}`
   )
 }
 
@@ -229,7 +229,25 @@ export async function fetchStocktakingList(params: Record<string, string> = {}) 
   return getData<PageResult<Record<string, unknown>>>('/inventory/stocktaking', { params })
 }
 
+export function rejectStocktaking(no: string, round: number, reason: string) {
+  return putData<{ status: string }>(`/inventory/stocktaking/${no}/reject?round=${round}`, { reason })
+}
+
+export interface StocktakingScan {
+  itemId: number
+  code: string
+  quantity: number
+}
+
+export function scanStocktaking(no: string, code: string, round: number) {
+  return postData<StocktakingScan & { actualQty: number }>(`/inventory/stocktaking/${no}/scan`, { code, round })
+}
+
 export interface StocktakingSheetItem {
+  scanMode?: 'manual' | 'high' | 'quota'
+  status?: string
+  reviewRound?: number
+  rejectionReason?: string
   itemId: number
   productCode: string
   productName: string
@@ -241,38 +259,55 @@ export interface StocktakingSheetItem {
   diffQty: number | null
 }
 
+export interface StocktakingOptions {
+  departments: Array<{ deptId: number; deptName: string; deptCode: string }>
+  warehouses: Array<{
+    warehouseId: number
+    warehouseName: string
+    warehouseCode: string
+    departmentBound: number
+    deptId?: number
+  }>
+}
+
+export function fetchStocktakingOptions() {
+  return getData<StocktakingOptions>('/inventory/stocktaking/options')
+}
+
 /**
  * 新增盘点表：按所选商品范围（高值/可收费/不可收费/定数包）生成盘点明细。
  */
 export async function createStocktakingSheet(payload: {
-  warehouseName: string
-  deptName?: string
+  warehouseId: number
+  deptId?: number
   scopes: string[]
+  includeZeroStock: boolean
 }) {
   return postData<{ stocktakingNo: string; rowCount: number }>('/inventory/stocktaking/sheets', payload)
 }
 
 export async function previewStocktakingSheet(payload: {
-  warehouseName: string
-  deptName?: string
+  warehouseId: number
+  deptId?: number
   scopes: string[]
+  includeZeroStock: boolean
 }) {
   return postData<{ rows: StocktakingSheetItem[] }>('/inventory/stocktaking/sheets/preview', payload)
 }
 
 /**
- * 盘点表明细（商品、库存数量、盘点数量；差异 = 库存 - 盘点）。
+ * 盘点表明细（商品、库存数量、盘点数量；差异 = 盘点 - 库存）。
  */
 export async function fetchStocktakingItems(stocktakingNo: string) {
-  return getData<{ rows: StocktakingSheetItem[] }>(`/inventory/stocktaking/${stocktakingNo}/items`)
+  return getData<{ rows: StocktakingSheetItem[]; scans: StocktakingScan[] }>(`/inventory/stocktaking/${stocktakingNo}/items`)
 }
 
 /**
  * 保存盘点数量（写入实盘数量并计算差异）。
  */
-export async function updateStocktakingItems(stocktakingNo: string, items: Array<{ itemId: number; actualQty: number }>) {
+export async function updateStocktakingItems(stocktakingNo: string, items: Array<{ itemId: number; actualQty: number | null }>, action: 'items' | 'submit') {
   return putData<{ stocktakingNo: string; updatedRows: number }>(
-    `/inventory/stocktaking/${stocktakingNo}/items`,
+    `/inventory/stocktaking/${stocktakingNo}/${action}`,
     { items }
   )
 }

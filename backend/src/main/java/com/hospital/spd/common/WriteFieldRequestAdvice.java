@@ -58,6 +58,11 @@ public class WriteFieldRequestAdvice extends RequestBodyAdviceAdapter {
                         String field = context.getCurrentName();
                         if (textFields.contains(field)) continue;
                     }
+                    if (context.inObject() && context.getParent().inObject() && context.getParent().getParent().inRoot()
+                            && "additionalFields".equals(context.getParent().getCurrentName())
+                            && textFields.contains("productName")
+                            && com.hospital.spd.system.service.InsuranceDictionaryService.KEYS.contains(context.getCurrentName()))
+                        continue; // Exact dictionary values are checked at submission.
                     WriteFieldWhitespace.requireValid(parser.getText());
                 }
             }
@@ -83,6 +88,7 @@ public class WriteFieldRequestAdvice extends RequestBodyAdviceAdapter {
             };
         }
         if ("PUT".equals(method)) {
+            if (path.matches("/system/field-options/insurance/batches/[0-9]+/activate")) return Set.of("review");
             if (path.startsWith("/print-templates/")) return PRINT_TEMPLATE_TEXT_FIELDS;
             if (path.matches("/pending-product-applications/[^/]+/(update|resubmit)")) return APPLICATION_TEXT_FIELDS;
             if (path.matches("/master-data/hospital-products/[^/]+")) return CATALOG_TEXT_FIELDS;

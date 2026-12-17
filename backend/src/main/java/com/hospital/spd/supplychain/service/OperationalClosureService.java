@@ -322,8 +322,8 @@ public class OperationalClosureService {
         return highValueModule.highValueCharge(body);
     }
 
-    @Transactional
     public Map<String, Object> receiveHighValueBillingCallback(HighValueBillingCallbackRequest request) {
+        // The module owns the READ_COMMITTED transaction; an outer transaction here would pin REPEATABLE READ.
         return highValueModule.receiveBillingCallback(request.toCompatibilityMap());
     }
 

@@ -1,7 +1,9 @@
 package com.hospital.spd.supplychain.service;
 
+import com.hospital.spd.common.DataScopeService;
 import com.hospital.spd.common.PageRequest;
 import com.hospital.spd.common.PageResponse;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -20,9 +22,16 @@ import static com.hospital.spd.common.SqlHelper.appendLike;
 public class UdiTraceabilityService {
 
     private final JdbcTemplate jdbcTemplate;
+    private final DataScopeService dataScope;
 
     public UdiTraceabilityService(JdbcTemplate jdbcTemplate) {
+        this(jdbcTemplate, null);
+    }
+
+    @Autowired
+    public UdiTraceabilityService(JdbcTemplate jdbcTemplate, DataScopeService dataScope) {
         this.jdbcTemplate = jdbcTemplate;
+        this.dataScope = dataScope;
     }
 
     public Map<String, Object> summary(Map<String, String> params) {
@@ -154,6 +163,18 @@ public class UdiTraceabilityService {
 
     private Map<String, Object> findRecord(String code) {
         try {
+            List<Object> args = new ArrayList<>();
+            StringBuilder where = new StringBuilder(" WHERE 1 = 1");
+            appendDataScope(where, args);
+            where.append("""
+                     AND (tc.unique_code = ? OR tc.udi_code = ? OR tc.package_label_no = ?)
+                    """);
+            args.add(code);
+            args.add(code);
+            args.add(code);
+            args.add(code);
+            args.add(code);
+            args.add(code);
             return jdbcTemplate.queryForMap("""
                     SELECT tc.trace_code_id AS traceCodeId,
                            tc.udi_code AS udiCode,
@@ -184,9 +205,15 @@ public class UdiTraceabilityService {
                            DATE_FORMAT(tc.create_time, '%Y-%m-%d %H:%i:%s') AS createTime,
                            DATE_FORMAT(tc.update_time, '%Y-%m-%d %H:%i:%s') AS updateTime
                       FROM udi_trace_code tc
-                     WHERE tc.unique_code = ? OR tc.udi_code = ? OR tc.package_label_no = ?
+                    """ + where + """
+                     ORDER BY CASE
+                                WHEN tc.unique_code = ? THEN 0
+                                WHEN tc.udi_code = ? THEN 1
+                                WHEN tc.package_label_no = ? THEN 2
+                                ELSE 3
+                              END, tc.trace_code_id
                      LIMIT 1
-                    """, code, code, code);
+                    """, args.toArray());
         } catch (EmptyResultDataAccessException ex) {
             throw new IllegalArgumentException("追溯码不存在");
         }
@@ -211,10 +238,11 @@ public class UdiTraceabilityService {
             args.add(like);
             args.add(like);
         }
-        appendLike(where, args, "tc.trace_scope", params.get("traceScope"));
-        appendLike(where, args, "tc.current_status", params.get("status"));
-        appendLike(where, args, "tc.current_department", params.get("department"));
-        appendLike(where, args, "tc.batch_no", params.get("batchNo"));
+        appendDataScope(where, args);
+        appendExact(where, args, "tc.trace_scope", params.get("traceScope"));
+        appendExact(where, args, "tc.current_status", params.get("status"));
+        appendExact(where, args, "tc.current_department", params.get("department"));
+        appendExact(where, args, "tc.batch_no", params.get("batchNo"));
 
         String eventType = params.get("eventType");
         if (eventType != null && !eventType.isBlank()) {
@@ -228,5 +256,15 @@ public class UdiTraceabilityService {
             args.add(eventType.trim());
         }
         return where;
+    }
+
+    private void appendDataScope(StringBuilder where, List<Object> args) {
+        if (dataScope != null) dataScope.appendDepartmentNameScope(where, args, "tc.current_department");
+    }
+
+    private static void appendExact(StringBuilder where, List<Object> args, String column, String value) {
+        if (value == null || value.isBlank()) return;
+        where.append(" AND ").append(column).append(" = ?");
+        args.add(value.trim());
     }
 }

@@ -507,35 +507,24 @@ class OperationalClosureServiceTest {
     // ==================== uploadPda() ====================
 
     @Test
-    @DisplayName("上传 PDA 离线记录——成功重放")
-    void shouldUploadPdaSuccessfully() {
+    @DisplayName("上传 PDA 离线记录——未实现时拒绝，不伪造成功")
+    void shouldRejectPdaUploadWhenReplayIsUnavailable() {
         Map<String, Object> body = Map.of(
                 "deviceNo", "PDA-002",
                 "operationType", "delivery_sign"
         );
 
-        when(support.nextNo(eq("PDA"), eq("pda_offline_record"), eq("record_no")))
-                .thenReturn("PDA20260601001");
-
-        Map<String, Object> result = service.uploadPda(body);
-
-        assertThat(result)
-                .containsEntry("recordNo", "PDA20260601001")
-                .containsEntry("status", "replayed");
+        assertThatThrownBy(() -> service.uploadPda(body))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("离线补传暂未开放");
     }
 
     @Test
-    @DisplayName("上传 PDA 离线记录——使用默认参数")
-    void shouldUploadPdaWithDefaults() {
-        when(support.nextNo(eq("PDA"), eq("pda_offline_record"), eq("record_no")))
-                .thenReturn("PDA20260601002");
-
-        Map<String, Object> result = service.uploadPda(Map.of());
-
-        assertThat(result)
-                .containsEntry("recordNo", "PDA20260601001")
-                .containsEntry("status", "replayed");
-        // verify defaults: deviceNo="PDA-001", operationType="delivery_sign"
+    @DisplayName("上传 PDA 离线记录——空参数同样明确拒绝")
+    void shouldRejectPdaUploadWithEmptyBody() {
+        assertThatThrownBy(() -> service.uploadPda(Map.of()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("离线补传暂未开放");
     }
 
     // ==================== coldChainException() ====================
@@ -553,6 +542,8 @@ class OperationalClosureServiceTest {
         when(jdbcTemplate.queryForMap(contains("FROM product WHERE product_code = ?"), anyString()))
                 .thenReturn(Map.of("productId", 100L, "productCode", "PC001",
                         "productName", "疫苗"));
+        when(jdbcTemplate.queryForList(contains("SELECT warehouse_id FROM warehouse WHERE"), eq(Long.class), any(Object[].class)))
+                .thenReturn(List.of(10L));
 
         when(support.nextNo(eq("LL"), eq("cold_chain_exception"), eq("event_no")))
                 .thenReturn("LL20260601001");

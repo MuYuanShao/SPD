@@ -60,6 +60,14 @@ class WriteFieldRequestAdviceTest {
             mvc.perform(post("/fields").contentType("application/json").content("{\n \"name\": \"ab\"\n}"))
                     .andExpect(jsonPath("$.code").value(0));
             mvc.perform(get("/fields").param("name", "a b")).andExpect(jsonPath("$.code").value(0));
+            mvc.perform(post("/pending-product-applications").contentType("application/json")
+                            .content("""
+                                    {"additionalFields":{"insuranceSpec":"A B"}}
+                                    """)).andExpect(jsonPath("$.code").value(0));
+            mvc.perform(post("/pending-product-applications").contentType("application/json")
+                            .content("""
+                                    {"additionalFields":{"other":"A B"}}
+                                    """)).andExpect(jsonPath("$.code").value(400));
             String template = """
                     {"templateCode":"label-a","templateName":"Label A","fieldsJson":"Printed by SPD","remark":"Line 1\\nLine 2"}
                     """;

@@ -6,34 +6,16 @@ import org.springframework.stereotype.Service;
 
 import java.util.Map;
 
-import static com.hospital.spd.common.service.DocumentKind.PDA_OFFLINE_RECORD;
-
 /**
- * Owns PDA offline upload replay inside Operational Closure.
+ * PDA 离线重放尚未实现。保留 bean 与入口用于返回明确业务提示，禁止伪造成功记录。
  */
 @Service
 public class OperationalPdaModule {
 
-    private final JdbcTemplate jdbcTemplate;
-    private final SupplyChainSupport support;
-
     public OperationalPdaModule(JdbcTemplate jdbcTemplate, SupplyChainSupport support) {
-        this.jdbcTemplate = jdbcTemplate;
-        this.support = support;
     }
 
     public Map<String, Object> uploadPda(Map<String, Object> body) {
-        String recordNo = support.nextNo(PDA_OFFLINE_RECORD);
-        jdbcTemplate.update("""
-                INSERT INTO pda_offline_record (record_no, device_no, operation_type, payload, status)
-                VALUES (?, ?, ?, CAST(? AS JSON), 'replayed')
-                """, recordNo, text(body, "deviceNo", "PDA-001"), text(body, "operationType", "delivery_sign"),
-                "{\"source\":\"offline\",\"result\":\"replayed\"}");
-        return Map.of("recordNo", recordNo, "status", "replayed");
-    }
-
-    private static String text(Map<String, Object> body, String key, String fallback) {
-        Object value = body.get(key);
-        return value == null || String.valueOf(value).isBlank() ? fallback : String.valueOf(value).trim();
+        throw new IllegalArgumentException("PDA 离线补传暂未开放：当前版本不会重放离线请求，请在网络可用时直接办理业务");
     }
 }

@@ -8,6 +8,7 @@ import com.hospital.spd.masterdata.PendingProductApplicationRow;
 import com.hospital.spd.masterdata.PendingProductApprovalActionRequest;
 import com.hospital.spd.masterdata.PendingProductChangeItem;
 import com.hospital.spd.masterdata.PendingProductTypeCount;
+import com.hospital.spd.system.service.InsuranceDictionaryService;
 import com.hospital.spd.common.PageRequest;
 import com.hospital.spd.common.PageResponse;
 import com.hospital.spd.common.OperatorContext;
@@ -502,7 +503,9 @@ public class ProductApprovalService {
                        COALESCE(p.tender_sub_code,'') AS tenderSubCode, p.is_high_value AS highValue,
                        p.is_cold_chain AS coldChain, p.is_quota_managed AS quotaManaged,
                        p.is_key_monitored AS keyMonitored, COALESCE(p.storage_condition,'') AS storageCondition,
-                       p.status, p.additional_fields
+                       p.status,
+                       IF(p.medical_insurance_code IS NULL, p.additional_fields,
+                          JSON_SET(COALESCE(p.additional_fields,JSON_OBJECT()), '$.medicalInsuranceCode',p.medical_insurance_code)) AS additional_fields
                   FROM product p LEFT JOIN manufacturer m ON m.manufacturer_id = p.manufacturer_id
                   LEFT JOIN supplier s ON s.supplier_id = p.supplier_id
                  WHERE p.product_code = ? AND p.deleted = 0
@@ -707,6 +710,8 @@ public class ProductApprovalService {
             if (routeStep != null) catalogApprovalRouteService.terminate(
                     applicationId, approvalRound, currentStepOrder, "returned");
         } else if ("approve".equals(action)) {
+            if (List.of("新品准入", "信息变更").contains(detail.applicationType()))
+                InsuranceDictionaryService.validate(jdbcTemplate, detail.additionalFields());
             ConfiguredApprovalStep currentStep = routeStep == null
                     ? approvalSteps.stream().filter(step -> step.stepOrder() == currentStepOrder).findFirst()
                         .orElse(new ConfiguredApprovalStep(currentStepOrder, "审批"))
@@ -805,6 +810,9 @@ public class ProductApprovalService {
         com.hospital.spd.common.QuantityRules.positive(defaultDecimal(request.conversionRate(), BigDecimal.ONE), "中包装数量");
         com.hospital.spd.common.QuantityRules.positive(defaultDecimal(request.purchasePackageQty(), BigDecimal.ONE), "采购包装数量");
         String applicationType = normalizeApplicationType(request.applicationType());
+        if (List.of("新品准入", "信息变更").contains(applicationType)
+                && (request.additionalFields() == null || !request.additionalFields().containsKey(InsuranceDictionaryService.BATCH)))
+            InsuranceDictionaryService.validate(jdbcTemplate, detail.additionalFields());
         snapshotService.validateEdit(detail, request, applicationType);
         String productCode = resolveProductCode(request, applicationType, applicationNo);
         if ("新品准入".equals(applicationType)) {
@@ -964,6 +972,9 @@ public class ProductApprovalService {
         com.hospital.spd.common.QuantityRules.positive(defaultDecimal(request.conversionRate(), BigDecimal.ONE), "中包装数量");
         com.hospital.spd.common.QuantityRules.positive(defaultDecimal(request.purchasePackageQty(), BigDecimal.ONE), "采购包装数量");
         String applicationType = normalizeApplicationType(request.applicationType());
+        if (List.of("新品准入", "信息变更").contains(applicationType)
+                && (request.additionalFields() == null || !request.additionalFields().containsKey(InsuranceDictionaryService.BATCH)))
+            InsuranceDictionaryService.validate(jdbcTemplate, detail.additionalFields());
         snapshotService.validateEdit(detail, request, applicationType);
         String productCode = resolveProductCode(request, applicationType, applicationNo);
         if("新品准入".equals(applicationType)) validateNoExistingCatalogMatch(request, applicationNo);
@@ -1287,7 +1298,9 @@ public class ProductApprovalService {
                        p.is_volume_based, p.is_centralized_procurement, p.is_domestic,
                        p.contract_code, p.first_category, p.second_category, p.third_category,
                        p.is_chargeable, p.tender_sub_code, p.is_high_value, p.is_cold_chain,
-                       p.is_quota_managed, p.is_key_monitored, p.storage_condition, p.additional_fields
+                       p.is_quota_managed, p.is_key_monitored, p.storage_condition,
+                       IF(p.medical_insurance_code IS NULL, p.additional_fields,
+                          JSON_SET(COALESCE(p.additional_fields,JSON_OBJECT()), '$.medicalInsuranceCode',p.medical_insurance_code)) AS additional_fields
                   FROM product p
                   LEFT JOIN manufacturer m ON m.manufacturer_id = p.manufacturer_id
                   LEFT JOIN supplier s ON s.supplier_id = p.supplier_id
@@ -1403,6 +1416,12 @@ public class ProductApprovalService {
             }
         } else {
             writeFullCatalogProduct(applicationNo);
+            jdbcTemplate.update("""
+                    UPDATE product p JOIN pending_product_application a ON a.product_code=p.product_code
+                       SET p.medical_insurance_code=NULLIF(JSON_UNQUOTE(JSON_EXTRACT(a.additional_fields,'$.medicalInsuranceCode')),'')
+                     WHERE a.application_no=? AND p.deleted=0
+                       AND JSON_CONTAINS_PATH(a.additional_fields,'one','$.medicalInsuranceCode')
+                    """, applicationNo);
         }
         retireMcpLicenseAttachments(applicationNo);
         jdbcTemplate.update("""
@@ -1553,6 +1572,9 @@ public class ProductApprovalService {
                        OR JSON_EXTRACT(JSON_OBJECT('value', p.generic_name), '$.value') <=> JSON_EXTRACT(a.product_snapshot, '$.genericName'))
                      AND (NOT JSON_CONTAINS_PATH(a.product_snapshot, 'one', '$.aliasName')
                        OR JSON_EXTRACT(JSON_OBJECT('value', p.alias_name), '$.value') <=> JSON_EXTRACT(a.product_snapshot, '$.aliasName'))
+                     AND (NOT JSON_CONTAINS_PATH(a.product_snapshot,'one','$.before.medical_insurance_code')
+                       OR JSON_EXTRACT(JSON_OBJECT('value',p.medical_insurance_code),'$.value')
+                          <=> JSON_EXTRACT(a.product_snapshot,'$.before.medical_insurance_code'))
                      AND (a.additional_fields IS NULL
                        OR p.additional_fields <=> CASE
                          WHEN JSON_TYPE(JSON_EXTRACT(a.product_snapshot, '$.before.additional_fields')) = 'STRING'

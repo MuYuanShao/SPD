@@ -108,13 +108,7 @@ public class OperationalRiskModule {
         new QuotaPackagePricingService(jdbcTemplate).lockProduct(productId);
         List<Map<String, Object>> candidates = recallInventoryRows(productId, scope, warehouseName, batchNo);
         if (candidates.isEmpty()) throw new IllegalArgumentException("所选范围内没有该商品批号的可召回库存");
-        Map<String, Object> primary = recall ? jdbcTemplate.queryForMap("""
-                SELECT warehouse_id AS warehouseId, warehouse_name AS warehouseName
-                  FROM warehouse
-                 WHERE deleted = 0 AND status = 1
-                   AND (warehouse_type LIKE '%一级%' OR warehouse_type LIKE '%中心%')
-                 ORDER BY warehouse_id LIMIT 1
-                """) : candidates.get(0);
+        Map<String, Object> primary = recall ? findRecallDestination() : candidates.get(0);
         Long primaryWarehouseId = ((Number) primary.get("warehouseId")).longValue();
         String primaryWarehouseName = String.valueOf(primary.get("warehouseName"));
         if (recall) {
@@ -296,6 +290,7 @@ public class OperationalRiskModule {
         List<Object> args = new ArrayList<>();
         args.add(productId);
         StringBuilder where = new StringBuilder(" WHERE stock.product_id = ? AND stock.total_qty > 0");
+        dataScope.appendScope(where, args, "w.dept_id", null);
         switch (scope) {
             case "primary" -> where.append(" AND (w.warehouse_type LIKE '%一级%' OR w.warehouse_type LIKE '%中心%')");
             case "secondary" -> where.append(" AND w.warehouse_type LIKE '%二级%'");
@@ -325,9 +320,17 @@ public class OperationalRiskModule {
                            SUM(package_qty) AS package_qty, SUM(loose_qty + package_qty) AS total_qty
                       FROM (
                         SELECT bal.warehouse_id, bal.product_id, bal.batch_id,
-                               GREATEST(SUM(bal.available_qty + bal.locked_qty) - COALESCE(signed_pkg.package_qty, 0), 0) AS loose_qty,
+                               GREATEST(SUM(bal.available_qty + bal.locked_qty) - COALESCE(signed_pkg.package_qty, 0)
+                                 - COALESCE(return_locked.return_qty, 0), 0) AS loose_qty,
                                CAST(0 AS DECIMAL(18,4)) AS package_qty
                           FROM inventory_balance bal
+                          LEFT JOIN (
+                            SELECT ri.balance_id, SUM(ri.quantity) AS return_qty
+                              FROM stock_return_item ri
+                              JOIN stock_return_order ro ON ro.return_id = ri.return_id
+                             WHERE ro.status IN ('pending_confirm', 'pending_finance') AND ri.balance_id IS NOT NULL
+                             GROUP BY ri.balance_id
+                          ) return_locked ON return_locked.balance_id = bal.balance_id
                           LEFT JOIN (
                             SELECT qpl.warehouse_id, qpl.product_id, src.batch_id, SUM(src.source_qty) AS package_qty
                               FROM quota_package_label qpl
@@ -337,7 +340,7 @@ public class OperationalRiskModule {
                           ) signed_pkg ON signed_pkg.warehouse_id = bal.warehouse_id
                             AND signed_pkg.product_id = bal.product_id AND signed_pkg.batch_id = bal.batch_id
                          WHERE bal.location_id IS NULL AND (bal.available_qty > 0 OR bal.locked_qty > 0)
-                         GROUP BY bal.warehouse_id, bal.product_id, bal.batch_id, signed_pkg.package_qty
+                         GROUP BY bal.warehouse_id, bal.product_id, bal.batch_id, signed_pkg.package_qty, return_locked.return_qty
                         UNION ALL
                         SELECT qpl.warehouse_id, qpl.product_id, src.batch_id,
                                CAST(0 AS DECIMAL(18,4)) AS loose_qty, SUM(src.source_qty) AS package_qty
@@ -451,7 +454,8 @@ public class OperationalRiskModule {
                   JOIN inventory_batch batch ON batch.batch_id = trace.batch_id
                   JOIN udi_trace_code code ON code.trace_code_id = trace.trace_code_id AND code.trace_scope = 'high_value'
                  WHERE trace.current_warehouse_id = ? AND trace.batch_id = ? AND batch.product_id = ?
-                   AND trace.lifecycle_status NOT IN ('consumed', 'settled', 'void', 'cancelled', 'isolated', 'recall_in_transit')
+                   AND trace.lifecycle_status NOT IN ('consumed', 'settled', 'void', 'cancelled', 'isolated', 'recall_in_transit',
+                                                      'return_reserved', 'bound_deducted', 'bound_settled')
                  ORDER BY trace.trace_code_id FOR UPDATE
                 """, Long.class, sourceWarehouse, batchId, productId);
         String status = recall ? "recall_in_transit" : "isolated";
@@ -520,10 +524,30 @@ public class OperationalRiskModule {
     }
 
     private Long findWarehouseId(String warehouseName) {
-        return jdbcTemplate.queryForObject("""
-                SELECT warehouse_id FROM warehouse
-                 WHERE warehouse_name = ? AND deleted = 0 AND status = 1
-                """, Long.class, warehouseName);
+        StringBuilder where = new StringBuilder(" WHERE warehouse_name = ? AND deleted = 0 AND status = 1");
+        List<Object> args = new ArrayList<>();
+        args.add(warehouseName);
+        dataScope.appendScope(where, args, "dept_id", null);
+        List<Long> ids = jdbcTemplate.queryForList("SELECT warehouse_id FROM warehouse" + where + " LIMIT 1", Long.class, args.toArray());
+        if (ids.isEmpty()) throw new AccessDeniedException("库房不存在或超出当前操作人的数据范围");
+        return ids.get(0);
+    }
+
+    private Map<String, Object> findRecallDestination() {
+        StringBuilder where = new StringBuilder(" WHERE 1 = 1");
+        List<Object> args = new ArrayList<>();
+        dataScope.appendScope(where, args, "dept_id", null);
+        where.append("""
+                 AND deleted = 0 AND status = 1
+                 AND (warehouse_type LIKE '%一级%' OR warehouse_type LIKE '%中心%')
+                 ORDER BY warehouse_id LIMIT 1
+                """);
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
+                SELECT warehouse_id AS warehouseId, warehouse_name AS warehouseName
+                  FROM warehouse
+                """ + where, args.toArray());
+        if (rows.isEmpty()) throw new AccessDeniedException("当前数据范围内没有可用的中心库");
+        return rows.get(0);
     }
 
     private static String requireText(Map<String, Object> body, String key) {

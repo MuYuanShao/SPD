@@ -75,6 +75,9 @@ public class RbacAuthorizationService {
 
     /** A requisition menu grants reads only. Keep explicit legacy read grants and their role scopes. */
     public static List<String> acceptedGrants(String permission) {
+        if ("insurance-dictionary:read".equals(permission))
+            return List.of("hospital-product-catalog", "pending-product-catalog", "field-option-management",
+                    "hospital-product-catalog:write", "pending-product-catalog:write", "field-option-management:write");
         if ("department-requisition:read".equals(permission)) {
             return List.of(permission, "department-requisition");
         }
@@ -125,6 +128,7 @@ public class RbacAuthorizationService {
 
     private static String requiredPermission(String method, String path) {
         String verb = method == null ? "GET" : method.toUpperCase(Locale.ROOT);
+        if ("GET".equals(verb) && path.equals("/system/field-options/insurance/options")) return "insurance-dictionary:read";
         if (path.equals("/master-data/warehouses/supply-grants") || path.startsWith("/master-data/warehouses/supply-grants/")) {
             return "warehouse-location-management:authorize";
         }

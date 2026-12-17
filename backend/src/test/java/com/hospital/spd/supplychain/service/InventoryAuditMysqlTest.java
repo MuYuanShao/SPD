@@ -74,7 +74,10 @@ class InventoryAuditMysqlTest {
     @Test void zeroBalanceCatalogProductCanBeCounted() {
         jdbc.update("UPDATE inventory_balance SET available_qty = 0, locked_qty = 0 WHERE batch_id = ?", batchId);
         jdbc.update("INSERT INTO warehouse_product_binding (warehouse_id, product_id) VALUES (?, ?)", warehouseId, productId);
-        var preview = inventory.previewStocktakingSheet(new com.hospital.spd.supplychain.StocktakingSheetRequest(code, null, java.util.List.of("nonChargeable")));
+        var scopes = java.util.List.of("nonChargeable");
+        var filtered = inventory.previewStocktakingSheet(new com.hospital.spd.supplychain.StocktakingSheetRequest(warehouseId, null, scopes, false));
+        assertThat((java.util.List<?>) filtered.get("rows")).isEmpty();
+        var preview = inventory.previewStocktakingSheet(new com.hospital.spd.supplychain.StocktakingSheetRequest(warehouseId, null, scopes, true));
         assertThat((java.util.List<?>) preview.get("rows")).hasSize(1);
     }
 

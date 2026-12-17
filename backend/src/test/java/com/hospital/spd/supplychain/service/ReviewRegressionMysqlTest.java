@@ -58,9 +58,11 @@ class ReviewRegressionMysqlTest {
         jdbc.execute("CREATE TABLE inventory_batch(batch_id BIGINT PRIMARY KEY,system_batch_no VARCHAR(30)) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE inventory_balance(balance_id BIGINT PRIMARY KEY,warehouse_id BIGINT,product_id BIGINT,batch_id BIGINT,available_qty DECIMAL(18,4),locked_qty DECIMAL(18,4) DEFAULT 0) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE inventory_event(event_id BIGINT PRIMARY KEY,warehouse_id BIGINT,product_id BIGINT) ENGINE=InnoDB");
-        jdbc.execute("CREATE TABLE inventory_stocktaking(stocktaking_id BIGINT AUTO_INCREMENT PRIMARY KEY,stocktaking_no VARCHAR(40),warehouse_id BIGINT,stocktaking_type VARCHAR(30),status VARCHAR(30),reason VARCHAR(100)) ENGINE=InnoDB");
+        jdbc.execute("CREATE TABLE inventory_stocktaking(stocktaking_id BIGINT AUTO_INCREMENT PRIMARY KEY,stocktaking_no VARCHAR(40),warehouse_id BIGINT,stocktaking_type VARCHAR(30),review_round INT DEFAULT 1,status VARCHAR(30),reason VARCHAR(100)) ENGINE=InnoDB");
         jdbc.execute("CREATE TABLE inventory_stocktaking_item(item_id BIGINT AUTO_INCREMENT PRIMARY KEY,stocktaking_id BIGINT,balance_id BIGINT,product_id BIGINT,batch_id BIGINT,system_qty DECIMAL(18,4),actual_qty DECIMAL(18,4),diff_qty DECIMAL(18,4),diff_reason VARCHAR(100),snapshot_event_id BIGINT) ENGINE=InnoDB");
         jdbc.update("INSERT INTO product VALUES (1,1,1,'unit')");
+        jdbc.execute("ALTER TABLE product ADD is_high_value INT DEFAULT 0, ADD is_quota_managed INT DEFAULT 0");
+        jdbc.execute("ALTER TABLE inventory_stocktaking_item ADD scan_mode VARCHAR(12) DEFAULT 'manual'");
         jdbc.update("INSERT INTO warehouse VALUES (1,'W1',1)");
         jdbc.update("INSERT INTO inventory_batch VALUES (1,'B1')");
         jdbc.update("INSERT INTO inventory_balance(balance_id,warehouse_id,product_id,batch_id,available_qty) VALUES (1,1,1,1,10)");
@@ -85,7 +87,8 @@ class ReviewRegressionMysqlTest {
         tx.execute(status -> subject.createStocktaking(new com.hospital.spd.supplychain.StocktakingRequest("W1","B1",new java.math.BigDecimal("9"),"count")));
         assertThat(jdbc.queryForObject("SELECT snapshot_event_id FROM inventory_stocktaking_item", Long.class)).isEqualTo(1L);
         assertThat(jdbc.queryForObject("SELECT system_qty FROM inventory_stocktaking_item", java.math.BigDecimal.class)).isEqualByComparingTo("10");
-        assertThatThrownBy(() -> tx.execute(status -> subject.approveStocktaking("PD-SNAPSHOT")))
+        jdbc.update("UPDATE inventory_stocktaking SET status='pending'");
+        assertThatThrownBy(() -> tx.execute(status -> subject.approveStocktaking("PD-SNAPSHOT", 1)))
                 .hasMessageContaining("快照");
         assertThat(jdbc.queryForObject("SELECT available_qty FROM inventory_balance", java.math.BigDecimal.class)).isEqualByComparingTo("11");
     }

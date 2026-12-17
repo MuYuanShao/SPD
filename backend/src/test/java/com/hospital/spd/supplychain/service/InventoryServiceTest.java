@@ -3,6 +3,7 @@ package com.hospital.spd.supplychain.service;
 import com.hospital.spd.common.OperatorContext;
 import com.hospital.spd.common.service.DocumentKind;
 import com.hospital.spd.supplychain.StocktakingRequest;
+import com.hospital.spd.supplychain.StocktakingItemsUpdateRequest;
 import com.hospital.spd.supplychain.StocktakingSheetRequest;
 import com.hospital.spd.supplychain.SupplyChainSupport;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,6 +39,39 @@ class InventoryServiceTest {
     @BeforeEach
     void setUp() {
         service = new InventoryService(jdbcTemplate, support);
+    }
+
+    @Test
+    void draftAndOldReviewCannotAdjustStock() {
+        when(jdbcTemplate.queryForMap(anyString(), anyString()))
+                .thenReturn(Map.of("status", "draft"), Map.of("status", "pending", "reviewRound", 2));
+        assertThatThrownBy(() -> service.approveStocktaking("PD", 1)).hasMessageContaining("待复核");
+        assertThatThrownBy(() -> service.approveStocktaking("PD", 1)).hasMessageContaining("轮次");
+        verifyNoInteractions(support);
+    }
+
+    @Test
+    void rejectReturnsToDraftWithoutAdjustingStock() {
+        when(jdbcTemplate.queryForMap(anyString(), anyString()))
+                .thenReturn(Map.of("status", "pending", "reviewRound", 1, "stocktakingId", 2L));
+        when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
+        assertThat(service.rejectStocktaking("PD", 1, "请重盘")).containsEntry("status", "draft");
+        verify(jdbcTemplate).update(contains("review_round + 1"), eq("请重盘"), eq("PD"));
+        verify(support).writeAudit(eq("inventory"), eq("reject_stocktaking"), eq(2L), eq("PD"), anyString());
+        verifyNoMoreInteractions(support);
+    }
+
+    @Test
+    void submitRequiresAllCountsAndAcceptsZero() {
+        var blank = new StocktakingItemsUpdateRequest(List.of(new StocktakingItemsUpdateRequest.Item(1L, null)));
+        assertThatThrownBy(() -> service.submitStocktaking("PD", blank)).hasMessageContaining("全部");
+        when(jdbcTemplate.queryForMap(anyString(), anyString()))
+                .thenReturn(Map.of("status", "draft", "reviewRound", 1), Map.of("stocktakingId", 2L, "itemCount", 1));
+        when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
+        var counted = new StocktakingItemsUpdateRequest(List.of(new StocktakingItemsUpdateRequest.Item(1L, BigDecimal.ZERO)));
+        assertThat(service.submitStocktaking("PD", counted)).containsEntry("status", "pending");
+        verify(support).writeAudit(eq("inventory"), eq("submit_stocktaking"), eq(2L), eq("PD"), anyString());
+        verifyNoMoreInteractions(support);
     }
 
     @Test
@@ -82,27 +116,27 @@ class InventoryServiceTest {
     @Test
     void refusesStaleSnapshotEvenWhenTheBalanceRemainsNonNegative() {
         when(jdbcTemplate.queryForMap(contains("FROM inventory_stocktaking"), eq("PD-STALE")))
-                .thenReturn(Map.of("stocktakingId", 301L, "warehouseId", 10L, "status", "draft"));
+                .thenReturn(Map.of("stocktakingId", 301L, "warehouseId", 10L, "status", "pending", "reviewRound", 1));
         when(jdbcTemplate.queryForList(contains("FROM inventory_stocktaking_item"), eq(301L)))
                 .thenReturn(List.of(Map.of("productId", 20L, "balanceId", 1L, "batchId", 30L,
                         "actualQty", new BigDecimal("9"), "diffQty", new BigDecimal("-1"), "snapshotEventId", 5L)));
         when(jdbcTemplate.queryForList(contains("SELECT balance_id FROM inventory_balance"), eq(10L), eq(20L))).thenReturn(List.of());
         when(jdbcTemplate.queryForList(contains("SELECT event_id FROM inventory_event"), eq(Long.class), eq(10L), eq(20L)))
                 .thenReturn(List.of(6L));
-        assertThatThrownBy(() -> service.approveStocktaking("PD-STALE")).hasMessageContaining("快照");
+        assertThatThrownBy(() -> service.approveStocktaking("PD-STALE", 1)).hasMessageContaining("快照");
         verify(support, never()).adjustAvailable(anyLong(), anyLong(), anyLong(), anyLong(), any(), anyString(), anyString(), anyLong(), anyString());
     }
 
     @Test
     void refusesScalarAdjustmentsToProtectedPackageOrUniqueCodeStock() {
         when(jdbcTemplate.queryForMap(contains("FROM inventory_stocktaking"), eq("PD-TRACE")))
-                .thenReturn(Map.of("stocktakingId", 302L, "warehouseId", 10L, "status", "draft"));
+                .thenReturn(Map.of("stocktakingId", 302L, "warehouseId", 10L, "status", "pending", "reviewRound", 1));
         when(jdbcTemplate.queryForList(contains("FROM inventory_stocktaking_item"), eq(302L)))
                 .thenReturn(List.of(Map.of("productId", 20L, "balanceId", 1L, "batchId", 30L,
                         "actualQty", new BigDecimal("9"), "diffQty", new BigDecimal("-1"), "snapshotEventId", 0L)));
         when(jdbcTemplate.queryForObject(contains("EXISTS(SELECT 1 FROM product"), eq(Long.class), any(Object[].class)))
                 .thenReturn(1L);
-        assertThatThrownBy(() -> service.approveStocktaking("PD-TRACE")).hasMessageContaining("不能直接");
+        assertThatThrownBy(() -> service.approveStocktaking("PD-TRACE", 1)).hasMessageContaining("不能直接");
         verify(support, never()).adjustAvailable(anyLong(), anyLong(), anyLong(), anyLong(), any(), anyString(), anyString(), anyLong(), anyString());
     }
 
@@ -111,10 +145,10 @@ class InventoryServiceTest {
         var approvals = mock(com.hospital.spd.system.service.ApprovalFlowGuard.class);
         var subject = new InventoryService(jdbcTemplate, support, com.hospital.spd.common.OperatorContext::system, approvals);
         when(jdbcTemplate.queryForMap(contains("FROM inventory_stocktaking"), eq("PD-BLANK")))
-                .thenReturn(Map.of("stocktakingId", 303L, "warehouseId", 10L, "status", "draft"));
+                .thenReturn(Map.of("stocktakingId", 303L, "warehouseId", 10L, "status", "pending", "reviewRound", 1));
         when(jdbcTemplate.queryForList(contains("FROM inventory_stocktaking_item"), eq(303L)))
                 .thenReturn(List.of(Map.of("productId", 20L)));
-        assertThatThrownBy(() -> subject.approveStocktaking("PD-BLANK")).hasMessageContaining("实盘数量");
+        assertThatThrownBy(() -> subject.approveStocktaking("PD-BLANK", 1)).hasMessageContaining("实盘数量");
         verifyNoInteractions(approvals);
     }
 
@@ -123,19 +157,42 @@ class InventoryServiceTest {
     @Test
     @DisplayName("选择盘点范围后预览当前库房库存明细")
     void shouldPreviewCurrentWarehouseStockForSelectedScopes() {
-        when(jdbcTemplate.queryForObject(contains("SELECT warehouse_id FROM warehouse"), eq(Long.class), eq("一级库")))
-                .thenReturn(10L);
-        when(jdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(Map.of(
+        when(jdbcTemplate.queryForList(contains("AS departmentBound"), eq(10L)))
+                .thenReturn(List.of(Map.of("departmentBound", 0)));
+        when(jdbcTemplate.queryForList(contains("AS systemQty"), any(Object[].class))).thenReturn(List.of(Map.of(
                 "productId", 1L, "productCode", "P001", "productName", "注射器",
                 "systemQty", BigDecimal.TEN)));
 
         Map<String, Object> result = service.previewStocktakingSheet(
-                new StocktakingSheetRequest("一级库", "手术室", List.of("highValue", "quotaPackage")));
+                new StocktakingSheetRequest(10L, null, List.of("highValue", "quotaPackage"), false));
 
         assertThat((List<?>) result.get("rows")).hasSize(1);
         verify(jdbcTemplate).queryForList(argThat((String sql) -> sql.contains("p.is_high_value = 1")
-                && sql.contains("p.is_quota_managed = 1") && sql.contains("bal.location_id IS NULL")),
+                && sql.contains("p.is_quota_managed = 1") && sql.contains("bal.location_id IS NULL")
+                && sql.contains("HAVING systemQty <> 0")),
                 any(Object[].class));
+    }
+
+    @Test
+    void departmentWarehouseRequiresItsOwnDepartmentId() {
+        when(jdbcTemplate.queryForList(contains("AS departmentBound"), eq(10L)))
+                .thenReturn(List.of(Map.of("departmentBound", 1, "deptId", 17L)));
+        assertThatThrownBy(() -> service.previewStocktakingSheet(
+                new StocktakingSheetRequest(10L, 18L, List.of("highValue"), false)))
+                .hasMessageContaining("不一致");
+        when(jdbcTemplate.queryForList(contains("FROM sys_dept"), eq(17L)))
+                .thenReturn(List.of(Map.of("deptName", "骨科")));
+        service.previewStocktakingSheet(new StocktakingSheetRequest(10L, null, List.of("highValue"), false));
+        verify(jdbcTemplate).queryForList(contains("FROM sys_dept"), eq(17L));
+    }
+
+    @Test
+    void explicitlyIncludeZeroStockInPreview() {
+        when(jdbcTemplate.queryForList(contains("AS departmentBound"), eq(10L)))
+                .thenReturn(List.of(Map.of("departmentBound", 0)));
+        service.previewStocktakingSheet(new StocktakingSheetRequest(10L, null, List.of("highValue"), true));
+        verify(jdbcTemplate).queryForList(argThat((String sql) -> sql.contains("COALESCE(SUM(bal.available_qty), 0)")
+                && !sql.contains("HAVING")), any(Object[].class));
     }
 
     @Nested
@@ -327,7 +384,7 @@ class InventoryServiceTest {
         void shouldApproveStocktakingWithProfit() {
             String stocktakingNo = "PD20260601001";
             when(jdbcTemplate.queryForMap(anyString(), anyString()))
-                    .thenReturn(Map.of("stocktakingId", 200L, "warehouseId", 10L, "status", "draft"));
+                    .thenReturn(Map.of("stocktakingId", 200L, "warehouseId", 10L, "status", "pending", "reviewRound", 1));
             when(jdbcTemplate.queryForList(anyString(), any(Object[].class)))
                     .thenReturn(List.of(
                             Map.of("itemId", 1L, "balanceId", 1L, "productId", 20L,
@@ -336,7 +393,7 @@ class InventoryServiceTest {
                     ));
             when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
 
-            Map<String, Object> result = service.approveStocktaking(stocktakingNo);
+            Map<String, Object> result = service.approveStocktaking(stocktakingNo, 1);
 
             assertThat(result.get("status")).isEqualTo("approved");
             verify(support).adjustAvailable(1L, 10L, 20L, 30L, BigDecimal.valueOf(50),
@@ -349,7 +406,7 @@ class InventoryServiceTest {
         void shouldApproveStocktakingWithLoss() {
             String stocktakingNo = "PD20260601002";
             when(jdbcTemplate.queryForMap(anyString(), anyString()))
-                    .thenReturn(Map.of("stocktakingId", 201L, "warehouseId", 10L, "status", "draft"));
+                    .thenReturn(Map.of("stocktakingId", 201L, "warehouseId", 10L, "status", "pending", "reviewRound", 1));
             when(jdbcTemplate.queryForList(anyString(), any(Object[].class)))
                     .thenReturn(List.of(
                             Map.of("itemId", 2L, "balanceId", 2L, "productId", 21L,
@@ -358,7 +415,7 @@ class InventoryServiceTest {
                     ));
             when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
 
-            Map<String, Object> result = service.approveStocktaking(stocktakingNo);
+            Map<String, Object> result = service.approveStocktaking(stocktakingNo, 1);
 
             assertThat(result.get("status")).isEqualTo("approved");
             verify(support).adjustAvailable(2L, 10L, 21L, 31L, BigDecimal.valueOf(-30),
@@ -371,7 +428,7 @@ class InventoryServiceTest {
         void shouldThrowWhenLossCausesNegativeStock() {
             String stocktakingNo = "PD20260601003";
             when(jdbcTemplate.queryForMap(anyString(), anyString()))
-                    .thenReturn(Map.of("stocktakingId", 202L, "warehouseId", 10L, "status", "draft"));
+                    .thenReturn(Map.of("stocktakingId", 202L, "warehouseId", 10L, "status", "pending", "reviewRound", 1));
             when(jdbcTemplate.queryForList(anyString(), any(Object[].class)))
                     .thenReturn(List.of(
                             Map.of("itemId", 3L, "balanceId", 3L, "productId", 22L,
@@ -382,7 +439,7 @@ class InventoryServiceTest {
                     eq("stocktaking_loss"), eq("inventory_stocktaking"), eq(202L), anyString()))
                     .thenThrow(new IllegalArgumentException("盘亏会形成负库存"));
 
-            assertThatThrownBy(() -> service.approveStocktaking(stocktakingNo))
+            assertThatThrownBy(() -> service.approveStocktaking(stocktakingNo, 1))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("盘亏会形成负库存");
         }
@@ -394,9 +451,9 @@ class InventoryServiceTest {
             when(jdbcTemplate.queryForMap(anyString(), anyString()))
                     .thenReturn(Map.of("stocktakingId", 203L, "warehouseId", 10L, "status", "approved"));
 
-            assertThatThrownBy(() -> service.approveStocktaking(stocktakingNo))
+            assertThatThrownBy(() -> service.approveStocktaking(stocktakingNo, 1))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("stocktaking document has already been processed");
+                    .hasMessageContaining("待复核");
         }
 
         @Test
@@ -406,19 +463,19 @@ class InventoryServiceTest {
             when(jdbcTemplate.queryForMap(anyString(), anyString()))
                     .thenThrow(new EmptyResultDataAccessException(1));
 
-            assertThatThrownBy(() -> service.approveStocktaking(stocktakingNo))
+            assertThatThrownBy(() -> service.approveStocktaking(stocktakingNo, 1))
                     .isInstanceOf(EmptyResultDataAccessException.class);
         }
     }
     @Test
     void rejectsPartiallyCountedSheetBeforeAnyInventoryAdjustment() {
         when(jdbcTemplate.queryForMap(anyString(), anyString()))
-                .thenReturn(Map.of("stocktakingId", 200L, "warehouseId", 10L, "status", "draft"));
+                .thenReturn(Map.of("stocktakingId", 200L, "warehouseId", 10L, "status", "pending", "reviewRound", 1));
         when(jdbcTemplate.queryForList(anyString(), any(Object[].class)))
                 .thenReturn(List.of(Map.of("itemId", 1L, "balanceId", 1L, "productId", 20L,
                         "batchId", 30L, "actualQty", BigDecimal.TEN, "diffQty", BigDecimal.ONE),
                         new java.util.HashMap<>(Map.of("itemId", 2L))));
-        assertThatThrownBy(() -> service.approveStocktaking("PD-INCOMPLETE"))
+        assertThatThrownBy(() -> service.approveStocktaking("PD-INCOMPLETE", 1))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("全部明细");
         org.mockito.Mockito.verifyNoInteractions(support);
     }

@@ -4,6 +4,7 @@ import com.hospital.spd.common.PageRequest;
 import com.hospital.spd.common.PageResponse;
 import com.hospital.spd.common.DataScopeService;
 import com.hospital.spd.common.OperatorContext;
+import com.hospital.spd.common.service.AuditLogService;
 import static com.hospital.spd.common.SqlHelper.*;
 import com.hospital.spd.foundation.*;
 import org.springframework.dao.DuplicateKeyException;
@@ -27,6 +28,7 @@ public class FoundationService {
     private final JdbcTemplate jdbcTemplate;
     private final PasswordEncoder passwordEncoder;
     private final DataScopeService dataScopeService;
+    private final AuditLogService auditLogService;
 
     public FoundationService(JdbcTemplate jdbcTemplate) {
         this(jdbcTemplate, new BCryptPasswordEncoder(), new DataScopeService(OperatorContext::system));
@@ -36,11 +38,17 @@ public class FoundationService {
         this(jdbcTemplate, passwordEncoder, new DataScopeService(OperatorContext::system));
     }
 
-    @Autowired
     public FoundationService(JdbcTemplate jdbcTemplate, PasswordEncoder passwordEncoder, DataScopeService dataScopeService) {
+        this(jdbcTemplate, passwordEncoder, dataScopeService, new AuditLogService(jdbcTemplate));
+    }
+
+    @Autowired
+    public FoundationService(JdbcTemplate jdbcTemplate, PasswordEncoder passwordEncoder, DataScopeService dataScopeService,
+                             AuditLogService auditLogService) {
         this.jdbcTemplate = jdbcTemplate;
         this.passwordEncoder = passwordEncoder;
         this.dataScopeService = dataScopeService;
+        this.auditLogService = auditLogService;
     }
 
     public Map<String, Object> users(String username, String realName, String status, String deptName, Map<String, String> params) {
@@ -102,9 +110,11 @@ public class FoundationService {
         }
         Long userId = jdbcTemplate.queryForObject("SELECT user_id FROM sys_user WHERE username = ?", Long.class, request.username());
         assignUserRoles(userId, request.roleIds());
+        auditLogService.record("user", "create", userId, request.username(), "新增用户（含初始角色）");
         return Map.of("userId", userId);
     }
 
+    @Transactional
     public Map<String, Object> updateUser(Long userId, UserRequest request) {
         validateUser(request, false);
         try {
@@ -119,16 +129,23 @@ public class FoundationService {
             throw new IllegalArgumentException(duplicateUserFieldMessage(ex));
         }
         assignUserRoles(userId, request.roleIds());
+        String bizNo = request.username() == null || request.username().isBlank()
+                ? String.valueOf(userId) : request.username();
+        auditLogService.record("user", "update", userId, bizNo, "修改用户资料与角色");
         return Map.of("updated", 1);
     }
 
+    @Transactional
     public Map<String, Object> deleteUsers(UserIdsRequest request) {
         List<Long> ids = nonEmpty(request.userIds(), "请选择要删除的用户");
         String marks = placeholders(ids.size());
         jdbcTemplate.update("UPDATE sys_user SET deleted = 1 WHERE user_id IN (" + marks + ") AND username <> 'admin'", ids.toArray());
+        auditLogService.record("user", "delete", null, String.join(",", ids.stream().map(String::valueOf).toList()),
+                "批量逻辑删除用户（受保护管理员除外）");
         return Map.of("deleted", ids.size());
     }
 
+    @Transactional
     public Map<String, Object> resetPassword(UserIdsRequest request) {
         List<Long> ids = nonEmpty(request.userIds(), "请选择要重置密码的用户");
         String temporaryPassword = temporaryPassword();
@@ -138,6 +155,8 @@ public class FoundationService {
             args[i + 1] = ids.get(i);
         }
         jdbcTemplate.update("UPDATE sys_user SET password = ?, login_fail_count = 0, lock_time = NULL WHERE user_id IN (" + placeholders(ids.size()) + ")", args);
+        auditLogService.record("user", "reset_password", null, String.join(",", ids.stream().map(String::valueOf).toList()),
+                "批量重置临时密码并解锁；审计不记录密码内容");
         return Map.of("reset", ids.size(), "temporaryPassword", temporaryPassword);
     }
 
@@ -168,6 +187,8 @@ public class FoundationService {
             throw new IllegalArgumentException("请选择用户");
         }
         assignUserRoles(request.userId(), request.roleIds());
+        auditLogService.record("user", "assign_roles", request.userId(), String.valueOf(request.userId()),
+                "更新用户角色关联");
         return Map.of("assigned", true);
     }
 
@@ -213,6 +234,7 @@ public class FoundationService {
         return PageResponse.of(rows, total == null ? 0 : total, pageReq);
     }
 
+    @Transactional
     public Map<String, Object> createRole(RoleRequest request) {
         validateRole(request, true);
         String roleCode = blankDefault(request.roleCode(), generatedRoleCode());
@@ -226,9 +248,11 @@ public class FoundationService {
             throw new IllegalArgumentException("角色编码已存在");
         }
         Long roleId = jdbcTemplate.queryForObject("SELECT role_id FROM sys_role WHERE role_code = ?", Long.class, roleCode);
+        auditLogService.record("role", "create", roleId, roleCode, "新增角色");
         return Map.of("roleId", roleId);
     }
 
+    @Transactional
     public Map<String, Object> updateRole(Long roleId, RoleRequest request) {
         validateRole(request, false);
         jdbcTemplate.update("""
@@ -237,12 +261,16 @@ public class FoundationService {
                  WHERE role_id = ? AND deleted = 0
                 """, request.roleName(), request.description(), nvl(request.dataScope(), 1),
                 nvl(request.status(), 1), nvl(request.sortOrder(), 99), roleId);
+        auditLogService.record("role", "update", roleId, String.valueOf(roleId), "修改角色资料与数据权限等级");
         return Map.of("updated", 1);
     }
 
+    @Transactional
     public Map<String, Object> deleteRoles(RoleIdsRequest request) {
         List<Long> ids = nonEmpty(request.roleIds(), "请选择要删除的角色");
         jdbcTemplate.update("UPDATE sys_role SET deleted = 1 WHERE role_id IN (" + placeholders(ids.size()) + ") AND role_code NOT IN ('admin')", ids.toArray());
+        auditLogService.record("role", "delete", null, String.join(",", ids.stream().map(String::valueOf).toList()),
+                "批量逻辑删除角色（受保护管理员角色除外）");
         return Map.of("deleted", ids.size());
     }
 
@@ -255,6 +283,8 @@ public class FoundationService {
         for (Long permissionId : request.permissionIds() == null ? List.<Long>of() : request.permissionIds()) {
             jdbcTemplate.update("INSERT IGNORE INTO sys_role_perm (role_id, perm_id) VALUES (?, ?)", request.roleId(), permissionId);
         }
+        auditLogService.record("role", "assign_permissions", request.roleId(), String.valueOf(request.roleId()),
+                "更新角色权限关联");
         return Map.of("assigned", true);
     }
 
@@ -270,6 +300,8 @@ public class FoundationService {
                 jdbcTemplate.update("INSERT IGNORE INTO sys_role_dept (role_id, dept_id) VALUES (?, ?)", request.roleId(), deptId);
             }
         }
+        auditLogService.record("role", "update_data_scope", request.roleId(), String.valueOf(request.roleId()),
+                "更新角色数据范围（自定义范围同步明细）");
         return Map.of("updated", 1);
     }
 

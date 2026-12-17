@@ -29,24 +29,35 @@ public class OperationalClosureReadModel {
     private final JdbcTemplate jdbcTemplate;
     private final FieldOptionService fieldOptions;
     private final DepartmentRequisitionAccessService requisitionAccess;
+    private final DataScopeService dataScope;
 
     public OperationalClosureReadModel(JdbcTemplate jdbcTemplate) {
         this(jdbcTemplate, new DepartmentRequisitionAccessService(jdbcTemplate, OperatorContext::system,
-                new DataScopeService(OperatorContext::system)));
+                new DataScopeService(OperatorContext::system)), new FieldOptionService(jdbcTemplate),
+                new DataScopeService(OperatorContext::system));
     }
 
     public OperationalClosureReadModel(JdbcTemplate jdbcTemplate,
                                        DepartmentRequisitionAccessService requisitionAccess) {
-        this(jdbcTemplate, requisitionAccess, new FieldOptionService(jdbcTemplate));
+        this(jdbcTemplate, requisitionAccess, new FieldOptionService(jdbcTemplate),
+                new DataScopeService(OperatorContext::system));
+    }
+
+    public OperationalClosureReadModel(JdbcTemplate jdbcTemplate,
+                                       DepartmentRequisitionAccessService requisitionAccess,
+                                       FieldOptionService fieldOptions) {
+        this(jdbcTemplate, requisitionAccess, fieldOptions, new DataScopeService(OperatorContext::system));
     }
 
     @Autowired
     public OperationalClosureReadModel(JdbcTemplate jdbcTemplate,
                                        DepartmentRequisitionAccessService requisitionAccess,
-                                       FieldOptionService fieldOptions) {
+                                       FieldOptionService fieldOptions,
+                                       DataScopeService dataScope) {
         this.jdbcTemplate = jdbcTemplate;
         this.fieldOptions = fieldOptions;
         this.requisitionAccess = requisitionAccess;
+        this.dataScope = dataScope;
     }
 
     public Map<String, Object> overview() {
@@ -82,6 +93,9 @@ public class OperationalClosureReadModel {
                 : jdbcTemplate.queryForList(departmentsSql, deptArgs.toArray());
         List<Map<String, Object>> warehouses = warehouseOptions("", true);
         List<Map<String, Object>> products = productOptions("", true);
+        StringBuilder balanceWhere = new StringBuilder(" WHERE bal.available_qty > 0");
+        List<Object> balanceArgs = new ArrayList<>();
+        dataScope.appendScope(balanceWhere, balanceArgs, "w.dept_id", null);
         List<Map<String, Object>> balances = jdbcTemplate.queryForList("""
                 SELECT w.warehouse_name AS warehouseName, p.product_code AS productCode, p.product_name AS productName,
                        ib.system_batch_no AS systemBatchNo, ib.batch_unit_price AS batchUnitPrice,
@@ -90,10 +104,10 @@ public class OperationalClosureReadModel {
                   JOIN warehouse w ON w.warehouse_id = bal.warehouse_id
                   JOIN product p ON p.product_id = bal.product_id
                   JOIN inventory_batch ib ON ib.batch_id = bal.batch_id
-                 WHERE bal.available_qty > 0
+                """ + balanceWhere + """
                  ORDER BY bal.update_time DESC
                  LIMIT 120
-                """);
+                """, balanceArgs.toArray());
         return Map.of("departments", departments, "warehouses", warehouses, "products", products, "balances", balances);
     }
 
@@ -104,13 +118,20 @@ public class OperationalClosureReadModel {
 
     private List<Map<String, Object>> warehouseOptions(String keyword, boolean includeType) {
         String columns = "warehouse_id AS warehouseId, warehouse_name AS warehouseName" + (includeType ? ", warehouse_type AS warehouseType" : "");
-        String sql = "SELECT " + columns + " FROM warehouse WHERE deleted = 0 AND status = 1";
-        if (keyword.isEmpty()) return jdbcTemplate.queryForList(sql + " ORDER BY warehouse_id LIMIT 80");
+        StringBuilder where = new StringBuilder(" WHERE deleted = 0 AND status = 1");
+        List<Object> args = new ArrayList<>();
+        dataScope.appendScope(where, args, "dept_id", null);
+        String sql = "SELECT " + columns + " FROM warehouse" + where;
+        if (keyword.isEmpty()) return jdbcTemplate.queryForList(sql + " ORDER BY warehouse_id LIMIT 80", args.toArray());
+        args.add(keyword);
+        args.add(keyword);
+        args.add(keyword);
+        args.add(keyword);
         return jdbcTemplate.queryForList(sql + """
                  AND (LOCATE(?, warehouse_name) > 0 OR LOCATE(?, warehouse_code) > 0)
                  ORDER BY CASE WHEN warehouse_code = ? THEN 0 WHEN warehouse_name = ? THEN 1 ELSE 2 END, warehouse_id
                  LIMIT 80
-                """, keyword, keyword, keyword, keyword);
+                """, args.toArray());
     }
 
     private List<Map<String, Object>> productOptions(String keyword, boolean includeDetails) {
@@ -246,6 +267,7 @@ public class OperationalClosureReadModel {
             case "cold-chain" -> {
                 StringBuilder where = new StringBuilder(" WHERE 1 = 1");
                 List<Object> args = new ArrayList<>();
+                dataScope.appendDepartmentNameScope(where, args, "warehouse_name");
                 appendLike(where, args, "warehouse_name", params.get("warehouseName"));
                 appendEquals(where, args, "severity", params.get("severity"));
                 appendEquals(where, args, "status", params.get("status"));
@@ -262,20 +284,36 @@ public class OperationalClosureReadModel {
                         """ + where + " ORDER BY event_time DESC LIMIT ? OFFSET ?",
                         pageArgs.toArray()), total == null ? 0 : total, pageReq);
             }
-            case "risk" -> PageResponse.of(jdbcTemplate.queryForList("""
-                    SELECT event_no AS bizNo, '冷链异常' AS eventType, product_code AS productCode, product_name AS productName,
-                           warehouse_name AS warehouseName, severity AS status, temperature AS quantity,
-                           DATE_FORMAT(event_time, '%Y-%m-%d %H:%i') AS createTime
-                      FROM cold_chain_exception
-                    UNION ALL
-                    SELECT recall_no AS bizNo, CASE business_type WHEN 'isolate' THEN '库存隔离' ELSE '产品召回' END AS eventType, product_code AS productCode, product_name AS productName,
-                           warehouse_name AS warehouseName, status, affected_qty AS quantity,
-                           DATE_FORMAT(create_time, '%Y-%m-%d %H:%i') AS createTime
-                      FROM recall_event
-                     ORDER BY createTime DESC LIMIT ? OFFSET ?
-                    """, pageReq.size(), pageReq.offset()),
-                    countLong("cold_chain_exception", "1 = 1") + countLong("recall_event", "1 = 1"),
-                    pageReq);
+            case "risk" -> {
+                StringBuilder coldWhere = new StringBuilder(" WHERE 1 = 1");
+                List<Object> coldArgs = new ArrayList<>();
+                dataScope.appendDepartmentNameScope(coldWhere, coldArgs, "warehouse_name");
+                StringBuilder recallWhere = new StringBuilder(" WHERE 1 = 1");
+                List<Object> recallArgs = new ArrayList<>();
+                dataScope.appendDepartmentNameScope(recallWhere, recallArgs, "warehouse_name");
+                List<Object> pageArgs = new ArrayList<>(coldArgs);
+                pageArgs.addAll(recallArgs);
+                pageArgs.add(pageReq.size());
+                pageArgs.add(pageReq.offset());
+                Long coldTotal = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM cold_chain_exception" + coldWhere, Long.class, coldArgs.toArray());
+                Long recallTotal = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM recall_event" + recallWhere, Long.class, recallArgs.toArray());
+                yield PageResponse.of(jdbcTemplate.queryForList("""
+                        SELECT event_no AS bizNo, '冷链异常' AS eventType, product_code AS productCode, product_name AS productName,
+                               warehouse_name AS warehouseName, severity AS status, temperature AS quantity,
+                               DATE_FORMAT(event_time, '%Y-%m-%d %H:%i') AS createTime
+                          FROM cold_chain_exception
+                        """ + coldWhere + """
+                        UNION ALL
+                        SELECT recall_no AS bizNo, CASE business_type WHEN 'isolate' THEN '库存隔离' ELSE '产品召回' END AS eventType, product_code AS productCode, product_name AS productName,
+                               warehouse_name AS warehouseName, status, affected_qty AS quantity,
+                               DATE_FORMAT(create_time, '%Y-%m-%d %H:%i') AS createTime
+                          FROM recall_event
+                        """ + recallWhere + " ORDER BY createTime DESC LIMIT ? OFFSET ?", pageArgs.toArray()),
+                        (coldTotal == null ? 0 : coldTotal) + (recallTotal == null ? 0 : recallTotal),
+                        pageReq);
+            }
             case "recall" -> recallRecords(params, pageReq);
             case "high-value" -> highValueChargeDetails(params, pageReq);
             default -> PageResponse.of(List.of(), 0, pageReq);
@@ -569,6 +607,7 @@ public class OperationalClosureReadModel {
                 """;
         StringBuilder where = new StringBuilder(" WHERE 1 = 1");
         List<Object> args = new ArrayList<>();
+        dataScope.appendDepartmentNameScope(where, args, "r.warehouse_name");
         appendDateRange(where, args, "r.create_time", params);
         appendLike(where, args, "r.product_name", params.get("productName"));
         appendLike(where, args, "r.product_code", params.get("productCode"));
@@ -876,6 +915,7 @@ public class OperationalClosureReadModel {
                    AND (p.is_high_value = 1 OR hvc.charge_id IS NOT NULL)
                 """);
         List<Object> args = new ArrayList<>();
+        dataScope.appendDepartmentNameScope(where, args, "hvc.dept_name");
         appendLike(where, args, "hvc.patient_no", params.get("patientNo"));
         appendLike(where, args, "hvc.patient_no", params.get("inpatientNo"));
         appendLike(where, args, "utc.patient_name_masked", params.get("patientName"));

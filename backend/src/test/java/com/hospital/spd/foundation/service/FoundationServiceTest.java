@@ -3,6 +3,10 @@ package com.hospital.spd.foundation.service;
 import com.hospital.spd.foundation.UserRequest;
 import com.hospital.spd.foundation.RoleRequest;
 import com.hospital.spd.foundation.UserRoleAssignRequest;
+import com.hospital.spd.foundation.UserIdsRequest;
+import com.hospital.spd.common.DataScopeService;
+import com.hospital.spd.common.service.AuditLogService;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -290,7 +294,7 @@ class FoundationServiceTest {
         Map<String, Object> result = foundationService.createRole(request);
 
         assertThat(result).containsEntry("roleId", 201L);
-        verify(jdbcTemplate).update(anyString(), argsCaptor.capture());
+        verify(jdbcTemplate).update(startsWith("INSERT INTO sys_role"), argsCaptor.capture());
         assertThat(argsCaptor.getValue()[1]).asString().startsWith("role_");
     }
 
@@ -339,5 +343,35 @@ class FoundationServiceTest {
 
         // Assert
         assertThat(result).isEmpty();
+    }
+
+    @Test
+    @DisplayName("resetPassword()：写入审计但不泄露临时密码")
+    void should_audit_password_reset_without_recording_secret() {
+        AuditLogService auditLog = mock(AuditLogService.class);
+        PasswordEncoder encoder = mock(PasswordEncoder.class);
+        when(encoder.encode(anyString())).thenReturn("encoded");
+        FoundationService service = new FoundationService(jdbcTemplate, encoder,
+                mock(DataScopeService.class), auditLog);
+
+        Map<String, Object> result = service.resetPassword(new UserIdsRequest(List.of(1L, 2L)));
+
+        assertThat(result).containsKey("temporaryPassword");
+        verify(auditLog).record(eq("user"), eq("reset_password"), isNull(), eq("1,2"),
+                argThat(remark -> remark.contains("审计不记录密码")));
+    }
+
+    @Test
+    @DisplayName("updateUser()：资料与角色修改写入审计")
+    void should_audit_user_update() {
+        AuditLogService auditLog = mock(AuditLogService.class);
+        FoundationService service = new FoundationService(jdbcTemplate, mock(PasswordEncoder.class),
+                mock(DataScopeService.class), auditLog);
+        UserRequest request = new UserRequest(
+                "updated_user", null, "测试用户", "13900000000", "user@test.com", 1, 1L, 1, List.of(1L));
+
+        service.updateUser(10L, request);
+
+        verify(auditLog).record(eq("user"), eq("update"), eq(10L), eq("updated_user"), anyString());
     }
 }

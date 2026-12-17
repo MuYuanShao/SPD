@@ -86,10 +86,10 @@ class OperationalClosureReadModelTest {
     @DisplayName("options returns all closure dropdown datasets")
     void shouldReturnOptions() {
         when(jdbcTemplate.queryForList(contains("FROM sys_dept"))).thenReturn(List.of(Map.of("deptName", "Surgery")));
-        when(jdbcTemplate.queryForList(contains("FROM warehouse"))).thenReturn(List.of(Map.of("warehouseName", "Main")));
+        when(jdbcTemplate.queryForList(contains("FROM warehouse"), any(Object[].class))).thenReturn(List.of(Map.of("warehouseName", "Main")));
         var products = List.of(Map.<String, Object>of("productCode", "PC001"));
         when(jdbcTemplate.queryForList(contains("FROM product WHERE"))).thenReturn(products);
-        when(jdbcTemplate.queryForList(contains("FROM inventory_balance bal")))
+        when(jdbcTemplate.queryForList(contains("FROM inventory_balance bal"), any(Object[].class)))
                 .thenReturn(List.of(Map.of("availableQty", BigDecimal.TEN)));
 
         Map<String, Object> result = readModel.options();

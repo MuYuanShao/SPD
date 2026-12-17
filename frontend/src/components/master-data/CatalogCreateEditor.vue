@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InsuranceClassification from './InsuranceClassification.vue'
 import { computed, useId } from 'vue'
 import type { PartnerOption } from '../../api/masterData'
 import { catalogAdditionalColumns } from '../../config/catalogAdditionalFields'
@@ -75,7 +76,7 @@ const editorSections = [
     ...['spotPurchase', 'centralizedProjectName', 'serviceFeeRate'].map(extraField)
   ] },
   { title: '医保分类与支付', fields: [
-    'insuranceMaterial', 'insuranceCategory1', 'insuranceCategory2', 'insuranceCategory3', 'paymentLimit',
+    'paymentLimit',
     'selfPayRatio', 'chargeType', 'expenseMajorCategory', 'medicalRecordCategory', 'insuranceRemark', 'insuranceExpenseType'
   ].map(extraField) },
   { title: '物资与财务分类', fields: [
@@ -146,6 +147,8 @@ function fieldStep(item: CreateEditorField) {
           <h2 :id="headingId + '-group-' + index">{{ group.title }}</h2>
           <SpdStatusChip tone="primary" :label="`${group.fields.filter(item => fieldValue(item) !== '').length}/${group.fields.length}`" />
         </div>
+        <InsuranceClassification v-if="group.title === '医保分类与支付'" v-model="form.additionalFields"
+          :readonly="!canEditInformation || saving" />
         <dl class="catalog-detail-fields">
           <div v-for="item in group.fields" :key="item.extraKey || item.key" class="catalog-detail-field">
             <dt>{{ item.label }}<i v-if="item.required" class="req-mark" aria-hidden="true"> *</i></dt>

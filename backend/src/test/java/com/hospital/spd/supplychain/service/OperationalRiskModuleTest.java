@@ -40,6 +40,8 @@ class OperationalRiskModuleTest {
                 .thenReturn(java.util.List.of());
         org.mockito.Mockito.lenient().when(jdbcTemplate.queryForList(contains("SELECT trace.trace_code_id"), eq(Long.class), any(Object[].class)))
                 .thenReturn(java.util.List.of());
+        org.mockito.Mockito.lenient().when(jdbcTemplate.queryForList(contains("SELECT warehouse_id FROM warehouse WHERE"), eq(Long.class), any(Object[].class)))
+                .thenReturn(java.util.List.of(10L));
     }
 
     @Test
@@ -82,8 +84,8 @@ class OperationalRiskModuleTest {
                         "warehouseId", 20L, "batchId", 66L,
                         "looseQty", BigDecimal.valueOf(2), "packageQty", BigDecimal.ZERO,
                         "totalQty", BigDecimal.valueOf(2))));
-        when(jdbcTemplate.queryForMap(contains("warehouse_type LIKE '%一级%'")))
-                .thenReturn(Map.of("warehouseId", 10L, "warehouseName", "一级库"));
+        when(jdbcTemplate.queryForList(contains("FROM warehouse"), any(Object[].class)))
+                .thenReturn(java.util.List.of(Map.of("warehouseId", 10L, "warehouseName", "一级库")));
         when(support.nextNo(DocumentKind.RECALL_EVENT)).thenReturn("ZH20260710001");
         PurchaseOrderServiceTest.mockKeyHolderInsert(jdbcTemplate, 88L);
 
@@ -107,8 +109,8 @@ class OperationalRiskModuleTest {
                         "warehouseId", 10L, "batchId", 66L,
                         "looseQty", BigDecimal.valueOf(5), "packageQty", BigDecimal.ZERO,
                         "totalQty", BigDecimal.valueOf(5))));
-        when(jdbcTemplate.queryForMap(contains("warehouse_type LIKE '%一级%'")))
-                .thenReturn(Map.of("warehouseId", 10L, "warehouseName", "主仓库"));
+        when(jdbcTemplate.queryForList(contains("FROM warehouse"), any(Object[].class)))
+                .thenReturn(java.util.List.of(Map.of("warehouseId", 10L, "warehouseName", "主仓库")));
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> module.createRecall(Map.of(
                 "scope", "primary", "warehouseName", "主仓库", "productCode", "PC001",
                 "batchNo", "PC2026071001", "reason", "批次召回")))
@@ -120,8 +122,8 @@ class OperationalRiskModuleTest {
     void listsAvailableBatchesForRecall() {
         when(jdbcTemplate.queryForMap(contains("FROM product WHERE product_code = ?"), anyString()))
                 .thenReturn(Map.of("productId", 100L, "productCode", "PC001"));
-        when(jdbcTemplate.queryForObject(contains("SELECT warehouse_id"), eq(Long.class), eq("主仓库")))
-                .thenReturn(10L);
+        when(jdbcTemplate.queryForList(contains("SELECT warehouse_id FROM warehouse WHERE"), eq(Long.class), any(Object[].class)))
+                .thenReturn(java.util.List.of(10L));
         when(jdbcTemplate.queryForList(contains("FROM inventory_balance bal"), any(Object[].class)))
                 .thenReturn(java.util.List.of(Map.of("batchId", 66L, "systemBatchNo", "PC2026071001", "availableQty", BigDecimal.valueOf(5))));
 

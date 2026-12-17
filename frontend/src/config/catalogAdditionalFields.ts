@@ -27,6 +27,15 @@ export const catalogAdditionalFieldGroups = [
   {
     label: '医保分类与支付',
     fields: [
+      { key: 'medicalInsuranceCode', label: '商品医保编码', type: 'text' },
+      { key: 'insuranceBatch', label: '医保分类批次', type: 'text' },
+      { key: 'insuranceClassCode', label: '15位医用耗材分类代码', type: 'text' },
+      { key: 'insuranceCategoryCode', label: '三级分类代码', type: 'text' },
+      { key: 'insuranceGenericCode', label: '医保通用名代码', type: 'text' },
+      { key: 'insuranceGenericName', label: '医保通用名', type: 'text' },
+      { key: 'insuranceMaterialCode', label: '材质代码', type: 'text' },
+      { key: 'insuranceSpecCode', label: '规格代码', type: 'text' },
+      { key: 'insuranceSpec', label: '规格特征参数', type: 'text' },
       { key: 'insuranceMaterial', label: '材质（医保）', type: 'text' },
       { key: 'insuranceCategory1', label: '一级医保分类', type: 'text' },
       { key: 'insuranceCategory2', label: '二级医保分类', type: 'text' },

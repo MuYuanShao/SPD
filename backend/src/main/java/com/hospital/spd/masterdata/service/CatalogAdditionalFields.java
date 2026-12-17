@@ -1,5 +1,6 @@
 package com.hospital.spd.masterdata.service;
 
+import com.hospital.spd.system.service.InsuranceDictionaryService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -31,6 +32,15 @@ final class CatalogAdditionalFields {
             new Field("manufacturerItemCode", "厂家货号", "text"),
             new Field("udiValidationRequired", "是否校验UDI码", "b"),
             new Field("mcpProductCode", "MCP商品编码", "text"),
+            new Field("medicalInsuranceCode", "商品医保编码", "text"),
+            new Field("insuranceBatch", "医保分类批次", "text"),
+            new Field("insuranceClassCode", "15位医用耗材分类代码", "text"),
+            new Field("insuranceCategoryCode", "三级分类代码", "text"),
+            new Field("insuranceGenericCode", "医保通用名代码", "text"),
+            new Field("insuranceGenericName", "医保通用名", "text"),
+            new Field("insuranceMaterialCode", "材质代码", "text"),
+            new Field("insuranceSpecCode", "规格代码", "text"),
+            new Field("insuranceSpec", "规格特征参数", "text"),
             new Field("insuranceMaterial", "材质（医保）", "text"),
             new Field("insuranceCategory1", "一级医保分类", "text"),
             new Field("insuranceCategory2", "二级医保分类", "text"),
@@ -67,11 +77,34 @@ final class CatalogAdditionalFields {
     static void saveApplication(JdbcTemplate jdbc, String applicationNo, Map<String, String> fields, String type) {
         if (fields == null || fields.isEmpty()) return;
         if (!List.of("新品准入", "信息变更").contains(type)) return;
+        var normalized = normalize(fields);
+        InsuranceDictionaryService.fillFromMedicalCode(jdbc, normalized);
+        var keys = InsuranceDictionaryService.KEYS;
+        boolean classified = keys.stream().anyMatch(normalized::containsKey) || normalized.containsKey(InsuranceDictionaryService.BATCH);
+        if (classified && normalized.getOrDefault(InsuranceDictionaryService.BATCH, "").isEmpty()) {
+            boolean clear = keys.stream().allMatch(k -> "".equals(normalized.get(k)))
+                    && "".equals(normalized.get(InsuranceDictionaryService.BATCH));
+            if (!clear) {
+                // Preserve an unverified legacy value only when it came from this application or its source product.
+                var prior = jdbc.queryForList("""
+                        SELECT COALESCE(JSON_MERGE_PATCH(COALESCE(p.additional_fields,JSON_OBJECT()),
+                               COALESCE(a.additional_fields,JSON_OBJECT())),JSON_OBJECT()) AS snapshot
+                          FROM pending_product_application a
+                          LEFT JOIN product p ON a.application_type='信息变更' AND p.product_code=a.product_code AND p.deleted=0
+                         WHERE a.application_no=?
+                        """, String.class, applicationNo);
+                var old = read(prior.isEmpty() ? null : prior.get(0));
+                if (!old.getOrDefault(InsuranceDictionaryService.BATCH,"").isEmpty() || keys.stream().anyMatch(k ->
+                        normalized.containsKey(k) && !normalized.get(k).equals(old.getOrDefault(k,""))))
+                    throw new IllegalArgumentException("医保分类必须从字典选择完整记录");
+            }
+        }
+        InsuranceDictionaryService.validate(jdbc, normalized);
         jdbc.update("""
                 UPDATE pending_product_application
                    SET additional_fields = JSON_MERGE_PATCH(COALESCE(additional_fields, JSON_OBJECT()), CAST(? AS JSON))
                  WHERE application_no = ?
-                """, encode(normalize(fields)), applicationNo);
+                """, encode(normalized), applicationNo);
     }
 
     static boolean hasDifference(Map<String, String> current, Map<String, String> requested) {

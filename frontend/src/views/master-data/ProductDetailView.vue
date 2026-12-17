@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InsuranceClassification from '../../components/master-data/InsuranceClassification.vue'
 import SpdStatusChip from '../../components/common/SpdStatusChip.vue'
 import { useHospitalProductManagement } from '../../composables/useHospitalProductManagement'
 import { catalogAdditionalColumns } from '../../config/catalogAdditionalFields'
@@ -263,8 +264,7 @@ const detailSections = computed<DetailSection[]>(() => {
     {
       id: 'insurance', title: '医保分类与支付',
       fields: [
-        extra('insuranceMaterial'), extra('insuranceCategory1'), extra('insuranceCategory2'),
-        extra('insuranceCategory3'), extra('paymentLimit'), extra('selfPayRatio'), extra('chargeType'),
+        extra('paymentLimit'), extra('selfPayRatio'), extra('chargeType'),
         extra('expenseMajorCategory'), extra('medicalRecordCategory'), extra('insuranceRemark'),
         extra('insuranceExpenseType')
       ]
@@ -403,6 +403,9 @@ watch(() => route.query.edit, () => { void enterRequestedEdit() })
                 <SpdStatusChip v-if="placeholderCount(section.fields)" tone="warning" :label="`${placeholderCount(section.fields)} 项疑似占位`" />
               </div>
             </header>
+            <InsuranceClassification v-if="section.id === 'insurance'" :readonly="!editOpen || productSaving"
+              :model-value="editOpen ? productForm.additionalFields : detail?.additionalFields"
+              @update:model-value="productForm.additionalFields = $event" />
             <dl class="catalog-detail-fields">
               <div v-for="item in section.fields" :key="item.label" class="catalog-detail-field">
                 <dt>{{ item.label }}</dt>

@@ -207,6 +207,52 @@ class RbacAuthorizationServiceTest {
     }
 
     @Test
+    void departmentMenusAllowOnlyTheirOwnReads() {
+        var roles = List.of("ROLE_DOCTOR");
+        stubPermissions(81L, List.of("department-requisition"));
+        stubPermissions(82L, List.of("department-consumption"));
+        stubPermissions(83L, List.of("supply-chain"));
+        for (String path : List.of("/operational-closure/lists/requisition",
+                "/operational-closure/lists/department-requisition", "/operational-closure/requisitions/R1/items",
+                "/operational-closure/requisitions/options", "/operational-closure/requisitions/departments/D1/warehouses",
+                "/quota-packages/requisition-catalog")) {
+            assertThat(service.isAllowed(81L, roles, "GET", "/api" + path)).as(path).isTrue();
+            assertThat(service.isAllowed(82L, roles, "GET", "/api" + path)).as(path).isFalse();
+            assertThat(service.isAllowed(83L, roles, "GET", "/api" + path)).as(path).isFalse();
+        }
+        String root = "/api/operational-closure/";
+        assertThat(service.isAllowed(81L, roles, "GET", root + "lists/consumption")).isFalse();
+        assertThat(service.isAllowed(82L, roles, "GET", root + "lists/consumption")).isTrue();
+        stubPermissions(84L, List.of("supply-chain", "department-requisition", "department-consumption"));
+        for (String path : List.of("requisitions", "requisitions/smart-analysis",
+                "requisitions/from-smart-analysis", "picking/confirm", "consumptions")) {
+            assertThat(service.isAllowed(84L, roles, "POST", root + path)).as(path).isFalse();
+        }
+        for (String path : List.of("requisitions/R1/action", "consumptions/C1/reverse")) {
+            assertThat(service.isAllowed(84L, roles, "PUT", root + path)).as(path).isFalse();
+        }
+        for (String path : List.of("overview", "options", "lists/settlement", "consumptions/options")) {
+            assertThat(service.isAllowed(84L, roles, "GET", root + path)).as(path).isFalse();
+        }
+        stubPermissions(85L, List.of("department-consumption", "department-consumption:write"));
+        assertThat(service.isAllowed(85L, roles, "GET", root + "consumptions/options")).isTrue();
+        assertThat(service.isAllowed(85L, roles, "POST", root + "consumptions")).isTrue();
+        assertThat(service.isAllowed(85L, roles, "PUT", root + "consumptions/C1/reverse")).isFalse();
+    }
+
+    @Test
+    void requisitionScopeUsesBothReadGrantsButNeverInheritsThemForCreation() {
+        service.operationScopes(81L, "GET", "/api/operational-closure/lists/requisition");
+        service.operationScopes(81L, "POST", "/api/operational-closure/requisitions");
+        org.mockito.Mockito.verify(jdbcTemplate).query(anyString(),
+                org.mockito.ArgumentMatchers.<org.springframework.jdbc.core.RowMapper<OperatorContext.RoleScope>>any(),
+                eq(81L), eq("department-requisition:read"), eq("department-requisition"));
+        org.mockito.Mockito.verify(jdbcTemplate).query(anyString(),
+                org.mockito.ArgumentMatchers.<org.springframework.jdbc.core.RowMapper<OperatorContext.RoleScope>>any(),
+                eq(81L), eq("department-requisition:create"));
+    }
+
+    @Test
     void operationalClosureReadsRequireRequestedListPermission() {
         stubPermissions(13L, List.of("department-requisition:read"));
         assertThat(service.isAllowed(13L, List.of("ROLE_DEPT_USER"), "GET", "/api/operational-closure/lists/department-requisition")).isTrue();

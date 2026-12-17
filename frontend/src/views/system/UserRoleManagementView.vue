@@ -22,6 +22,7 @@ import {
 } from '@lucide/vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
+import RolePermissionTree from './RolePermissionTree.vue'
 import {
   assignRolePermissions,
   assignUserRoles,
@@ -193,12 +194,19 @@ function openRoleEdit() {
   Object.assign(roleForm, { roleName: r.roleName, roleCode: r.roleCode, description: r.description || '', dataScope: r.dataScope || 1, status: r.status, sortOrder: r.sortOrder || 99 })
   modal.value = 'role'
 }
+const savingPermissions = ref(false)
 function openPermissionAssign() {
   if (!selectedRoleIds.value.length) { notify.warning('请先勾选要分配权限的角色'); return }
+  if (selectedRoleIds.value.length !== 1) { notify.warning('请一次选择一个角色分配权限'); return }
   const r = selectedRole.value
   if (!r) return
+  const ids = permissionIdsFrom(r)
+  if (!permissions.value.length || ids.length !== Number(r.permissionCount)) {
+    notify.error('权限数据不完整，请刷新后重试')
+    return
+  }
   permissionForm.roleId = String(r.roleId)
-  permissionForm.permissionIds = permissionIdsFrom(r)
+  permissionForm.permissionIds = ids
   modal.value = 'role-permission'
 }
 function openDataPermission() {
@@ -283,12 +291,15 @@ async function removeRoles() {
 }
 
 async function saveRolePermissions() {
+  if (savingPermissions.value) return
+  savingPermissions.value = true
   try {
     await assignRolePermissions(Number(permissionForm.roleId), permissionForm.permissionIds)
     modal.value = null
     notify.success('权限分配已保存')
     await loadAll()
   } catch (err: any) { notify.error(err?.message || '保存失败') }
+  finally { savingPermissions.value = false }
 }
 
 async function saveDataPermission() {
@@ -921,7 +932,7 @@ ref="roleListColSettingsPopRef"
     <!-- 弹窗 -->
     <Teleport to="body">
     <div v-if="modal" class="sys-dialog-mask" @click.self="modal = null">
-      <div class="sys-dialog">
+      <div class="sys-dialog" :class="{ 'permission-dialog': modal === 'role-permission' }">
         <div class="sys-dialog-header">
           <h3>
             {{
@@ -980,9 +991,8 @@ ref="roleListColSettingsPopRef"
           </div>
 
           <!-- 分配权限 -->
-          <div v-else-if="modal === 'role-permission'" class="sys-perm-checkboxes wide">
-            <label v-for="p in permissions" :key="p.permissionId"><input v-model="permissionForm.permissionIds" type="checkbox" :value="p.permissionId" /> {{ p.permissionType === 1 ? '菜单' : '按钮' }} · {{ p.permissionName }}</label>
-          </div>
+          <RolePermissionTree v-else-if="modal === 'role-permission'"
+            v-model="permissionForm.permissionIds" :permissions="permissions" />
 
           <!-- 数据权限 -->
           <div v-else class="sys-form-grid">
@@ -1004,7 +1014,7 @@ ref="roleListColSettingsPopRef"
           <SpdButton label="保存" tone="success" v-else-if="modal === 'user-role'" :disabled="roleLoadState !== 'ready'" @click="saveUserRoles">
           <template #icon><Save :size="15" /></template>
         </SpdButton>
-          <SpdButton label="保存" tone="success" v-else-if="modal === 'role-permission'" @click="saveRolePermissions">
+          <SpdButton label="保存" tone="success" v-else-if="modal === 'role-permission'" :loading="savingPermissions" @click="saveRolePermissions">
           <template #icon><Save :size="15" /></template>
         </SpdButton>
           <SpdButton label="保存" tone="success" v-else @click="saveDataPermission">
@@ -1428,6 +1438,11 @@ ref="roleListColSettingsPopRef"
 @keyframes dialog-in {
   from { opacity: 0; transform: scale(0.95) translateY(-8px); }
   to   { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.sys-dialog.permission-dialog {
+  max-width: 1040px;
+  height: min(800px, 88vh);
 }
 
 .sys-dialog-header {

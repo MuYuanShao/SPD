@@ -26,6 +26,18 @@ export async function fetchClosureOptions() {
   return getData<ClosureOptions>('/operational-closure/options')
 }
 
+export interface ConsumptionDestination {
+  deptCode: string
+  deptName: string
+  warehouseId: number
+  warehouseName: string
+  warehouseType: string
+}
+
+export function fetchConsumptionDestinations() {
+  return getData<ConsumptionDestination[]>('/operational-closure/consumptions/options')
+}
+
 export type ColdChainOptions = {
   warehouses: Pick<ClosureOptions['warehouses'][number], 'warehouseName'>[]
   products: Pick<ClosureOptions['products'][number], 'productCode' | 'productName' | 'specModel' | 'unit'>[]

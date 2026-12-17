@@ -69,7 +69,16 @@ public class RbacAuthorizationService {
         if (requiredPermission == null || userId == null) {
             return false;
         }
-        return permissionCodes(userId).contains(requiredPermission);
+        List<String> permissions = permissionCodes(userId);
+        return acceptedGrants(requiredPermission).stream().anyMatch(permissions::contains);
+    }
+
+    /** A requisition menu grants reads only. Keep explicit legacy read grants and their role scopes. */
+    public static List<String> acceptedGrants(String permission) {
+        if ("department-requisition:read".equals(permission)) {
+            return List.of(permission, "department-requisition");
+        }
+        return permission == null ? List.of() : List.of(permission);
     }
 
     public List<String> permissionCodes(Long userId) {
@@ -96,7 +105,7 @@ public class RbacAuthorizationService {
             required = List.of("picking-delivery:write", "department-requisition:pick", "department-consumption:write");
         } else {
             String code = requiredPermission(method, path);
-            required = code == null ? List.of() : List.of(code);
+            required = acceptedGrants(code);
         }
         if (required.isEmpty()) return List.of();
         var args = new java.util.ArrayList<Object>();
@@ -210,7 +219,10 @@ public class RbacAuthorizationService {
             return isRead(verb) ? "department-requisition:read" : "department-requisition:create";
         }
         if (path.startsWith("/operational-closure/requisitions/")) {
-            return "department-requisition:read";
+            return isRead(verb) ? "department-requisition:read" : null;
+        }
+        if (path.equals("/operational-closure/consumptions/options")) {
+            return isRead(verb) ? "department-consumption:write" : null;
         }
         if (path.equals("/operational-closure/picking/recall-receipts")
                 || path.startsWith("/operational-closure/picking/recall-receipts/")) {
@@ -228,6 +240,7 @@ public class RbacAuthorizationService {
         } else if (path.matches("/operational-closure/red-flush/[^/]+") && "GET".equals(verb)) {
             featureCode = "red-flush-management";
         } else if (path.startsWith("/operational-closure/lists/")) {
+            if (!isRead(verb)) return null;
             String type = path.substring("/operational-closure/lists/".length()).split("/")[0];
             if ("requisition".equals(type) || "department-requisition".equals(type)) {
                 return "department-requisition:read";

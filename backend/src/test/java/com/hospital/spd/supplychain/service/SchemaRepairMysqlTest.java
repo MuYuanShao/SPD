@@ -42,7 +42,7 @@ class SchemaRepairMysqlTest {
             try (var connection=DriverManager.getConnection(url,"root",password)) {
                 assertThatThrownBy(() -> DatabaseSchemaContract.verify(connection)).hasMessageContaining("补偿迁移");
             }
-            var result = Flyway.configure().dataSource(url,"root",password).locations("classpath:db/migration").load().migrate();
+            var result = Flyway.configure().dataSource(url,"root",password).locations("classpath:db/migration").target("101").load().migrate();
             assertThat(result.migrationsExecuted).isEqualTo(2);
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM supplier_invoice",Long.class)).isZero();
             assertThat(jdbc.queryForObject("SELECT goods_type FROM settlement_bill_item WHERE product_id=?",String.class,product)).isEqualTo("unknown");

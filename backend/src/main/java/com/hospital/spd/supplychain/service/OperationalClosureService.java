@@ -80,6 +80,10 @@ public class OperationalClosureService {
         return readModel.options();
     }
 
+    public java.util.List<Map<String, Object>> consumptionOptions() {
+        return readModel.consumptionOptions();
+    }
+
     public Map<String, Object> requisitionOptions() {
         return readModel.requisitionOptions();
     }

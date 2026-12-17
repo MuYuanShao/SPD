@@ -46,6 +46,8 @@ import {
   fetchClosureList,
   fetchClosureOptions,
   fetchClosureOverview,
+  fetchConsumptionDestinations,
+  type ConsumptionDestination,
   fetchRedFlushOptions,
   fetchRedFlushDetail,
   fetchServerPagedClosureList,
@@ -160,7 +162,9 @@ function changePickingDetailSize(size: number) {
   pickingDetailPage.value = 1
 }
 
-const linkedWarehouses = ref<DepartmentWarehouseRelation[]>([])
+const linkedWarehouses = ref<Pick<DepartmentWarehouseRelation, 'warehouseId' | 'name' | 'type'>[]>([])
+const consumptionDestinations = ref<ConsumptionDestination[]>([])
+const canRegisterConsumption = computed(() => auth.canWrite('department-consumption'))
 const summary = ref<Record<string, number>>({})
 const analysisDialogOpen = ref(false)
 const replenishmentDetail = ref<Record<string, unknown> | null>(null)
@@ -301,7 +305,7 @@ const hasActionButtons = computed(() => {
   if (type.value === 'shortage') return true
   if (type.value === 'requisition') return true
   if (type.value === 'delivery') return true
-  if (type.value === 'consumption') return true
+  if (type.value === 'consumption') return canRegisterConsumption.value
   if (type.value === 'risk' && !isRecallPage.value) return true
   return false
 })
@@ -499,6 +503,15 @@ function shortagePayload() {
 async function loadLinkedWarehouses(isCurrent = () => true, propagateError = false) {
   const requestedType = type.value
   const deptCode = selectedDepartment.value?.deptCode
+  if (requestedType === 'consumption') {
+    linkedWarehouses.value = consumptionDestinations.value
+      .filter(item => item.deptCode === deptCode)
+      .map(item => ({ warehouseId: item.warehouseId, name: item.warehouseName, type: item.warehouseType }))
+    const selected = linkedWarehouses.value.find(item => item.warehouseId === form.warehouseId) || linkedWarehouses.value[0]
+    form.warehouseId = selected?.warehouseId ?? ''
+    form.warehouseName = selected?.name || ''
+    return
+  }
   if (!deptCode) {
     linkedWarehouses.value = []
     if (type.value !== 'delivery') form.warehouseName = ''
@@ -512,12 +525,6 @@ async function loadLinkedWarehouses(isCurrent = () => true, propagateError = fal
     linkedWarehouses.value = warehouses.filter(item => Number(item.selected ?? 0) === 1)
     // 选择科室时默认带出科室所关联的库房
     const preferred = linkedWarehouses.value[0]?.name || ''
-    if (type.value === 'consumption') {
-      const selected = linkedWarehouses.value.find(item => item.warehouseId === form.warehouseId) || linkedWarehouses.value[0]
-      form.warehouseId = selected?.warehouseId ?? ''
-      form.warehouseName = selected?.name || ''
-      return
-    }
     if (!linkedWarehouses.value.some(item => item.name === form.warehouseName)) {
       form.warehouseName = preferred
     }
@@ -577,6 +584,23 @@ async function loadData() {
   }
   try {
     if (recallPage) recallHistoryError.value = ''
+    if (requestedType === 'consumption') {
+      const [history, destinations] = await Promise.all([
+        fetchClosureList('consumption', { page: String(currentPage.value), size: String(pageSize.value) }),
+        canRegisterConsumption.value ? fetchConsumptionDestinations() : []
+      ])
+      if (!isCurrent()) return
+      rows.value = history.rows
+      totalItems.value = history.total
+      consumptionDestinations.value = destinations
+      const departments = [...new Map(destinations.map(item => [item.deptCode, item])).values()]
+      options.value = { departments, warehouses: [], products: [], balances: [] }
+      const department = departments.find(item => item.deptCode === form.deptCode) || departments[0]
+      form.deptCode = department?.deptCode || ''
+      form.deptName = department?.deptName || ''
+      await loadLinkedWarehouses(isCurrent)
+      return
+    }
     applyRouteSmartDefaults()
     const [overview, optionData, listData] = await Promise.all([
       fetchClosureOverview(),
@@ -595,13 +619,8 @@ async function loadData() {
     rows.value = listData?.rows ?? []
     totalItems.value = listData?.total ?? 0
     if (requestedType !== 'shortage' && !form.deptName && optionData.departments[0]) form.deptName = optionData.departments[0].deptName
-    if (type.value === 'consumption' && !form.deptCode) {
-      const department = optionData.departments.find(item => item.deptName === form.deptName) || optionData.departments[0]
-      form.deptCode = department?.deptCode || ''
-      form.deptName = department?.deptName || ''
-    }
     applyRouteSmartDefaults()
-    if (['shortage', 'requisition', 'consumption'].includes(type.value)) {
+    if (['shortage', 'requisition'].includes(type.value)) {
       await loadLinkedWarehouses(isCurrent)
       if (!isCurrent()) return
     } else if (!form.warehouseName && optionData.warehouses[0]) {
@@ -1274,6 +1293,7 @@ function notifySuccess(text: string) {
  * 不能变成 unhandled rejection 让用户点了按钮"没反应"。
  */
 async function runAction(action: string, row?: Record<string, unknown>): Promise<boolean> {
+  if (action === 'consumption' && !canRegisterConsumption.value) return false
   const fallback = ACTION_FAILURE_TEXT[action] || '操作失败，请重试'
   actionError.value = ''
   if (type.value !== 'delivery') {
@@ -2106,7 +2126,7 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
     <header v-else-if="type === 'consumption'" class="consumption-page-heading">
       <h2>科室消耗</h2>
       <span class="md-chip primary" role="status">共 {{ totalItems }} 条</span>
-      <span class="consumption-live-badge"><span aria-hidden="true"></span>实时库存校验</span>
+      <span v-if="canRegisterConsumption" class="consumption-live-badge"><span aria-hidden="true"></span>实时库存校验</span>
       <SpdButton v-if="hasActionButtons" label="登记消耗" tone="primary" @click="runAction('consumption')">
         <template #icon><PackageCheck :size="18" aria-hidden="true" /></template>
       </SpdButton>
@@ -2228,7 +2248,7 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
       </form>
     </el-dialog>
 
-    <section v-if="type !== 'settlement' && type !== 'red-flush' && type !== 'high-value' && !isRecallPage"
+    <section v-if="type !== 'settlement' && type !== 'red-flush' && type !== 'high-value' && !isRecallPage && (type !== 'consumption' || canRegisterConsumption)"
       class="hospital-catalog-panel" :class="{ 'consumption-entry-card': type === 'consumption', 'delivery-workspace-card': type === 'delivery', 'shortage-filter-panel': type === 'shortage' }">
       <div v-if="type === 'delivery'" class="subnav-tabs delivery-tabs" role="tablist" aria-label="拣配配送业务">
         <button v-for="tab in visibleDeliveryTabs"
@@ -2325,7 +2345,7 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
             <span>转入三级库</span>
             <select v-model="tertiaryTarget">
               <option :value="undefined">请选择转入库房</option>
-              <option v-for="warehouse in tertiaryChoices" :key="warehouse.code" :value="warehouse.warehouseId">
+              <option v-for="warehouse in tertiaryChoices" :key="warehouse.warehouseId" :value="warehouse.warehouseId">
                 {{ warehouse.name }}
               </option>
             </select>

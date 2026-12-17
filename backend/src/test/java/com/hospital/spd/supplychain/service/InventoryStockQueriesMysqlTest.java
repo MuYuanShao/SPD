@@ -59,7 +59,7 @@ class InventoryStockQueriesMysqlTest {
         table("inventory_batch_trace_code", "batch_id BIGINT, trace_code_id BIGINT, current_warehouse_id BIGINT, lifecycle_status VARCHAR(32)");
         table("udi_trace_code", "trace_code_id BIGINT PRIMARY KEY, unique_code VARCHAR(64), udi_code VARCHAR(100), trace_scope VARCHAR(32), current_status VARCHAR(32)");
         table("department_requisition", "requisition_id BIGINT PRIMARY KEY, source_warehouse_id BIGINT");
-        table("spd_delivery_package_binding", "requisition_id BIGINT, product_id BIGINT, create_time DATETIME");
+        table("spd_delivery_package_binding", "requisition_id BIGINT, product_id BIGINT, returned TINYINT DEFAULT 0, recalled TINYINT DEFAULT 0, create_time DATETIME");
         table("receiving_order_item", "item_id BIGINT PRIMARY KEY, udi_code VARCHAR(100)");
         jdbc.update("INSERT INTO product VALUES (1,'LOW','Low product','spec','reg',2,'unit',1,1,0),(2,'HIGH','High product','spec','reg',100,'unit',1,1,0)");
         jdbc.update("INSERT INTO warehouse VALUES (1,'CENTER',NULL),(2,'DEPARTMENT',7)");

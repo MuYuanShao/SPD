@@ -1820,11 +1820,8 @@ test('拣配记录可签收并在弹窗逐条显示完整定数包码', async ({
 
 test('科室消耗扫描高值唯一码直接提交并显示结算单号', async ({ page }) => {
   await page.route('**/api/system-notices/login-delivery?*', route => route.fulfill({ json: { code: 0, data: null } }))
-  await page.route('**/api/operational-closure/options', route => route.fulfill({ json: { code: 0, data: {
-    departments: [{ deptCode: 'TEST-DEPT', deptName: '测试科室' }], warehouses: [], products: [], balances: []
-  } } }))
-  await page.route('**/api/master-data/departments/TEST-DEPT/warehouses', route => route.fulfill({
-    json: { code: 0, data: [{ warehouseId: 42, name: '测试库房', selected: 1 }] }
+  await page.route('**/api/operational-closure/consumptions/options', route => route.fulfill({
+    json: { code: 0, data: [{ deptCode: 'TEST-DEPT', deptName: '测试科室', warehouseId: 42, warehouseName: '测试库房', warehouseType: '二级库' }] }
   }))
   await page.route('**/api/operational-closure/consumptions/resolve?*', route => route.fulfill({ json: { code: 0, data: {
     sourceType: 'udi', uniqueCode: 'HV-TEST-01', highValue: 1, productCode: 'HV-P',
@@ -2500,7 +2497,15 @@ test('科室申领从历史列表进入当前科室目录并按申领模式折�
   await expect(looseRow.getByRole('spinbutton', { name: '申领数量' })).toHaveValue('1')
 })
 
-test('收货验收按需加载选项且无需关联采购订单', async ({ page }) => {
+async function selectTemporaryReceiving(page: import('@playwright/test').Page, dialog: import('@playwright/test').Locator) {
+  await expect(dialog.getByRole('combobox', { name: /^采购订单/ })).toBeVisible()
+  await dialog.getByRole('combobox', { name: /^收货来源/ }).press('Enter')
+  await page.getByRole('option', { name: '临时收货', exact: true }).click()
+  await expect(dialog.getByRole('combobox', { name: /^采购订单/ })).toHaveCount(0)
+  await expect(dialog.getByPlaceholder('输入供应商名称或编码')).toBeEnabled()
+}
+
+test('收货验收按需加载选项且临时收货无需关联采购订单', async ({ page }) => {
   let optionCalls = 0
   page.on('request', request => {
     if (request.url().includes('/api/receiving-orders/options/')) optionCalls += 1
@@ -2522,9 +2527,7 @@ test('收货验收按需加载选项且无需关联采购订单', async ({ page 
   await expect(dialog.getByRole('button', { name: '删除勾选' })).toBeDisabled()
   await expect(dialog.getByRole('button', { name: '复制细单' })).toBeDisabled()
 
-  await expect(dialog.getByLabel('收货来源')).toHaveCount(0)
-  await expect(dialog.getByLabel('配送商')).toBeEnabled()
-  await expect(dialog.getByTestId('receiving-purchase-order')).toHaveCount(0)
+  await selectTemporaryReceiving(page, dialog)
 
   await dialog.getByLabel('商品码扫描').fill('NO-SUCH-RECEIVING-PRODUCT')
   await dialog.getByLabel('商品码扫描').press('Enter')
@@ -2628,9 +2631,9 @@ test('采购需求最终审核后直接展示按供应商生成的订单', async
 })
 
 test('新增采购订单按供应商搜索、全选并保存医院目录商品', async ({ page }) => {
-  let payload: { orderSource: string; items: unknown[] } | undefined
+  let payload: { orderSource: string; deptId: number; items: unknown[] } | undefined
   await page.route('**/api/purchase-orders/options', route => route.fulfill({ json: { code: 0, data: {
-    suppliers: [{ supplierName: '测试配送商' }], departments: [],
+    suppliers: [{ supplierName: '测试配送商' }], departments: [{ deptId: 12, deptName: '测试采购科' }],
     products: [
       { productCode: 'HC-MOCK-A', productName: '测试纱布', specModel: '10cm', unit: '包', purchasePrice: 10 },
       { productCode: 'HC-MOCK-B', productName: '测试针筒', specModel: '5ml', unit: '支', purchasePrice: 12 }
@@ -2659,6 +2662,7 @@ test('新增采购订单按供应商搜索、全选并保存医院目录商品',
   await page.getByRole('button', { name: '采购订单', exact: true }).click()
   await page.getByRole('button', { name: '新增订单', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '新增采购订单' })
+  await dialog.getByRole('combobox', { name: /归属部门/ }).selectOption({ label: '测试采购科' })
   await dialog.getByRole('combobox', { name: /供应商/ }).selectOption('测试配送商')
   await expect(dialog.getByRole('columnheader')).toHaveCount(8)
   await dialog.getByRole('button', { name: '打开供应商商品目录' }).click()
@@ -2679,7 +2683,7 @@ test('新增采购订单按供应商搜索、全选并保存医院目录商品',
   await dialog.getByRole('button', { name: '保存采购订单', exact: true }).click()
   await expect(dialog).toBeHidden()
   expect(payload).toMatchObject({
-    orderSource: 'manual',
+    orderSource: 'manual', deptId: 12,
     items: [
       { productCode: 'HC-MOCK-A', quantity: 2, unit: '包', estimatedUnitPrice: 10 },
       { productCode: 'HC-MOCK-B', quantity: 1, unit: '支', estimatedUnitPrice: 12 }
@@ -2703,7 +2707,7 @@ test('收货两处新增明细均支持配送商目录搜索、全选和批量�
   await login(page)
   await page.getByRole('button', { name: '新增收货', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '新增收货单' })
-  await expect(dialog.getByLabel('收货来源')).toHaveCount(0)
+  await selectTemporaryReceiving(page, dialog)
   await dialog.getByPlaceholder('输入供应商名称或编码').fill('测试配送商17')
   await dialog.getByText('测试配送商17', { exact: true }).click()
 
@@ -2740,8 +2744,7 @@ test('新增收货表内填写批号、UDI、日期及数量并直接保存', as
   await login(page)
   await page.getByRole('button', { name: '新增收货', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '新增收货单' })
-  await expect(dialog.getByLabel('收货来源')).toHaveCount(0)
-  await expect(dialog.getByTestId('receiving-purchase-order')).toHaveCount(0)
+  await selectTemporaryReceiving(page, dialog)
   await dialog.getByLabel('收货库房').press('Enter')
   await page.getByRole('option', { name: '回归库房' }).click()
   await dialog.getByPlaceholder('输入供应商名称或编码').fill('七十')

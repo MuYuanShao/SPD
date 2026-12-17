@@ -174,6 +174,11 @@ public class OperationalClosureController {
         return new ApiResponse<>(409, conflict.getMessage(), conflict.receipt, java.time.OffsetDateTime.now());
     }
 
+    @GetMapping("/consumptions/options")
+    public ApiResponse<List<Map<String, Object>>> consumptionOptions() {
+        return ApiResponse.ok(service.consumptionOptions());
+    }
+
     @PostMapping("/consumptions")
     public ApiResponse<Map<String, Object>> createConsumption(@Valid @RequestBody ConsumptionRequest request) {
         return ApiResponse.ok(service.createConsumption(request));

@@ -149,22 +149,6 @@ function getElementRect(target: HTMLElement) {
   return { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
 }
 
-function ensureFabPosition(): { left: number; top: number } {
-  if (fabPosition.value) {
-    const { width, height } = getElementRect(fabRef.value!)
-    return clampPosition(fabPosition.value, width, height, 'fab')
-  }
-  if (fabRef.value) {
-    const rect = getElementRect(fabRef.value)
-    fabPosition.value = clampPosition({ left: rect.left, top: rect.top }, rect.width, rect.height, 'fab')
-  } else {
-    const { width, height } = getViewportBounds()
-    fabPosition.value = clampPosition({ left: width - 220, top: height - 88 }, 200, 56, 'fab')
-  }
-  persistPosition()
-  return fabPosition.value!
-}
-
 function ensurePanelPosition(): { left: number; top: number; width: number; height: number } {
   const { width: vw, height: vh } = getViewportBounds()
   const availableHeight = Math.max(360, vh - TOPNAV_OFFSET - PANEL_GAP)
@@ -489,7 +473,8 @@ onMounted(() => {
   window.addEventListener('keydown', handleKeydown)
   window.addEventListener('resize', handleWindowResize)
   // Make sure FAB and panel stay inside the viewport after layout settles.
-  if (fabRef.value) ensureFabPosition()
+  // Keep the default dock responsive until the user actually drags the button.
+  handleWindowResize()
 })
 
 onBeforeUnmount(() => {
@@ -720,14 +705,7 @@ onBeforeUnmount(() => {
 .ai-medical-fab {
   position: fixed;
   right: 34px;
-  /* 【默认停靠位置要避开底部的分页条】
-     列表页的分页条（.md-pagination / .hospital-pagination）固定在
-     内容区底部，默认高度约 58px；悬浮球若停在 bottom: 32px，
-     它的矩形（56px 高）会与分页条重叠，把「下一页」盖住。
-     这里把默认 bottom 抬到 96px，悬浮球停在分页条上方；
-     用户仍然可以把它拖到任何位置 —— 真压到分页条时，
-     AiMedicalAssistant 的避让逻辑（dodgePaginationControls）会把它挪开，
-     而分页条本身**不会**移动。 */
+  /* Leave the pagination bar accessible. */
   bottom: 96px;
   /* Above the sticky top navbar (z-index 100) so the FAB stays clickable
      even when the page content scrolls beneath it. */
@@ -747,6 +725,11 @@ onBeforeUnmount(() => {
   font-weight: 800;
   cursor: pointer;
   transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+/* Leave room for the fixed receiving actions (up to 300px) and page gutters. */
+:global(body:has(.receiving-page) .ai-medical-fab) {
+  right: min(340px, 50vw);
 }
 
 .ai-medical-fab:hover {

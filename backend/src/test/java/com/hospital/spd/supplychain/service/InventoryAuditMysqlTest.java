@@ -265,7 +265,7 @@ class InventoryAuditMysqlTest {
         assertThat(id("SELECT COUNT(*) FROM consumption_red_flush WHERE source_consumption_no = ?", code + "-X1")).isZero();
     }
 
-    @Test void signedHighValueCanBeConsumedAndSettledWithoutBillingCallback() {
+    @Test void signedHighValueTransfersWithoutSettlementUntilBillingCallback() {
         long dept = department("-DEP");
         jdbc.update("UPDATE warehouse SET dept_id = ? WHERE warehouse_id = ?", dept, warehouseId);
         jdbc.update("UPDATE product SET is_high_value = 1 WHERE product_id = ?", productId);
@@ -293,16 +293,20 @@ class InventoryAuditMysqlTest {
 
         var request = java.util.Map.<String, Object>of("deptName", code + "-DEP", "warehouseName", code,
                 "productCode", code, "uniqueCode", code, "quantity", BigDecimal.ONE);
-        var result = consumption.createConsumption(request);
-        assertThat((java.util.List<?>) result.get("settlementNos")).hasSize(1);
+        assertThatThrownBy(() -> consumption.createConsumption(request)).hasMessageContaining("三级库");
+        assertThat(quantity("available_qty")).isEqualByComparingTo("2");
+        jdbc.update("INSERT INTO warehouse (warehouse_code, warehouse_name, warehouse_type, campus_name, dept_id) VALUES (?, ?, '三级库', '审核测试院区', ?)",
+                code + "-T", code + "-T", dept);
+        long tertiary = id("SELECT warehouse_id FROM warehouse WHERE warehouse_code=?", code + "-T");
+        var transfer = new java.util.HashMap<>(request);
+        transfer.put("tertiaryWarehouseId", tertiary);
+        var result = consumption.createConsumption(transfer);
+        assertThat(result).containsEntry("status", "tertiary_transfer").containsEntry("settlementEligible", false);
         assertThat(quantity("available_qty")).isEqualByComparingTo("1");
-        assertThat(id("SELECT COUNT(*) FROM settlement_bill_item WHERE trace_code_id = ? AND source_biz_type = 'department_consumption_item'", trace)).isEqualTo(1);
-        assertThat(jdbc.queryForObject("SELECT requisition_type FROM department_consumption_item WHERE trace_code_id = ?",
-                String.class, trace)).isEqualTo("urgent");
-        assertThat(jdbc.queryForObject("SELECT requisition_type FROM settlement_bill_item WHERE trace_code_id = ?",
-                String.class, trace)).isEqualTo("urgent");
-        assertThat(id("SELECT COUNT(*) FROM inventory_event_trace_code WHERE trace_code_id = ?", trace)).isEqualTo(1);
-        assertThatThrownBy(() -> consumption.createConsumption(request)).hasMessageContaining("consumed");
+        assertThat(id("SELECT current_warehouse_id FROM inventory_batch_trace_code WHERE trace_code_id=?", trace)).isEqualTo(tertiary);
+        assertThat(id("SELECT COUNT(*) FROM settlement_bill_item WHERE trace_code_id=?", trace)).isZero();
+        assertThat(id("SELECT COUNT(*) FROM inventory_event_trace_code WHERE trace_code_id=?", trace)).isEqualTo(2);
+        assertThatThrownBy(() -> consumption.createConsumption(transfer)).isInstanceOf(IllegalArgumentException.class);
         assertThat(quantity("available_qty")).isEqualByComparingTo("1");
 
         consumption.reverseConsumption(String.valueOf(result.get("consumptionNo")));
@@ -498,7 +502,9 @@ class InventoryAuditMysqlTest {
         assertThat(centerRisk.pendingRecallReceipts()).isEmpty();
         assertThatThrownBy(() -> sourceRisk.receiveRecall(recallNo)).isInstanceOf(AccessDeniedException.class);
         assertThat(risk.receiveRecall(recallNo)).containsEntry("status", "received");
-        assertThat(jdbc.queryForObject("SELECT available_qty FROM inventory_balance WHERE warehouse_id = ? AND batch_id = ?", BigDecimal.class, destination, batchId)).isEqualByComparingTo("1");
+        assertThat(jdbc.queryForObject("SELECT available_qty FROM inventory_balance WHERE warehouse_id = ? AND batch_id = ?", BigDecimal.class, destination, batchId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT isolated_qty FROM inventory_balance WHERE warehouse_id = ? AND batch_id = ?", BigDecimal.class, destination, batchId)).isEqualByComparingTo("1");
+        assertThat(jdbc.queryForObject("SELECT lifecycle_status FROM inventory_batch_trace_code WHERE trace_code_id=?", String.class, trace)).isEqualTo("isolated");
         assertThat(id("SELECT current_warehouse_id FROM inventory_batch_trace_code WHERE trace_code_id = ?", trace)).isEqualTo(destination);
         assertThat(id("SELECT COUNT(*) FROM inventory_event_trace_code WHERE trace_code_id = ?", trace)).isEqualTo(2);
         assertThat(id("SELECT COUNT(*) FROM recall_event WHERE recall_no = ? AND received_time IS NOT NULL", recallNo)).isEqualTo(1);
@@ -606,6 +612,8 @@ class InventoryAuditMysqlTest {
         long good = label(template, "delivered", 5, "-GOOD");
         jdbc.update("UPDATE quota_package_label_source SET batch_id = ? WHERE label_id = ?", goodBatch, good);
         long dept = department("-DEST");
+        jdbc.update("INSERT INTO campus (campus_code, campus_name) VALUES (?, '审核测试院区')", code);
+        jdbc.update("UPDATE sys_dept SET campus_name='审核测试院区' WHERE dept_id=?", dept);
         jdbc.update("INSERT INTO warehouse (warehouse_code, warehouse_name, warehouse_type, campus_name, dept_id) VALUES (?, ?, '科室库', '审核测试院区', ?)", code + "-DEST", code + "-DEST", dept);
         long dest = id("SELECT warehouse_id FROM warehouse WHERE warehouse_code = ?", code + "-DEST");
         jdbc.update("INSERT INTO department_requisition (requisition_no, dept_id, warehouse_id, source_warehouse_id, requisition_type, status) VALUES (?, ?, ?, ?, 'normal', 'picked')", code, dept, dest, warehouseId);

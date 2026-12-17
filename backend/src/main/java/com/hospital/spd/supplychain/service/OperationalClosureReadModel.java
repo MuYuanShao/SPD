@@ -129,6 +129,19 @@ public class OperationalClosureReadModel {
                 """, keyword, keyword, keyword, keyword);
     }
 
+    /** Registration only needs enabled destinations, never the cross-module stock or product lists. */
+    public List<Map<String, Object>> consumptionOptions() {
+        requisitionAccess.requirePermission("department-consumption:write");
+        StringBuilder where = new StringBuilder(" WHERE d.deleted=0 AND d.status=1 AND w.deleted=0 AND w.status=1");
+        List<Object> args = new ArrayList<>();
+        requisitionAccess.appendDepartmentOptionsScope(where, args, "d.dept_id");
+        return jdbcTemplate.queryForList("""
+                SELECT d.dept_code AS deptCode, d.dept_name AS deptName,
+                       w.warehouse_id AS warehouseId, w.warehouse_name AS warehouseName, w.warehouse_type AS warehouseType
+                  FROM sys_dept d JOIN warehouse w ON w.dept_id=d.dept_id
+                """ + where + " ORDER BY d.sort_order, d.dept_id, w.warehouse_id", args.toArray());
+    }
+
     /** Lightweight, data-scoped options for the department requisition entry page. */
     public Map<String, Object> requisitionOptions() {
         requisitionAccess.requirePermission("department-requisition:read");

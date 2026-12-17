@@ -19,7 +19,7 @@
 
     <properties>
         <java.version>17</java.version>
-        <flyway.version>10.22.0</flyway.version>
+        <flyway.version>11.20.3</flyway.version>
         <mysql.version>8.4.0</mysql.version>
         <jacoco.version>0.8.15</jacoco.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>

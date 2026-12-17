@@ -1,5 +1,6 @@
 package com.hospital.spd.supplychain.service;
 
+import com.hospital.spd.common.OperatorContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -36,6 +37,29 @@ class OperationalClosureReadModelTest {
     @BeforeEach
     void setUp() {
         readModel = new OperationalClosureReadModel(jdbcTemplate);
+    }
+
+    @Test
+    void registrationDestinationsUseTheWritingRolesDepartmentScope() {
+        var self = new OperatorContext(77L, "doctor", null, List.of("ROLE_DOCTOR"), 23L,
+                OperatorContext.DATA_SCOPE_ALL, List.of(new OperatorContext.RoleScope(5L, OperatorContext.DATA_SCOPE_SELF)));
+        var access = new DepartmentRequisitionAccessService(jdbcTemplate, () -> self);
+        when(jdbcTemplate.queryForObject(contains("sys_role_perm"), eq(Long.class), eq(77L),
+                eq("department-consumption:write"))).thenReturn(1L);
+        var restricted = new OperationalClosureReadModel(jdbcTemplate, access);
+        restricted.consumptionOptions();
+        verify(jdbcTemplate).queryForList(contains("AND d.dept_id = ?"), eq(23L));
+    }
+
+    @Test
+    void menuReadGrantAlsoWorksAtTheRequisitionServiceBoundary() {
+        var doctor = new OperatorContext(77L, "doctor", null, List.of("ROLE_DOCTOR"), 23L, OperatorContext.DATA_SCOPE_DEPT);
+        var access = new DepartmentRequisitionAccessService(jdbcTemplate, () -> doctor);
+        when(jdbcTemplate.queryForObject(contains("sys_role_perm"), eq(Long.class), eq(77L),
+                eq("department-requisition:read"), eq("department-requisition"))).thenReturn(1L);
+        access.requirePermission("department-requisition:read");
+        assertThatThrownBy(() -> access.requirePermission("department-requisition:create"))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
     }
 
     @Test

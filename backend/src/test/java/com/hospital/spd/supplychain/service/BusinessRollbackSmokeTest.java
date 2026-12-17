@@ -1,5 +1,6 @@
 package com.hospital.spd.supplychain.service;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.test.context.transaction.AfterTransaction;
 import org.springframework.transaction.annotation.Transactional;
@@ -8,9 +9,20 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 @EnabledIfEnvironmentVariable(named="SPD_ROLLBACK_SMOKE", matches="ISPD_V132")
 @Transactional(timeout=25)
 class BusinessRollbackSmokeTest extends BusinessWriteScenarios {
+    // Declare the test methods here so Spring resolves the transaction on the rollback subclass.
+    @Test @Override void purchase() throws Exception { super.purchase(); }
+    @Test @Override void returns() throws Exception { super.returns(); }
+
     @Override void checkDatabase() {
         assertEquals("ispd_v132",db.queryForObject("select database()",String.class));
         assertEquals(0,count("select @@autocommit"));
+        // The V133 seed disables direct receipt at the department warehouse.
+        // Prepare it only inside this test's rollback transaction.
+        db.update("""
+                UPDATE warehouse SET receiving_enabled=1
+                WHERE warehouse_code='WH-ORTH' AND warehouse_type LIKE '%二级%'
+                  AND status=1 AND deleted=0 AND receiving_enabled=0
+                """);
     }
     @AfterTransaction void checkRollback(){
         assertEquals(0,count("select count(*) from inventory_batch where production_batch_no=?",marker));

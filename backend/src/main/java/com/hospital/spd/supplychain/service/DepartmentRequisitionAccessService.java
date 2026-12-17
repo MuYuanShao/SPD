@@ -3,6 +3,7 @@ package com.hospital.spd.supplychain.service;
 import com.hospital.spd.common.DataScopeService;
 import com.hospital.spd.common.OperatorContext;
 import com.hospital.spd.common.OperatorContextProvider;
+import com.hospital.spd.common.RbacAuthorizationService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
@@ -36,14 +37,20 @@ public class DepartmentRequisitionAccessService {
     public void requirePermission(String permissionCode) {
         OperatorContext operator = operatorContextProvider.current();
         if (isAdministrator(operator)) return;
+        List<String> grants = RbacAuthorizationService.acceptedGrants(permissionCode);
+        if (grants.isEmpty()) throw new AccessDeniedException("未指定操作权限");
+        List<Object> args = new java.util.ArrayList<>();
+        args.add(operator.userId());
+        args.addAll(grants);
         Long count = jdbcTemplate.queryForObject("""
                 SELECT COUNT(DISTINCT p.perm_id)
                   FROM sys_user_role ur
                   JOIN sys_role r ON r.role_id = ur.role_id AND r.deleted = 0 AND r.status = 1
                   JOIN sys_role_perm rp ON rp.role_id = r.role_id
                   JOIN sys_permission p ON p.perm_id = rp.perm_id AND p.deleted = 0 AND p.status = 1
-                 WHERE ur.user_id = ? AND p.perm_code = ?
-                """, Long.class, operator.userId(), permissionCode);
+                 WHERE ur.user_id = ? AND p.perm_code IN (%s)
+                """.formatted(String.join(",", java.util.Collections.nCopies(grants.size(), "?"))),
+                Long.class, args.toArray());
         if (count == null || count == 0) {
             throw new AccessDeniedException("无权限执行当前科室申领操作：" + permissionCode);
         }
@@ -100,6 +107,10 @@ public class DepartmentRequisitionAccessService {
 
     public void appendScope(StringBuilder where, List<Object> args, String deptColumn, String ownerColumn) {
         dataScopeService.appendScope(where, args, deptColumn, ownerColumn);
+    }
+
+    public void appendDepartmentOptionsScope(StringBuilder where, List<Object> args, String deptColumn) {
+        dataScopeService.appendScope(where, args, deptColumn, null, true, false);
     }
 
     public boolean isUnrestricted() {

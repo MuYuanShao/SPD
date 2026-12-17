@@ -29,32 +29,40 @@ try {
     const response = await route.fetch({ url: api + url.pathname + url.search })
     await route.fulfill({ response })
   })
-  const ready = () => page.getByRole('button', { name: /^实时数据/ }).waitFor()
+  const summary = (await (await client.get('/api/dashboard/workbench', { headers })).json()).data
+  const refresh = page.locator('.wb').getByRole('button', { name: '刷新数据' })
+  const metrics = page.locator('.wb-metrics')
   await page.goto('http://127.0.0.1:1820/')
-  await ready()
-  await expect(page.locator('.wb-hero-metrics > li')).toHaveCount(4)
-  const values = page.locator('.wb-hero-metrics strong')
-  await expect(values.nth(0)).toContainText(expected.metrics.productCount.toLocaleString('zh-CN'))
-  await expect(values.nth(1)).toContainText(expected.metrics.todayOrders.toLocaleString('zh-CN'))
-  await expect(values.nth(2)).toContainText(expected.metrics.lowStockCount.toLocaleString('zh-CN'))
+  await expect(metrics.locator('.wb-metric')).toHaveCount(5)
   const purchase = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY', maximumFractionDigits: 2 }).format(Number(expected.metrics.monthlyPurchaseAmount))
-  await expect(values.nth(3)).toContainText(purchase)
-  const priorMetrics = await page.locator('.wb-hero-metrics').innerText()
-  assert.ok(!(await page.locator('.wb').innerText()).includes('演示数据'))
-  await page.getByText('暂无公告', { exact: true }).waitFor()
-  assert.equal(await page.locator('.fli-products').count(), 0)
+  for (const [name, value] of [
+    ['在库品种', expected.metrics.productCount.toLocaleString('zh-CN') + '个'],
+    ['今日订单', expected.metrics.todayOrders.toLocaleString('zh-CN') + '单'],
+    ['低库存预警', summary.alerts.lowStock.toLocaleString('zh-CN') + '项'],
+    ['待处理待办', summary.todos.total.toLocaleString('zh-CN') + '项'],
+    ['本月采购额', purchase + '元']
+  ]) {
+    const card = metrics.locator('article').filter({ has: page.getByText(name, { exact: true }) })
+    await expect(card.locator('.wb-metric-value')).toHaveText(value)
+  }
+  const priorMetrics = await metrics.innerText()
+  await expect(page.locator('.wb')).not.toContainText('演示数据')
+  await expect(page.locator('.wb-notice-title')).toHaveText(summary.notices[0]?.title ?? '暂无公告')
+  await expect(page.locator('.fli-products')).toHaveCount(0)
   const fail = route => route.fulfill({ status: 503, json: { code: 503, message: '验收模拟服务不可用', data: null } })
   await page.route('**/api/dashboard', fail)
-  await page.getByRole('button', { name: /^实时数据/ }).click()
-  await page.getByRole('button', { name: '数据异常 · 点击重试' }).waitFor()
-  assert.equal(await page.locator('.wb-hero-metrics').innerText(), priorMetrics)
+  await refresh.click()
   await expect(page.locator('.wb-banner-error')).toBeVisible()
+  assert.equal(await metrics.innerText(), priorMetrics)
   await page.unroute('**/api/dashboard', fail)
-  await page.getByRole('button', { name: '数据异常 · 点击重试' }).click()
-  await ready()
+  const recovered = page.waitForResponse(response => response.url().endsWith('/api/dashboard') && response.ok())
+  await refresh.click()
+  await recovered
+  await expect(page.locator('.wb-banner-error')).toHaveCount(0)
+  assert.equal(await metrics.innerText(), priorMetrics)
   await page.screenshot({ path: 'output/playwright/home-workbench-real.png', animations: 'disabled', fullPage: true })
   await writeFile('output/playwright/home-workbench-snapshot.txt', await page.locator('.wb').ariaSnapshot(), 'utf8')
-  console.log('PASS: real summary, four actual routed dashboard metrics, no mock fallback, inventory list removed, failure/retry')
+  console.log('PASS: real summary, five actual routed dashboard metrics, no mock fallback, inventory list removed, failure/retry')
 } finally {
   await browser.close()
   await client.dispose()

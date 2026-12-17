@@ -2,11 +2,15 @@ package com.hospital.spd.audit;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hospital.spd.common.OperatorContext;
+import com.hospital.spd.common.OperatorContextProvider;
 import com.hospital.spd.common.service.*;
 import com.hospital.spd.masterdata.*;
 import com.hospital.spd.masterdata.service.*;
 import com.hospital.spd.supplychain.*;
 import com.hospital.spd.supplychain.service.*;
+import com.hospital.spd.system.ApprovalFlowRequest;
+import com.hospital.spd.system.ApprovalFlowStepRequest;
+import com.hospital.spd.system.service.ApprovalFlowService;
 import com.hospital.spd.system.service.ApprovalFlowGuard;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -16,6 +20,7 @@ import java.sql.DriverManager;
 import java.math.BigDecimal;
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.*;
 
 /** Opt-in audit of current MySQL wiring; all writes use one uncommitted connection and are rolled back. */
@@ -126,27 +131,69 @@ class BusinessPersistenceMysqlAuditTest {
         assertThat(jdbc.queryForObject("SELECT available_qty FROM inventory_balance WHERE warehouse_id=? AND batch_id=?",BigDecimal.class,warehouse,batch)).isEqualByComparingTo("100");
     }); }
     @Test void priceApprovalUpdatesHospitalCatalog() throws Exception { check("价格申请审批更新医院目录", jdbc -> {
-        var numbers=new DocumentNumberService(jdbc);var operator=(com.hospital.spd.common.OperatorContextProvider)OperatorContext::system;
+        var numbers = new DocumentNumberService(jdbc);
+        var actor = new AtomicReference<OperatorContext>();
+        var reviewer = configureApproval(jdbc, actor);
+        OperatorContextProvider operator = actor::get;
         var service=new ProductApprovalService(jdbc,operator,new ApprovalFlowGuard(jdbc,operator),new ProductCodeService(jdbc),numbers,new CatalogApprovalRouteService(jdbc,operator),new AuditLogService(jdbc),null,new CatalogApplicationSnapshotService(jdbc,mapper));
         String code=product(jdbc);
         var req=mapper.convertValue(Map.of("applicationType","价格调整","productCode",code,"productName","核查商品"+code,"specModel","6.0","unit","个","purchasePrice",2,"quotaManaged",true),PendingProductApplicationRequest.class);
         String application=(String)service.createApplication(req).get("applicationNo");
         assertThat(jdbc.queryForObject("SELECT purchase_price FROM product WHERE product_code=?",BigDecimal.class,code)).isEqualByComparingTo("1");
+        actor.set(reviewer);
         service.processAction(application,new PendingProductApprovalActionRequest("approve","回滚核查"));
         assertThat(jdbc.queryForObject("SELECT purchase_price FROM product WHERE product_code=?",BigDecimal.class,code)).isEqualByComparingTo("2");
         assertThat(jdbc.queryForObject("SELECT approval_status FROM pending_product_application WHERE application_no=?",String.class,application)).isEqualTo("approved");
     }); }
+    private OperatorContext configureApproval(JdbcTemplate jdbc, AtomicReference<OperatorContext> actor) {
+        String marker = code();
+        jdbc.update("INSERT INTO sys_dept(dept_code,dept_name) VALUES (?,?)", marker, marker);
+        long dept = id(jdbc);
+        var applicant = new OperatorContext(1L, "system", "127.0.0.1", List.of("ROLE_SYSTEM"), dept, 1);
+
+        actor.set(applicant);
+        Long reviewer = jdbc.queryForObject("SELECT MIN(user_id) FROM sys_user WHERE status=1 AND deleted=0 AND user_id<>1", Long.class);
+        assertThat(reviewer).isNotNull();
+        var step = new ApprovalFlowStepRequest(null, 1, "物价科", "user", null, reviewer, null, 1, false, 1, 1);
+        new ApprovalFlowService(jdbc, actor::get).create(new ApprovalFlowRequest("pending-product-catalog", "待审批目录",
+                "initial-review", "目录审核", "department", Long.toString(dept), 1, 1, "回滚核查", dept, List.of(step)));
+        return new OperatorContext(reviewer, "reviewer", "127.0.0.1", List.of("ROLE_APPROVER"), dept, 1);
+    }
+
+    private Map<String, Object> catalogFields(JdbcTemplate jdbc, String code) {
+        String supplier = jdbc.queryForObject("""
+                SELECT supplier_name FROM supplier WHERE status=1 AND deleted=0
+                GROUP BY supplier_name HAVING COUNT(*)=1 ORDER BY supplier_name LIMIT 1
+                """, String.class);
+        String manufacturer = jdbc.queryForObject("""
+                SELECT manufacturer_name FROM manufacturer WHERE status=1 AND deleted=0
+                GROUP BY manufacturer_name HAVING COUNT(*)=1 ORDER BY manufacturer_name LIMIT 1
+                """, String.class);
+        return new HashMap<>(Map.of("productCode", code, "productName", code, "specModel", "6.0",
+                "unit", "个", "purchasePrice", 1, "supplierName", supplier, "manufacturerName", manufacturer,
+                "registrationNo", code, "registrationExpireDate", "2099-12-31"));
+    }
+
     @Test void pendingCatalog() throws Exception { check("待审批目录新增", jdbc -> {
-        var numbers=new DocumentNumberService(jdbc);var operator=(com.hospital.spd.common.OperatorContextProvider)OperatorContext::system;
+        var numbers = new DocumentNumberService(jdbc);
+        var actor = new AtomicReference<OperatorContext>();
+        configureApproval(jdbc, actor);
+        OperatorContextProvider operator = actor::get;
         var service=new ProductApprovalService(jdbc,operator,new ApprovalFlowGuard(jdbc,operator),new ProductCodeService(jdbc),numbers,new CatalogApprovalRouteService(jdbc,operator),new AuditLogService(jdbc),null,new CatalogApplicationSnapshotService(jdbc,mapper));
-        String code=code();var req=mapper.convertValue(Map.of("applicationType","新品准入","productCode",code,"productName",code,"specModel","6.0","unit","个","purchasePrice",1),PendingProductApplicationRequest.class);
+        var fields = catalogFields(jdbc, code());
+        fields.put("applicationType", "新品准入");
+        var req = mapper.convertValue(fields, PendingProductApplicationRequest.class);
         var result=service.createApplication(req);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pending_product_application WHERE application_no=?",Integer.class,result.get("applicationNo"))).isEqualTo(1);
     }); }
     @Test void hospitalCatalog() throws Exception { check("医院目录保存转审批", jdbc -> {
-        var numbers=new DocumentNumberService(jdbc);var operator=(com.hospital.spd.common.OperatorContextProvider)OperatorContext::system;
+        var numbers = new DocumentNumberService(jdbc);
+        var actor = new AtomicReference<OperatorContext>();
+        configureApproval(jdbc, actor);
+        OperatorContextProvider operator = actor::get;
         var service=new ProductService(jdbc,new ProductCodeService(jdbc),numbers,operator,new CatalogApprovalRouteService(jdbc,operator),new AuditLogService(jdbc),new CatalogApplicationSnapshotService(jdbc,mapper));
-        String code=code();var req=mapper.convertValue(Map.of("productCode",code,"productName",code,"specModel","6.0","unit","个","purchasePrice",1),ProductCreateRequest.class);
+        String code = code();
+        var req = mapper.convertValue(catalogFields(jdbc, code), ProductCreateRequest.class);
         var result=service.createHospitalProduct(req);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pending_product_application WHERE application_no=?",Integer.class,result.get("applicationNo"))).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM product WHERE product_code=?",Integer.class,code)).isZero();

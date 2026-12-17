@@ -75,6 +75,19 @@ public class InventoryController {
 
     public record ScanRequest(String code, int round) {}
 
+    public record RevokeScan(int round, String reason) {}
+
+    @PostMapping("/stocktaking/{stocktakingNo}/scans/{scanId}/revoke")
+    public ApiResponse<Map<String, Object>> revokeScan(@PathVariable String stocktakingNo,
+            @PathVariable long scanId, @RequestBody RevokeScan request) {
+        return ApiResponse.ok(service.revokeScan(stocktakingNo, scanId, request.round(), request.reason()));
+    }
+
+    @GetMapping("/stocktaking/{stocktakingNo}/missing")
+    public ApiResponse<Map<String, Object>> missing(@PathVariable String stocktakingNo) {
+        return ApiResponse.ok(service.missingStocktaking(stocktakingNo));
+    }
+
     @PostMapping("/stocktaking/{stocktakingNo}/scan")
     public ApiResponse<Map<String, Object>> scanStocktaking(@PathVariable String stocktakingNo, @RequestBody ScanRequest request) {
         return ApiResponse.ok(service.scanStocktaking(stocktakingNo, request.code(), request.round()));

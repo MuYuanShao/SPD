@@ -62,13 +62,34 @@ class InventoryServiceTest {
     }
 
     @Test
+    void staleDraftCannotOverwriteRejectedRound() {
+        when(jdbcTemplate.queryForMap(anyString(), anyString()))
+                .thenReturn(Map.of("status", "draft", "reviewRound", 2));
+        var stale = new StocktakingItemsUpdateRequest(1, List.of(new StocktakingItemsUpdateRequest.Item(1L, BigDecimal.ONE)));
+        assertThatThrownBy(() -> service.updateStocktakingItems("PD", stale)).hasMessageContaining("轮次");
+        assertThatThrownBy(() -> service.submitStocktaking("PD", stale)).hasMessageContaining("轮次");
+    }
+
+    @Test
+    void partialScanCanBeSavedButCannotEnterReview() {
+        when(jdbcTemplate.queryForMap(anyString(), anyString()))
+                .thenReturn(Map.of("status", "draft", "reviewRound", 1, "stocktakingId", 2L));
+        when(jdbcTemplate.queryForList(contains("SUM(sc.quantity)"), eq(2L)))
+                .thenReturn(List.of(Map.of("itemId", 1L, "counted", BigDecimal.ONE, "systemQty", BigDecimal.TEN)));
+        when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
+        var partial = new StocktakingItemsUpdateRequest(1, List.of(new StocktakingItemsUpdateRequest.Item(1L, BigDecimal.ONE)));
+        assertThat(service.updateStocktakingItems("PD", partial)).containsEntry("updatedRows", 1);
+        assertThatThrownBy(() -> service.submitStocktaking("PD", partial)).hasMessageContaining("扫码数量");
+    }
+
+    @Test
     void submitRequiresAllCountsAndAcceptsZero() {
-        var blank = new StocktakingItemsUpdateRequest(List.of(new StocktakingItemsUpdateRequest.Item(1L, null)));
+        var blank = new StocktakingItemsUpdateRequest(1, List.of(new StocktakingItemsUpdateRequest.Item(1L, null)));
         assertThatThrownBy(() -> service.submitStocktaking("PD", blank)).hasMessageContaining("全部");
         when(jdbcTemplate.queryForMap(anyString(), anyString()))
                 .thenReturn(Map.of("status", "draft", "reviewRound", 1), Map.of("stocktakingId", 2L, "itemCount", 1));
         when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
-        var counted = new StocktakingItemsUpdateRequest(List.of(new StocktakingItemsUpdateRequest.Item(1L, BigDecimal.ZERO)));
+        var counted = new StocktakingItemsUpdateRequest(1, List.of(new StocktakingItemsUpdateRequest.Item(1L, BigDecimal.ZERO)));
         assertThat(service.submitStocktaking("PD", counted)).containsEntry("status", "pending");
         verify(support).writeAudit(eq("inventory"), eq("submit_stocktaking"), eq(2L), eq("PD"), anyString());
         verifyNoMoreInteractions(support);

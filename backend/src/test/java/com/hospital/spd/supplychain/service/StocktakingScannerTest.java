@@ -22,8 +22,9 @@ class StocktakingScannerTest {
 
     @Test void packageCountsContents() {
         match("quota", "PK", 8);
+        when(db.queryForObject("SELECT LAST_INSERT_ID()", Long.class)).thenReturn(23L);
         when(db.queryForObject(contains("SUM(quantity)"), eq(BigDecimal.class), eq(1L))).thenReturn(BigDecimal.TEN);
-        assertThat(scanner.scan(7L, "PK", 2L)).containsEntry("actualQty", BigDecimal.TEN);
+        assertThat(scanner.scan(7L, "PK", 2L)).containsEntry("actualQty", BigDecimal.TEN).containsEntry("scanId", 23L);
         verify(db).update(contains("INSERT INTO inventory_stocktaking_scan"), eq(7L), eq(1L), eq(5L), eq("PK"), eq(BigDecimal.valueOf(8)), eq(2L));
     }
 

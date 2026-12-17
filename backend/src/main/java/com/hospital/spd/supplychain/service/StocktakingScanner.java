@@ -51,15 +51,25 @@ final class StocktakingScanner {
         var hit = hits.get(0);
         Object item = hit.get("itemId");
         Object trace = hit.get("traceId");
-        if (!db.queryForList("SELECT scan_id FROM inventory_stocktaking_scan WHERE stocktaking_id = ? AND trace_code_id = ?",
+        if (!db.queryForList("SELECT scan_id FROM inventory_stocktaking_scan WHERE stocktaking_id = ? AND trace_code_id = ? AND revoked_at IS NULL",
                 sheetId, trace).isEmpty()) throw new IllegalArgumentException("该实例已扫码，未重复计数");
         db.update("""
                 INSERT INTO inventory_stocktaking_scan(stocktaking_id, item_id, trace_code_id, scanned_code, quantity, operator_id)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """, sheetId, item, trace, code, hit.get("qty"), operatorId);
-        BigDecimal total = db.queryForObject("SELECT SUM(quantity) FROM inventory_stocktaking_scan WHERE item_id = ?", BigDecimal.class, item);
+        BigDecimal total = db.queryForObject("SELECT SUM(quantity) FROM inventory_stocktaking_scan WHERE item_id = ? AND revoked_at IS NULL", BigDecimal.class, item);
         db.update("UPDATE inventory_stocktaking_item SET actual_qty = ?, diff_qty = ? - system_qty WHERE item_id = ?", total, total, item);
-        return Map.of("itemId", item, "actualQty", total, "quantity", hit.get("qty"), "code", code);
+        return Map.of("scanId", db.queryForObject("SELECT LAST_INSERT_ID()", Long.class), "itemId", item, "actualQty", total, "quantity", hit.get("qty"), "code", code);
+    }
+
+    List<Map<String, Object>> missing(long sheetId) {
+        String filter = """
+                AND NOT EXISTS (SELECT 1 FROM inventory_stocktaking_scan sc
+                    WHERE sc.stocktaking_id = s.stocktaking_id AND sc.active_trace_id = t.trace_code_id)
+                """;
+        return db.queryForList(HIGH.replace("AS traceId", "AS traceId, t.unique_code AS code") + filter
+                + " UNION ALL " + QUOTA.replace("AS traceId", "AS traceId, q.label_no AS code") + filter
+                + " ORDER BY itemId, traceId", sheetId, sheetId);
     }
 
     void verify(long sheetId, Map<String, Object> item) {
@@ -67,7 +77,7 @@ final class StocktakingScanner {
             throw new IllegalArgumentException("扫码明细存在差异，请先核对具体实例，不能按散货调整");
         String source = "high".equals(item.get("scanMode")) ? HIGH : QUOTA;
         var expected = db.queryForList(source + " AND i.item_id = ? FOR SHARE", sheetId, item.get("itemId"));
-        var scans = db.queryForList("SELECT trace_code_id AS traceId, quantity AS qty FROM inventory_stocktaking_scan WHERE item_id = ? FOR SHARE",
+        var scans = db.queryForList("SELECT trace_code_id AS traceId, quantity AS qty FROM inventory_stocktaking_scan WHERE item_id = ? AND revoked_at IS NULL FOR SHARE",
                 item.get("itemId"));
         var remaining = new java.util.HashMap<Object, BigDecimal>();
         BigDecimal total = BigDecimal.ZERO;

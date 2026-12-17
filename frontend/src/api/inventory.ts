@@ -233,7 +233,28 @@ export function rejectStocktaking(no: string, round: number, reason: string) {
   return putData<{ status: string }>(`/inventory/stocktaking/${no}/reject?round=${round}`, { reason })
 }
 
+export interface MissingInstance {
+  itemId: number
+  traceId: number
+  code: string
+  qty: number
+}
+
+export function fetchMissingInstances(no: string) {
+  return getData<{rows: MissingInstance[]}>(`/inventory/stocktaking/${no}/missing`)
+}
+
+export function revokeStocktakingScan(no: string, scanId: number, round: number, reason: string) {
+  return postData<{scanId: number}>(`/inventory/stocktaking/${no}/scans/${scanId}/revoke`, {round, reason})
+}
+
 export interface StocktakingScan {
+  scanId: number
+  operatorId?: number
+  scannedAt?: string
+  revokedBy?: number
+  revokedAt?: string
+  revokeReason?: string
   itemId: number
   code: string
   quantity: number
@@ -244,6 +265,9 @@ export function scanStocktaking(no: string, code: string, round: number) {
 }
 
 export interface StocktakingSheetItem {
+  warehouseId?: number
+  priorActualQty?: number
+  missingSnapshot?: boolean
   scanMode?: 'manual' | 'high' | 'quota'
   status?: string
   reviewRound?: number
@@ -305,10 +329,10 @@ export async function fetchStocktakingItems(stocktakingNo: string) {
 /**
  * 保存盘点数量（写入实盘数量并计算差异）。
  */
-export async function updateStocktakingItems(stocktakingNo: string, items: Array<{ itemId: number; actualQty: number | null }>, action: 'items' | 'submit') {
+export async function updateStocktakingItems(stocktakingNo: string, items: Array<{ itemId: number; actualQty: number | null }>, action: 'items' | 'submit', round: number) {
   return putData<{ stocktakingNo: string; updatedRows: number }>(
     `/inventory/stocktaking/${stocktakingNo}/${action}`,
-    { items }
+    { items, round }
   )
 }
 

@@ -533,7 +533,7 @@ public class InventoryService {
     private static final String STOCKTAKING_WAREHOUSES = """
             SELECT w.warehouse_id AS warehouseId, w.warehouse_name AS warehouseName, w.warehouse_code AS warehouseCode,
                    w.dept_id AS deptId,
-                   CASE WHEN w.warehouse_type LIKE '%二级%' OR w.warehouse_type LIKE '%三级%'
+                   CASE WHEN w.dept_id IS NOT NULL OR w.warehouse_type LIKE '%二级%' OR w.warehouse_type LIKE '%三级%'
                           OR w.warehouse_type LIKE '%科室库%' THEN 1 ELSE 0 END AS departmentBound
               FROM warehouse w WHERE w.deleted = 0 AND w.status = 1
             """;
@@ -576,6 +576,7 @@ public class InventoryService {
                 throw new IllegalArgumentException("盘点科室与库房所属科室不一致，请重新选择");
             id = owner.longValue();
         }
+        else if (id != null) throw new IllegalArgumentException("未绑定科室的中心库只能按全院盘点");
         if (id == null) return new StocktakingLocation(null, "全院");
         var departments = stocktakingDepartments(id);
         if (departments.size() != 1) throw new IllegalArgumentException("盘点科室不可用或无权访问");
@@ -587,7 +588,7 @@ public class InventoryService {
         StringBuilder where = new StringBuilder(" WHERE w.deleted = 0");
         List<Object> args = new ArrayList<>();
         if (documentNo != null) {
-            where.append(" AND EXISTS (SELECT 1 FROM inventory_stocktaking st WHERE st.warehouse_id = w.warehouse_id AND st.stocktaking_no = ?)");
+            where.append(" AND EXISTS (SELECT 1 FROM inventory_stocktaking st WHERE st.warehouse_id = w.warehouse_id AND (st.dept_id IS NULL OR st.dept_id = w.dept_id) AND st.stocktaking_no = ?)");
             args.add(documentNo.trim());
         } else {
             where.append(" AND w.warehouse_id = ?");
@@ -604,11 +605,11 @@ public class InventoryService {
     public Map<String, Object> stocktakingItems(String stocktakingNo) {
         requireStocktakingScope(null, stocktakingNo);
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
-                SELECT st.status, st.review_round AS reviewRound, st.rejection_reason AS rejectionReason, si.item_id AS itemId, p.product_code AS productCode, p.product_name AS productName,
+                SELECT st.warehouse_id AS warehouseId, si.prior_actual_qty AS priorActualQty, si.snapshot_event_id IS NULL AS missingSnapshot, st.status, st.review_round AS reviewRound, st.rejection_reason AS rejectionReason, si.item_id AS itemId, p.product_code AS productCode, p.product_name AS productName,
                        p.spec_model AS specModel, COALESCE(m.manufacturer_name, '-') AS manufacturerName,
                        p.unit, si.system_qty AS systemQty, si.scan_mode AS scanMode,
                        CASE WHEN st.status = 'draft' AND si.scan_mode <> 'manual'
-                            THEN COALESCE((SELECT SUM(quantity) FROM inventory_stocktaking_scan sc WHERE sc.item_id = si.item_id), IF(si.system_qty = 0, 0, NULL))
+                            THEN COALESCE((SELECT SUM(quantity) FROM inventory_stocktaking_scan sc WHERE sc.item_id = si.item_id AND sc.revoked_at IS NULL), IF(si.system_qty = 0, 0, NULL))
                             ELSE si.actual_qty END AS actualQty,
                        si.diff_qty AS diffQty
                   FROM inventory_stocktaking st
@@ -622,7 +623,9 @@ public class InventoryService {
             throw new IllegalArgumentException("盘点表不存在或没有明细");
         }
         var scans = jdbcTemplate.queryForList("""
-                SELECT sc.item_id AS itemId, sc.scanned_code AS code, sc.quantity
+                SELECT sc.scan_id AS scanId, sc.item_id AS itemId, sc.scanned_code AS code, sc.quantity,
+                       sc.operator_id AS operatorId, sc.scanned_at AS scannedAt, sc.revoked_by AS revokedBy,
+                       sc.revoked_at AS revokedAt, sc.revoke_reason AS revokeReason
                   FROM inventory_stocktaking_scan sc JOIN inventory_stocktaking st ON st.stocktaking_id = sc.stocktaking_id
                  WHERE st.stocktaking_no = ? ORDER BY sc.scan_id DESC
                 """, stocktakingNo);
@@ -644,6 +647,42 @@ public class InventoryService {
         return doc;
     }
 
+    public Map<String, Object> missingStocktaking(String no) {
+        requireStocktakingScope(null, no);
+        Long id = jdbcTemplate.queryForObject("""
+                SELECT stocktaking_id FROM inventory_stocktaking
+                 WHERE stocktaking_no = ? AND status IN ('draft','pending')
+                """, Long.class, no.trim());
+        return Map.of("rows", new StocktakingScanner(jdbcTemplate).missing(id));
+    }
+
+    @Transactional
+    public Map<String, Object> revokeScan(String no, long scanId, int round, String reason) {
+        var doc = lockStocktakingDraft(no);
+        if (((Number) doc.get("reviewRound")).intValue() != round)
+            throw new IllegalArgumentException("盘点轮次已变化，请重新打开明细");
+        if (reason == null || reason.isBlank() || reason.length() > 500)
+            throw new IllegalArgumentException("请填写撤销原因，最多500字");
+        long id = ((Number) doc.get("stocktakingId")).longValue();
+        long user = operatorContextProvider.current().userId();
+        requireSingleStateChange(jdbcTemplate.update("""
+                UPDATE inventory_stocktaking_scan SET revoked_by=?, revoked_at=NOW(), revoke_reason=?
+                 WHERE stocktaking_id=? AND scan_id=? AND revoked_at IS NULL AND operator_id=?
+                """, user, reason.strip(), id, scanId, user), "仅可撤销本人在本单的有效扫码");
+        jdbcTemplate.update("""
+                UPDATE inventory_stocktaking_item i JOIN inventory_stocktaking_scan r ON r.item_id=i.item_id
+                SET i.actual_qty=(SELECT SUM(quantity) FROM inventory_stocktaking_scan
+                                   WHERE item_id=i.item_id AND revoked_at IS NULL)
+                WHERE r.scan_id=? AND i.stocktaking_id=?
+                """, scanId, id);
+        jdbcTemplate.update("""
+                UPDATE inventory_stocktaking_item i JOIN inventory_stocktaking_scan r ON r.item_id=i.item_id
+                SET i.diff_qty=i.actual_qty-i.system_qty WHERE r.scan_id=? AND i.stocktaking_id=?
+                """, scanId, id);
+        writeAudit("revoke_stocktaking_scan", id, no, "撤销扫码 " + scanId + " " + reason.strip());
+        return Map.of("scanId", scanId);
+    }
+
     @Transactional
     public Map<String, Object> scanStocktaking(String no, String code, int round) {
         var doc = lockStocktakingDraft(no);
@@ -655,17 +694,27 @@ public class InventoryService {
 
     @Transactional
     public Map<String, Object> updateStocktakingItems(String stocktakingNo, StocktakingItemsUpdateRequest request) {
+        return saveStocktakingItems(stocktakingNo, request, false);
+    }
+
+    private Map<String, Object> saveStocktakingItems(String stocktakingNo, StocktakingItemsUpdateRequest request, boolean submitting) {
         var doc = lockStocktakingDraft(stocktakingNo);
+        if (request.round() != ((Number) doc.get("reviewRound")).intValue())
+            throw new IllegalArgumentException("盘点轮次已变化，请重新打开明细");
         if (request.items() == null || request.items().isEmpty()) {
             throw new IllegalArgumentException("请至少填写一条盘点数量");
         }
         var scanTotals = new HashMap<Long, BigDecimal>();
         jdbcTemplate.queryForList("""
-                SELECT i.item_id AS itemId, COALESCE(SUM(sc.quantity), IF(i.system_qty = 0, 0, NULL)) AS counted
-                  FROM inventory_stocktaking_item i LEFT JOIN inventory_stocktaking_scan sc ON sc.item_id = i.item_id
+                SELECT i.item_id AS itemId, i.system_qty AS systemQty, COALESCE(SUM(sc.quantity), IF(i.system_qty = 0, 0, NULL)) AS counted
+                  FROM inventory_stocktaking_item i LEFT JOIN inventory_stocktaking_scan sc ON sc.item_id = i.item_id AND sc.revoked_at IS NULL
                  WHERE i.stocktaking_id = ? AND i.scan_mode <> 'manual' GROUP BY i.item_id
-                """, doc.get("stocktakingId")).forEach(r ->
-                scanTotals.put(((Number) r.get("itemId")).longValue(), (BigDecimal) r.get("counted")));
+                """, doc.get("stocktakingId")).forEach(r -> {
+                    BigDecimal counted = (BigDecimal) r.get("counted");
+                    if (submitting && (counted == null || counted.compareTo((BigDecimal) r.get("systemQty")) != 0))
+                        throw new IllegalArgumentException("扫码数量与账面不一致，请核对全部实例后再提交");
+                    scanTotals.put(((Number) r.get("itemId")).longValue(), counted);
+                });
         var seen = new java.util.HashSet<Long>();
         int updated = 0;
         for (StocktakingItemsUpdateRequest.Item item : request.items()) {
@@ -750,18 +799,21 @@ public class InventoryService {
     public Map<String, Object> submitStocktaking(String no, StocktakingItemsUpdateRequest request) {
         if (request.items() == null || request.items().stream().anyMatch(i -> i == null || i.actualQty() == null))
             throw new IllegalArgumentException("请填写全部实盘数量后再提交");
-        updateStocktakingItems(no, request);
+        saveStocktakingItems(no, request, true);
         Map<String, Object> doc = jdbcTemplate.queryForMap("""
-                SELECT st.stocktaking_id AS stocktakingId, COUNT(si.item_id) AS itemCount
+                SELECT st.stocktaking_id AS stocktakingId, COUNT(si.item_id) AS itemCount,
+                       COUNT(si.item_id) - COUNT(si.snapshot_event_id) AS missingSnapshots
                   FROM inventory_stocktaking st JOIN inventory_stocktaking_item si ON si.stocktaking_id = st.stocktaking_id
                  WHERE st.stocktaking_no = ? GROUP BY st.stocktaking_id
                 """, no);
+        if (doc.get("missingSnapshots") instanceof Number missing && missing.intValue() > 0)
+            throw new IllegalArgumentException("历史库存基准缺失，请重新创建盘点单");
         if (((Number) doc.get("itemCount")).intValue() != request.items().size())
             throw new IllegalArgumentException("请核对全部盘点明细后再提交");
         requireSingleStateChange(jdbcTemplate.update("""
-                UPDATE inventory_stocktaking SET status = 'pending', rejection_reason = NULL
+                UPDATE inventory_stocktaking SET status = 'pending', rejection_reason = NULL, submitted_by = ?
                  WHERE stocktaking_no = ? AND status = 'draft'
-                """, no), "仅草稿可提交复核");
+                """, operatorContextProvider.current().userId(), no), "仅草稿可提交复核");
         writeAudit("submit_stocktaking", ((Number) doc.get("stocktakingId")).longValue(), no, "提交盘点复核");
         return Map.of("stocktakingNo", no, "status", "pending");
     }
@@ -774,8 +826,8 @@ public class InventoryService {
     private Map<String, Object> lockPendingStocktaking(String stocktakingNo, int round) {
         requireStocktakingScope(null, stocktakingNo);
         Map<String, Object> doc = jdbcTemplate.queryForMap("""
-                SELECT stocktaking_id AS stocktakingId, warehouse_id AS warehouseId, status, review_round AS reviewRound,
-                       (SELECT w.dept_id FROM warehouse w WHERE w.warehouse_id = inventory_stocktaking.warehouse_id) AS deptId
+                SELECT stocktaking_id AS stocktakingId, warehouse_id AS warehouseId, submitted_by AS submittedBy, status, review_round AS reviewRound,
+                       COALESCE(dept_id, (SELECT w.dept_id FROM warehouse w WHERE w.warehouse_id = inventory_stocktaking.warehouse_id)) AS deptId
                   FROM inventory_stocktaking
                  WHERE stocktaking_no = ?
                  FOR UPDATE
@@ -791,7 +843,8 @@ public class InventoryService {
             throw new IllegalArgumentException("请填写驳回原因，最多500字");
         Map<String, Object> doc = lockPendingStocktaking(no, round);
         approvalFlowGuard.recordDecision("stocktaking-management", "stocktaking-approval", reviewKey(no, doc),
-                doc.get("deptId") instanceof Number department ? department.longValue() : null, null, false);
+                doc.get("deptId") instanceof Number department ? department.longValue() : null,
+                doc.get("submittedBy") instanceof Number owner ? owner.longValue() : null, false);
         requireSingleStateChange(jdbcTemplate.update("""
                 UPDATE inventory_stocktaking SET status = 'draft', rejection_reason = ?, review_round = review_round + 1
                  WHERE stocktaking_no = ? AND status = 'pending'
@@ -823,7 +876,8 @@ public class InventoryService {
                 new StocktakingScanner(jdbcTemplate).verify(((Number) doc.get("stocktakingId")).longValue(), item);
         }
         if (!approvalFlowGuard.recordDecision("stocktaking-management", "stocktaking-approval", reviewKey(stocktakingNo, doc),
-                doc.get("deptId") instanceof Number department ? department.longValue() : null, null, true))
+                doc.get("deptId") instanceof Number department ? department.longValue() : null,
+                doc.get("submittedBy") instanceof Number owner ? owner.longValue() : null, true))
             return Map.of("stocktakingNo", stocktakingNo, "status", "pending", "approvalRecorded", true);
         for (Map<String, Object> item : items) {
             BigDecimal diffQty = (BigDecimal) item.get("diffQty");
@@ -879,6 +933,8 @@ public class InventoryService {
         StringBuilder where = new StringBuilder(" WHERE 1=1");
         List<Object> args = new ArrayList<>();
         dataScopes.appendScope(where, args, "w.dept_id", null);
+        if (!operatorContextProvider.current().canViewAllData())
+            where.append(" AND w.deleted = 0 AND (st.dept_id IS NULL OR st.dept_id = w.dept_id)");
         Long total = jdbcTemplate.queryForObject("SELECT COUNT(DISTINCT st.stocktaking_id) " + fromClause + where,
                 Long.class, args.toArray());
         args.add(pageReq.size());

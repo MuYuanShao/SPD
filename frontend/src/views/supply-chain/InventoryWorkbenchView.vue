@@ -12,7 +12,7 @@ import type { SpdStatusChipTone } from '../../components/common/SpdStatusChip.vu
 import {
   approveBatchPriceAdjustment,
   approveStocktaking,
-  scanStocktaking,
+  scanStocktaking, fetchMissingInstances, revokeStocktakingScan, type MissingInstance,
   type StocktakingScan,
   rejectStocktaking,
   createBatchPriceAdjustment,
@@ -206,6 +206,9 @@ async function openStocktakingDetail(stocktakingNo: string) {
   stocktakingDetailNo.value = stocktakingNo
   stocktakingDetailLoading.value = true
   stocktakingDetailRows.value = []
+  missing.value = null
+  lastItem.value = undefined
+  manualDirty.value = false
   scanHistory.value = []
   scanText.value = ''
   scanFeedback.value = ''
@@ -240,6 +243,74 @@ const requiresScan = (row: StocktakingSheetItem) => row.scanMode === 'high' || r
 const hasScanItems = computed(() => stocktakingDetailRows.value.some(requiresScan))
 const scanRows = computed(() => new Map(stocktakingDetailRows.value.map(r => [r.itemId, r])))
 
+const manualDirty = ref(false)
+function closeDetail() {
+  if (detailBusy.value || (manualDirty.value && !window.confirm('手录数量尚未暂存，确认放弃修改？'))) return
+  stocktakingDetailOpen.value = false
+  detailVersion++
+}
+const lastItem = ref<number>()
+const missing = ref<MissingInstance[] | null>(null)
+const hasLegacyCounts = computed(() => stocktakingDetailRows.value.some(r => r.priorActualQty != null))
+const needsNewSheet = computed(() => stocktakingDetailRows.value.some(r => r.missingSnapshot))
+
+async function reconcileScans(scan?: StocktakingScan) {
+  if (detailBusy.value || !sheet.value) return
+  const no = stocktakingDetailNo.value
+  const round = sheet.value.reviewRound!
+  const reason = scan && window.prompt('撤销本人扫码，请填写原因（最多500字）')?.trim()
+  if (scan && !reason) return
+  stocktakingDetailSaving.value = true
+  try {
+    if (scan && reason) await revokeStocktakingScan(no, scan.scanId, round, reason)
+    const result = await fetchStocktakingItems(no)
+    if (result.rows[0]?.reviewRound !== round || result.rows[0]?.status !== sheetStatus.value)
+      throw new Error('单据状态已变更，请关闭后重新打开')
+    for (const row of result.rows) {
+      const current = scanRows.value.get(row.itemId)
+      if (current && requiresScan(row)) current.actualQty = row.actualQty ?? null
+    }
+    scanHistory.value = result.scans || []
+    missing.value = null
+    scanFeedback.value = '已按服务器记录核对，请确认异常条码是否需要重扫'
+  } catch (err) {
+    notify.error(err instanceof Error ? err.message : '请联网后重新核对记录')
+  } finally {
+    stocktakingDetailSaving.value = false
+    await nextTick()
+    scanInput.value?.focus()
+  }
+}
+
+async function showMissing() {
+  if (detailBusy.value) return
+  stocktakingDetailSaving.value = true
+  try {
+    missing.value = (await fetchMissingInstances(stocktakingDetailNo.value)).rows
+  } catch (err) {
+    notify.error(err instanceof Error ? err.message : '未扫描实例查询失败')
+  } finally {
+    stocktakingDetailSaving.value = false
+  }
+}
+
+async function prepareRecount(instance?: MissingInstance) {
+  const warehouse = sheet.value?.warehouseId
+  if (!warehouse || detailBusy.value || !window.confirm('将离开当前单据，未暂存的手录数量会丢失。确认继续？')) return
+  const quota = instance && scanRows.value.get(instance.itemId)?.scanMode === 'quota'
+  await openStocktakingSheet()
+  if (!stocktakingSheetOpen.value) return
+  stocktakingSheetForm.warehouseId = warehouse
+  changeStocktakingWarehouse()
+  loss.code = instance?.code || ''
+  loss.quotaPackage = Boolean(quota)
+  loss.reason = ''
+  stocktakingDetailOpen.value = false
+  await nextTick()
+  if (lossPanel.value) lossPanel.value.open = Boolean(instance)
+}
+const lossPanel = ref<HTMLDetailsElement>()
+
 async function enqueueScan() {
   const code = scanText.value.trim()
   if (!code || sheetStatus.value !== 'draft' || stocktakingDetailSaving.value) return
@@ -257,6 +328,10 @@ async function enqueueScan() {
         if (!row) throw new Error('明细已变化，请重新打开盘点单')
         row.actualQty = result.actualQty
         scanHistory.value.unshift(result)
+        missing.value = null
+        lastItem.value = row.itemId
+        await nextTick()
+        document.getElementById('count-item-' + row.itemId)?.scrollIntoView({ block: 'nearest' })
         scanFeedback.value = row.productName + ' +' + result.quantity + row.unit + '，累计 ' + result.actualQty + row.unit
       } catch (err) {
         scanErrors.value.unshift(next + ' · ' + (err instanceof Error ? err.message : '扫码失败，请核对记录'))
@@ -304,6 +379,8 @@ async function processSheet(action: 'items' | 'submit' | 'approve' | 'reject') {
   }))
   if (items.some(i => i.actualQty != null && (!Number.isSafeInteger(i.actualQty) || i.actualQty < 0)))
     return notify.warning('盘点数量必须为非负整数')
+  if (action === 'submit' && stocktakingDetailRows.value.some(row => requiresScan(row) && stocktakingRowDiff(row) !== 0))
+    return notify.warning('扫码数量与账面不一致，请核对全部实例后再提交')
   if (action === 'submit' && items.some(i => i.actualQty == null))
     return notify.warning('请完成全部明细，扫码项请逐件或逐包扫码，手录项为零请填 0')
   if (action === 'approve' && !window.confirm(no + '  ' + differenceSummary.value + '\n最终复核通过将按差异调整库存，确认通过？')) return
@@ -320,7 +397,7 @@ async function processSheet(action: 'items' | 'submit' | 'approve' | 'reject') {
       await rejectStocktaking(no, round, reason.trim())
       message = '已驳回至草稿，库存未变'
     } else {
-      await updateStocktakingItems(no, items, action)
+      await updateStocktakingItems(no, items, action, round)
       message = action === 'submit' ? '已提交复核，库存未变' : '草稿已暂存，可继续编辑'
     }
     stocktakingDetailOpen.value = false
@@ -2343,7 +2420,7 @@ ref="invPriceAdjustColSettingsPopRef"
           <template #icon><X :size="18" /></template>
         </SpdButton>
         </header>
-        <details>
+        <details ref="lossPanel">
           <summary>按下方盘点库房单独确认实例盘亏</summary>
           <form class="supplier-form-grid compact" @submit.prevent="confirmLoss">
             <label>实例类型<select v-model="loss.quotaPackage"><option :value="false">高值</option><option :value="true">定数包</option></select></label>
@@ -2362,7 +2439,7 @@ ref="invPriceAdjustColSettingsPopRef"
             </label>
             <label>
               <span>盘点科室</span>
-              <el-select v-model="stocktakingSheetForm.deptId" :disabled="departmentBound" popper-class="spd-select-popper"
+              <el-select v-model="stocktakingSheetForm.deptId" disabled popper-class="spd-select-popper"
                 :placeholder="departmentUnavailable ? '所属科室未绑定或不可用' : '全院'" @change="loadStocktakingPreview">
                 <el-option v-if="!departmentBound" label="全院" :value="0" />
                 <el-option v-for="item in departmentChoices" :key="item.id" :label="item.label" :value="item.id" />
@@ -2438,7 +2515,7 @@ ref="invPriceAdjustColSettingsPopRef"
     </ElDialog>
 
     <Teleport to="body">
-    <div v-if="stocktakingDetailOpen" class="attachment-preview-mask" @click.self="!detailBusy && (stocktakingDetailOpen = false)">
+    <div v-if="stocktakingDetailOpen" class="attachment-preview-mask" @click.self="closeDetail()">
       <section class="supplier-dialog stocktaking-detail-dialog" role="dialog" aria-modal="true">
         <header>
           <div>
@@ -2446,10 +2523,15 @@ ref="invPriceAdjustColSettingsPopRef"
             <p v-if="sheet?.rejectionReason">驳回原因：{{ sheet.rejectionReason }}</p>
             <h3>{{ stocktakingDetailNo }}</h3>
           </div>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" @click="!detailBusy && (stocktakingDetailOpen = false)">
+          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" @click="closeDetail()">
           <template #icon><X :size="18" /></template>
         </SpdButton>
         </header>
+        <div v-if="sheetStatus !== 'approved' && (hasLegacyCounts || needsNewSheet)" role="alert">
+          <span v-if="hasLegacyCounts">历史实盘值仅供参考，请重新扫码。待复核单请先驳回。</span>
+          <span v-if="needsNewSheet">缺少盘点时的库存基准，需重新建单。</span>
+          <button type="button" :disabled="detailBusy" @click="prepareRecount()">新建复盘单</button>
+        </div>
         <div v-if="hasScanItems" class="stocktake-scan">
           <div v-if="sheetStatus === 'draft'" class="scan-line">
             <input ref="scanInput" v-model="scanText" type="text" autocomplete="off" maxlength="512"
@@ -2458,6 +2540,19 @@ ref="invPriceAdjustColSettingsPopRef"
             <SpdButton label="扫码核对" tone="primary" :disabled="!scanText.trim() || stocktakingDetailSaving" @click="enqueueScan" />
             <span aria-live="polite">{{ scanning ? '核对中…' : scanFeedback || '扫码自动保存，定数包按包内数量累计' }}</span>
           </div>
+          <div v-if="sheetStatus === 'draft' || sheetStatus === 'pending'" class="scan-line">
+            <span>待处理 {{ scanQueue.length + Number(scanning) }} 条</span>
+            <button type="button" :disabled="detailBusy" @click="reconcileScans()">联网核对记录</button>
+            <button type="button" :disabled="detailBusy" @click="showMissing">未扫描实例</button>
+            <a href="/features/high-value-consumables" target="_blank" rel="noopener">核对收费耗材</a>
+          </div>
+          <div v-if="missing" class="scan-log">
+            <span v-if="!missing.length">当前在库实例均已扫码</span>
+            <div v-for="item in missing" :key="item.traceId">
+              {{ scanRows.get(item.itemId)?.productName }} · {{ item.code }} · 数量 {{ item.qty }}
+              <button v-if="sheetStatus === 'draft'" type="button" :disabled="detailBusy" @click="prepareRecount(item)">转实例盘亏核对</button>
+            </div>
+          </div>
           <div v-if="scanErrors.length" role="alert" class="scan-errors">
             <button type="button" @click="scanErrors = []">清除提示</button>
             <div v-for="(error, index) in scanErrors" :key="index">{{ error }}</div>
@@ -2465,8 +2560,11 @@ ref="invPriceAdjustColSettingsPopRef"
           <details v-if="scanHistory.length">
             <summary>扫码记录（{{ scanHistory.length }}）</summary>
             <div class="scan-log">
-              <div v-for="entry in scanHistory" :key="entry.code">
+              <div v-for="entry in scanHistory" :key="entry.scanId">
                 {{ entry.code }} · {{ scanRows.get(entry.itemId)?.productName }} +{{ entry.quantity }}{{ scanRows.get(entry.itemId)?.unit }}
+                <span v-if="entry.operatorId"> · 操作员 {{ entry.operatorId }} · {{ entry.scannedAt }}</span>
+                <span v-if="entry.revokedAt">已撤销 · {{ entry.revokeReason }} · {{ entry.revokedAt }}</span>
+                <button v-else-if="sheetStatus === 'draft'" type="button" :disabled="detailBusy" @click="reconcileScans(entry)">撤销扫码</button>
               </div>
             </div>
           </details>
@@ -2489,7 +2587,8 @@ ref="invPriceAdjustColSettingsPopRef"
               <tr v-if="stocktakingDetailLoading">
                 <td colspan="8" class="approval-empty">正在加载盘点明细...</td>
               </tr>
-              <tr v-for="row in stocktakingDetailRows" v-else :key="row.itemId">
+              <tr v-for="row in stocktakingDetailRows" v-else :key="row.itemId"
+                  :id="'count-item-' + row.itemId" :class="{ 'last-counted': lastItem === row.itemId }">
                 <td class="code-cell">{{ row.productCode }}</td>
                 <td>{{ row.productName }}</td>
                 <td>{{ row.specModel || '-' }}</td>
@@ -2499,9 +2598,10 @@ ref="invPriceAdjustColSettingsPopRef"
                 <td>
                   <span v-if="requiresScan(row)">
                     {{ row.scanMode === 'quota' ? '定数包' : '高值' }} · {{ row.actualQty ?? '待扫码' }}
+                    <small v-if="row.priorActualQty != null">原实盘 {{ row.priorActualQty }}</small>
                   </span>
                   <input v-else v-integer-quantity
-                    v-model.number="row.actualQty"
+                    v-model.number="row.actualQty" @input="manualDirty = true"
                     :disabled="sheetStatus !== 'draft' || detailBusy"
                     class="stocktaking-qty-input"
                     type="number"
@@ -2518,14 +2618,14 @@ ref="invPriceAdjustColSettingsPopRef"
         </div>
         <div class="dialog-actions" style="flex-wrap: wrap">
           <span v-if="sheet" style="margin-right: auto">{{ differenceSummary }}</span>
-          <SpdButton label="关闭" tone="neutral" :disabled="detailBusy" @click="stocktakingDetailOpen = false" />
+          <SpdButton label="关闭" tone="neutral" :disabled="detailBusy" @click="closeDetail()" />
           <template v-if="sheetStatus === 'draft'">
             <SpdButton label="暂存草稿" tone="neutral" :disabled="detailBusy" @click="processSheet('items')" />
-            <SpdButton label="提交复核" tone="primary" :disabled="detailBusy" @click="processSheet('submit')" />
+            <SpdButton label="提交复核" tone="primary" :disabled="detailBusy || needsNewSheet" @click="processSheet('submit')" />
           </template>
           <template v-if="sheetStatus === 'pending'">
             <SpdButton label="驳回" tone="neutral" :disabled="detailBusy" @click="processSheet('reject')" />
-            <SpdButton label="复核通过" tone="primary" :disabled="detailBusy" @click="processSheet('approve')" />
+            <SpdButton label="复核通过" tone="primary" :disabled="detailBusy || needsNewSheet" @click="processSheet('approve')" />
           </template>
         </div>
       </section>
@@ -2750,6 +2850,9 @@ ref="invPriceAdjustColSettingsPopRef"
   border-radius: 999px;
 }
 
+.stocktaking-detail-table .last-counted td { background: var(--el-color-primary-light-9); }
+.stocktake-scan button { color: var(--el-color-primary); cursor: pointer; background: transparent; border: 0; }
+.stocktake-scan button:disabled { opacity: .55; cursor: wait; }
 .stocktake-scan {
   padding: 8px 16px;
   display: grid;

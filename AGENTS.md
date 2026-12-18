@@ -17,9 +17,19 @@ Use the affected source and tests to understand existing behavior. Consult these
 
 The user's current explicit instructions take precedence over skill instructions, subject to applicable safety and permission boundaries. Use skills only for their stated purpose and stay within the requested scope.
 
-Complete authorized work and applicable verification. Continue independent work when a step is blocked. Ask when a material decision or additional authorization is needed. Report results, verification, significant assumptions and unresolved issues.
+Complete authorized work and applicable verification. Continue independent work when a step is blocked.
 
-Protect credentials. Confirm deletion, payment, external publication and irreversible actions before proceeding. Commit or push only with user authorization.
+Confirm authorization before deletion, payment, external publication or irreversible actions. Commit or push only with user authorization.
+
+## 通用开发约定
+
+1. **按需讲解。** 用户要求了解项目，或复杂改动需要说明背景时，结合入口、主要流程和关键文件讲解。仅要求讲解或排查时，保持只读。
+2. **澄清关键问题。** 先查阅现有代码、测试和文档。目标、范围和验收标准明确且已获授权时直接执行。只有缺失信息会影响结果或需要额外授权时才向用户确认，等待期间继续不依赖该决定的工作。
+3. **说明方案取舍。** 沿用项目已有的可行做法。存在影响业务行为、数据安全或维护成本的重大取舍时，说明可行方案、影响和建议，待用户选定后再实施相关部分。已选定的方案无需重复确认。
+4. **保护敏感信息。** 按任务范围检查凭据暴露、输入校验和访问控制。发现风险时说明影响，不展示密钥、凭据或敏感数据原文。已授权的修复可直接执行，超出范围的修复先征得确认。
+5. **优先验证高风险场景。** 涉及生产或关键业务时，按严重程度列出可能的故障及影响，优先为后果最严重的场景编写并运行测试，标明尚未验证的风险。
+6. **列明删除范围。** 清理疑似废弃的代码或文件前，列出候选项、判断依据和受影响的入口。仅删除用户已明确授权的项目，发现新增候选项时另行确认。
+7. **交代结果。** 说明实际改动、验证方法和结果、未验证项及原因、重要假设和遗留问题。如需用户复核，给出具体入口和预期行为。
 
 ## Common Commands
 

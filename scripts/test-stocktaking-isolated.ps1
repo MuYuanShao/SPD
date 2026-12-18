@@ -1,4 +1,8 @@
-param([int]$Port = 15388, [switch]$BusinessUI)
+param([int]$Port = 15388, [switch]$BusinessUI, [switch]$Regression)
+if ($Regression) {
+    if ($BusinessUI) { throw "Run -Regression and -BusinessUI separately" }
+    $Port = 34317
+}
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
@@ -10,7 +14,7 @@ if (!(Test-Path $report)) { throw "Run mvn -f backend/pom.xml -Dtest=Stocktaking
 $xml = [xml](Get-Content -Raw $report)
 $cp = ($xml.testsuite.properties.property | Where-Object name -eq 'java.class.path').value
 if (!$cp) { throw "Missing test classpath" }
-foreach ($p in 11818,11820) {
+foreach ($p in @(11818,11820 | Where-Object { !$Regression })) {
     if ([System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains $p) { throw "Port $p already in use" }
 }
 $mysqlBase = 'C:\Program Files\MySQL\MySQL Server 8.4'
@@ -78,6 +82,28 @@ try {
     $env:TMP=$runtime
     $java="$repo\.tools\jdk-17\bin\java.exe"
     ('-Xmx512m -cp "'+$cp.Replace('\','/')+'"')|Set-Content "$dir/java.args"
+    if ($Regression) {
+        Invoke-FixtureSql 'CREATE DATABASE ispd; CREATE DATABASE ispd_commitcheck; CREATE DATABASE ispd_rollbackcheck;'
+        & $java "@$dir/java.args" "$PSScriptRoot/stocktaking/RegressionSeed.java" *> "$dir/regression-seed.log"
+        if ($LASTEXITCODE) { throw "See $dir/regression-seed.log" }
+        $env:JAVA_HOME = "$repo\.tools\jdk-17"
+        $env:SPD_APPROVAL_MIGRATION_TEST = 'true'
+        $env:SPD_COMMIT_CHECK = 'ispd_commitcheck'
+        $env:SPD_ROLLBACK_SMOKE = 'ispd_rollbackcheck'
+        # Preload Byte Buddy for Mockito when the Windows JVM cannot self-attach.
+        $agent = $cp.Split(';') | Where-Object { $_ -match 'byte-buddy-agent-[0-9.]+\.jar$' } | Select-Object -First 1
+        if (!$agent) { throw "Byte Buddy agent missing from test classpath" }
+        Push-Location backend
+        try {
+            & .\mvnw.cmd "-Dspring.profiles.active=local" "-DargLine=-Xmx640m -javaagent:`"$agent`"" "-Dtest=CatalogFlowMigrationMysqlTest,BusinessCommitSmokeTest,BusinessRollbackSmokeTest" test *> "$dir/regression.log"
+            $testExitCode = $LASTEXITCODE
+        } finally { Pop-Location }
+        Select-String -Path "$dir/regression.log" -Pattern 'MIGRATION VERIFIED|SMOKE_OK|Tests run:|BUILD (SUCCESS|FAILURE)' | ForEach-Object { $_.Line }
+        if ($testExitCode -or !(Select-String -Path "$dir/regression.log" -Quiet -Pattern 'Tests run: 5, Failures: 0, Errors: 0, Skipped: 0')) {
+            throw "Incomplete regression run. See $dir/regression.log"
+        }
+        return
+    }
     & $java "@$dir/java.args" "$PSScriptRoot/stocktaking/Seed.java" "$Port" *> "$dir/scanseed.log"
     if($LASTEXITCODE){Get-Content "$dir/scanseed.log" -Tail 8;throw 'seed failed'}
     $app=Start-Process $java -ArgumentList "@$dir/java.args","com.hospital.spd.SpdApplication","--server.port=11818","--server.address=127.0.0.1" -WindowStyle Hidden -PassThru -RedirectStandardOutput "$dir/scanapp.log" -RedirectStandardError "$dir/scanerr.log"

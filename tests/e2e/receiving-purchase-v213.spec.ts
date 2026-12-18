@@ -26,7 +26,7 @@ test('采购收货按订单行限制实收并允许按基础单位验收', async
     return route.fulfill({ json: { code: 0, data } })
   })
   await page.goto('/features/receiving-acceptance')
-  await page.getByRole('button', { name: '新增收货' }).click()
+  await page.getByRole('button', { name: '新增收货', exact: true }).click()
   const fields = page.locator('.receiving-entry-fields')
   await fields.locator('label').filter({ hasText: '收货库房' }).locator('.el-select').click()
   await page.getByRole('option', { name: '中心库' }).click()

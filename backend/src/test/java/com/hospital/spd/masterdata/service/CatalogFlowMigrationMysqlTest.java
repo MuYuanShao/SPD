@@ -23,7 +23,7 @@ class CatalogFlowMigrationMysqlTest {
         String schema = System.getenv().getOrDefault("SPD_APPROVAL_TEST_SCHEMA", "spd_route_test_" + UUID.randomUUID().toString().replace("-", ""));
         if (!schema.matches("spd_route_test_[a-f0-9]{32}") && !"lspd".equals(schema)) throw new IllegalArgumentException("Unexpected isolated schema");
         boolean created = false;
-        try (var connection = DriverManager.getConnection("jdbc:mysql://127.0.0.1:3306/?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai", System.getenv("SPD_DB_USERNAME"), System.getenv("SPD_DB_PASSWORD"))) {
+        try (var connection = DriverManager.getConnection("jdbc:mysql://127.0.0.1:34317/?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai", System.getenv("SPD_DB_USERNAME"), System.getenv("SPD_DB_PASSWORD"))) {
             var jdbc = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
             Assumptions.assumeTrue(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='ispd' AND table_name='approval_flow' AND column_name='revision_no'", Integer.class) == 0,
                     "源库已升级；本测试只用于迁移应用前的真实数据副本核验");

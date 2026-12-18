@@ -65,7 +65,7 @@ async function setupApproval(page: Page, options: { final?: boolean; fail?: bool
 
 async function openFirstApproval(page: Page) {
   await page.locator('.approval-wide-table-shell').getByRole('link', { name: '审批', exact: true }).first().click()
-  await expect(page.locator('.approval-detail-header h2')).toBeVisible()
+  await expect(page.locator('.approval-header-meta')).toBeVisible()
 }
 
 async function openApprovalMenu(page: Page) {
@@ -77,7 +77,7 @@ async function openApprovalMenu(page: Page) {
 test('直达详情返回保留审批范围和类型且只有一个业务标签', async ({ page }) => {
   await setupApproval(page)
   await page.goto('/features/pending-product-catalog/SP-APP-002?scope=mine&type=change&mineStatus=returned&keyword=abc&page=2')
-  await expect(page.locator('.approval-detail-header h2')).toContainText('SP-APP-002')
+  await expect(page.locator('.approval-header-meta')).toContainText('SP-APP-002')
   await page.getByRole('button', { name: '返回待审批目录' }).click()
   await expect(page).toHaveURL(/scope=mine/)
   const params = new URL(page.url()).searchParams
@@ -114,11 +114,11 @@ test('A详情延迟返回不能覆盖已经显示的B详情', async ({ page }) =
   await expect(page).toHaveURL(/SP-APP-001/)
   await page.getByRole('button', { name: '返回待审批目录' }).click()
   await page.locator('.approval-wide-table-shell').getByRole('link', { name: '审批', exact: true }).nth(1).click()
-  await expect(page.locator('.approval-detail-header h2')).toContainText('SP-APP-002')
+  await expect(page.locator('.approval-header-meta')).toContainText('SP-APP-002')
   const delivered = page.waitForResponse(response => new URL(response.url()).pathname === '/api/pending-product-applications/SP-APP-001')
   releaseA()
   await delivered
-  await expect(page.locator('.approval-detail-header h2')).toContainText('SP-APP-002')
+  await expect(page.locator('.approval-header-meta')).toContainText('SP-APP-002')
 })
 
 test('待审批目录使用配置节点名称并按节点进行整表筛选', async ({ page }) => {
@@ -145,6 +145,7 @@ test('待审批目录使用配置节点名称并按节点进行整表筛选', as
   await expect(page.getByRole('option', { name: '采购办审批' })).toBeVisible()
   const request = page.waitForRequest(url => url.url().includes('approvalStep=') && !!new URL(url.url()).searchParams.get('approvalStep'))
   await page.getByRole('option', { name: '医保审批' }).click()
+  await page.getByRole('button', { name: '查询', exact: true }).click()
   expect(Object.fromEntries(new URL((await request).url()).searchParams)).toMatchObject({ approvalStep: '医保审批', page: '1' })
   await expect(table.getByText('FLOW-002', { exact: true }).first()).toBeVisible()
   await expect(table.getByText('FLOW-001', { exact: true })).toHaveCount(0)
@@ -211,7 +212,7 @@ for (const successCount of [0, 1, 2]) {
 test('无重提权限的退回单隐藏按钮且编辑链接不能打开表单', async ({ page }) => {
   await setupApproval(page, { returned: true, canResubmit: false })
   await page.goto('/features/pending-product-catalog/SP-APP-001?edit=1')
-  await expect(page.locator('.approval-detail-header h2')).toContainText('SP-APP-001')
+  await expect(page.locator('.approval-header-meta')).toContainText('SP-APP-001')
   await expect(page.getByRole('button', { name: '修改后重新提交' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '重新提交', exact: true })).toHaveCount(0)
 })
@@ -254,7 +255,7 @@ test('审批后缓存首页待办在重新激活时刷新', async ({ page }) => 
   await openApprovalMenu(page)
   await openFirstApproval(page)
   await page.getByRole('button', { name: '初审通过', exact: true }).click()
-  await expect(page.locator('.approval-header-meta .status-pill')).toHaveText('已通过')
+  await expect(page.locator('.approval-heading .spd-status-chip__label')).toHaveText('已通过')
   const previous = homeReads
   await page.locator('.spd-tabbar-tab').filter({ hasText: '工作台' }).click()
   await expect.poll(() => homeReads).toBeGreaterThan(previous)
@@ -278,7 +279,7 @@ test('A审批意见不带入B详情', async ({ page }) => {
   await page.locator('.approval-opinion-card textarea').fill('A专属意见')
   await page.getByRole('button', { name: '返回待审批目录' }).click()
   await page.locator('.approval-wide-table-shell').getByRole('link', { name: '审批', exact: true }).nth(1).click()
-  await expect(page.locator('.approval-detail-header h2')).toContainText('SP-APP-002')
+  await expect(page.locator('.approval-header-meta')).toContainText('SP-APP-002')
   await expect(page.locator('.approval-opinion-card textarea')).toHaveValue('')
 })
 
@@ -288,5 +289,5 @@ test('审批提交期间所有编辑输入被禁用', async ({ page }) => {
   await page.getByRole('button', { name: '初审通过', exact: true }).click()
   await expect(page.locator('.approval-info-fields .edit-input').first()).toBeDisabled()
   await expect(page.locator('.approval-opinion-card textarea')).toBeDisabled()
-  await expect(page.locator('.approval-header-meta .status-pill')).toHaveText('已通过')
+  await expect(page.locator('.approval-heading .spd-status-chip__label')).toHaveText('已通过')
 })

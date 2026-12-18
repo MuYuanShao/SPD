@@ -1,20 +1,30 @@
 package com.hospital.spd.supplychain.service;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.test.context.transaction.AfterTransaction;
 import org.springframework.transaction.annotation.Transactional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-@EnabledIfEnvironmentVariable(named="SPD_ROLLBACK_SMOKE", matches="ISPD_V132")
+@EnabledIfEnvironmentVariable(named="SPD_ROLLBACK_SMOKE", matches="ispd_rollbackcheck")
 @Transactional(timeout=25)
 class BusinessRollbackSmokeTest extends BusinessWriteScenarios {
     // Declare the test methods here so Spring resolves the transaction on the rollback subclass.
     @Test @Override void purchase() throws Exception { super.purchase(); }
     @Test @Override void returns() throws Exception { super.returns(); }
 
+    @DynamicPropertySource static void isolated(DynamicPropertyRegistry props) {
+        props.add("spring.datasource.url", () -> "jdbc:mysql://127.0.0.1:34317/ispd_rollbackcheck?serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false");
+        props.add("spring.datasource.username", () -> System.getenv("SPD_DB_USERNAME"));
+        props.add("spring.datasource.password", () -> System.getenv("SPD_DB_PASSWORD"));
+    }
+    @Override int expectedVersion() { return 140; }
+
     @Override void checkDatabase() {
-        assertEquals("ispd_v132",db.queryForObject("select database()",String.class));
+        assertEquals(34317, count("select @@port"));
+        assertEquals("ispd_rollbackcheck",db.queryForObject("select database()",String.class));
         assertEquals(0,count("select @@autocommit"));
         // The V133 seed disables direct receipt at the department warehouse.
         // Prepare it only inside this test's rollback transaction.

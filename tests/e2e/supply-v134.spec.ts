@@ -15,7 +15,7 @@ test.beforeEach(async ({ page }) => {
     if (path.endsWith('/stock-returns')) data = [{ returnNo: 'TH01', status: 'pending_finance', kind: 'supplier',
       sourceWarehouse: '中心库', supplierName: '测试供应商', quantity: 1, reason: '验收' }]
     if (path.endsWith('/credit')) data = { settlementNo: 'JS01' }
-    if (path.endsWith('/operational-closure/options')) data = {
+    if (path.endsWith('/operational-closure/options') || path.endsWith('/inventory/stocktaking/options')) data = {
       departments: [], warehouses: [{ warehouseId: 42, warehouseName: '中心库' }], products: [], balances: [] }
     if (path.endsWith('/instances/loss')) data = { lossNo: 'PK01', settlements: ['JS02'] }
     if (path.includes('login-delivery')) data = null

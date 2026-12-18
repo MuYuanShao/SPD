@@ -40,9 +40,10 @@ abstract class BusinessWriteScenarios {
         return node.path("data");
     }
     abstract void checkDatabase();
+    abstract int expectedVersion();
     @BeforeEach void setup() throws Exception {
         checkDatabase();
-        assertEquals(133,count("select max(cast(version as unsigned)) from flyway_schema_history where success=1"));
+        assertEquals(expectedVersion(),count("select max(cast(version as unsigned)) from flyway_schema_history where success=1"));
         mvc=MockMvcBuilders.webAppContextSetup(context).addFilters(context.getBean("springSecurityFilterChain",jakarta.servlet.Filter.class)).build();
         token=call("/auth/login",Map.of("username",System.getenv("SPD_E2E_USERNAME"),"password",System.getenv("SPD_E2E_PASSWORD")),true).get("token").asText();
         w=db.queryForMap("""

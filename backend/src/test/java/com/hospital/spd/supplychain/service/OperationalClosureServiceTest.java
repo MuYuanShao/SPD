@@ -1,5 +1,7 @@
 package com.hospital.spd.supplychain.service;
 
+import static com.hospital.spd.supplychain.OperationalCommandRequests.*;
+
 import com.hospital.spd.common.service.DocumentKind;
 import com.hospital.spd.supplychain.SupplyChainSupport;
 import com.hospital.spd.supplychain.CreateRequisitionRequest;
@@ -183,13 +185,7 @@ class OperationalClosureServiceTest {
     @Test
     @DisplayName("生成缺货补货任务——使用显式参数")
     void shouldGenerateShortageWithExplicitValues() {
-        Map<String, Object> body = Map.of(
-                "deptName", "外科",
-                "productCode", "PC001",
-                "minQty", BigDecimal.valueOf(10),
-                "currentQty", BigDecimal.valueOf(3),
-                "replenishQty", BigDecimal.valueOf(7)
-        );
+        var body = new ShortageRequest("外科", "PC001", BigDecimal.TEN, BigDecimal.valueOf(3), BigDecimal.valueOf(7), null, null);
 
         when(jdbcTemplate.queryForMap(contains("FROM product WHERE product_code = ?"), anyString()))
                 .thenReturn(Map.of("productId", 100L, "productCode", "PC001",
@@ -220,7 +216,7 @@ class OperationalClosureServiceTest {
     @Test
     @DisplayName("生成缺货补货任务——拒绝缺少必填值")
     void shouldGenerateShortageWithDefaults() {
-        assertThatThrownBy(() -> service.generateShortage(Map.of()))
+        assertThatThrownBy(() -> service.generateShortage(new ShortageRequest(null, null, null, null, null, null, null)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("deptName is required");
     }
@@ -355,12 +351,7 @@ class OperationalClosureServiceTest {
     @Test
     @DisplayName("创建消耗记录——成功创建并返回消耗单号和金额")
     void shouldCreateConsumptionSuccessfully() throws Exception {
-        Map<String, Object> body = Map.of(
-                "deptName", "外科",
-                "warehouseName", "外科库",
-                "productCode", "PC001",
-                "quantity", BigDecimal.valueOf(10)
-        );
+        var body = new ConsumptionRequest("外科", "外科库", "PC001", BigDecimal.TEN, null, null, null, null, null, null);
 
         // ensureDept — exists
         when(jdbcTemplate.queryForList(eq("SELECT dept_id FROM sys_dept WHERE dept_name = ? AND deleted = 0 LIMIT 1"),
@@ -399,10 +390,7 @@ class OperationalClosureServiceTest {
     @Test
     @DisplayName("创建消耗记录——拒绝缺少仓库和数量")
     void shouldCreateConsumptionWithDefaultQuantity() throws Exception {
-        Map<String, Object> body = Map.of(
-                "deptName", "外科",
-                "productCode", "PC001"
-        );
+        var body = new ConsumptionRequest("外科", null, "PC001", null, null, null, null, null, null, null);
 
         when(jdbcTemplate.queryForList(eq("SELECT dept_id FROM sys_dept WHERE dept_name = ? AND deleted = 0 LIMIT 1"),
                 eq(Long.class), anyString()))
@@ -428,9 +416,8 @@ class OperationalClosureServiceTest {
 
     @Test
     void rejectsLegacyDeliveryThroughCompatibilityFacade() {
-        assertThatThrownBy(() -> service.createDelivery(Map.of(
-                "requisitionNo", "SL001", "deptName", "外科", "warehouseName", "主仓库",
-                "productCode", "PC001", "quantity", BigDecimal.ONE)))
+        assertThatThrownBy(() -> service.createDelivery(new DeliveryRequest(
+                "SL001", "外科", "主仓库", "PC001", BigDecimal.ONE, null, null)))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("旧配送创建入口已停用");
         verify(jdbcTemplate, never()).update(any(PreparedStatementCreator.class), any(KeyHolder.class));
     }
@@ -509,10 +496,7 @@ class OperationalClosureServiceTest {
     @Test
     @DisplayName("上传 PDA 离线记录——未实现时拒绝，不伪造成功")
     void shouldRejectPdaUploadWhenReplayIsUnavailable() {
-        Map<String, Object> body = Map.of(
-                "deviceNo", "PDA-002",
-                "operationType", "delivery_sign"
-        );
+        var body = new PdaUploadRequest("PDA-002", "delivery_sign");
 
         assertThatThrownBy(() -> service.uploadPda(body))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -522,7 +506,7 @@ class OperationalClosureServiceTest {
     @Test
     @DisplayName("上传 PDA 离线记录——空参数同样明确拒绝")
     void shouldRejectPdaUploadWithEmptyBody() {
-        assertThatThrownBy(() -> service.uploadPda(Map.of()))
+        assertThatThrownBy(() -> service.uploadPda(new PdaUploadRequest(null, null)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("离线补传暂未开放");
     }
@@ -532,12 +516,7 @@ class OperationalClosureServiceTest {
     @Test
     @DisplayName("创建冷链异常——成功创建")
     void shouldCreateColdChainException() {
-        Map<String, Object> body = Map.of(
-                "productCode", "PC001",
-                "warehouseName", "冷库A",
-                "temperature", BigDecimal.valueOf(12),
-                "severity", "high"
-        );
+        var body = new ColdChainExceptionRequest("PC001", "冷库A", BigDecimal.valueOf(12), "high");
 
         when(jdbcTemplate.queryForMap(contains("FROM product WHERE product_code = ?"), anyString()))
                 .thenReturn(Map.of("productId", 100L, "productCode", "PC001",
@@ -560,14 +539,7 @@ class OperationalClosureServiceTest {
     @Test
     @DisplayName("创建库存隔离——成功就地隔离")
     void shouldCreateRecallSuccessfully() {
-        Map<String, Object> body = Map.of(
-                "productCode", "PC001",
-                "businessType", "isolate",
-                "scope", "primary",
-                "warehouseName", "主仓库",
-                "batchNo", "PC20260601",
-                "reason", "质量异常"
-        );
+        var body = new RecallRequest("primary", "主仓库", "PC001", "PC20260601", "质量异常", "isolate");
 
         when(jdbcTemplate.queryForMap(contains("FROM product WHERE product_code = ?"), anyString()))
                 .thenReturn(Map.of("productId", 100L, "productCode", "PC001",
@@ -596,12 +568,7 @@ class OperationalClosureServiceTest {
     @Test
     @DisplayName("高值耗材计费——成功创建计费记录")
     void shouldCreateHighValueCharge() {
-        Map<String, Object> body = Map.of(
-                "productCode", "PC001",
-                "deptName", "外科",
-                "patientNo", "MZ-1001",
-                "quantity", BigDecimal.valueOf(2)
-        );
+        var body = new HighValueChargeRequest("外科", "MZ-1001", "PC001", BigDecimal.valueOf(2));
 
         when(jdbcTemplate.queryForMap(contains("FROM product WHERE product_code = ?"), anyString()))
                 .thenReturn(Map.of("productId", 100L, "productCode", "PC001",
@@ -627,7 +594,7 @@ class OperationalClosureServiceTest {
         when(support.nextNo(eq("GZ"), eq("high_value_charge"), eq("charge_no")))
                 .thenReturn("GZ20260601002");
 
-        assertThatThrownBy(() -> service.highValueCharge(Map.of("productCode", "PC001")))
+        assertThatThrownBy(() -> service.highValueCharge(new HighValueChargeRequest(null, null, "PC001", null)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("quantity is required");
     }

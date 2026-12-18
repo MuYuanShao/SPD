@@ -2,6 +2,8 @@
 
 *.sh text eol=lf
 *.sql text eol=lf
+scripts/v126_provenance.py text eol=lf
+scripts/test_v126_provenance.py text eol=lf
 *.java text eol=lf
 *.ts text eol=lf
 *.vue text eol=lf

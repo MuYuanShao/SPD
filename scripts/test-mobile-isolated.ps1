@@ -1,5 +1,10 @@
-param([int]$Port = 13316, [switch]$Quota, [switch]$DeliveryUI, [switch]$BusinessUI)
+param([int]$Port = 13316, [switch]$Quota, [switch]$DeliveryUI, [switch]$BusinessUI,
+      [switch]$ReceivingApproval)
 $ErrorActionPreference = 'Stop'
+if ($Port -eq 3306 -or $Port -lt 1 -or $Port -gt 65535) { throw 'Choose a valid non-development port.' }
+if ($ReceivingApproval -and ($Port -lt 10000 -or $Quota -or $DeliveryUI -or $BusinessUI)) {
+    throw 'Receiving approval requires a dedicated five-digit test port and no other suite switches.'
+}
 $repo = Split-Path -Parent $PSScriptRoot
 $mysqlBase = 'C:\Program Files\MySQL\MySQL Server 8.4'
 $mysqld = Join-Path $mysqlBase 'bin\mysqld.exe'
@@ -10,6 +15,7 @@ $data = Join-Path $runtime 'data'
 New-Item -ItemType Directory -Path $data -Force | Out-Null
 $testPassword = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
 $server = $null
+$actual = $null
 $testExitCode = 1
 if ([System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains $Port) {
     throw "Test port $Port is occupied. Choose another isolated port."
@@ -56,6 +62,11 @@ try {
     $env:SPD_TEST_MYSQL_USERNAME = 'root'
     $env:SPD_TEST_MYSQL_PASSWORD = $testPassword
     $tests = 'MobileMysqlAcceptanceTest'
+    if ($ReceivingApproval) {
+        $env:SPD_RECEIVING_ISOLATED_TESTS = 'true'
+        $env:SPD_TEST_MYSQL_DATADIR = $data
+        $tests = 'ReceivingApprovalMysqlAcceptanceTest'
+    }
     if ($Quota) {
         if ($BusinessUI) { $env:SPD_QUOTA_UI_TESTS = 'true' }
         if ($DeliveryUI) { $env:SPD_DELIVERY_UI_TESTS = 'true' }
@@ -79,18 +90,29 @@ try {
             $_.ExecutablePath -eq $mysqld -and $_.CommandLine -and $_.CommandLine.Contains($data)
         })
         if ($owned.Count -gt 0 -and $actual -and [IO.Path]::GetFullPath($actual).TrimEnd('\') -eq $data) {
-            & $mysqladmin --no-defaults --protocol=TCP --host=127.0.0.1 "--port=$Port" --user=root shutdown 2>$null
+            try {
+                & $mysqladmin --no-defaults --protocol=TCP --host=127.0.0.1 "--port=$Port" --user=root shutdown 2>$null
+            } catch { Write-Warning 'Graceful shutdown failed; checking owned processes.' }
         }
         foreach ($process in $owned) {
             $running = Get-Process -Id $process.ProcessId -ErrorAction SilentlyContinue
-            if ($running -and -not $running.WaitForExit(10000)) { $running.Kill() }
+            if ($running -and -not $running.WaitForExit(10000)) {
+                $current = Get-CimInstance Win32_Process -Filter "ProcessId=$($process.ProcessId)"
+                if ($current -and $current.CreationDate -eq $process.CreationDate -and
+                    $current.ExecutablePath -eq $mysqld -and $current.CommandLine.Contains($data)) {
+                    $running.Kill()
+                    $null = $running.WaitForExit(10000)
+                }
+            }
         }
-        $server.Refresh()
-        if (-not $server.HasExited) {
-            if (-not $server.WaitForExit(10000)) { Stop-Process -Id $server.Id -Force }
+        $remaining = Get-CimInstance Win32_Process -Filter "Name='mysqld.exe'" |
+            Where-Object { $_.ExecutablePath -eq $mysqld -and $_.CommandLine -and $_.CommandLine.Contains($data) }
+        if ($remaining -or [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains $Port) {
+            throw "Temporary MySQL cleanup incomplete. Check $data and port $Port."
         }
     }
     Remove-Item Env:MYSQL_PWD -ErrorAction SilentlyContinue
     Remove-Item Env:SPD_TEST_MYSQL_PASSWORD -ErrorAction SilentlyContinue
+    Remove-Item Env:SPD_RECEIVING_ISOLATED_TESTS, Env:SPD_TEST_MYSQL_DATADIR -ErrorAction SilentlyContinue
 }
 exit $testExitCode

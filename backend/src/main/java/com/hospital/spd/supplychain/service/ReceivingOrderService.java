@@ -195,7 +195,7 @@ public class ReceivingOrderService {
                        w.warehouse_name AS warehouseName, ro.receiving_status AS receivingStatus,
                        ro.source_system AS sourceSystem,ro.external_supply_no AS externalSupplyNo,
                        CASE WHEN ro.purchase_order_id IS NULL THEN 'temporary' ELSE 'purchase_order' END AS sourceType,
-                       ro.receiving_type AS receivingType, ro.is_agent AS isAgent,
+                       ro.receiving_type AS receivingType, ro.is_agent AS isAgent, ro.initial_stock AS initialStock,
                        DATE_FORMAT(ro.receive_time, '%Y-%m-%d %H:%i') AS receiveTime,
                        DATE_FORMAT(ro.update_time, '%Y-%m-%d %H:%i:%s') AS updateTime,
                        DATE_FORMAT(ro.create_time, '%Y-%m-%d %H:%i') AS createTime,
@@ -239,7 +239,7 @@ public class ReceivingOrderService {
                        w.warehouse_name AS warehouseName, ro.receiving_status AS receivingStatus,
                        ro.source_system AS sourceSystem,ro.external_supply_no AS externalSupplyNo,
                        CASE WHEN ro.purchase_order_id IS NULL THEN 'temporary' ELSE 'purchase_order' END AS sourceType,
-                       ro.receiving_type AS receivingType, ro.is_agent AS isAgent,
+                       ro.receiving_type AS receivingType, ro.is_agent AS isAgent, ro.initial_stock AS initialStock,
                        ro.remark, DATE_FORMAT(ro.receive_time, '%Y-%m-%d %H:%i') AS receiveTime,
                        DATE_FORMAT(ro.update_time, '%Y-%m-%d %H:%i:%s') AS updateTime,
                        DATE_FORMAT(ro.create_time, '%Y-%m-%d %H:%i') AS createTime
@@ -340,8 +340,8 @@ public class ReceivingOrderService {
             PreparedStatement ps = connection.prepareStatement("""
                     INSERT INTO receiving_order (
                       receiving_no, purchase_order_id, supplier_id, warehouse_id,
-                      receiving_status, receiving_type, is_agent, receiver_id, remark
-                    ) VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?)
+                      receiving_status, receiving_type, is_agent, receiver_id, remark, initial_stock
+                    ) VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)
                     """, Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, receivingNo);
             if (purchaseOrderId == null) {
@@ -355,6 +355,7 @@ public class ReceivingOrderService {
             ps.setInt(6, receivingType.isAgent() ? 1 : 0);
             ps.setLong(7, operator.userId());
             ps.setString(8, nullIfBlank(request.remark()));
+            ps.setBoolean(9, Boolean.TRUE.equals(request.initialStock()));
             return ps;
         }, keyHolder);
         Long receivingOrderId = Objects.requireNonNull(keyHolder.getKey()).longValue();
@@ -409,12 +410,12 @@ public class ReceivingOrderService {
         jdbcTemplate.update("""
                 UPDATE receiving_order
                    SET purchase_order_id = ?, supplier_id = ?, warehouse_id = ?,
-                       receiving_type = ?, is_agent = ?, remark = ?
+                       receiving_type = ?, is_agent = ?, remark = ?, initial_stock = COALESCE(?, initial_stock)
                  WHERE receiving_order_id = ?
                 """, purchaseOrderId, supplierId, warehouseId,
                 receivingType.code(),
                 receivingType.isAgent() ? 1 : 0,
-                nullIfBlank(request.remark()), receivingOrderId);
+                nullIfBlank(request.remark()), request.initialStock(), receivingOrderId);
         jdbcTemplate.update("DELETE FROM receiving_order_item WHERE receiving_order_id = ?", receivingOrderId);
         insertReceivingItems(receivingOrderId, request.items());
         writeAudit("update", receivingOrderId, receivingNo, "修改待验收收货单");
@@ -440,7 +441,7 @@ public class ReceivingOrderService {
                 SELECT ro.receiving_order_id AS receivingOrderId, ro.purchase_order_id AS purchaseOrderId,
                        ro.warehouse_id AS warehouseId, ro.supplier_id AS supplierId, ro.receiver_id AS receiverId,
                        ro.receiving_status AS receivingStatus, ro.receiving_type AS receivingType,
-                       ro.is_agent AS isAgent, w.dept_id AS warehouseDeptId,
+                       ro.is_agent AS isAgent, ro.initial_stock AS initialStock, w.dept_id AS warehouseDeptId,
                        w.receiving_enabled AS receivingEnabled, w.warehouse_type AS warehouseType,
                        w.campus_name AS warehouseCampus, w.parent_id AS warehouseParentId,
                        po.order_status AS purchaseOrderStatus,
@@ -840,8 +841,9 @@ public class ReceivingOrderService {
                     INSERT INTO inventory_batch (
                       system_batch_no, receiving_order_id, receiving_item_id, product_id, supplier_id,
                       production_batch_no, production_date, expire_date, batch_unit_price,
-                      ownership_type, settlement_mode, status
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'hospital_owned', ?, 1)
+                      ownership_type, settlement_mode, status, initial_stock
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'hospital_owned', ?, 1,
+                       (SELECT initial_stock FROM receiving_order WHERE receiving_order_id = ?))
                     """, Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, systemBatchNo);
             ps.setLong(2, receivingOrderId);
@@ -853,6 +855,7 @@ public class ReceivingOrderService {
             ps.setDate(8, (Date) item.get("expireDate"));
             ps.setBigDecimal(9, latestPrice);
             ps.setString(10, settlementPoint(item));
+            ps.setLong(11, receivingOrderId);
             return ps;
         }, keyHolder);
         return new CreatedInventoryBatch(Objects.requireNonNull(keyHolder.getKey()).longValue(), systemBatchNo);

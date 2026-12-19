@@ -76,8 +76,8 @@ public class OperationalHighValueModule {
     }
 
     /**
-     * Binding may already have posted stock and supplier payable.
-     * Legacy bindings and direct billing still deduct on the first receipt.
+     * Only historical bound_deducted / bound_settled units have already posted stock and payable.
+     * New bindings and direct billing deduct exactly once on the first valid receipt.
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, Object> receiveBillingCallback(Map<String, Object> body) {
@@ -127,7 +127,9 @@ public class OperationalHighValueModule {
         String previousPatient = text(trace,"patientNo","");
         if (!previousPatient.isBlank() && !patientNo.equals(previousPatient))
             throw new IllegalArgumentException("计费患者与唯一码绑定患者不一致");
-        if (bound && !deptName.equals(text(trace,"currentDepartment","")))
+        if ((bound || "patient_bound".equals(trace.get("lifecycleStatus")))
+                && !text(trace,"currentDepartment","").isBlank()
+                && !deptName.equals(text(trace,"currentDepartment","")))
             throw new IllegalArgumentException("计费科室与绑定科室不一致");
         Long warehouseId = resolveWarehouseId(body, trace, productId, quantity);
 
@@ -178,7 +180,11 @@ public class OperationalHighValueModule {
             writeBillingTrace(body, trace, externalChargeNo, deptName, patientNo, patientNameMasked, roomName);
         }
 
-        if (!bound) settlementPointService.generateForHighValueCharge(chargeId);
+        if (!bound) {
+            var bills = settlementPointService.generateForHighValueCharge(chargeId);
+            if ("actual_sale".equals(trace.get("settlementMode")) && bills.isEmpty())
+                throw new IllegalArgumentException("缺少有效供应商或应付生成失败，计费已回滚");
+        }
         support.writeAudit("high_value_charge", "billing_callback", chargeId, chargeNo,
                 "AIMS/OR billing callback confirmed high-value consumption");
         return Map.of("chargeNo", chargeNo, "amount", amount, "status", "charged", "idempotent", false);
@@ -268,11 +274,13 @@ public class OperationalHighValueModule {
                        tc.current_department AS currentDepartment, tc.patient_no AS patientNo,
                        tc.patient_name_masked AS patientNameMasked, ibtc.batch_id AS batchId,
                        ibtc.current_warehouse_id AS currentWarehouseId, ibtc.lifecycle_status AS lifecycleStatus,
+                       ib.settlement_mode AS settlementMode,
                        EXISTS(SELECT 1 FROM settlement_bill_item settled
                               WHERE settled.trace_code_id=tc.trace_code_id
                                 AND settled.source_biz_type='high_value_binding') AS bindingPosted
                   FROM udi_trace_code tc
                   JOIN inventory_batch_trace_code ibtc ON ibtc.trace_code_id = tc.trace_code_id
+                 JOIN inventory_batch ib ON ib.batch_id=ibtc.batch_id
                  WHERE tc.%s AND tc.trace_scope = 'high_value'
                  LIMIT 2
                 """.formatted(predicate);

@@ -13,7 +13,7 @@ class RegressionSeed {
             String target = switch (schema) {
                 case "ispd" -> "70"; // Pending legacy documents must predate V71 route snapshots.
                 case "ispd_commitcheck" -> "133";
-                default -> "140";
+                default -> "latest";
             };
             Flyway.configure().dataSource(url, "root", password).target(target).load().migrate();
             try (var c = DriverManager.getConnection(url, "root", password);
@@ -42,6 +42,16 @@ class RegressionSeed {
                         if (!rows.next() || rows.getInt(1) != 147) throw new IllegalStateException("Missing legacy routes");
                     }
                 } else {
+                    if (schema.equals("ispd_commitcheck")) {
+                        // Exercise the upgrade path before running the current application.
+                        Flyway.configure().dataSource(url, "root", password).target("latest").load().migrate();
+                    }
+                    st.executeUpdate("""
+                            UPDATE approval_flow f JOIN approval_flow_step s ON s.flow_id=f.flow_id
+                            JOIN sys_role r ON r.role_code='admin'
+                            SET f.data_scope=1,s.data_scope=1,s.role_id=r.role_id,s.approver_type='role',s.allow_self_approve=1
+                            WHERE f.node_code IN ('order-approval','receiving-approval')
+                            """);
                     try (var ps = c.prepareStatement("UPDATE sys_user SET password=? WHERE username='admin'")) {
                         ps.setString(1, hash);
                         if (ps.executeUpdate() != 1) throw new IllegalStateException("Missing fixture account");

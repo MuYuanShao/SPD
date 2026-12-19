@@ -377,7 +377,7 @@ ref="ledgerColSettingsPopRef"
                 <span class="ulc-th-text">事件号</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-mono ulc-wrap-text ledger-event-no">{{ row.eventNo }}</span>
+                <span class="ulc-mono ulc-wrap-text ledger-event-no">{{ row.eventNo }}<small v-if="Number(row.initialStock) === 1"> · 期初</small></span>
               </template>
             </el-table-column>
             <el-table-column
@@ -536,7 +536,7 @@ ref="ledgerColSettingsPopRef"
           <div><span>事件号</span><strong>{{ detail.eventNo }}</strong></div><div><span>交易类型</span><strong>{{ detail.transactionTypeName }}</strong></div>
           <div><span>科室</span><strong>{{ detail.deptName || '无科室归属' }}</strong></div><div><span>库房</span><strong>{{ detail.warehouseName }}</strong></div>
           <div><span>商品</span><strong>{{ detail.productName }}（{{ detail.productCode }}）</strong></div><div><span>规格 / 单位</span><strong>{{ detail.specModel || '-' }} / {{ detail.unit || '-' }}</strong></div>
-          <div><span>系统批次 / 生产批号</span><strong>{{ detail.batchNo || '-' }} / {{ detail.productionBatchNo || '-' }}</strong></div><div><span>注册证号</span><strong>{{ detail.registrationNo || '-' }}</strong></div>
+          <div><span>系统批次 / 生产批号</span><strong>{{ Number(detail.initialStock) === 1 ? "期初 · " : "" }}{{ detail.batchNo || '-' }} / {{ detail.productionBatchNo || '-' }}</strong></div><div><span>注册证号</span><strong>{{ detail.registrationNo || '-' }}</strong></div>
           <div><span>厂家</span><strong>{{ detail.manufacturerName || '-' }}</strong></div><div><span>供应商</span><strong>{{ detail.supplierName || '-' }}</strong></div>
           <div><span>事件价格 / 金额</span><strong>¥ {{ number(detail.unitPrice) }} / ¥ {{ number(detail.amount) }}</strong></div><div><span>发生时间</span><strong>{{ detail.eventTime }}</strong></div>
           <div v-if="detail.eventCategory === 'valuation'"><span>调价前 / 调价后</span><strong>¥ {{ number(detail.oldUnitPrice) }} → ¥ {{ number(detail.newUnitPrice) }}</strong></div><div v-if="detail.eventCategory === 'valuation'"><span>影响数量 / 价值变化</span><strong>{{ number(detail.affectedQty, 4) }} / ¥ {{ signed(detail.valueChange) }}</strong></div>

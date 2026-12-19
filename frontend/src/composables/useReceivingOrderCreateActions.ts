@@ -16,6 +16,7 @@ type ReceivingForm = {
   warehouseCode: string
   warehouseName: string
   receivingType: string
+  initialStock: boolean
   isAgent?: boolean
   remark: string
   items: Array<{
@@ -99,6 +100,7 @@ export function useReceivingOrderCreateActions(options: {
     options.form.warehouseCode = String(orderExtra.warehouseCode ?? '')
     options.form.warehouseName = order.warehouseName
     options.form.receivingType = String(orderExtra.receivingType ?? '')
+    options.form.initialStock = Number(order.initialStock) === 1
     options.form.isAgent = Boolean(Number(orderExtra.isAgent ?? 0) === 1)
     options.form.remark = String(orderExtra.remark ?? '')
     options.supplierSearchQuery.value = order.supplierName

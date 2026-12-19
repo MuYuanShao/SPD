@@ -86,9 +86,10 @@ public class InventoryMovementService {
                   JOIN inventory_batch ib ON ib.batch_id = bal.batch_id
                  WHERE bal.warehouse_id = ? AND bal.product_id = ? AND bal.available_qty > 0
                  %s
-                  ORDER BY ib.expire_date IS NULL, ib.expire_date, ib.batch_id
+                  ORDER BY %s ib.expire_date IS NULL, ib.expire_date, ib.batch_id
                  FOR UPDATE
-                """.formatted("stocktaking_loss".equals(eventType) ? "" : "AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)"), warehouseId, productId);
+                """.formatted("stocktaking_loss".equals(eventType) ? "" : "AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)",
+                        "stocktaking_loss".equals(eventType) ? "ib.initial_stock DESC," : ""), warehouseId, productId);
         balances = balances.stream().map(balance -> {
             Map<String, Object> loose = new java.util.HashMap<>(balance);
             if (balance.get("locationId") == null) {

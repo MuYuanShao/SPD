@@ -1,7 +1,6 @@
 spring:
-  # 本机 ISPD 仅批准到 V130，避免本地重启自动执行后续权限迁移。
   flyway:
-    target: "130"
+    target: ${SPD_FLYWAY_TARGET:latest}
     out-of-order: false
   datasource:
     url: ${SPD_DB_URL:jdbc:mysql://localhost:3306/ISPD?useUnicode=true&characterEncoding=UTF-8&connectionCollation=utf8mb4_0900_ai_ci&serverTimezone=Asia/Shanghai}

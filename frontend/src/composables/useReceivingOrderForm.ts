@@ -30,6 +30,7 @@ export function useReceivingOrderForm(options: {
     warehouseCode: '',
     warehouseName: '',
     receivingType: 'normal',
+    initialStock: false,
     isAgent: false,
     remark: '',
     items: [createEmptyReceivingItem()]
@@ -91,6 +92,7 @@ export function useReceivingOrderForm(options: {
     form.warehouseCode = ''
     form.warehouseName = ''
     form.receivingType = 'normal'
+    form.initialStock = false
     form.isAgent = false
     form.remark = ''
     supplierSearchQuery.value = ''

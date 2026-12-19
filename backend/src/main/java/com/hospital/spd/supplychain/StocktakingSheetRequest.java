@@ -6,6 +6,10 @@ public record StocktakingSheetRequest(
         Long warehouseId,
         Long deptId,
         List<String> scopes,
-        boolean includeZeroStock
+        boolean includeZeroStock,
+        String requestKey
 ) {
+    public StocktakingSheetRequest(Long warehouseId, Long deptId, List<String> scopes, boolean includeZeroStock) {
+        this(warehouseId, deptId, scopes, includeZeroStock, null);
+    }
 }

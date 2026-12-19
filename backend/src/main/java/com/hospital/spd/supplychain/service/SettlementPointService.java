@@ -94,8 +94,10 @@ public class SettlementPointService {
                        'high_value_charge' AS sourceBizType, hvc.charge_id AS sourceBizId,
                        ib.product_id AS productId, ib.batch_id AS batchId, hvc.trace_code_id AS traceCodeId,
                        hvc.quantity,
-                       CASE WHEN hvc.quantity = 0 THEN 0 ELSE hvc.amount / hvc.quantity END AS unitPrice,
-                       hvc.amount, __REQUISITION_TYPE__ AS requisitionType
+                       CASE WHEN EXISTS(SELECT 1 FROM udi_trace_patient_binding pb WHERE pb.trace_code_id=hvc.trace_code_id)
+                            THEN ib.batch_unit_price ELSE hvc.amount / NULLIF(hvc.quantity,0) END AS unitPrice,
+                       CASE WHEN EXISTS(SELECT 1 FROM udi_trace_patient_binding pb WHERE pb.trace_code_id=hvc.trace_code_id)
+                            THEN ib.batch_unit_price * hvc.quantity ELSE hvc.amount END AS amount, __REQUISITION_TYPE__ AS requisitionType
                   FROM high_value_charge hvc
                   JOIN inventory_batch_trace_code ibtc ON ibtc.trace_code_id = hvc.trace_code_id
                   JOIN inventory_batch ib ON ib.batch_id = ibtc.batch_id
@@ -216,8 +218,10 @@ public class SettlementPointService {
                     SELECT ib.supplier_id AS supplierId, DATE_FORMAT(hvc.charge_time, '%Y-%m') AS settlementPeriod,
                            'high_value_charge' AS sourceBizType, hvc.charge_id AS sourceBizId,
                            ib.product_id AS productId, ib.batch_id AS batchId, hvc.trace_code_id AS traceCodeId,
-                           hvc.quantity, CASE WHEN hvc.quantity = 0 THEN 0 ELSE hvc.amount / hvc.quantity END AS unitPrice,
-                           hvc.amount, __REQUISITION_TYPE__ AS requisitionType,
+                           hvc.quantity, CASE WHEN EXISTS(SELECT 1 FROM udi_trace_patient_binding pb WHERE pb.trace_code_id=hvc.trace_code_id)
+                            THEN ib.batch_unit_price ELSE hvc.amount / NULLIF(hvc.quantity,0) END AS unitPrice,
+                           CASE WHEN EXISTS(SELECT 1 FROM udi_trace_patient_binding pb WHERE pb.trace_code_id=hvc.trace_code_id)
+                            THEN ib.batch_unit_price * hvc.quantity ELSE hvc.amount END AS amount, __REQUISITION_TYPE__ AS requisitionType,
                            EXISTS (SELECT 1 FROM settlement_bill_item sbi
                                     WHERE sbi.source_biz_type = 'high_value_charge'
                                       AND sbi.source_biz_id = hvc.charge_id) AS alreadySettled

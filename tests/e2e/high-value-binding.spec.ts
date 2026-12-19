@@ -11,13 +11,13 @@ test.beforeEach(async ({ page }) => {
     const path = new URL(route.request().url()).pathname
     let data: unknown = { rows: [], total: 0, page: 1, size: 20, summary: {} }
     if (path.endsWith('/auth/me')) data = user
-    if (path.endsWith('/patient-bindings')) data = { uniqueCode: 'UNIT01', status: 'bound_deducted' }
+    if (path.endsWith('/patient-bindings')) data = { uniqueCode: 'UNIT01', status: 'patient_bound' }
     if (path.includes('login-delivery')) data = null
     return route.fulfill({ json: { code: 0, data } })
   })
 })
 
-test('高值绑定先确认患者和扣库数量，再提交单个UDI', async ({ page }) => {
+test('高值绑定先确认患者及暂不扣库提示，再提交单个UDI', async ({ page }) => {
   await page.goto('/features/high-value-consumables?tab=operations')
   await page.getByPlaceholder('门诊 / 住院号').fill('TEST01')
   await page.locator('.hv-ops-form select').selectOption('udiCode')
@@ -30,7 +30,7 @@ test('高值绑定先确认患者和扣库数量，再提交单个UDI', async ({
   expect(calls).toBe(0)
   page.once('dialog', async dialog => {
     expect(dialog.message()).toContain('TEST01')
-    expect(dialog.message()).toContain('扣库一件')
+    expect(dialog.message()).toContain('绑定不扣库')
     await dialog.accept()
   })
   const request = page.waitForRequest('**/api/**/patient-bindings')

@@ -45,3 +45,35 @@ test('实例盘亏使用所选库房主键和包标签', async ({ page }) => {
   await page.getByRole('button', { name: '确认实例盘亏' }).click()
   expect((await sent).postDataJSON()).toEqual({ warehouseId: 42, code: 'LBL01', reason: '复盘缺失', quotaPackage: true })
 })
+
+test('盘点建单防重复提交，异常重试复用同一请求标识', async ({ page }) => {
+  const keys: string[] = []
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/inventory/stocktaking/sheets/preview', route => route.fulfill({
+    json: { code: 0, data: { rows: [{ productCode: 'P1', productName: '测试商品', systemQty: 10, initialQty: 7 }] } }
+  }))
+  await page.route('**/api/inventory/stocktaking/sheets', async route => {
+    keys.push(route.request().postDataJSON().requestKey)
+    if (keys.length === 1) await held
+    await route.fulfill({ json: { code: 500, message: '模拟超时' } })
+  })
+  await page.goto('/features/stocktaking-management')
+  await page.getByRole('button', { name: '新增盘点表' }).click()
+  await page.locator('.stocktaking-scope-option').filter({ hasText: '高值耗材' }).click()
+  await expect(page.locator('.stocktaking-detail-table tbody td').last()).toHaveText('7')
+  const submit = page.getByRole('button', { name: '确认生成盘点明细' })
+  await submit.evaluate(button => {
+    const form = button.closest('form')!
+    form.requestSubmit()
+    form.requestSubmit()
+  })
+  await expect.poll(() => keys.length).toBe(1)
+  await expect(page.locator('.stocktaking-sheet-dialog button[type="submit"]').filter({ hasText: '确认生成盘点明细' })).toBeDisabled()
+  release()
+  await expect(submit).toBeEnabled()
+  await submit.click()
+  await expect.poll(() => keys.length).toBe(2)
+  expect(keys[0]).toMatch(/^[a-f0-9]{32}$/)
+  expect(keys[1]).toBe(keys[0])
+})

@@ -17,7 +17,6 @@ class BusinessCommitSmokeTest extends BusinessWriteScenarios {
         props.add("spring.datasource.password", () -> System.getenv("SPD_DB_PASSWORD"));
     }
 
-    @Override int expectedVersion() { return 133; }
 
     @Override void checkDatabase() {
         assertEquals("ispd_commitcheck",db.queryForObject("select database()",String.class));

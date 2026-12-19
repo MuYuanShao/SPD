@@ -150,6 +150,14 @@ public class InventoryService {
                        COALESCE(p.registration_no, '-') AS registrationNo,
                        COALESCE(p.purchase_price, 0) AS unitPrice, p.unit AS unit,
                        ROUND(COALESCE(lo.loose_qty, 0) + COALESCE(qp.packaged_qty, 0), 4) AS qty,
+                       COALESCE((SELECT SUM(bb.available_qty) FROM inventory_balance bb
+                                 JOIN inventory_batch ob ON ob.batch_id=bb.batch_id AND ob.initial_stock=1
+                                 WHERE bb.location_id IS NULL AND bb.product_id=p.product_id AND bb.warehouse_id=w.warehouse_id),0)
+                       + COALESCE((SELECT SUM(src.source_qty) FROM quota_package_label pack
+                                   JOIN quota_package_label_source src ON src.label_id=pack.label_id
+                                   JOIN inventory_batch ob ON ob.batch_id=src.batch_id AND ob.initial_stock=1
+                                  WHERE pack.status IN ('pending_print','available')
+                                    AND pack.product_id=p.product_id AND pack.warehouse_id=w.warehouse_id),0) AS initialQty,
                        ROUND((COALESCE(lo.loose_qty, 0) + COALESCE(qp.packaged_qty, 0)) * COALESCE(p.purchase_price, 0), 2) AS amount,
                        COALESCE(m.manufacturer_name, '-') AS manufacturerName,
                        COALESCE(s.supplier_name, '-') AS supplierName,
@@ -210,6 +218,9 @@ public class InventoryService {
                        COALESCE(p.purchase_price, 0) AS unitPrice, p.unit AS unit,
                        COUNT(qpl.label_id) AS packageCount,
                        COALESCE(SUM(qpl.package_quantity), 0) AS packageQty,
+                       COALESCE(SUM((SELECT SUM(src.source_qty) FROM quota_package_label_source src
+                                     JOIN inventory_batch ob ON ob.batch_id=src.batch_id AND ob.initial_stock=1
+                                    WHERE src.label_id=qpl.label_id)),0) AS initialQty,
                        %s AS looseQty,
                        ROUND((COALESCE(SUM(qpl.package_quantity), 0) + %s)
                              * COALESCE(p.purchase_price, 0), 2) AS amount,
@@ -332,7 +343,7 @@ public class InventoryService {
                 SELECT COALESCE(d.dept_name, '-') AS deptName, w.warehouse_name AS warehouseName,
                        p.product_code AS productCode, p.product_name AS productName,
                        p.spec_model AS specModel, COALESCE(p.registration_no, '-') AS registrationNo,
-                       ib.system_batch_no AS batchNo, COALESCE(ib.production_batch_no, '-') AS productionBatchNo,
+                       ib.system_batch_no AS batchNo, ib.initial_stock AS initialStock, COALESCE(ib.production_batch_no, '-') AS productionBatchNo,
                        ib.batch_unit_price AS unitPrice, p.unit AS unit,
                        1 AS qty,
                        ROUND(COALESCE(ib.batch_unit_price, 0), 2) AS amount,
@@ -384,7 +395,7 @@ public class InventoryService {
                        p.product_code AS productCode, p.product_name AS productName,
                        ib.production_batch_no AS productionBatchNo,
                        DATE_FORMAT(ib.expire_date, '%Y-%m-%d') AS expireDate,
-                       ib.batch_unit_price AS batchUnitPrice,
+                       ib.batch_unit_price AS batchUnitPrice, ib.initial_stock AS initialStock,
                        COALESCE(SUM(bal.available_qty), 0) AS availableQty,
                        ib.ownership_type AS ownershipType, ib.settlement_mode AS settlementMode
                   FROM inventory_batch ib
@@ -432,12 +443,33 @@ public class InventoryService {
 
     /**
      * 新增盘点表：按所选商品范围（高值耗材/可收费耗材/不可收费耗材/定数包）生成该库房散货商品的
-     * 盘点明细，库存数量 = 无货位可用余额合计；盘点数量由盘点人录入，差异数量 = 盘点数量 - 库存数量。
+     * 盘点明细，库存数量 = 全库位可用余额合计；盘点数量由盘点人录入，差异数量 = 盘点数量 - 库存数量。
      */
     @Transactional(isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public Map<String, Object> createStocktakingSheet(StocktakingSheetRequest request) {
         StocktakingLocation location = stocktakingLocation(request);
         Long warehouseId = request.warehouseId();
+        String key = request.requestKey();
+        if (key == null || !key.matches("[a-zA-Z0-9_-]{1,80}"))
+            throw new IllegalArgumentException("缺少有效的建单请求标识，请刷新后重试");
+        if (request.scopes() == null || request.scopes().isEmpty())
+            throw new IllegalArgumentException("请至少选择一个盘点商品范围");
+        long operator = operatorContextProvider.current().userId();
+        String scope = warehouseId + ":" + location.id() + ":" + request.includeZeroStock() + ":"
+                + request.scopes().stream().map(InventoryService::checkedScope).distinct().sorted().toList();
+        // Serialise only retries by this operator. Both the key and sheet roll back on failure.
+        jdbcTemplate.update("""
+                INSERT INTO stocktaking_create_request(operator_id, request_key, request_scope) VALUES (?,?,?)
+                ON DUPLICATE KEY UPDATE request_key=request_key
+                """, operator, key, scope);
+        var prior = jdbcTemplate.queryForMap("""
+                SELECT request_scope AS requestScope, stocktaking_no AS sheetNo, row_count AS rowCount
+                  FROM stocktaking_create_request WHERE operator_id=? AND request_key=? FOR UPDATE
+                """, operator, key);
+        if (!scope.equals(prior.get("requestScope")))
+            throw new IllegalArgumentException("请求标识对应的盘点范围已变更，请重新建单");
+        if (prior.get("sheetNo") != null)
+            return Map.of("stocktakingNo", prior.get("sheetNo"), "rowCount", prior.get("rowCount"));
         List<Map<String, Object>> balances = loadStocktakingSheetBalances(request);
         if (balances.isEmpty()) throw new IllegalArgumentException("所选范围没有可盘点的库房目录商品");
         for (Map<String, Object> balance : balances) {
@@ -460,12 +492,16 @@ public class InventoryService {
         for (Map<String, Object> balance : balances) {
             jdbcTemplate.update("""
                     INSERT INTO inventory_stocktaking_item (
-                      stocktaking_id, balance_id, product_id, batch_id, system_qty, actual_qty, diff_qty, diff_reason, scan_mode
-                    ) VALUES (?, NULL, ?, NULL, ?, NULL, NULL, NULL, ?)
+                      stocktaking_id, balance_id, product_id, batch_id, system_qty, actual_qty, diff_qty, diff_reason, scan_mode, initial_qty
+                    ) VALUES (?, NULL, ?, NULL, ?, NULL, NULL, NULL, ?, ?)
                     """, stocktakingId, ((Number) balance.get("productId")).longValue(),
-                    (BigDecimal) balance.get("systemQty"), balance.get("scanMode"));
+                    (BigDecimal) balance.get("systemQty"), balance.get("scanMode"), balance.get("initialQty"));
         }
         captureStocktakingSnapshot(stocktakingId);
+        requireSingleStateChange(jdbcTemplate.update("""
+                UPDATE stocktaking_create_request SET stocktaking_no=?, row_count=?
+                 WHERE operator_id=? AND request_key=? AND stocktaking_no IS NULL
+                """, stocktakingNo, balances.size(), operator, key), "盘点请求状态异常");
         writeAudit("create_stocktaking_sheet", stocktakingId, stocktakingNo,
                 "create scope stocktaking sheet with scopes " + request.scopes());
         return Map.of("stocktakingNo", stocktakingNo, "rowCount", balances.size());
@@ -477,6 +513,12 @@ public class InventoryService {
         return Map.of("rows", loadStocktakingSheetBalances(request));
     }
 
+    private static String checkedScope(String scope) {
+        if (scope == null || !List.of("highValue", "chargeable", "nonChargeable", "quotaPackage").contains(scope.trim()))
+            throw new IllegalArgumentException("盘点商品范围不正确");
+        return scope.trim();
+    }
+
     private List<Map<String, Object>> loadStocktakingSheetBalances(StocktakingSheetRequest request) {
         if (request == null || request.scopes() == null || request.scopes().isEmpty()) {
             throw new IllegalArgumentException("请至少选择一个盘点商品范围");
@@ -485,7 +527,7 @@ public class InventoryService {
         StringBuilder scopeWhere = new StringBuilder();
         List<Object> scopeArgs = new ArrayList<>();
         for (String scope : request.scopes()) {
-            String condition = switch (scope.trim()) {
+            String condition = switch (checkedScope(scope)) {
                 case "highValue" -> "p.is_high_value = 1";
                 case "chargeable" -> "p.is_chargeable = 1";
                 case "nonChargeable" -> "p.is_chargeable = 0";
@@ -508,14 +550,21 @@ public class InventoryService {
                        p.unit, CASE WHEN p.is_high_value = 1 THEN 'high'
                                     WHEN p.is_quota_managed = 1 THEN 'quota' ELSE 'manual' END AS scanMode,
                        CASE WHEN p.is_quota_managed = 1 AND p.is_high_value = 0 THEN COALESCE(MAX(pkg.qty), 0)
-                            ELSE COALESCE(SUM(bal.available_qty), 0) END AS systemQty
+                            ELSE COALESCE(SUM(bal.available_qty), 0) END AS systemQty,
+                       CASE WHEN p.is_quota_managed = 1 AND p.is_high_value = 0 THEN COALESCE(MAX(pkg.initial_qty), 0)
+                            ELSE SUM(IF(origin.initial_stock=1, bal.available_qty, 0)) END AS initialQty
                   FROM product p
                   LEFT JOIN (
-                       SELECT product_id, SUM(package_quantity) AS qty FROM quota_package_label
-                        WHERE warehouse_id = ? AND status IN ('pending_print','available','signed') GROUP BY product_id
+                       SELECT q.product_id, SUM(q.package_quantity) AS qty,
+                              SUM((SELECT SUM(src.source_qty) FROM quota_package_label_source src
+                                   JOIN inventory_batch b ON b.batch_id=src.batch_id AND b.initial_stock=1
+                                  WHERE src.label_id=q.label_id)) AS initial_qty
+                         FROM quota_package_label q
+                        WHERE q.warehouse_id = ? AND q.status IN ('pending_print','available','signed') GROUP BY q.product_id
                   ) pkg ON pkg.product_id = p.product_id
                   LEFT JOIN inventory_balance bal ON bal.product_id = p.product_id
-                    AND bal.warehouse_id = ? AND bal.location_id IS NULL
+                    AND bal.warehouse_id = ?
+                  LEFT JOIN inventory_batch origin ON origin.batch_id=bal.batch_id
                   LEFT JOIN manufacturer m ON m.manufacturer_id = p.manufacturer_id
                  WHERE p.deleted = 0 AND p.status = 1
                    AND (bal.balance_id IS NOT NULL OR pkg.product_id IS NOT NULL
@@ -605,7 +654,7 @@ public class InventoryService {
     public Map<String, Object> stocktakingItems(String stocktakingNo) {
         requireStocktakingScope(null, stocktakingNo);
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
-                SELECT st.warehouse_id AS warehouseId, si.prior_actual_qty AS priorActualQty, si.snapshot_event_id IS NULL AS missingSnapshot, st.status, st.review_round AS reviewRound, st.rejection_reason AS rejectionReason, si.item_id AS itemId, p.product_code AS productCode, p.product_name AS productName,
+                SELECT st.warehouse_id AS warehouseId, si.initial_qty AS initialQty, si.prior_actual_qty AS priorActualQty, si.snapshot_event_id IS NULL AS missingSnapshot, st.status, st.review_round AS reviewRound, st.rejection_reason AS rejectionReason, si.item_id AS itemId, p.product_code AS productCode, p.product_name AS productName,
                        p.spec_model AS specModel, COALESCE(m.manufacturer_name, '-') AS manufacturerName,
                        p.unit, si.system_qty AS systemQty, si.scan_mode AS scanMode,
                        CASE WHEN st.status = 'draft' AND si.scan_mode <> 'manual'

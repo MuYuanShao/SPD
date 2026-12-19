@@ -18,7 +18,7 @@ final class LooseStockQuery {
                        p.product_code AS productCode, p.product_name AS productName,
                        p.spec_model AS specModel, COALESCE(m.manufacturer_name, '-') AS manufacturerName,
                        w.warehouse_name AS warehouseName, p.unit,
-                       ib.system_batch_no AS systemBatchNo,
+                       ib.system_batch_no AS systemBatchNo, ib.initial_stock AS initialStock,
                        ib.production_batch_no AS productionBatchNo,
                        DATE_FORMAT(ib.expire_date, '%Y-%m-%d') AS expireDate,
                        ib.batch_unit_price AS unitPrice,

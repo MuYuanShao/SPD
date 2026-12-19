@@ -18,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.verifyNoInteractions;
+
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -87,16 +87,34 @@ class ApprovalFlowGuardTest {
     }
 
     @Test
-    @DisplayName("allows system administrator to approve every node without matching approval settings")
-    void should_allow_admin_to_approve_every_node() {
+    void adminRequiresMatchingStepAndExplicitSelfApproval() {
         when(operatorContextProvider.current()).thenReturn(new OperatorContext(
                 1L, "admin", "127.0.0.1", List.of("ROLE_ADMIN"), 1L, OperatorContext.DATA_SCOPE_ALL));
-
-        assertThatCode(() -> guard.requireApprovalAccess("pending-product-catalog", "custom-review", 3, 99L, 88L))
+        when(jdbcTemplate.queryForList(contains("FROM approval_flow"), eq("purchase-management"), eq("order-approval")))
+                .thenReturn(List.of(flow(11L)));
+        when(jdbcTemplate.queryForList(contains("FROM approval_flow_step"), eq(11L)))
+                .thenReturn(List.of(roleStep("approver", 1)), List.of(roleStep("admin", 0)), List.of(roleStep("admin", 1)));
+        assertThatThrownBy(() -> guard.requireApprovalAccess("purchase-management", "order-approval", null, 99L))
+                .hasMessageContaining("无权审批");
+        assertThatThrownBy(() -> guard.requireApprovalAccess("purchase-management", "order-approval", null, 1L))
+                .hasMessageContaining("无权审批");
+        assertThatCode(() -> guard.requireApprovalAccess("purchase-management", "order-approval", null, 1L))
                 .doesNotThrowAnyException();
-        assertThat(guard.hasApprovalAccess("pending-product-catalog", "another-review", 9, 101L, 202L))
-                .isTrue();
-        verifyNoInteractions(jdbcTemplate);
+    }
+
+    @Test
+    void adminCannotBypassFrozenStep() {
+        when(operatorContextProvider.current()).thenReturn(new OperatorContext(
+                1L, "admin", "127.0.0.1", List.of("ROLE_ADMIN"), 1L, OperatorContext.DATA_SCOPE_ALL));
+        String key = "purchase-management:order-approval:PO1";
+        when(jdbcTemplate.queryForList(contains("FROM business_approval_run"), eq(key)))
+                .thenReturn(List.of(Map.of("currentOrder",1,"status","pending","flowDataScope",1)));
+        when(jdbcTemplate.queryForMap(contains("FROM business_approval_step"),eq(key),eq(1)))
+                .thenReturn(roleStep("admin",0), roleStep("approver",1));
+        assertThatThrownBy(() -> guard.recordDecision("purchase-management","order-approval","PO1",null,1L,true))
+                .hasMessageContaining("无权审批");
+        assertThatThrownBy(() -> guard.recordDecision("purchase-management","order-approval","PO1",null,99L,false))
+                .hasMessageContaining("无权审批");
     }
 
     @Test

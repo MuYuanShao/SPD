@@ -20,7 +20,6 @@ class BusinessRollbackSmokeTest extends BusinessWriteScenarios {
         props.add("spring.datasource.username", () -> System.getenv("SPD_DB_USERNAME"));
         props.add("spring.datasource.password", () -> System.getenv("SPD_DB_PASSWORD"));
     }
-    @Override int expectedVersion() { return 140; }
 
     @Override void checkDatabase() {
         assertEquals(34317, count("select @@port"));

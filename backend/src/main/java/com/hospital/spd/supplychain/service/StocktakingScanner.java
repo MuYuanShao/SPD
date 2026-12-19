@@ -27,7 +27,7 @@ final class StocktakingScanner {
                AND bt.lifecycle_status IN ('in_stock','requisitioned','signed','patient_bound')
                AND EXISTS (SELECT 1 FROM inventory_balance bal WHERE bal.batch_id = b.batch_id
                    AND bal.warehouse_id = s.warehouse_id AND bal.product_id = i.product_id
-                   AND bal.location_id IS NULL AND bal.available_qty > 0)
+                   AND bal.available_qty > 0)
             """;
 
     private static final String QUOTA = """

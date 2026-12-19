@@ -189,7 +189,7 @@ class InventoryServiceTest {
 
         assertThat((List<?>) result.get("rows")).hasSize(1);
         verify(jdbcTemplate).queryForList(argThat((String sql) -> sql.contains("p.is_high_value = 1")
-                && sql.contains("p.is_quota_managed = 1") && sql.contains("bal.location_id IS NULL")
+                && sql.contains("p.is_quota_managed = 1") && !sql.contains("bal.location_id IS NULL") && sql.contains("AS initialQty")
                 && sql.contains("HAVING systemQty <> 0")),
                 any(Object[].class));
     }

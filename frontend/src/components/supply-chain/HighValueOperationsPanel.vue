@@ -52,7 +52,7 @@ async function bindPatient() {
     notifyError('请填写患者号和高值耗材码')
     return
   }
-  if (action.busy || !window.confirm('确认将 ' + form.uniqueCodes + ' 绑定患者 ' + form.patientNo + ' 并扣库一件？')) return
+  if (action.busy || !window.confirm('确认将 ' + form.uniqueCodes + ' 绑定患者 ' + form.patientNo + '？绑定不扣库，计费回传后扣库。')) return
   action.busy = 'bind'
   try {
     const uniqueCode = form.uniqueCodes.trim()
@@ -118,7 +118,7 @@ onMounted(loadData)
         <ClipboardCheck :size="20" />
         <div>
           <h3>高值患者绑定</h3>
-          <p class="hv-ops-section-description">绑定时从实例所在库房扣减一件并生成供应商应付。请核对患者和耗材。</p>
+          <p class="hv-ops-section-description">绑定仅记录患者关联。首次有效计费回传后扣库一件并生成实销应付。</p>
         </div>
       </div>
       <div class="hv-ops-form">

@@ -13,7 +13,7 @@ $o=Invoke-Sheet Get options
 $w=$o.warehouses[0].warehouseId
 $d=$o.departments[0].deptId
 Invoke-FixtureSql "use pdverify;insert ignore into warehouse_product_binding(warehouse_id,product_id) select $w,product_id from product where deleted=0 and status=1 limit 5;"
-$b=@{warehouseId=$w;deptId=$o.warehouses[0].deptId;scopes=@('chargeable','nonChargeable');includeZeroStock=$true}
+$b=@{requestKey=[guid]::NewGuid().ToString();warehouseId=$w;deptId=$o.warehouses[0].deptId;scopes=@('chargeable','nonChargeable');includeZeroStock=$true}
 $other=$o.departments[1].deptId
 Invoke-FixtureSql @"
 use pdverify;
@@ -25,6 +25,10 @@ insert into sys_user(username,password,real_name,dept_id) select 'counterA',pass
 insert into sys_user(username,password,real_name,dept_id) select 'counterB',password,'B',$other from sys_user where username='admin';
 insert into sys_user(username,password,real_name,dept_id) select 'reviewerA',password,'Reviewer',$d from sys_user where username='admin';
 insert into sys_user_role(user_id,role_id) select user_id,@role from sys_user where username in ('counterA','counterB','reviewerA');
+update approval_flow_step s join approval_flow f on s.flow_id=f.flow_id
+ join sys_role r on r.role_code='admin'
+ set f.data_scope=1,s.data_scope=1,s.role_id=r.role_id,s.approver_type='role',s.allow_self_approve=1
+ where f.feature_code in ('purchase-management','receiving-acceptance','department-requisition');
 update approval_flow_step s join approval_flow f on s.flow_id=f.flow_id
  set s.role_id=@role,s.approver_type='role',s.allow_self_approve=0,s.min_approvals=1
  where f.feature_code='stocktaking-management';
@@ -38,7 +42,12 @@ insert into inventory_batch(system_batch_no,product_id,batch_unit_price) values 
 set @bh=last_insert_id();
 insert into inventory_batch(system_batch_no,product_id,batch_unit_price) values ('B2',@m,10);
 set @bm=last_insert_id();
-insert into inventory_balance(warehouse_id,product_id,batch_id,available_qty) values ($w,@h,@bh,1),($w,@m,@bm,10);
+update inventory_batch set expire_date='2090-01-01' where batch_id=@bm;
+insert into inventory_batch(system_batch_no,product_id,batch_unit_price,initial_stock,expire_date)
+ values ('OPENING',@m,10,1,'2099-01-01');
+set @opening=last_insert_id();
+insert into inventory_balance(warehouse_id,product_id,batch_id,available_qty,location_id)
+ values ($w,@h,@bh,1,NULL),($w,@m,@bm,9,NULL),($w,@m,@opening,1,(select min(location_id) from warehouse_location where warehouse_id=$w));
 insert into udi_trace_code(udi_code,unique_code,product_code,product_name,trace_scope,current_status) values ('UDI1','HIGH1','P1','H','high_value','in_stock');
 insert into inventory_batch_trace_code(batch_id,trace_code_id,receiving_item_id,current_warehouse_id,lifecycle_status) values (@bh,last_insert_id(),0,$w,'in_stock');
 insert into quota_package_template(template_code,template_name) values ('T1','T1');
@@ -48,10 +57,11 @@ insert into quota_package_label(label_no,template_id,warehouse_id,product_id,pac
 "@
 $b.deptId=$d
 $env:SPD_TEST_SHEET=(Invoke-Sheet Post sheets $b).stocktakingNo
+if ((Invoke-Sheet Post sheets $b).stocktakingNo -ne $env:SPD_TEST_SHEET) { throw 'Duplicate stocktaking sheet' }
 $env:SPD_TEST_WAREHOUSE="$w"
 $env:SPD_TEST_DEPT="$d"
 npx playwright test --config scripts/stocktaking/playwright.config.ts tests/e2e/stocktaking.isolated.spec.ts --workers=1 --reporter=list --output "$runtime/results"
 if($LASTEXITCODE){throw 'Browser acceptance failed'}
-$ledger=Invoke-FixtureSql "use pdverify;select count(*) from inventory_event where event_type='stocktaking_loss' and qty_change=-2 and qty_after=8;"
-if($ledger[-1] -ne '1'){throw 'Inventory event mismatch'}
+$ledger=Invoke-FixtureSql "use pdverify;select count(*) from inventory_event e join inventory_batch b using(batch_id) where event_type='stocktaking_loss' and qty_change=-1 and ((b.system_batch_no='OPENING' and qty_after=0 and e.location_id is not null) or (b.system_batch_no='B2' and qty_after=8));"
+if($ledger[-1] -ne '2'){throw 'Inventory event mismatch'}
 Write-Host 'Verified loss -2, balance 8'

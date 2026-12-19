@@ -174,7 +174,11 @@ async function openStocktakingSheet() {
   stocktakingSheetOpen.value = true
 }
 
+const creatingSheet = ref(false)
+let sheetRetry: { fingerprint: string; key: string } | undefined
+
 async function submitStocktakingSheet() {
+  if (creatingSheet.value) return
   if (!stocktakingSheetForm.warehouseId || departmentUnavailable.value) {
     notify.warning('请选择盘点库房')
     return
@@ -183,19 +187,29 @@ async function submitStocktakingSheet() {
     notify.warning('请至少选择一个盘点商品范围')
     return
   }
+  creatingSheet.value = true
   try {
-    const result = await createStocktakingSheet({
+    const payload = {
       warehouseId: stocktakingSheetForm.warehouseId,
       deptId: stocktakingSheetForm.deptId || undefined,
       includeZeroStock: stocktakingSheetForm.includeZeroStock,
-      scopes: stocktakingSheetForm.scopes
-    })
+      scopes: [...stocktakingSheetForm.scopes].sort()
+    }
+    const fingerprint = JSON.stringify(payload)
+    if (sheetRetry?.fingerprint !== fingerprint) {
+      const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
+      sheetRetry = { fingerprint, key }
+    }
+    const result = await createStocktakingSheet({ ...payload, requestKey: sheetRetry.key })
+    sheetRetry = undefined
     stocktakingSheetOpen.value = false
     notify.success(`盘点表已生成：${result.stocktakingNo}，共 ${result.rowCount} 条盘点明细`)
     await loadData()
     await openStocktakingDetail(result.stocktakingNo)
   } catch (err) {
     notify.error(err instanceof Error ? err.message : '盘点表生成失败')
+  } finally {
+    creatingSheet.value = false
   }
 }
 
@@ -572,6 +586,16 @@ async function loadData() {
       }
     }
 
+    if (mode.value === 'stocktaking') {
+      const stocktakingData = await fetchStocktakingList({
+        page: String(inventoryPagination.stocktaking.page),
+        size: String(inventoryPagination.stocktaking.size)
+      })
+      stocktakingRows.value = stocktakingData.rows
+      inventoryPagination.stocktaking.total = stocktakingData.total
+      return
+    }
+
     const request = ++balanceRequest
     const sort = mode.value === 'inventory' ? balanceSort.value : undefined
     const balanceData = await fetchInventoryBalances({
@@ -589,17 +613,6 @@ async function loadData() {
     if (request !== balanceRequest) return
     balances.value = balanceData.rows
     inventoryPagination.balances.total = balanceData.total
-
-
-    if (mode.value === 'stocktaking') {
-      const stocktakingData = await fetchStocktakingList({
-        page: String(inventoryPagination.stocktaking.page),
-        size: String(inventoryPagination.stocktaking.size)
-      })
-      stocktakingRows.value = stocktakingData.rows
-      inventoryPagination.stocktaking.total = stocktakingData.total
-      return
-    }
 
     if (mode.value === 'price') {
       const priceData = await fetchBatchPriceAdjustments({
@@ -1171,7 +1184,7 @@ ref="invBalanceColSettingsPopRef"
                   <span class="ulc-th-text">数量</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-wrap-text ulc-number">{{ row.qty }}</span>
+                  <span class="ulc-wrap-text ulc-number">{{ row.qty }}<small v-if="Number(row.initialQty) > 0">（期初 {{ row.initialQty }}）</small></span>
                 </template>
               </el-table-column>
               <el-table-column
@@ -1472,7 +1485,7 @@ ref="invQuotaStockColSettingsPopRef"
                   <span class="ulc-th-text">包内数量合计</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-wrap-text">{{ row.packageQty ?? '-' }}</span>
+                  <span class="ulc-wrap-text">{{ row.packageQty ?? '-' }}<small v-if="Number(row.initialQty) > 0">（期初 {{ row.initialQty }}）</small></span>
                 </template>
               </el-table-column>
               <el-table-column
@@ -1695,7 +1708,7 @@ ref="invCodeStockColSettingsPopRef"
                   <span class="ulc-th-text">批次</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-wrap-text">{{ row.productionBatchNo }}</span>
+                  <span class="ulc-wrap-text">{{ row.productionBatchNo }}<small v-if="Number(row.initialStock) === 1"> · 期初</small></span>
                 </template>
               </el-table-column>
               <el-table-column
@@ -1963,7 +1976,7 @@ ref="invLooseStockColSettingsPopRef"
                   <span class="ulc-th-text">系统批次</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-wrap-text">{{ row.systemBatchNo }}</span>
+                  <span class="ulc-wrap-text">{{ row.systemBatchNo }}<small v-if="Number(row.initialStock) === 1"> · 期初</small></span>
                 </template>
               </el-table-column>
               <el-table-column
@@ -2291,7 +2304,7 @@ ref="invPriceAdjustColSettingsPopRef"
                 <span class="ulc-th-text">系统批次</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-wrap-text">{{ row.systemBatchNo }}</span>
+                <span class="ulc-wrap-text">{{ row.systemBatchNo }}<small v-if="Number(row.initialStock) === 1"> · 期初</small></span>
               </template>
             </el-table-column>
             <el-table-column
@@ -2409,14 +2422,14 @@ ref="invPriceAdjustColSettingsPopRef"
     </section>
 
     <Teleport to="body">
-    <div v-if="stocktakingSheetOpen" class="attachment-preview-mask" @click.self="stocktakingSheetOpen = false">
+    <div v-if="stocktakingSheetOpen" class="attachment-preview-mask" @click.self="!creatingSheet && (stocktakingSheetOpen = false)">
       <section class="supplier-dialog product-dialog stocktaking-sheet-dialog" role="dialog" aria-modal="true">
         <header>
           <div>
             <p>盘点管理</p>
             <h3>新增盘点表</h3>
           </div>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" @click="stocktakingSheetOpen = false">
+          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" :disabled="creatingSheet" @click="stocktakingSheetOpen = false">
           <template #icon><X :size="18" /></template>
         </SpdButton>
         </header>
@@ -2429,7 +2442,7 @@ ref="invPriceAdjustColSettingsPopRef"
             <button class="md-btn" type="submit" :disabled="loss.busy">确认实例盘亏</button>
           </form>
         </details>
-        <form @submit.prevent="submitStocktakingSheet">
+        <form :inert="creatingSheet" @submit.prevent="submitStocktakingSheet">
           <div class="supplier-form-grid compact">
             <label>
               <span>盘点库房</span>
@@ -2475,26 +2488,27 @@ ref="invPriceAdjustColSettingsPopRef"
             <table class="master-table stocktaking-detail-table">
               <thead>
                 <tr>
-                  <th>商品编码</th><th>商品名称</th><th>规格型号</th><th>厂家</th><th>单位</th><th>当前库存</th>
+                  <th>商品编码</th><th>商品名称</th><th>规格型号</th><th>厂家</th><th>单位</th><th>当前库存</th><th>其中期初</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-if="stocktakingPreviewLoading"><td colspan="6" class="approval-empty">正在加载当前库房库存...</td></tr>
-                <tr v-else-if="departmentUnavailable"><td colspan="6" class="approval-empty">所属科室未绑定或不可用，请检查库房配置和科室权限</td></tr>
-                <tr v-else-if="!stocktakingSheetForm.scopes.length"><td colspan="6" class="approval-empty">选择商品范围后展示当前库存明细</td></tr>
+                <tr v-if="stocktakingPreviewLoading"><td colspan="7" class="approval-empty">正在加载当前库房库存...</td></tr>
+                <tr v-else-if="departmentUnavailable"><td colspan="7" class="approval-empty">所属科室未绑定或不可用，请检查库房配置和科室权限</td></tr>
+                <tr v-else-if="!stocktakingSheetForm.scopes.length"><td colspan="7" class="approval-empty">选择商品范围后展示当前库存明细</td></tr>
                 <tr v-else-if="!stocktakingPreviewRows.length">
-                  <td colspan="6" class="approval-empty">{{ stocktakingSheetForm.includeZeroStock ? '所选范围暂无可盘点耗材' : '所选范围暂无非零库存耗材，可勾选“包含零库存耗材”' }}</td>
+                  <td colspan="7" class="approval-empty">{{ stocktakingSheetForm.includeZeroStock ? '所选范围暂无可盘点耗材' : '所选范围暂无非零库存耗材，可勾选“包含零库存耗材”' }}</td>
                 </tr>
                 <tr v-for="row in stocktakingPreviewRows" v-else :key="row.productCode">
                   <td class="stocktaking-code-cell">{{ row.productCode }}</td><td>{{ row.productName }}</td><td>{{ row.specModel || '-' }}</td>
                   <td>{{ row.manufacturerName || '-' }}</td><td>{{ row.unit || '-' }}</td><td class="stocktaking-qty-cell">{{ row.systemQty }}</td>
+                  <td class="stocktaking-qty-cell">{{ row.initialQty ?? '—' }}</td>
                 </tr>
               </tbody>
             </table>
           </div>
           <div class="dialog-actions">
-            <SpdButton label="取消" tone="neutral" @click="stocktakingSheetOpen = false"></SpdButton>
-            <SpdButton label="确认生成盘点明细" :disabled="stocktakingPreviewLoading || !stocktakingPreviewRows.length" tone="primary" type="submit">
+            <SpdButton label="取消" tone="neutral" :disabled="creatingSheet" @click="stocktakingSheetOpen = false"></SpdButton>
+            <SpdButton label="确认生成盘点明细" :loading="creatingSheet" :disabled="creatingSheet || stocktakingPreviewLoading || !stocktakingPreviewRows.length" tone="primary" type="submit">
           <template #icon><CheckCircle2 :size="16" /></template>
         </SpdButton>
           </div>
@@ -2579,13 +2593,14 @@ ref="invPriceAdjustColSettingsPopRef"
                 <th>厂家</th>
                 <th>单位</th>
                 <th>库存数量</th>
+                <th>其中期初</th>
                 <th>盘点数量</th>
                 <th>差异数量</th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="stocktakingDetailLoading">
-                <td colspan="8" class="approval-empty">正在加载盘点明细...</td>
+                <td colspan="9" class="approval-empty">正在加载盘点明细...</td>
               </tr>
               <tr v-for="row in stocktakingDetailRows" v-else :key="row.itemId"
                   :id="'count-item-' + row.itemId" :class="{ 'last-counted': lastItem === row.itemId }">
@@ -2595,6 +2610,7 @@ ref="invPriceAdjustColSettingsPopRef"
                 <td>{{ row.manufacturerName || '-' }}</td>
                 <td>{{ row.unit || '-' }}</td>
                 <td class="number-cell">{{ row.systemQty }}</td>
+                <td class="number-cell">{{ row.initialQty ?? '—' }}</td>
                 <td>
                   <span v-if="requiresScan(row)">
                     {{ row.scanMode === 'quota' ? '定数包' : '高值' }} · {{ row.actualQty ?? '待扫码' }}

@@ -260,6 +260,7 @@ async function ensureOptions() {
 const receivableOrders = ref<ReceivingPurchaseOrder[]>([])
 const orderLines = ref(new Map<number, { remaining: number; name: string; minimum: number; high: boolean }>())
 const orderLoading = ref(false)
+const orderReadFailed = ref(false)
 let orderLookup = 0
 let lineLookup = 0
 async function lookupOrders(keyword = '') {
@@ -274,6 +275,7 @@ async function lookupOrders(keyword = '') {
 
 function resetOrderLines() {
   ++lineLookup
+  orderReadFailed.value = false
   orderLoading.value = false
   orderLines.value.clear()
   form.items = []
@@ -289,13 +291,15 @@ function switchSource() {
 
 watch(showCreateModal, open => {
   ++lineLookup
+  orderReadFailed.value = false
   orderLoading.value = false
   orderLines.value.clear()
   if (open && !editingReceivingNo.value) void lookupOrders()
 }, { flush: 'sync' })
 
-async function loadOrderLines(orderNo: string) {
-  resetOrderLines()
+async function loadOrderLines(orderNo: string, preserveDraft = false) {
+  if (!preserveDraft) resetOrderLines()
+  orderReadFailed.value = false
   if (!orderNo) return
   const id = ++lineLookup
   orderLoading.value = true
@@ -303,21 +307,30 @@ async function loadOrderLines(orderNo: string) {
     const { order, items } = await fetchPurchaseOrderReceivingItems(orderNo)
     if (id !== lineLookup) return
     if (!items.length) throw new Error('该订单已无可收数量，请重新选择')
-    form.supplierId = Number(order.supplierId)
-    form.supplierName = supplierSearchQuery.value = String(order.supplierName)
-    form.items = items.map(row => {
+    if (!preserveDraft) {
+      form.supplierId = Number(order.supplierId)
+      form.supplierName = supplierSearchQuery.value = String(order.supplierName)
+    }
+    orderLines.value.clear()
+    for (const row of items) {
       const lineId = Number(row.purchaseOrderItemId)
       const quantity = Number(row.pendingQuantity)
       orderLines.value.set(lineId, {
         remaining: quantity, name: String(row.productName), minimum: Number(row.minPurchaseQty || 1),
         high: Number(row.highValue) === 1
       })
-      return { ...createEmptyItemDraft(), productCode: String(row.productCode), purchaseOrderItemId: lineId,
-        quantity, qualifiedQuantity: quantity }
-    })
+    }
+    if (!preserveDraft) {
+      form.items = items.map(row => ({
+        ...createEmptyItemDraft(), productCode: String(row.productCode),
+        purchaseOrderItemId: Number(row.purchaseOrderItemId),
+        quantity: Number(row.pendingQuantity), qualifiedQuantity: Number(row.pendingQuantity)
+      }))
+    }
   } catch (error) {
     if (id !== lineLookup) return
-    form.purchaseOrderNo = ''
+    if (preserveDraft) orderReadFailed.value = true
+    else form.purchaseOrderNo = ''
     notify.error(error instanceof Error ? error.message : '订单明细加载失败')
   } finally {
     if (id === lineLookup) orderLoading.value = false
@@ -331,10 +344,10 @@ const orderLimitExceeded = computed(() => {
     if (!id) return false
     const total = (totals.get(id) || 0) + Number(item.quantity)
     totals.set(id, total)
-    return total > (orderLines.value.get(id)?.remaining ?? Infinity)
+    return total > (orderLines.value.get(id)?.remaining ?? 0)
   })
 })
-const saveDisabled = computed(() => submitting.value || orderLoading.value || !form.items.length ||
+const saveDisabled = computed(() => submitting.value || orderLoading.value || orderReadFailed.value || !form.items.length ||
   quantityMismatch.value || orderLimitExceeded.value || (form.sourceType === 'purchase_order' && !form.purchaseOrderNo))
 
 async function openCreateModal() {
@@ -347,6 +360,9 @@ async function openEditModal(row: ReceivingOrderRow) {
   await ensureOptions()
   selectedItemIndexes.value = []
   await openEditForm(row)
+  if (form.sourceType === 'purchase_order' && form.purchaseOrderNo) {
+    await loadOrderLines(form.purchaseOrderNo, true)
+  }
 }
 
 function onSupplierFocusOut(event: FocusEvent) {
@@ -745,7 +761,7 @@ ref="receivingListColSettingsPopRef"
                 <span class="ulc-th-text">收货单号</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-wrap-text">{{ row.receivingNo }}<small v-if="row.sourceSystem === 'MCP-UI'" style="display:block">MCP供货：{{ row.externalSupplyNo }}</small></span>
+                <span class="ulc-wrap-text">{{ row.receivingNo }}<small v-if="Number(row.initialStock) === 1"> · 期初</small><small v-if="row.sourceSystem === 'MCP-UI'" style="display:block">MCP供货：{{ row.externalSupplyNo }}</small></span>
               </template>
             </el-table-column>
             <el-table-column
@@ -932,7 +948,7 @@ ref="receivingListColSettingsPopRef"
         </div>
       </template>
       <div v-if="auditTarget" class="receiving-audit-content">
-        <code>{{ auditTarget.receivingNo }}</code>
+        <code>{{ auditTarget.receivingNo }}</code><strong v-if="Number(auditTarget.initialStock) === 1">期初库存</strong>
         <div class="receiving-audit-warning">
           <AlertTriangle :size="18" aria-hidden="true" />
           <div>
@@ -976,7 +992,7 @@ ref="receivingListColSettingsPopRef"
               <span>采购订单</span>
               <el-select v-model="form.purchaseOrderNo" filterable remote :remote-method="lookupOrders"
                 placeholder="搜索订单号或配送商" :disabled="!!editingReceivingNo" :loading="orderLoading"
-                @change="loadOrderLines" @visible-change="(open: boolean) => open && lookupOrders()">
+                @change="loadOrderLines(form.purchaseOrderNo)" @visible-change="(open: boolean) => open && lookupOrders()">
                 <el-option v-for="po in receivableOrders" :key="po.orderNo" :value="po.orderNo"
                   :label="po.orderNo + ' · ' + po.supplierName" />
               </el-select>
@@ -986,6 +1002,13 @@ ref="receivingListColSettingsPopRef"
               <el-select v-model="form.receivingType">
                 <el-option label="正常收货" value="normal" />
                 <el-option label="代理商直送" value="agent" />
+              </el-select>
+            </label>
+            <label class="required">
+              <span>期初库存</span>
+              <el-select v-model="form.initialStock" aria-label="期初库存">
+                <el-option label="否" :value="false" />
+                <el-option label="是" :value="true" />
               </el-select>
             </label>
             <label class="required">
@@ -1105,7 +1128,8 @@ ref="receivingListColSettingsPopRef"
                 </tbody>
               </table>
             </div>
-            <StatusMessage v-if="orderLimitExceeded" message="同一采购行的累计实收数量不能超过待收数量" tone="error" />
+            <SpdButton v-if="orderReadFailed" label="重试加载订单余量" @click="loadOrderLines(form.purchaseOrderNo, true)" />
+            <StatusMessage v-if="!orderLoading && !orderReadFailed && orderLimitExceeded" message="同一采购行的累计实收数量不能超过待收数量" tone="error" />
             <StatusMessage v-if="quantityMismatch" message="请输入有效整数，合格数量与不合格数量之和必须等于收货数量" tone="error" />
           </section>
         </div>
@@ -1215,6 +1239,7 @@ ref="receivingListColSettingsPopRef"
             <span>收货时间</span>
             <strong>{{ detail.order.receiveTime || '-' }}</strong>
           </article>
+          <article><span>期初库存</span><strong>{{ Number(detail.order.initialStock) === 1 ? '是' : '否' }}</strong></article>
           <article><span>创建时间</span><strong>{{ detail.order.createTime || '-' }}</strong></article>
           <article><span>修改时间</span><strong>{{ detail.order.updateTime || '-' }}</strong></article>
         </div>

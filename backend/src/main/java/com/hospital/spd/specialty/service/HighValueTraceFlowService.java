@@ -1,7 +1,6 @@
 package com.hospital.spd.specialty.service;
 
 import com.hospital.spd.common.OperatorContextProvider;
-import com.hospital.spd.supplychain.service.SettlementPointService;
 import com.hospital.spd.supplychain.service.DepartmentRequisitionAccessService;
 import com.hospital.spd.supplychain.SupplyChainSupport;
 import com.hospital.spd.common.service.InventoryEventCommand;
@@ -25,19 +24,17 @@ public class HighValueTraceFlowService {
     private final SupplyChainSupport support;
     private final OperatorContextProvider operatorContextProvider;
 
-    private final SettlementPointService settlement;
     private final DepartmentRequisitionAccessService access;
 
     public HighValueTraceFlowService(JdbcTemplate jdbc, SupplyChainSupport stock, OperatorContextProvider operators) {
-        this(jdbc, stock, operators, new SettlementPointService(jdbc, stock),
+        this(jdbc, stock, operators,
                 new DepartmentRequisitionAccessService(jdbc, operators));
     }
 
     @org.springframework.beans.factory.annotation.Autowired
     public HighValueTraceFlowService(JdbcTemplate jdbcTemplate, SupplyChainSupport support,
-                                     OperatorContextProvider operatorContextProvider, SettlementPointService settlement,
+                                     OperatorContextProvider operatorContextProvider,
                                      DepartmentRequisitionAccessService access) {
-        this.settlement = settlement;
         this.access = access;
         this.jdbcTemplate = jdbcTemplate;
         this.support = support;
@@ -311,24 +308,17 @@ public class HighValueTraceFlowService {
             throw new IllegalArgumentException("绑定科室与实例所在库房不符");
         String status = String.valueOf(row.get("lifecycleStatus"));
         TraceUnit unit = unit(row);
-        if (List.of("bound_deducted","bound_settled").contains(status) && patientNo.equals(row.get("patientNo")))
+        if (List.of("patient_bound","bound_deducted","bound_settled").contains(status) && patientNo.equals(row.get("patientNo")))
             return Map.of("uniqueCode",row.get("uniqueCode"),"patientNo",patientNo,"status",status,"idempotent",true);
         if (!List.of("signed","in_stock").contains(status) || !"actual_sale".equals(row.get("mode"))
                 || (text(row.get("patientNo"))!=null && !patientNo.equals(row.get("patientNo"))))
             throw new IllegalArgumentException("唯一码状态、患者或结算方式不允许绑定");
         Long trace = unit.traceCodeId();
-        Long warehouse = ((Number)row.get("warehouseId")).longValue();
-        var deduction = support.consumeSpecificBatchEvent(warehouse,product,unit.batchId(),BigDecimal.ONE,
-                "high_value_binding_deduct","high_value_binding",trace,"高值患者绑定扣库");
-        support.linkInventoryEventTraceCodes(deduction.eventId(),List.of(
-                new InventoryEventCommand.TraceLink(trace,"high_value_unit",BigDecimal.ONE)));
         insertPatientBinding(trace,patientNo,masked,dept,room);
-        transition(unit,null,"bound_deducted","patient_binding","绑定患者并扣库",patientNo,room,dept,"按所在库扣减一件",60);
+        transition(unit,null,"patient_bound","patient_binding","绑定患者",patientNo,room,dept,"待计费回传",60);
         updatePatient(trace,patientNo,masked);
-        var bills = settlement.generateForPatientBinding(trace,unit.batchId(),deduction.eventId());
-        if (bills.isEmpty()) throw new IllegalArgumentException("缺少有效供应商或已结算，绑定已回滚");
-        support.writeAudit("high_value_binding","bind",trace,String.valueOf(row.get("uniqueCode")),"绑定患者并扣库");
-        return Map.of("uniqueCode",row.get("uniqueCode"),"patientNo",patientNo,"status","bound_deducted","settlements",bills);
+        support.writeAudit("high_value_binding","bind",trace,String.valueOf(row.get("uniqueCode")),"绑定患者，待计费回传");
+        return Map.of("uniqueCode",row.get("uniqueCode"),"patientNo",patientNo,"status","patient_bound","settlements",List.of());
     }
 
     public void markSettled(Long traceCodeId, String settlementNo) {

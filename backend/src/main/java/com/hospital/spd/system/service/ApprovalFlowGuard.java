@@ -48,7 +48,7 @@ public class ApprovalFlowGuard {
 
     public void requireApprovalAccess(String featureCode, String nodeCode, Integer stepOrder, Long documentDeptId, Long documentOwnerId) {
         OperatorContext operator = operatorContextProvider.current();
-        if (isGlobalApprovalAdmin(operator)) {
+        if (operator == OperatorContext.system()) {
             return;
         }
         List<String> roleCodes = normalizedRoleCodes(operator);
@@ -133,12 +133,12 @@ public class ApprovalFlowGuard {
     /** Caller holds its business document lock; votes and downstream effects share the same transaction. */
     public boolean recordDecision(String feature, String node, String documentNo, Long deptId, Long ownerId, boolean approve) {
         OperatorContext operator = operatorContextProvider.current();
-        if (isGlobalApprovalAdmin(operator) && !requiresSnapshot(feature, node)) return true;
+        if (operator == OperatorContext.system() && !requiresSnapshot(feature, node)) return true;
         String key = feature + ":" + node + ":" + documentNo;
         List<Map<String, Object>> runs = jdbcTemplate.queryForList(
                 "SELECT current_order AS currentOrder, status, flow_data_scope AS flowDataScope FROM business_approval_run WHERE document_key = ? FOR UPDATE", key);
         if (runs.isEmpty()) {
-            if (isGlobalApprovalAdmin(operator)) return true;
+            if (operator == OperatorContext.system()) return true;
             runs = List.of(freezeSteps(feature, node, key, deptId, ownerId, operator, false));
         }
         Map<String, Object> run = runs.get(0);
@@ -150,8 +150,8 @@ public class ApprovalFlowGuard {
                   FROM business_approval_step WHERE document_key = ? AND step_order = ?
                 """, key, run.get("currentOrder"));
         List<String> roles = normalizedRoleCodes(operator);
-        if (!isGlobalApprovalAdmin(operator) && (!dataScopeAllows(integer(run.get("flowDataScope")), deptId, ownerId, operator)
-                || !selfApprovalAllows(step.get("allowSelfApprove"), ownerId, operator, roles)
+        if (operator != OperatorContext.system() && (!dataScopeAllows(integer(run.get("flowDataScope")), deptId, ownerId, operator)
+                || !selfApprovalAllows(step.get("allowSelfApprove"), ownerId, operator)
                 || !dataScopeAllows(integer(step.get("dataScope")), deptId, ownerId, operator)
                 || !approverAllows(step, roles, deptId, operator))) throw new IllegalArgumentException("当前用户无权审批当前步骤");
         if (!approve) {
@@ -199,7 +199,7 @@ public class ApprovalFlowGuard {
                  ORDER BY s.step_order, s.step_id
                 """.formatted(stepClause), args.toArray());
         for (Map<String, Object> step : steps) {
-            if (!selfApprovalAllows(step.get("allowSelfApprove"), documentOwnerId, operator, roleCodes)) {
+            if (!selfApprovalAllows(step.get("allowSelfApprove"), documentOwnerId, operator)) {
                 continue;
             }
             if (!dataScopeAllows(integer(step.get("dataScope")), documentDeptId, documentOwnerId, operator)) {
@@ -266,11 +266,10 @@ public class ApprovalFlowGuard {
 
     private static boolean selfApprovalAllows(Object allowSelfApprove,
                                               Long documentOwnerId,
-                                              OperatorContext operator,
-                                              List<String> roleCodes) {
+                                              OperatorContext operator) {
         boolean allowed = Boolean.TRUE.equals(allowSelfApprove)
                 || (allowSelfApprove instanceof Number number && number.intValue() == 1);
-        return allowed || roleCodes.contains("admin") || documentOwnerId == null || !Objects.equals(documentOwnerId, operator.userId());
+        return allowed || documentOwnerId == null || !Objects.equals(documentOwnerId, operator.userId());
     }
 
     private static boolean flowApplies(Map<String, Object> flow,
@@ -303,18 +302,6 @@ public class ApprovalFlowGuard {
             return 2;
         }
         return 1;
-    }
-
-    private static boolean isGlobalApprovalAdmin(OperatorContext operator) {
-        if (operator == null) {
-            return false;
-        }
-        String username = operator.username() == null ? "" : operator.username().trim().toLowerCase(Locale.ROOT);
-        if ("system".equals(username) || "admin".equals(username)) {
-            return true;
-        }
-        List<String> roleCodes = normalizedRoleCodes(operator);
-        return roleCodes.contains("system") || roleCodes.contains("admin");
     }
 
     private static List<String> normalizedRoleCodes(OperatorContext operator) {

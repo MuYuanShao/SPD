@@ -87,6 +87,9 @@ try {
         & $java "@$dir/java.args" "$PSScriptRoot/stocktaking/RegressionSeed.java" *> "$dir/regression-seed.log"
         if ($LASTEXITCODE) { throw "See $dir/regression-seed.log" }
         $env:JAVA_HOME = "$repo\.tools\jdk-17"
+        $env:SPD_TEST_MYSQL_URL="jdbc:mysql://127.0.0.1:$Port/"
+        $env:SPD_TEST_MYSQL_USERNAME='root'
+        $env:SPD_TEST_MYSQL_PASSWORD=$testPassword
         $env:SPD_APPROVAL_MIGRATION_TEST = 'true'
         $env:SPD_COMMIT_CHECK = 'ispd_commitcheck'
         $env:SPD_ROLLBACK_SMOKE = 'ispd_rollbackcheck'
@@ -97,6 +100,16 @@ try {
         try {
             & .\mvnw.cmd "-Dspring.profiles.active=local" "-DargLine=-Xmx640m -javaagent:`"$agent`"" "-Dtest=CatalogFlowMigrationMysqlTest,BusinessCommitSmokeTest,BusinessRollbackSmokeTest" test *> "$dir/regression.log"
             $testExitCode = $LASTEXITCODE
+            if (!$testExitCode) {
+                $env:SPD_MYSQL_INTEGRATION_TESTS='true'
+                try {
+                    & .\mvnw.cmd "-DargLine=-Xmx640m -javaagent:`"$agent`"" "-Dtest=DeliveryMysqlAcceptanceTest#bindAndBillOnce+bindTertiaryUdi+missingSupplierRollsBackBilling+legacyBindingDeductsOnReceipt+conflictingBillingReceiptSurvivesRollback+bindingAndReturnExcludeEachOther" test *> "$dir/billing.log"
+                    $testExitCode = $LASTEXITCODE
+                    if (!(Select-String -Path "$dir/billing.log" -Quiet -Pattern 'Tests run: 6, Failures: 0, Errors: 0, Skipped: 0')) {
+                        throw "Incomplete billing run. See $dir/billing.log"
+                    }
+                } finally { Remove-Item Env:SPD_MYSQL_INTEGRATION_TESTS -ErrorAction SilentlyContinue }
+            }
         } finally { Pop-Location }
         Select-String -Path "$dir/regression.log" -Pattern 'MIGRATION VERIFIED|SMOKE_OK|Tests run:|BUILD (SUCCESS|FAILURE)' | ForEach-Object { $_.Line }
         if ($testExitCode -or !(Select-String -Path "$dir/regression.log" -Quiet -Pattern 'Tests run: 5, Failures: 0, Errors: 0, Skipped: 0')) {
@@ -106,7 +119,7 @@ try {
     }
     & $java "@$dir/java.args" "$PSScriptRoot/stocktaking/Seed.java" "$Port" *> "$dir/scanseed.log"
     if($LASTEXITCODE){Get-Content "$dir/scanseed.log" -Tail 8;throw 'seed failed'}
-    $app=Start-Process $java -ArgumentList "@$dir/java.args","com.hospital.spd.SpdApplication","--server.port=11818","--server.address=127.0.0.1" -WindowStyle Hidden -PassThru -RedirectStandardOutput "$dir/scanapp.log" -RedirectStandardError "$dir/scanerr.log"
+    $app=Start-Process $java -ArgumentList "@$dir/java.args","com.hospital.spd.SpdApplication","--spring.flyway.target=latest","--server.port=11818","--server.address=127.0.0.1" -WindowStyle Hidden -PassThru -RedirectStandardOutput "$dir/scanapp.log" -RedirectStandardError "$dir/scanerr.log"
     try {
         foreach($i in 1..90){
             if($app.HasExited){throw 'app exited'}

@@ -25,6 +25,7 @@ export interface InventoryBalanceRow {
   updateTime?: string
 }
 export interface LooseStockRow {
+  initialStock?: boolean | number
   balanceId: number
   warehouseName: string
   productCode: string
@@ -102,6 +103,7 @@ export interface InventoryEventSummary {
 }
 
 export interface InventoryEventRow {
+  initialStock?: boolean | number
   eventNo: string
   eventType: string
   transactionTypeCode: string
@@ -265,6 +267,7 @@ export function scanStocktaking(no: string, code: string, round: number) {
 }
 
 export interface StocktakingSheetItem {
+  initialQty?: number
   warehouseId?: number
   priorActualQty?: number
   missingSnapshot?: boolean
@@ -302,6 +305,7 @@ export function fetchStocktakingOptions() {
  * 新增盘点表：按所选商品范围（高值/可收费/不可收费/定数包）生成盘点明细。
  */
 export async function createStocktakingSheet(payload: {
+  requestKey: string
   warehouseId: number
   deptId?: number
   scopes: string[]

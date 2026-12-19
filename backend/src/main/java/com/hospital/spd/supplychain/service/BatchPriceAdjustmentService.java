@@ -154,7 +154,7 @@ public class BatchPriceAdjustmentService {
         args.add(page.size());
         args.add(page.offset());
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
-                SELECT pa.adjustment_no AS adjustmentNo, ib.system_batch_no AS systemBatchNo,
+                SELECT pa.adjustment_no AS adjustmentNo, ib.system_batch_no AS systemBatchNo, ib.initial_stock AS initialStock,
                        pa.old_unit_price AS oldUnitPrice, pa.new_unit_price AS newUnitPrice,
                        pa.affected_qty AS affectedQty, pa.status, pa.reason,
                        DATE_FORMAT(pa.create_time, '%Y-%m-%d %H:%i') AS createTime

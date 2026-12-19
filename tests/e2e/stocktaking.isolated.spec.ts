@@ -44,7 +44,7 @@ test('禁止自审时同科室其他复核人可通过', async ({ request }) => 
   }
   const headers = await login('counterA')
   const sheet = await request.post(base + '/sheets', { headers, data: {
-    warehouseId: Number(process.env.SPD_TEST_WAREHOUSE), deptId: Number(process.env.SPD_TEST_DEPT),
+    requestKey: 'self-review', warehouseId: Number(process.env.SPD_TEST_WAREHOUSE), deptId: Number(process.env.SPD_TEST_DEPT),
     scopes: ['highValue'], includeZeroStock: false,
   } })
   const url = base + '/' + (await sheet.json()).data.stocktakingNo
@@ -99,6 +99,13 @@ test('现场扫码、撤销、重扫、审核盘亏', async ({ page }) => {
   await expect(dialog).toContainText('扫码记录（3）')
   await dialog.locator('.stocktaking-qty-input').fill('8')
   await dialog.getByText('提交复核', { exact: true }).click()
+  await expect(dialog).toBeHidden()
+  // Admin submitted the count. Only the configured reviewer may approve it.
+  await page.evaluate(() => { localStorage.clear(); sessionStorage.clear() })
+  await page.goto('/features/stocktaking-management')
+  await page.getByRole('textbox', { name: '用户名' }).fill('reviewerA')
+  await page.getByRole('textbox', { name: '密码' }).fill(password)
+  await page.getByRole('button', { name: /^登\s*录$/ }).click()
   await row.getByText('复核', { exact: true }).first().click()
   page.once('dialog', d => d.accept())
   await dialog.getByText('复核通过', { exact: true }).click()

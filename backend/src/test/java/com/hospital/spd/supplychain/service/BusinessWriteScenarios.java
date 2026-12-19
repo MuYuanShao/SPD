@@ -40,10 +40,10 @@ abstract class BusinessWriteScenarios {
         return node.path("data");
     }
     abstract void checkDatabase();
-    abstract int expectedVersion();
     @BeforeEach void setup() throws Exception {
         checkDatabase();
-        assertEquals(expectedVersion(),count("select max(cast(version as unsigned)) from flyway_schema_history where success=1"));
+        assertTrue(count("select max(cast(version as unsigned)) from flyway_schema_history where success=1") >= 140);
+        assertEquals(0, count("select count(*) from flyway_schema_history where success=0"));
         mvc=MockMvcBuilders.webAppContextSetup(context).addFilters(context.getBean("springSecurityFilterChain",jakarta.servlet.Filter.class)).build();
         token=call("/auth/login",Map.of("username",System.getenv("SPD_E2E_USERNAME"),"password",System.getenv("SPD_E2E_PASSWORD")),true).get("token").asText();
         w=db.queryForMap("""
@@ -75,11 +75,12 @@ abstract class BusinessWriteScenarios {
     @Test void returns() throws Exception {
         var line=Map.of("productCode",p.get("code"),"quantity",3,"qualifiedQuantity",3,"unqualifiedQuantity",0,
             "productionBatchNo",marker,"productionDate",LocalDate.now().minusDays(1),"expireDate",LocalDate.now().plusYears(1));
-        receiptNo=call("/receiving-orders",Map.of("sourceType","temporary","supplierId",p.get("sid"),"supplierName",p.get("supplier"),
+        receiptNo=call("/receiving-orders",Map.of("initialStock",true,"sourceType","temporary","supplierId",p.get("sid"),"supplierName",p.get("supplier"),
             "warehouseCode",w.get("code"),"warehouseName",w.get("name"),"receivingType","normal","remark",marker,"items",List.of(line)),true).get("receivingNo").asText();
         call("/receiving-orders/"+receiptNo+"/approve",Map.of("opinion",marker),false);
         long batch=count("select b.batch_id from inventory_batch b join receiving_order r using(receiving_order_id) where r.receiving_no=? and b.production_batch_no=? and r.receiving_status='approved'",receiptNo,marker);
         long balance=count("select balance_id from inventory_balance where batch_id=? and warehouse_id=? and available_qty=3",batch,w.get("wid"));
+        assertEquals(1, count("select initial_stock from inventory_batch where batch_id=?", batch));
         System.out.println("SMOKE_OK receipt approved");
         for(String action:List.of("cancel","warehouse-confirm","supplier")){
             boolean supplier=action.equals("supplier");
@@ -97,11 +98,30 @@ abstract class BusinessWriteScenarios {
             assertEquals(no,call("/stock-returns",body,true).get("returnNo").asText());
             if(!supplier){
                 assertEquals(1,count("select locked_qty from inventory_balance where balance_id=?",id));
-                call("/stock-returns/"+no+"/"+action,Map.of(),false);
+                String path="/stock-returns/"+no+"/"+action;
+                call(path,Map.of(),false);
+                if (action.equals("cancel")) {
+                    var repeat=mvc.perform(put("/api"+path).contextPath("/api").servletPath(path)
+                            .header("Authorization","Bearer "+token).contentType("application/json").content("{}"))
+                            .andReturn().getResponse();
+                    var error=json.readTree(repeat.getContentAsByteArray());
+                    assertEquals(400,error.path("code").asInt());
+                    assertEquals("退库单已处理",error.path("message").asText());
+                } else {
+                    assertEquals("confirmed",call(path,Map.of(),false).path("status").asText());
+                }
             }
             assertEquals(action.equals("cancel")?"cancelled":"confirmed",db.queryForObject("select status from stock_return_order where return_no=?",String.class,no));
             assertEquals(supplier?2:3,count("select sum(available_qty) from inventory_balance where batch_id=?",batch));
             assertEquals(0,count("select sum(locked_qty) from inventory_balance where batch_id=?",batch));
+            boolean cancelled=action.equals("cancel");
+            String available="select coalesce(sum(available_qty),0) from inventory_balance where batch_id=? and warehouse_id=?";
+            assertEquals(cancelled ? 3 : 2,count(available,batch,w.get("wid")));
+            assertEquals(action.equals("warehouse-confirm") ? 1 : 0,count(available,batch,w.get("centerId")));
+            String movement="select count(*) from inventory_event where batch_id=? and warehouse_id=? and event_type=? and qty_change=?";
+            assertEquals(cancelled ? 0 : 1,count(movement,batch,w.get("wid"),"warehouse_transfer_out",-1));
+            assertEquals(cancelled ? 0 : 1,count(movement,batch,w.get("centerId"),"warehouse_transfer_in",1));
+            assertEquals(supplier ? 1 : 0,count(movement,batch,w.get("centerId"),"supplier_return_out",-1));
             System.out.println("SMOKE_OK return "+action+" replay");
         }
         assertEquals(1,count("select count(*) from inventory_event where batch_id=? and event_type='supplier_return_out'",batch));

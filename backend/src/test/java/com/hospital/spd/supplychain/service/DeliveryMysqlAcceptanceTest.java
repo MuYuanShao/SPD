@@ -1,5 +1,6 @@
 package com.hospital.spd.supplychain.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.hospital.spd.masterdata.CampusSupplyGrantRequest;
 import com.hospital.spd.supplychain.QuotaTemplateRequest;
 import com.hospital.spd.supplychain.PackingTaskRequest;
@@ -10,6 +11,11 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -78,7 +84,49 @@ class DeliveryMysqlAcceptanceTest {
     }
 
     @Autowired OperationalHighValueModule highValue;
-    @Autowired com.hospital.spd.system.service.ApprovalFlowGuard approval;
+    @Autowired TestRestTemplate http;
+
+    private record Account(long id, String username, String password, String token) {
+        @Override public String toString() { return "Test account " + id; }
+    }
+
+    private String api(String path) {
+        return "http://127.0.0.1:" + port + "/api" + path;
+    }
+
+    private Account account(String suffix, String... roles) {
+        assertThat(jdbc.queryForObject("SELECT DATABASE()", String.class)).matches("spd_test_[0-9a-f]{32}");
+        String username = code + suffix;
+        String password = UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO sys_user(username,password,real_name,dept_id) VALUES (?,?,?,?)",
+                username, new BCryptPasswordEncoder().encode(password), username, deptId);
+        long userId = id("SELECT user_id FROM sys_user WHERE username=?", username);
+        for (String role : roles) {
+            assertThat(jdbc.update("""
+                    INSERT INTO sys_user_role(user_id,role_id)
+                    SELECT ?,role_id FROM sys_role WHERE role_code=? AND status=1 AND deleted=0
+                    """, userId, role)).isOne();
+        }
+        var response = http.postForEntity(api("/auth/login"), Map.of("username", username, "password", password), JsonNode.class);
+        assertThat(response.getStatusCode().value()).isEqualTo(200);
+        var login = response.getBody();
+        assertThat(login).isNotNull();
+        assertThat(login.path("code").asInt(-1)).isZero();
+        String token = login.path("data").path("token").asText();
+        assertThat(token).isNotBlank();
+        return new Account(userId, username, password, token);
+    }
+
+    private JsonNode command(Account actor, HttpMethod method, String path, Map<String, ?> body, int expectedCode) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(actor.token());
+        var response = http.exchange(api(path), method, new HttpEntity<>(body, headers), JsonNode.class);
+        assertThat(response.getStatusCode().value()).as("%s %s", method, path).isEqualTo(200);
+        var result = response.getBody();
+        assertThat(result).isNotNull();
+        assertThat(result.path("code").asInt(-1)).as("%s %s: %s", method, path, result.path("message")).isEqualTo(expectedCode);
+        return result;
+    }
 
     @Test void conflictingBillingReceiptSurvivesRollback() {
         jdbc.update("""
@@ -95,7 +143,23 @@ class DeliveryMysqlAcceptanceTest {
     }
 
     @Test void frozenApprovalQuorum() {
-        financeOperator();
+        var maker = account("maker", "admin");
+        var first = account("first", "approver");
+        var second = account("second", "approver");
+        settleOnDepartmentConsumption();
+        jdbc.update("""
+                UPDATE product SET supplier_id=(SELECT supplier_id FROM inventory_batch WHERE batch_id=?),
+                    purchase_price=10, min_purchase_qty=1 WHERE product_id=?
+                """, batchId, productId);
+        var line = Map.of("productCode",code,"quantity",1,"unit","个","estimatedUnitPrice",10);
+        var created = command(maker, HttpMethod.POST, "/purchase-orders", Map.of(
+                "supplierName",code,"deptId",deptId,"orderSource","manual","purchaseType","regular",
+                "expectedArrivalDate",LocalDate.now().plusDays(7).toString(),"items",List.of(line)),0);
+        String no = created.path("data").path("orderNo").asText();
+        assertThat(no).isNotBlank();
+        String key = "purchase-management:order-approval:" + no;
+        String path = "/purchase-orders/" + no + "/action";
+        var approve = Map.of("action","approve","opinion","同意");
         long step = id("""
                 SELECT s.step_id FROM approval_flow_step s JOIN approval_flow f USING(flow_id)
                  WHERE f.feature_code='purchase-management' AND f.node_code='order-approval' AND f.status=1
@@ -104,11 +168,19 @@ class DeliveryMysqlAcceptanceTest {
         long original = id("SELECT min_approvals FROM approval_flow_step WHERE step_id=?",step);
         try {
             jdbc.update("UPDATE approval_flow_step SET min_approvals=2 WHERE step_id=?",step);
-            approval.snapshotOnSubmit("purchase-management","order-approval",code,null,99L);
+            command(maker, HttpMethod.PUT, path, Map.of("action","submit","opinion","提交"), 0);
             jdbc.update("UPDATE approval_flow_step SET min_approvals=1 WHERE step_id=?",step);
-            assertThat(approval.recordDecision("purchase-management","order-approval",code,null,99L,true)).isFalse();
-            assertThat(id("SELECT min_approvals FROM business_approval_step WHERE document_key=? ORDER BY step_order LIMIT 1",
-                    "purchase-management:order-approval:"+code)).isEqualTo(2);
+            assertThat(id("SELECT min_approvals FROM business_approval_step WHERE document_key=? ORDER BY step_order LIMIT 1",key)).isEqualTo(2);
+            assertThat(command(maker, HttpMethod.PUT, path, approve, 400).path("message").asText()).contains("无权审批");
+            assertThat(id("SELECT COUNT(*) FROM business_approval_vote WHERE document_key=?",key)).isZero();
+            command(first, HttpMethod.PUT, path, approve, 0);
+            assertThat(command(first, HttpMethod.PUT, path, approve, 400).path("message").asText()).contains("重复提交");
+            assertThat(jdbc.queryForObject("SELECT order_status FROM purchase_order WHERE order_no=?",String.class,no)).isEqualTo("pending_approval");
+            command(second, HttpMethod.PUT, path, approve, 0);
+            assertThat(id("SELECT COUNT(*) FROM purchase_order WHERE order_no=? AND order_status='approved' AND create_by=? AND approve_by=?",
+                    no, maker.id(), second.id())).isOne();
+            assertThat(jdbc.queryForList("SELECT operator_id FROM business_approval_vote WHERE document_key=?",Long.class,key))
+                    .containsExactlyInAnyOrder(first.id(),second.id());
         } finally {
             jdbc.update("UPDATE approval_flow_step SET min_approvals=? WHERE step_id=?",original,step);
         }
@@ -168,8 +240,6 @@ class DeliveryMysqlAcceptanceTest {
         return traceId;
     }
 
-    @Autowired OperationalSettlementModule settlements;
-
     private StockReturnService.ReturnRequest supplierReturn(String type,long instance) {
         long supplier = id("SELECT supplier_id FROM inventory_batch WHERE batch_id=?",batchId);
         return new StockReturnService.ReturnRequest("supplier",targetId,null,supplier,type,"隔离测试",
@@ -200,7 +270,16 @@ class DeliveryMysqlAcceptanceTest {
             assertThat(settlementPoint.generateForPatientBinding(unit,batchId,event.eventId())).hasSize(1);
         });
         String bill = jdbc.queryForObject("SELECT settlement_no FROM settlement_bill JOIN settlement_bill_item USING(settlement_id) WHERE trace_code_id=?",String.class,unit);
-        settlements.confirmSettlement(bill);
+        var finance = account("finance","finance");
+        var reviewer = account("review","finance","approver");
+        String path = "/operational-closure/settlements/" + bill + "/confirm";
+        assertThat(command(finance, HttpMethod.PUT, path, Map.of(), 400).path("message").asText()).contains("无权审批");
+        assertThat(id("SELECT COUNT(*) FROM settlement_bill WHERE settlement_no=? AND status='pending_confirm'", bill)).isOne();
+        assertThat(stock(targetId)).isEqualByComparingTo("1");
+        command(reviewer, HttpMethod.PUT, path, Map.of(), 0);
+        assertThat(id("SELECT COUNT(*) FROM settlement_bill WHERE settlement_no=? AND status='confirmed'", bill)).isOne();
+        assertThat(jdbc.queryForList("SELECT operator_id FROM business_approval_vote WHERE document_key=?",Long.class,
+                "settlement-reconciliation:settlement-confirm:" + bill)).containsExactly(reviewer.id());
         assertThat(id("SELECT COUNT(*) FROM inventory_batch_trace_code WHERE trace_code_id=? AND lifecycle_status='bound_settled'",unit)).isOne();
         highValue.receiveBillingCallback(Map.of("externalChargeNo",code,"uniqueCode",code,"patientNo","fixture","quantity",1));
         assertThat(stock(targetId)).isEqualByComparingTo("1");
@@ -850,6 +929,7 @@ class DeliveryMysqlAcceptanceTest {
     @EnabledIfEnvironmentVariable(named = "SPD_QUOTA_UI_TESTS", matches = "true")
     void businessPagesAndPackingAgainstTemporaryDatabase() throws Exception {
         assertThat(jdbc.queryForObject("SELECT DATABASE()",String.class)).matches("spd_test_[0-9a-f]{32}");
+        var receivingApprover = account("receipt", "approver");
         String password = UUID.randomUUID().toString();
         jdbc.update("UPDATE sys_user SET password=?,status=1,deleted=0 WHERE username='admin'",
                 new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder().encode(password));
@@ -858,10 +938,11 @@ class DeliveryMysqlAcceptanceTest {
                 VALUES (?,?,?,'配送商','测试','00000000000','approved',1)
                 """,code,code,code.substring(0,18));
         jdbc.update("UPDATE product SET is_quota_managed=1,purchase_price=10,supplier_id=(SELECT supplier_id FROM supplier WHERE supplier_code=?) WHERE product_id=?",code,productId);
-        jdbc.update("UPDATE warehouse SET receiving_enabled=1 WHERE warehouse_id=?",sourceId);
+        jdbc.update("UPDATE warehouse SET receiving_enabled=1, dept_id=? WHERE warehouse_id=?",deptId,sourceId);
         template(code,2);
         // The handled queue is actor-specific. Include a second page to exercise sorting and export.
         Long admin = id("SELECT user_id FROM sys_user WHERE username=?", "admin");
+        assertThat(receivingApprover.id()).isNotEqualTo(admin);
         for (int n=0; n<12; n++) {
             String number = "TEST-" + code + "-" + n;
             jdbc.update("""
@@ -886,6 +967,8 @@ class DeliveryMysqlAcceptanceTest {
         env.keySet().removeIf(k -> k.startsWith("SPD_") || k.equals("MYSQL_PWD") || k.contains("JWT_SECRET"));
         env.put("SPD_E2E_USERNAME","admin");
         env.put("SPD_E2E_PASSWORD",password);
+        env.put("SPD_E2E_APPROVER_USERNAME", receivingApprover.username());
+        env.put("SPD_E2E_APPROVER_PASSWORD", receivingApprover.password());
         env.put("SPD_E2E_PACK_TEMPLATE",code);
         env.put("SPD_E2E_PACK_WAREHOUSE",sourceName);
         env.put("VITE_API_PROXY_TARGET","http://127.0.0.1:"+port);
@@ -893,6 +976,12 @@ class DeliveryMysqlAcceptanceTest {
         try {
             assertThat(browser.waitFor(12,TimeUnit.MINUTES)).as("Business browser regression timed out").isTrue();
             assertThat(browser.exitValue()).as("Check output/playwright/quota-business-browser.log").isZero();
+            assertThat(jdbc.queryForList("""
+                    SELECT vote.operator_id FROM receiving_order ro
+                    JOIN business_approval_vote vote
+                      ON vote.document_key=CONCAT('receiving-acceptance:receiving-approval:',ro.receiving_no)
+                    WHERE ro.warehouse_id=? AND ro.receiver_id=? AND ro.receiving_status='approved'
+                    """, Long.class, sourceId, admin)).containsExactly(receivingApprover.id());
         } finally {
             if (browser.isAlive()) browser.destroyForcibly();
         }

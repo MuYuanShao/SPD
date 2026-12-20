@@ -7,8 +7,10 @@ import { expect, test, type APIRequestContext } from '@playwright/test'
  * 再驱动浏览器验证页面交互：查询验收单散货 → 部分分配 → 全部打包分配 → 分配明细与预占数量更新。
  * 数据可重复创建（每次使用新批号与自动编号），不依赖预置业务数据。
  */
-const USERNAME = process.env.SPD_E2E_USERNAME || 'admin'
-const PASSWORD = process.env.SPD_E2E_PASSWORD || 'admin123'
+const USERNAME = process.env.SPD_E2E_USERNAME
+const PASSWORD = process.env.SPD_E2E_PASSWORD
+const APPROVER_USERNAME = process.env.SPD_E2E_APPROVER_USERNAME
+const APPROVER_PASSWORD = process.env.SPD_E2E_APPROVER_PASSWORD
 const PRODUCT_CODE_OVERRIDE = process.env.SPD_E2E_PACK_PRODUCT
 const TEMPLATE_CODE_OVERRIDE = process.env.SPD_E2E_PACK_TEMPLATE
 const WAREHOUSE_NAME_OVERRIDE = process.env.SPD_E2E_PACK_WAREHOUSE
@@ -23,18 +25,24 @@ interface AllocationFixture {
   packageQuantity: number
 }
 
-async function apiLogin(request: APIRequestContext): Promise<string> {
+async function apiLogin(request: APIRequestContext, username: string, password: string) {
   const response = await request.post('/api/auth/login', {
-    data: { username: USERNAME, password: PASSWORD }
+    data: { username, password }
   })
   const body = await response.json()
-  if (body.code !== 0 || !body.data?.token) {
-    throw new Error(`API 登录失败：${JSON.stringify(body).slice(0, 300)}`)
+  if (!response.ok() || body.code !== 0 || !body.data?.token) {
+    throw new Error(`测试账号登录失败，HTTP ${response.status()}`)
   }
-  return body.data.token as string
+  const token = body.data.token as string
+  const me = await request.get('/api/auth/me', { headers: { Authorization: `Bearer ${token}` } })
+  const { code, data } = await me.json()
+  if (!me.ok() || code !== 0 || !data?.userId || !Array.isArray(data.roles) || !Array.isArray(data.permissionCodes)) {
+    throw new Error('无法核实测试账号身份与权限')
+  }
+  return { token, userId: String(data.userId), roles: data.roles as string[], permissions: data.permissionCodes as string[] }
 }
 
-async function createFixture(request: APIRequestContext, token: string): Promise<AllocationFixture> {
+async function createFixture(request: APIRequestContext, token: string, approverToken: string): Promise<AllocationFixture> {
   const auth = { Authorization: `Bearer ${token}` }
 
   const templatesResponse = await request.get('/api/quota-packages/templates', {
@@ -97,19 +105,20 @@ async function createFixture(request: APIRequestContext, token: string): Promise
   })
   const createBody = await createResponse.json()
   if (createBody.code !== 0 || !createBody.data?.receivingNo) {
-    throw new Error(`创建收货单失败：${JSON.stringify(createBody).slice(0, 300)}`)
+    throw new Error(`创建收货单失败，HTTP ${createResponse.status()}，业务码 ${createBody.code}`)
   }
   const receivingNo = createBody.data.receivingNo as string
 
   // 2. 审核入库，生成系统批次和可用散货库存。
-  const approveResponse = await request.put(`/api/receiving-orders/${receivingNo}/action`, {
-    headers: auth,
-    data: { action: 'approve', opinion: '冒烟用例审核入库' }
+  const approveResponse = await request.put(`/api/receiving-orders/${encodeURIComponent(receivingNo)}/approve`, {
+    headers: { Authorization: `Bearer ${approverToken}` },
+    data: { opinion: '冒烟用例审核入库' }
   })
   const approveBody = await approveResponse.json()
-  if (approveBody.code !== 0) {
-    throw new Error(`审核入库失败：${JSON.stringify(approveBody).slice(0, 300)}`)
-  }
+  expect(approveResponse.status()).toBe(200)
+  expect(approveBody.code).toBe(0)
+  expect(approveBody.data?.receivingNo).toBe(receivingNo)
+  expect(approveBody.data?.status).toBe('approved')
 
   // 3. 新建打包任务，按模板预占 1 包。
   const taskResponse = await request.post('/api/quota-packages/packing-tasks', {
@@ -118,7 +127,7 @@ async function createFixture(request: APIRequestContext, token: string): Promise
   })
   const taskBody = await taskResponse.json()
   if (taskBody.code !== 0 || !taskBody.data?.taskNo) {
-    throw new Error(`创建打包任务失败：${JSON.stringify(taskBody).slice(0, 300)}`)
+    throw new Error(`创建打包任务失败，HTTP ${taskResponse.status()}，业务码 ${taskBody.code}`)
   }
 
   return {
@@ -133,14 +142,24 @@ async function createFixture(request: APIRequestContext, token: string): Promise
 }
 
 test('打包任务确认界面支持按验收单号分配散货（查询→部分分配→全部打包分配）', async ({ page, request }) => {
+  if (!USERNAME || !PASSWORD || !APPROVER_USERNAME || !APPROVER_PASSWORD) {
+    throw new Error('请通过隔离验收脚本提供制单人与独立审批员账号')
+  }
+  const maker = await apiLogin(request, USERNAME, PASSWORD)
+  const approver = await apiLogin(request, APPROVER_USERNAME, APPROVER_PASSWORD)
+  expect(maker.userId).not.toBe(approver.userId)
+  expect(maker.permissions.some(code => code === '*' || code === 'receiving-order:create')).toBe(true)
+  expect(approver.roles).toContain('ROLE_APPROVER')
+  expect(approver.roles).not.toContain('ROLE_ADMIN')
+  expect(approver.permissions).not.toContain('*')
+  expect(approver.permissions).toContain('receiving-order:approve')
   await page.goto('/features/packing-task-confirmation')
   const username = page.getByRole('textbox', { name: '用户名' })
   await username.fill(USERNAME)
   await page.getByRole('textbox', { name: '密码' }).fill(PASSWORD)
   await page.getByRole('button', { name: /^登\s*录$/ }).click()
   await expect(username).toBeHidden()
-  const token = await apiLogin(request)
-  const fixture = await createFixture(request, token)
+  const fixture = await createFixture(request, maker.token, approver.token)
   test.info().annotations.push({ type: '冒烟单据', description: `${fixture.receivingNo} / ${fixture.taskNo}` })
   await page.reload()
 
@@ -151,7 +170,7 @@ test('打包任务确认界面支持按验收单号分配散货（查询→部�
 
   // 查询验收单当前可用散货（建单预占按效期 FIFO 可能落在其它批次，动态取实际可用量）
   const looseResponse = await request.get('/api/quota-packages/receiving-loose-stock', {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { Authorization: `Bearer ${maker.token}` },
     params: { receivingNo: fixture.receivingNo }
   })
   const looseBody = await looseResponse.json()

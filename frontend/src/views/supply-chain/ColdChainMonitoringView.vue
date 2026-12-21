@@ -1,20 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import {
-  AlertOctagon,
-  AlertTriangle,
-  Calendar,
-  CheckCircle2,
-  Flame,
-  Package,
-  Snowflake,
+  Check,
   Thermometer,
-  Warehouse
+  Eye
 } from '@lucide/vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
-import StatusMessage from '../../components/common/StatusMessage.vue'
-import EmptyState from '../../components/common/EmptyState.vue'
+import BaseModal from '../../components/common/BaseModal.vue'
 import type { SpdStatusChipTone } from '../../components/common/SpdStatusChip.vue'
 import {
   createColdChainException,
@@ -29,8 +22,7 @@ import MdDataTableCard from '../../components/master-data/MdDataTableCard.vue'
 import MdEmptyState from '../../components/master-data/MdEmptyState.vue'
 
 import {
-  Columns3,
-  ChevronDown
+  Columns3
 } from '@lucide/vue'
 import { useNotify } from '../../composables/useNotify'
 import { useFillHeightTable } from '../../composables/useFillHeightTable'
@@ -45,6 +37,9 @@ const auth = useAuthStore()
 const loading = ref(false)
 const submitting = ref(false)
 const exceptionOpen = ref(false)
+const detailOpen = ref(false)
+const detailRow = ref<Record<string, unknown> | null>(null)
+function openDetail(row: Record<string, unknown>) { detailRow.value = row; detailOpen.value = true }
 const formError = ref('')
 const optionsError = ref('')
 const optionsLoading = ref(false)
@@ -105,14 +100,6 @@ function severityTone(value: unknown): 'high' | 'medium' | 'low' | 'gray' {
   return 'gray'
 }
 
-function severityIcon(value: unknown) {
-  const tone = severityTone(value)
-  if (tone === 'high') return Flame
-  if (tone === 'medium') return AlertTriangle
-  if (tone === 'low') return Snowflake
-  return Thermometer
-}
-
 function statusText(value: unknown) {
   const status = String(value || '')
   const labels: Record<string, string> = {
@@ -127,6 +114,14 @@ function statusText(value: unknown) {
  * 冷链处置状态 → 全站通用状态条色调（SpdStatusChip 的 tone）。
  * 浅色底 + 深色字由组件统一提供，页面只负责语义映射。
  */
+function severityChipTone(value: unknown): SpdStatusChipTone {
+  const v = String(value || '').toLowerCase()
+  if (v === 'high') return 'danger'
+  if (v === 'medium') return 'warning'
+  if (v === 'low') return 'success'
+  return 'neutral'
+}
+
 function statusTone(value: unknown): SpdStatusChipTone {
   const v = String(value || '').toLowerCase()
   if (v === 'pending_dispose') return 'warning'
@@ -268,25 +263,11 @@ async function changePageSize(size: number) {
   await loadData()
 }
 
-const summary = computed(() => {
-  const total = totalItems.value
-  let pending = 0
-  let disposed = 0
-  let high = 0
-  let medium = 0
-  for (const row of rows.value) {
-    if (String(row.status || '') === 'pending_dispose') pending++
-    if (String(row.status || '') === 'disposed') disposed++
-    if (String(row.severity || '') === 'high') high++
-    if (String(row.severity || '') === 'medium') medium++
-  }
-  return [
-    { label: '异常总数', value: total, tone: 'blue', icon: AlertOctagon },
-    { label: '待处置', value: pending, tone: 'amber', icon: AlertTriangle },
-    { label: '已处置', value: disposed, tone: 'green', icon: CheckCircle2 },
-    { label: '高严重度', value: high, tone: 'red', icon: Flame }
-  ]
-})
+const summary = computed(() => [
+  { label: '异常总数', value: totalItems.value },
+  { label: '待处置', value: rows.value.filter((r) => String(r.status || '') === 'pending_dispose').length },
+  { label: '高严重度', value: rows.value.filter((r) => String(r.severity || '') === 'high').length }
+])
 
 onMounted(() => {
   void loadOptions()
@@ -307,7 +288,8 @@ const COLDCHAIN_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'temperature', label: '温度', width: 120, visible: true, weight: 3, minWidth: 100, maxWidth: 180 },
   { key: 'severity', label: '严重程度', width: 120, visible: true, weight: 3, minWidth: 100, maxWidth: 180 },
   { key: 'status', label: '状态', width: 120, visible: true, weight: 3, minWidth: 100, maxWidth: 180 },
-  { key: 'recordTime', label: '登记时间', width: 170, visible: true, weight: 3, minWidth: 140, maxWidth: 220, fill: true }
+  { key: 'recordTime', label: '登记时间', width: 170, visible: true, weight: 3, minWidth: 140, maxWidth: 220 },
+  { key: 'actions', label: '操作', width: 110, visible: true, weight: 3, minWidth: 90, maxWidth: 160, fill: true }
 ]
 
 const coldChainCols = useListColumns({
@@ -347,71 +329,41 @@ const coldChainColSettingsPop = useColSettingsPopover({
     <!-- 提示消息：不放在顶部条，根据 tone 着色 -->
     <!-- 消息：操作反馈统一走顶部 ElMessage 弹层 -->
 
-    <!-- ============ 汇总条 ============ -->
-    <section class="cold-summary" aria-label="冷链异常汇总">
-      <div
-        v-for="item in summary"
-        :key="item.label"
-        class="cold-summary-item"
-        :class="`tone-${item.tone}`"
-      >
-        <span class="cold-summary-icon"><component :is="item.icon" :size="14" /></span>
-        <span class="cold-summary-label">{{ item.label }}</span>
-        <strong class="cold-summary-value">{{ item.value }}</strong>
-      </div>
-    </section>
-
     <!-- ============ 面板：异常记录 + 顶部「登记异常」按钮 ============ -->
     <section class="cold-panel" :aria-busy="loading">
-      <header class="cold-panel-header">
-        <div class="cold-panel-title">
-          <span class="cold-panel-icon"><Snowflake :size="16" /></span>
-          <div>
-            <h3>冷链异常记录</h3>
-            <p>共 {{ totalItems }} 条 · 当前第 {{ currentPage }} / {{ Math.max(1, Math.ceil(totalItems / pageSize)) }} 页</p>
-          </div>
-        </div>
-        <div class="cold-panel-actions">
-          <SpdButton v-if="auth.hasPermission('cold-chain-monitoring:write')" label="登记异常" tone="primary" class="cold-register-btn" @click="openExceptionDialog">
-          <template #icon><Thermometer :size="16" /></template>
-        </SpdButton>
-        </div>
-      </header>
-
-      <!-- 筛选：已统一改用 <SpdFilterBar>，与「科室库房目录」等页面完全一致
-           （同一外壳底色 / 边框 / 字段高度 / 标签排版 / 操作区位置）。 -->
-      <SpdFilterBar @submit="applyFilter" @reset="resetFilter">
+      <SpdFilterBar role="search" :loading="loading" @submit="applyFilter" @reset="resetFilter">
         <label>
-          <span class="cold-filter-tag is-warehouse"><Warehouse :size="12" /> 库房</span>
-          <select v-model="filterForm.warehouseName" @change="applyFilter">
-            <option value="">全部库房</option>
-            <option v-for="warehouse in options.warehouses" :key="warehouse.warehouseName" :value="warehouse.warehouseName">
-              {{ warehouse.warehouseName }}
-            </option>
-          </select>
+          <span>库房</span>
+          <el-select v-model="filterForm.warehouseName" popper-class="spd-select-popper" placeholder="全部库房">
+            <el-option label="全部库房" value="" />
+            <el-option v-for="warehouse in options.warehouses" :key="warehouse.warehouseName" :label="warehouse.warehouseName" :value="warehouse.warehouseName" />
+          </el-select>
         </label>
         <label>
-          <span class="cold-filter-tag is-severity"><Flame :size="12" /> 严重程度</span>
-          <select v-model="filterForm.severity" @change="applyFilter">
-            <option value="">全部程度</option>
-            <option value="high">高</option>
-            <option value="medium">中</option>
-            <option value="low">低</option>
-          </select>
+          <span>严重程度</span>
+          <el-select v-model="filterForm.severity" popper-class="spd-select-popper" placeholder="全部程度">
+            <el-option label="全部程度" value="" />
+            <el-option label="高" value="high" />
+            <el-option label="中" value="medium" />
+            <el-option label="低" value="low" />
+          </el-select>
         </label>
         <label>
-          <span class="cold-filter-tag is-status"><AlertTriangle :size="12" /> 状态</span>
-          <select v-model="filterForm.status" @change="applyFilter">
-            <option value="">全部状态</option>
-            <option value="pending_dispose">待处置</option>
-            <option value="disposed">已处置</option>
-            <option value="closed">已关闭</option>
-          </select>
+          <span>状态</span>
+          <el-select v-model="filterForm.status" popper-class="spd-select-popper" placeholder="全部状态">
+            <el-option label="全部状态" value="" />
+            <el-option label="待处置" value="pending_dispose" />
+            <el-option label="已处置" value="disposed" />
+            <el-option label="已关闭" value="closed" />
+          </el-select>
         </label>
       </SpdFilterBar>
 
             <MdDataTableCard>
         <template #toolbar>
+        <SpdButton v-if="auth.hasPermission('cold-chain-monitoring:write')" label="登记异常" tone="primary" class="cold-register-btn" @click="openExceptionDialog">
+          <template #icon><Thermometer :size="16" /></template>
+        </SpdButton>
         <div class="ulc-col-settings">
           <SpdButton label="列设置" tone="neutral" ref="coldChainColSettingsAnchorRef"
            
@@ -433,6 +385,9 @@ ref="coldChainColSettingsPopRef"
           />
         </div>
         </template>
+          <template #meta-extra>
+            <span v-for="item in summary" :key="item.label" class="md-chip">{{ item.label }} <strong>{{ item.value }}</strong></span>
+          </template>
         <div class="ulc-table-wrap">
           <el-table
             ref="coldChainTableRef"
@@ -443,7 +398,9 @@ ref="coldChainColSettingsPopRef"
             class="ulc-table is-sticky"
             :max-height="fillHeightColdChain.maxHeight"
             style="width: 100%"
+            v-loading="loading"
             :empty-text="'暂无冷链异常记录'"
+            @row-click="(row: Record<string, unknown>) => openDetail(row)"
             @header-dragend="(width: number, oldWidth: number, column: any) => coldChainCols.handleHeaderDragEnd(width, oldWidth, column)"
           >
             <el-table-column
@@ -469,10 +426,7 @@ ref="coldChainColSettingsPopRef"
                 <span class="ulc-th-text">库房</span>
               </template>
               <template #default="{ row }">
-                <span class="cold-cell-warehouse ulc-wrap-text">
-                  <Warehouse :size="12" />
-                  {{ row.warehouseName || '-' }}
-                </span>
+                <span class="ulc-wrap-text">{{ row.warehouseName || '-' }}</span>
               </template>
             </el-table-column>
             <el-table-column
@@ -501,11 +455,7 @@ ref="coldChainColSettingsPopRef"
                 <span class="ulc-th-text">温度</span>
               </template>
               <template #default="{ row }">
-                <span class="cold-temp" :class="`is-${severityTone(row.severity)}`">
-                  <component :is="severityIcon(row.severity)" :size="14" />
-                  <strong>{{ row.temperature ?? '-' }}</strong>
-                  <em>℃</em>
-                </span>
+<span class="cold-temp-text">{{ row.temperature ?? '-' }} ℃</span>
               </template>
             </el-table-column>
             <el-table-column
@@ -518,10 +468,7 @@ ref="coldChainColSettingsPopRef"
                 <span class="ulc-th-text">严重程度</span>
               </template>
               <template #default="{ row }">
-                <span class="severity-pill" :class="`is-${severityTone(row.severity)}`">
-                  <component :is="severityIcon(row.severity)" :size="12" />
-                  {{ severityText(row.severity) }}
-                </span>
+<SpdStatusChip :tone="severityChipTone(row.severity)">{{ severityText(row.severity) }}</SpdStatusChip>
               </template>
             </el-table-column>
             <el-table-column
@@ -549,8 +496,13 @@ ref="coldChainColSettingsPopRef"
                 <span class="ulc-th-text">登记时间</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-wrap-text"><Calendar :size="12" />
-                {{ row.createTime || '-' }}</span>
+                <span class="ulc-wrap-text">{{ row.createTime || '-' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column column-key="actions" v-if="isColdChainColVisible('actions')" label="操作" v-bind="coldChainColBinding('actions')" align="center">
+              <template #header><span class="ulc-th-text">操作</span></template>
+              <template #default="{ row }">
+                <div class="ulc-actions"><button @click.stop="openDetail(row)" class="ulc-action is-info" type="button"><Eye :size="14" />详情</button></div>
               </template>
             </el-table-column>
             <template #empty>
@@ -572,12 +524,39 @@ ref="coldChainColSettingsPopRef"
       </MdDataTableCard>
     </section>
 
-    <el-dialog v-model="exceptionOpen" title="登记冷链异常" width="min(860px, 94vw)" append-to-body class="cold-chain-dialog"
-      :close-on-click-modal="!submitting" :close-on-press-escape="!submitting" :show-close="!submitting">
+    <BaseModal :open="detailOpen" title="冷链异常详情" width="860px" @close="detailOpen = false">
+      <template #body>
+        <div v-if="detailRow" class="cold-detail-sections">
+          <section class="cold-detail-section">
+            <h4 class="cold-detail-section-title">异常信息</h4>
+            <dl class="cold-detail-grid">
+              <div><dt>异常编号</dt><dd class="cold-mono">{{ detailRow.bizNo || '-' }}</dd></div>
+              <div><dt>库房</dt><dd>{{ detailRow.warehouseName || '-' }}</dd></div>
+              <div><dt>登记时间</dt><dd>{{ detailRow.createTime || '-' }}</dd></div>
+            </dl>
+          </section>
+          <section class="cold-detail-section">
+            <h4 class="cold-detail-section-title">商品与温度</h4>
+            <dl class="cold-detail-grid">
+              <div><dt>商品</dt><dd>{{ detailRow.productName || '-' }}<small>{{ detailRow.productCode || '-' }}</small></dd></div>
+              <div><dt>温度</dt><dd class="cold-temp-strong">{{ detailRow.temperature ?? '-' }} ℃</dd></div>
+              <div><dt>严重程度</dt><dd><SpdStatusChip :tone="severityChipTone(detailRow.severity)">{{ severityText(detailRow.severity) }}</SpdStatusChip></dd></div>
+              <div><dt>状态</dt><dd><SpdStatusChip :tone="statusTone(detailRow.status)">{{ statusText(detailRow.status) }}</SpdStatusChip></dd></div>
+            </dl>
+          </section>
+        </div>
+        <MdEmptyState v-else text="暂无明细" />
+      </template>
+      <template #footer><SpdButton label="关闭" tone="primary" @click="detailOpen = false" /></template>
+    </BaseModal>
+
+    <BaseModal :open="exceptionOpen" title="登记冷链异常" width="720px"
+      :close-on-overlay="!submitting" @close="!submitting && (exceptionOpen = false)">
+      <template #body>
       <div class="cold-chain-form">
         <label>
-          <span class="cold-form-tag is-warehouse"><Warehouse :size="12" /> 库房</span>
-          <el-select v-model="form.warehouseName" aria-label="库房" filterable remote
+          <span>库房 <em>*</em></span>
+          <el-select v-model="form.warehouseName" aria-label="库房" filterable remote popper-class="spd-select-popper"
             :remote-method="(query: string) => searchOptions('warehouse', query)" :loading="searchLoading.warehouse"
             placeholder="搜索库房名称或编码" no-data-text="暂无匹配库房">
             <el-option v-for="warehouse in searchedWarehouses ?? options.warehouses" :key="warehouse.warehouseName"
@@ -585,8 +564,8 @@ ref="coldChainColSettingsPopRef"
           </el-select>
         </label>
         <label>
-          <span class="cold-form-tag is-product"><Package :size="12" /> 商品</span>
-          <el-select v-model="form.productCode" aria-label="商品" filterable remote
+          <span>商品 <em>*</em></span>
+          <el-select v-model="form.productCode" aria-label="商品" filterable remote popper-class="spd-select-popper"
             :remote-method="(query: string) => searchOptions('product', query)" :loading="searchLoading.product"
             @change="rememberedProduct = selectedProduct"
             placeholder="搜索商品名称或编码" no-data-text="暂无匹配商品">
@@ -595,33 +574,33 @@ ref="coldChainColSettingsPopRef"
           </el-select>
         </label>
         <label>
-          <span class="cold-form-tag is-temp"><Thermometer :size="12" /> 当前温度（℃）</span>
+          <span>当前温度（℃）<em>*</em></span>
           <input v-model="form.temperature" type="number" step="0.1" placeholder="例如 9.5" />
         </label>
         <label>
-          <span class="cold-form-tag is-severity"><Flame :size="12" /> 严重程度</span>
-          <select v-model="form.severity">
-            <option value="high">高</option>
-            <option value="medium">中</option>
-            <option value="low">低</option>
-          </select>
+          <span>严重程度</span>
+          <el-select v-model="form.severity" popper-class="spd-select-popper" placeholder="请选择严重程度">
+            <el-option label="高" value="high" />
+            <el-option label="中" value="medium" />
+            <el-option label="低" value="low" />
+          </el-select>
         </label>
       </div>
-      <p v-if="selectedProduct" class="cold-chain-product">
-        <span class="cold-form-tag is-product"><Package :size="12" /> 当前商品</span>
-        {{ selectedProduct.productName }}，规格 {{ selectedProduct.specModel || '-' }}，单位 {{ selectedProduct.unit || '-' }}
-      </p>
-      <StatusMessage :message="optionsError || formError" tone="error" role="alert" />
-      <StatusMessage v-if="optionsLoading" message="正在加载库房和商品…" tone="info" role="status" />
-      <div class="cold-chain-dialog-actions">
-        <SpdButton tone="primary" class="cold-dialog-save" :disabled="submitting" @click="submitException">
-          <template #icon><CheckCircle2 :size="16" /></template>
-          {{ submitting ? '保存中...' : '保存异常' }}
-        </SpdButton>
-        <SpdButton label="重置" tone="neutral" class="cold-dialog-reset" :disabled="submitting" @click="resetForm"></SpdButton>
-        <SpdButton label="取消" tone="neutral" class="cold-dialog-cancel" :disabled="submitting" @click="exceptionOpen = false"></SpdButton>
+      <div v-if="selectedProduct" class="cold-selected-product">
+        <span>当前商品</span>
+        <p>{{ selectedProduct.productName }}，规格 {{ selectedProduct.specModel || '-' }}，单位 {{ selectedProduct.unit || '-' }}</p>
       </div>
-    </el-dialog>
+      <p v-if="optionsLoading" class="cold-form-hint">正在加载库房和商品…</p>
+      <p v-if="optionsError || formError" class="cold-form-error" role="alert">{{ optionsError || formError }}</p>
+      </template>
+      <template #footer>
+        <SpdButton label="取消" tone="neutral" class="cold-dialog-cancel" :disabled="submitting" @click="exceptionOpen = false"></SpdButton>
+        <SpdButton label="重置" tone="neutral" class="cold-dialog-reset" :disabled="submitting" @click="resetForm"></SpdButton>
+        <SpdButton label="保存异常" tone="primary" class="cold-dialog-save" :loading="submitting" :disabled="submitting" @click="submitException">
+          <template #icon><Check :size="16" /></template>
+        </SpdButton>
+      </template>
+    </BaseModal>
   </main>
 </template>
 
@@ -751,62 +730,11 @@ ref="coldChainColSettingsPopRef"
 .cold-panel {
   box-sizing: border-box;
   min-width: 0;
-  padding: 16px;
-  border: 1px solid var(--spd-border-subtle);
-  border-radius: var(--spd-radius-md, 10px);
-  background: var(--spd-bg-container);
-  box-shadow: var(--spd-shadow-1);
-}
-
-.cold-panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
-  flex-wrap: wrap;
-}
-
-.cold-panel-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.cold-panel-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  color: var(--spd-p-primary-hover);
-  background: var(--spd-p-info-bg);
-  border-radius: 6px;
-}
-
-.cold-panel-title h3 {
-  margin: 0;
-  color: var(--spd-text-heading);
-  font-size: var(--spd-font-size-lg);
-  font-weight: 600;
-}
-
-.cold-panel-title p {
-  margin: 2px 0 0;
-  color: var(--spd-text-secondary);
-  font-size: var(--spd-font-size-sm);
-}
-
-.cold-panel-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-/* 「登记异常」按钮：完全服从 SpdButton 统一几何与配色，
-   这里只保留图标间距，不再覆盖高度 / 内边距 / 字号 / 颜色。 */
-.cold-register-btn {
-  gap: 5px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 /* ---------- 筛选条 ----------
@@ -876,7 +804,7 @@ ref="coldChainColSettingsPopRef"
   /* 表头文字：深色强调文字（深字浅底，保证可读）。
      此前误用 --spd-p-bg-muted（浅灰）配浅蓝底，导致表头文字几乎不可见。 */
   color: var(--spd-p-text-strong) !important;
-  background: linear-gradient(180deg, var(--spd-p-bg-subtle) 0%, var(--spd-p-primary-bg) 100%) !important;
+  background: var(--spd-p-bg-subtle) !important;
   border-bottom: 1px solid var(--spd-p-border) !important;
   text-align: left;
   white-space: nowrap;
@@ -1135,7 +1063,7 @@ td small {
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.cold-chain-form select:focus,
+.cold-chain-form .el-select:focus,
 .cold-chain-form input:focus {
   border-color: var(--spd-p-info);
   box-shadow: var(--spd-p-shadow-1);
@@ -1154,15 +1082,6 @@ td small {
   color: var(--spd-p-primary-strong);
   font-size: var(--spd-font-size-sm);
   line-height: var(--spd-lh-loose);
-}
-
-.cold-chain-dialog-actions {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid var(--spd-border-subtle);
 }
 
 /* 弹窗底部按钮：完全服从 SpdButton 统一几何与配色，不再覆盖任何尺寸。 */
@@ -1185,4 +1104,26 @@ td small {
     flex: 1 1 45%;
   }
 }
+
+/* ===== 冷链标准化追加 ===== */
+.cold-chain-page :deep(.el-table__body tr) { cursor: pointer; }
+.cold-temp-text { font-variant-numeric: tabular-nums; font-weight: 600; }
+.cold-form-hint { margin: 12px 0 0; color: var(--spd-p-text-muted); font-size: var(--spd-font-size-sm); }
+.cold-form-error { margin: 12px 0 0; padding: 10px 12px; border: 1px solid var(--spd-p-danger-border); border-radius: 6px; background: var(--spd-p-danger-bg); color: var(--spd-p-danger-strong); font-size: var(--spd-font-size-sm); }
+.cold-selected-product { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--spd-p-border-subtle); }
+.cold-selected-product > span { color: var(--spd-p-text-secondary); font-size: var(--spd-font-size-sm); font-weight: 600; }
+.cold-selected-product p { margin: 6px 0 0; overflow-wrap: anywhere; }
+.cold-chain-form label > span em { color: var(--spd-p-danger); font-style: normal; }
+.cold-detail-sections { display: grid; }
+.cold-detail-section { padding: 16px 18px; background: var(--spd-p-bg-subtle, #f5f7fa); }
+.cold-detail-section + .cold-detail-section { border-top: 1px solid var(--spd-p-border, #dcdfe6); }
+.cold-detail-section-title { margin: 0 0 12px; font-size: var(--spd-font-size-base); font-weight: 700; color: var(--spd-p-text-heading); }
+.cold-detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px 16px; margin: 0; }
+.cold-detail-grid div { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--spd-p-border-subtle); border-radius: 6px; background: var(--spd-p-bg, #fff); }
+.cold-detail-grid dt { color: var(--spd-p-text-secondary); font-size: var(--spd-font-size-sm); font-weight: 600; }
+.cold-detail-grid dd { margin: 0; overflow-wrap: anywhere; }
+.cold-detail-grid dd small { display: block; color: var(--spd-p-text-muted); font-size: var(--spd-font-size-sm); margin-top: 2px; }
+.cold-mono { font-family: var(--spd-font-family-mono); }
+.cold-temp-strong { font-size: var(--spd-font-size-lg); font-weight: 700; font-variant-numeric: tabular-nums; }
+@media (max-width: 700px) { .cold-detail-grid { grid-template-columns: 1fr; } }
 </style>

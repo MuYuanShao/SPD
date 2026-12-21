@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Check, Package, Search } from '@lucide/vue'
+import { Check, Search } from '@lucide/vue'
+import BaseModal from '../common/BaseModal.vue'
 import MdPagination from '../master-data/MdPagination.vue'
 
 const props = defineProps<{
@@ -42,15 +43,8 @@ function priceText(value: unknown) {
 </script>
 
 <template>
-  <el-dialog v-model="isOpen" class="quota-product-picker" title="选择商品" align-center :close-on-click-modal="false">
-    <template #header>
-      <div class="qps-heading">
-        <p><Package :size="16" /> 定数包模板维护</p>
-        <h3>选择商品</h3>
-        <small>从医院目录选择商品，点击行或「选择」即可回填到模板。</small>
-      </div>
-    </template>
-
+  <BaseModal :open="isOpen" width="1040px" title="选择商品" body-flex @close="isOpen = false">
+    <template #body>
     <form class="qps-toolbar" @submit.prevent="emit('search')">
       <label>商品编码<input v-model.trim="productQuery.productCode" placeholder="商品编码" /></label>
       <label>商品名称<input v-model.trim="productQuery.productName" placeholder="商品名称" /></label>
@@ -94,6 +88,7 @@ function priceText(value: unknown) {
         </tbody>
       </table>
     </div>
+    </template>
 
     <template #footer>
       <MdPagination
@@ -101,56 +96,45 @@ function priceText(value: unknown) {
         :loading="loading" @update:page="emit('change-page', $event)" @update:size="emit('change-size', $event)"
       />
     </template>
-  </el-dialog>
+  </BaseModal>
 </template>
 
 <style scoped>
-:global(.el-dialog.quota-product-picker) {
-  width: min(1040px, calc(100vw - 24px)) !important;
-  max-height: 92dvh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border-radius: 14px;
-}
-
-:global(.quota-product-picker .el-dialog__body) {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  gap: 12px;
-  overflow: auto;
-}
-
-.qps-heading { display: grid; gap: 6px; padding-inline-end: 28px; }
-.qps-heading h3, .qps-heading p { margin: 0; }
-.qps-heading p { display: flex; gap: 8px; align-items: center; color: var(--spd-p-primary); }
-.qps-heading small { color: var(--spd-p-text-muted); }
-
+/* 弹窗体为 flex 列：筛选区固定、表格区内滚动，底部不截断 */
 .qps-toolbar {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
   align-items: end;
-  gap: 12px;
+  gap: 12px 16px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  border: 1px solid var(--spd-p-border-subtle);
+  border-radius: 12px;
+  background: var(--spd-p-bg-subtle);
+  flex: 0 0 auto;
 }
 
-.qps-toolbar label { display: grid; gap: 4px; min-width: 0; font-weight: 600; }
+.qps-toolbar label { display: grid; gap: 6px; min-width: 0; font-weight: 600; font-size: var(--spd-font-size-base); color: var(--spd-p-text-strong); }
 .qps-toolbar input {
   min-width: 0;
-  min-height: 34px;
+  height: 40px;
+  min-height: 40px;
   border: 1px solid var(--spd-p-border);
-  border-radius: 4px;
+  border-radius: 8px;
   background: var(--spd-p-bg);
   color: var(--spd-p-text);
-  padding: 4px 10px;
+  padding: 7px 12px;
+  font-size: var(--spd-font-size-base);
 }
+.qps-toolbar input:focus { outline: none; border-color: var(--spd-p-primary); box-shadow: 0 0 0 3px var(--spd-p-primary-soft); }
 
-.qps-buttons { display: flex; gap: 8px; }
-.qps-error { margin: 0; color: var(--spd-p-danger-strong); }
-.qps-table-wrap { overflow: auto; min-height: 90px; border: 1px solid var(--spd-p-border); border-radius: 8px; }
+.qps-buttons { display: flex; gap: 8px; align-items: center; flex-wrap: nowrap; }
+.qps-buttons :deep(.spd-btn) { min-height: 40px; }
+.qps-error { margin: 0 0 12px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--spd-p-danger); background: color-mix(in srgb, var(--spd-p-danger) 8%, transparent); color: var(--spd-p-danger-strong); font-size: var(--spd-font-size-sm); flex: 0 0 auto; }
+.qps-table-wrap { overflow: auto; flex: 1 1 auto; min-height: 220px; border: 1px solid var(--spd-p-border-subtle); border-radius: 12px; background: var(--spd-p-bg); }
 .qps-table { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: 100%; min-width: 680px; }
-.qps-table th, .qps-table td { padding: 8px 12px; text-align: left; }
-.qps-table th { position: sticky; top: 0; z-index: 1; background: var(--spd-p-bg-muted); }
+.qps-table th, .qps-table td { padding: 10px 12px; text-align: left; }
+.qps-table th { position: sticky; top: 0; z-index: 1; background: var(--spd-p-table-head-bg, #f5f7fa); color: var(--spd-p-text-strong); font-weight: 700; white-space: nowrap; border-bottom: 1px solid var(--spd-p-border); }
 .qps-table td { height: 53px; border-bottom: 1px solid var(--spd-p-border); overflow-wrap: anywhere; }
 .qps-table tbody tr:last-child td { border-bottom: 0; }
 .qps-row { cursor: pointer; }

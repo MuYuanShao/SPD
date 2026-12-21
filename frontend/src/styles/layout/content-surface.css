@@ -13,11 +13,11 @@
   --spd-content-radius: 12px;
 }
 
-/* ============== 内容区整体渐变 ==============
-   设计稿：linear-gradient(180deg, var(--spd-p-bg), var(--spd-p-info-bg) 34.31%, var(--spd-p-primary-bg) 69.04%, var(--spd-p-primary-bg))
-   统一由 .spd-content 承载，页面容器保持透明以透出渐变。 */
+/* ============== 内容区背景（统一白色，与标准页一致）=============
+   所有页面背景统一为纯白色，不使用渐变。 */
 .spd-content {
-  background: var(--spd-bg-page-gradient) !important;
+  background: var(--spd-p-bg) !important;
+  background-image: none !important;
 }
 
 /* 内容区内层：纵向 flex 容器
@@ -36,13 +36,13 @@
   min-height: 100% !important;
 }
 
-/* 业务页面壳：透明，透出内容区渐变 */
+/* 业务页面壳：透明，透出内容区渐变
+   例外：待审批目录（.approval-page）统一使用白色背景，不透出内容区渐变。 */
 .master-page,
 .standard-page,
 .workflow-page,
 .report-page,
 .dashboard-page,
-.approval-page,
 .approval-detail-page,
 .license-page,
 .product-detail-page,
@@ -51,6 +51,13 @@
 .md-partner-page,
 .spd-dashboard {
   background: transparent !important;
+}
+
+/* 待审批目录：页面与工作区统一白色背景（覆盖内容区渐变） */
+.approval-page,
+.approval-workspace {
+  background: var(--spd-p-bg) !important;
+  background-image: none !important;
 }
 
 /* ============== 内容区卡片 / 面板圆角 ============== */

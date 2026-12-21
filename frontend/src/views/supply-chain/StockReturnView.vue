@@ -1,20 +1,26 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { ElMessageBox } from 'element-plus'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import EmptyState from '../../components/common/EmptyState.vue'
 import StatusMessage from '../../components/common/StatusMessage.vue'
+import BaseModal from '../../components/common/BaseModal.vue'
+import SpdFilterBar from '../../components/common/SpdFilterBar.vue'
 import { useAuthStore } from '../../stores/auth'
 import { useNotify } from '../../composables/useNotify'
+import { useSpdConfirm } from '../../composables/useSpdConfirm'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
 import { useActionColumnFix } from '../../composables/useActionColumnFix'
 import { useColSettingsPopover } from '../../composables/useColSettingsPopover'
 import MdDataTableCard from '../../components/master-data/MdDataTableCard.vue'
+import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import MdEmptyState from '../../components/master-data/MdEmptyState.vue'
 
 import {
+  Ban,
   Columns3,
-  ChevronDown,
   Package,
+  Undo2 as StockReturnIcon,
+  RefreshCw,
+  Search,
   Undo2
 } from '@lucide/vue'
 import { useFillHeightTable } from '../../composables/useFillHeightTable'
@@ -25,7 +31,9 @@ import {
 
 const auth = useAuthStore()
 const notify = useNotify()
+const { ask, ConfirmHost: SpdConfirmHost } = useSpdConfirm()
 const kind = ref<'department' | 'supplier'>('department')
+const returnTab = ref<'register' | 'records'>(auth.canWrite('stock-return') ? 'register' : 'records')
 const selectionType = ref<ReturnSelection>('batch')
 const sourceId = ref<number | ''>('')
 const centerId = ref<number | ''>('')
@@ -127,7 +135,20 @@ function resetReturnSearch() {
 }
 
 async function search() {
-  if (!choiceReady.value || !sourceId.value) return
+  if (searching.value || submitting.value) return
+  if (!sourceId.value) {
+    notify.warning('请先选择来源库房')
+    return
+  }
+  if (kind.value === 'department' && !centerId.value) {
+    notify.warning(centers.value.length ? '请选择接收中心库' : '该来源库房所属院区暂无接收中心库，请更换来源库房')
+    return
+  }
+  if (kind.value === 'supplier' && !supplierId.value) {
+    notify.warning('请选择退货供应商')
+    return
+  }
+  if (!choiceReady.value) return
   queried.value = false
   searchError.value = ''
   reasonInvalid.value = false
@@ -163,7 +184,25 @@ function selectAll() {
   ]))
 }
 
-async function submit(confirmed = false) {
+/**
+ * 「提交退库预占 / 确认供应商退货」单按钮入口：
+ * 退货原因不再常驻页面底部，统一在确认弹窗内填写并随提交一起校验。
+ */
+async function openSubmit() {
+  if (!sourceId.value || !choiceReady.value || !canWrite.value || submitting.value || !selectedItems.value.length) return
+  const items = selectedItems.value.map(row => ({ id: row.id, quantity: Number(selected.value[row.id]) }))
+  if (items.some(item => !Number.isInteger(item.quantity) || item.quantity < 1
+    || item.quantity > Number(candidates.value.find(row => row.id === item.id)?.availableQuantity ?? 0))) {
+    notify.warning('退货数量须为正整数且不超过可退数量')
+    return
+  }
+  reasonInvalid.value = false
+  confirmationOpen.value = true
+  await nextTick()
+  reasonInput.value?.focus()
+}
+
+async function submit() {
   if (!sourceId.value || !choiceReady.value || !canWrite.value || submitting.value || !selectedItems.value.length) return
   const items = selectedItems.value.map(row => ({ id: row.id, quantity: Number(selected.value[row.id]) }))
   if (!reason.value.trim()) {
@@ -177,21 +216,9 @@ async function submit(confirmed = false) {
     return
   }
   const department = kind.value === 'department'
-  if (department && !confirmed) {
-    confirmationOpen.value = true
-    return
-  }
   submitting.value = true
   confirmationOpen.value = false
   try {
-    if (!department) {
-      try {
-        await ElMessageBox.confirm('确认后将扣减选中库存并生成供应商退货记录。', '确认退货',
-          { type: 'warning', confirmButtonText: '确认提交', cancelButtonText: '取消' })
-      } catch {
-        return
-      }
-    }
     const request = {
       kind: kind.value, sourceWarehouseId: sourceId.value, destinationWarehouseId: centerId.value || undefined,
       supplierId: supplierId.value || undefined, selectionType: selectionType.value, reason: reason.value.trim(), items
@@ -207,6 +234,7 @@ async function submit(confirmed = false) {
     selected.value = {}
     reason.value = ''
     await refresh()
+    returnTab.value = 'records'
     notify.success(department ? `已预占库存，退库单 ${result.returnNo} 待确认` : `供应商退货已出库：${result.returnNo}`)
   } catch (cause) {
     notify.error(cause instanceof Error ? cause.message : '退货操作失败')
@@ -219,11 +247,13 @@ async function cancel(record: ReturnRecord) {
   if (submitting.value) return
   submitting.value = true
   try {
-    try {
-      await ElMessageBox.confirm(`确认取消退库单 ${record.returnNo} 并释放预占库存？`, '取消退库', { type: 'warning' })
-    } catch {
-      return
-    }
+    const ok = await ask({
+      title: '取消退库',
+      description: `确认取消退库单 ${record.returnNo} 并释放预占库存？`,
+      tone: 'warning',
+      confirmText: '确认取消'
+    })
+    if (!ok) return
     await cancelWarehouseReturn(record.returnNo)
     await refresh()
     notify.success('预占库存已释放')
@@ -368,20 +398,52 @@ const stockReturnItemsColSettingsPop = useColSettingsPopover({
 </script>
 
 <template><section class="return-page spd-unified-list">
-    <header class="return-page-heading">
-      <h2><Undo2 :size="21" aria-hidden="true" />退货管理</h2>
-      <div class="return-page-counts" aria-label="退货数量概览" aria-live="polite">
-        <span>可退库存 <strong>{{ candidates.length }}</strong></span>
-        <span>本次退货 <strong>{{ selectedItems.length }}</strong></span>
-        <span>退货记录 <strong>{{ records.length }}</strong></span>
-      </div>
-    </header>
-    <section v-if="canWrite" class="return-workflow-panel" aria-label="登记退货">
+    <MdPageHeader crumb="供应链业务" title="退货管理" :loading="loading" @refresh="refresh" />
+    <div class="subnav-tabs return-page-tabs" role="tablist" aria-label="退货管理业务">
+      <button v-if="canWrite" type="button" role="tab" :aria-selected="returnTab === 'register'"
+        :class="{ active: returnTab === 'register' }" @click="returnTab = 'register'">登记退货</button>
+      <button type="button" role="tab" :aria-selected="returnTab === 'records'"
+        :class="{ active: returnTab === 'records' }" @click="returnTab = 'records'">退货记录</button>
+    </div>
+    <section v-if="canWrite && returnTab === 'register'" class="return-workflow-panel return-register-panel" aria-label="登记退货">
+<SpdFilterBar class="return-filter-bar" role="search" :loading="searching" @submit="search" @reset="resetReturnSearch">
+        <label><span>退货类型</span><el-select v-model="kind" class="md-select" popper-class="md-select-popper" :disabled="submitting">
+          <el-option label="科室退库至中心库" value="department" /><el-option label="退货给供应商" value="supplier" />
+        </el-select></label>
+        <label><span>来源库房</span><el-select v-model="sourceId" class="md-select" popper-class="md-select-popper" placeholder="请选择" :disabled="submitting">
+          <el-option v-for="item in warehouses" :key="item.id" :label="item.name" :value="item.id" />
+        </el-select></label>
+        <label v-if="kind === 'department'"><span>接收中心库</span><el-select v-model="centerId" class="md-select" popper-class="md-select-popper" placeholder="请选择同院区中心库" :disabled="submitting">
+          <el-option v-for="item in centers" :key="item.id" :label="item.name" :value="item.id" />
+        </el-select></label>
+        <label v-else><span>退货供应商</span><el-select v-model="supplierId" class="md-select" popper-class="md-select-popper" placeholder="请选择" :disabled="submitting">
+          <el-option v-for="item in options.suppliers" :key="item.id" :label="item.name" :value="item.id" />
+        </el-select></label>
+        <label><span>库存类型</span><el-select v-model="selectionType" class="md-select" popper-class="md-select-popper" :disabled="submitting">
+          <el-option label="散货批次" value="batch" /><el-option label="高值唯一码" value="trace" />
+          <el-option label="定数包码" value="package" />
+        </el-select></label>
+        <label><span>批号</span><input v-model.trim="batchNo" class="md-input" placeholder="系统批号或生产批号" :disabled="submitting" /></label>
+        <label><span>关键词</span><input v-model.trim="keyword" class="md-input" placeholder="商品或追溯码" :disabled="submitting" /></label>
+        <template #actions>
+          <SpdButton label="重置" tone="neutral" :disabled="submitting" @click="resetReturnSearch">
+            <template #icon><RefreshCw :size="16" /></template>
+          </SpdButton>
+          <SpdButton label="查询可退库存" tone="primary" :loading="searching" :disabled="searching || submitting" @click="search">
+            <template #icon><Search :size="16" /></template>
+          </SpdButton>
+        </template>
+      </SpdFilterBar>
       <MdDataTableCard>
         <template #toolbar>
-          <div class="return-list-summary"><h2>登记退货</h2><span class="md-chip primary">可退库存 {{ candidates.length }} 条</span></div>
+        <div class="return-list-toolbar">
+          <SpdButton tone="primary" :disabled="submitting || !selectedItems.length" @click="openSubmit">
+            <template #icon><StockReturnIcon :size="16" /></template>{{ kind === 'department' ? '登记退货并预占库存' : '登记供应商退货' }}
+          </SpdButton>
+          <SpdButton label="批量选择查询结果" variant="ghost" tone="neutral" :disabled="!candidates.length || submitting" @click="selectAll"></SpdButton>
+        </div>
         <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="stockReturnCandidatesColSettingsAnchorRef"
+          <SpdButton label="列设置" tone="neutral" variant="ghost" ref="stockReturnCandidatesColSettingsAnchorRef"
            
            
             @click="stockReturnCandidatesCols.settingsOpen.value = !stockReturnCandidatesCols.settingsOpen.value">
@@ -401,28 +463,6 @@ ref="stockReturnCandidatesColSettingsPopRef"
           />
         </div>
         </template>
-        <form class="return-filters" aria-label="可退库存查询" @submit.prevent="search">
-        <label>退货类型<select v-model="kind" class="md-select" :disabled="submitting">
-          <option value="department">科室退库至中心库</option><option value="supplier">退货给供应商</option>
-        </select></label>
-        <label>来源库房<select v-model="sourceId" class="md-select" :disabled="submitting">
-          <option value="">请选择</option><option v-for="item in warehouses" :key="item.id" :value="item.id">{{ item.name }}</option>
-        </select></label>
-        <label v-if="kind === 'department'">接收中心库<select v-model="centerId" class="md-select" :disabled="submitting">
-          <option value="">请选择同院区中心库</option><option v-for="item in centers" :key="item.id" :value="item.id">{{ item.name }}</option>
-        </select></label>
-        <label v-else>退货供应商<select v-model="supplierId" class="md-select" :disabled="submitting">
-          <option value="">请选择</option><option v-for="item in options.suppliers" :key="item.id" :value="item.id">{{ item.name }}</option>
-        </select></label>
-        <label>库存类型<select v-model="selectionType" class="md-select" :disabled="submitting">
-          <option value="batch">散货批次</option><option value="trace">高值唯一码</option>
-          <option value="package">定数包码</option>
-        </select></label>
-        <label>批号<input v-model.trim="batchNo" class="md-input" placeholder="系统批号或生产批号" :disabled="submitting" /></label>
-        <label>关键词<input v-model.trim="keyword" class="md-input" placeholder="商品或追溯码" :disabled="submitting" /></label>
-        <div class="return-search-actions"><SpdButton type="button" label="重置" tone="neutral" :disabled="submitting" @click="resetReturnSearch" />
-        <SpdButton label="查询可退库存" tone="primary" type="submit" :disabled="!choiceReady || searching || submitting"></SpdButton></div>
-      </form>
         <div v-if="searchError" class="return-workflow-empty">
           <StatusMessage :message="searchError" tone="error" role="alert" />
           <SpdButton label="重试查询" tone="neutral" type="button" :disabled="!choiceReady || submitting" @click="search" />
@@ -430,11 +470,12 @@ ref="stockReturnCandidatesColSettingsPopRef"
         <div v-else-if="!candidates.length" class="return-workflow-empty" role="status">
           <Package :size="34" aria-hidden="true" />
           <strong>{{ searching ? '正在查询可退库存…' : queried ? '暂无符合条件的可退库存' : '查询可退库存' }}</strong>
-          <small v-if="!searching">{{ queried ? '可调整批号或关键词后重新查询。' : '选择来源库房、接收方和库存类型，再查询库存。勾选商品后填写退货原因并提交。' }}</small>
+          <small v-if="!searching">{{ queried ? '可调整批号或关键词后重新查询。' : '选择来源库房、接收方和库存类型，再查询库存。勾选商品后点击提交填写退货原因。' }}</small>
         </div>
         <div v-show="candidates.length" class="ulc-table-wrap">
           <el-table
             ref="stockReturnCandidatesTableRef"
+            v-loading="searching"
             :data="candidates"
             border
             stripe
@@ -534,28 +575,13 @@ ref="stockReturnCandidatesColSettingsPopRef"
             </el-table-column>
           </el-table>
         </div>
-      <div class="return-actions return-submit-bar">
-        <div class="return-submit-reason">
-          <label for="stock-return-reason">退货原因</label>
-          <input id="stock-return-reason" ref="reasonInput" v-model.trim="reason" class="md-input"
-            placeholder="填写退货原因（提交时必填）" maxlength="500" :disabled="submitting"
-            :aria-invalid="reasonInvalid" :aria-describedby="reasonInvalid ? 'stock-return-reason-error' : undefined"
-            @input="reasonInvalid = false" />
-          <small v-if="reasonInvalid" id="stock-return-reason-error" class="return-reason-error" role="alert">请填写退货原因</small>
-        </div>
-        <SpdButton label="批量选择查询结果" tone="neutral" :disabled="!candidates.length || submitting" @click="selectAll"></SpdButton>
-        <SpdButton tone="primary" :disabled="submitting || !selectedItems.length" @click="submit()">
-          {{ kind === 'department' ? '提交退库预占' : '确认供应商退货' }}
-        </SpdButton>
-      </div>
-      </MdDataTableCard>
+            </MdDataTableCard>
     </section>
-    <section class="return-workflow-panel" aria-label="退货记录">
+    <section v-if="returnTab === 'records'" class="return-workflow-panel return-records-panel" aria-label="退货记录">
       <MdDataTableCard>
         <template #toolbar>
-          <div class="return-list-summary"><h2>退货记录</h2><span class="md-chip primary">共 {{ records.length }} 条</span></div>
         <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="stockReturnListColSettingsAnchorRef"
+          <SpdButton label="列设置" tone="neutral" variant="ghost" ref="stockReturnListColSettingsAnchorRef"
            
            
             @click="stockReturnListCols.settingsOpen.value = !stockReturnListCols.settingsOpen.value">
@@ -587,6 +613,7 @@ ref="stockReturnListColSettingsPopRef"
         <div v-show="records.length" class="ulc-table-wrap">
           <el-table
             ref="stockReturnListTableRef"
+            v-loading="loading"
             :data="records"
             row-key="returnNo"
             border
@@ -672,7 +699,7 @@ ref="stockReturnListColSettingsPopRef"
                 <span class="ulc-th-text">状态</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-wrap-text">{{ row.status === 'pending_confirm' ? '待拣配配送确认' : row.status === 'confirmed' ? '已完成' : '已取消' }}</span>
+                <SpdStatusChip dot :tone="row.status === 'pending_confirm' ? 'warning' : row.status === 'confirmed' ? 'success' : 'neutral'" :label="row.status === 'pending_confirm' ? '待拣配配送确认' : row.status === 'confirmed' ? '已完成' : '已取消'" />
               </template>
             </el-table-column>
             <el-table-column
@@ -701,8 +728,10 @@ ref="stockReturnListColSettingsPopRef"
               </template>
               <template #default="{ row }">
               <div class="ulc-actions">
-                <button v-if="canWrite && row.status === 'pending_confirm'"
-                :disabled="submitting" @click="cancel(row)" class="ulc-action md-btn" type="button">取消退库</button>
+                <SpdButton v-if="canWrite && row.status === 'pending_confirm'" tone="danger" :disabled="submitting"
+                  @click="cancel(row)" >
+                  <template #icon><Ban :size="14" /></template>取消退库
+                </SpdButton>
               </div>
               </template>
             </el-table-column>
@@ -710,40 +739,15 @@ ref="stockReturnListColSettingsPopRef"
         </div>
       </MdDataTableCard>
     </section>
-    <el-dialog v-model="confirmationOpen" title="确认退货" class="stock-return-confirm-dialog"
-      modal-class="stock-return-confirm-overlay" append-to-body destroy-on-close :close-on-click-modal="false">
-      <p class="return-confirm-note">提交后将预占二级库库存，待拣配配送确认后转入中心库。</p>
-      <MdDataTableCard>
-        <template #toolbar>
-        <div class="ulc-col-settings">
-          <SpdButton
-            ref="stockReturnItemsColSettingsAnchorRef"
-            label="列设置"
-            @click="stockReturnItemsCols.settingsOpen.value = !stockReturnItemsCols.settingsOpen.value">
-            <template #icon><Columns3 :size="16" /></template>
-          </SpdButton>
-          <SpdColumnSettings
-v-if="stockReturnItemsCols.settingsOpen.value"
-ref="stockReturnItemsColSettingsPopRef"
-:class="{ 'is-align-right': stockReturnItemsColSettingsPop.align.value === 'right', 'is-align-up': stockReturnItemsColSettingsPop.vertical.value === 'up' }"
-:style="stockReturnItemsColSettingsPop.popStyle.value"
-:columns="stockReturnItemsCols.columns.value"
-:visible-column-count="stockReturnItemsCols.visibleColumnCount.value"
-@toggle="stockReturnItemsCols.setColumnVisible"
-@move="stockReturnItemsCols.moveColumn"
-@reset="stockReturnItemsCols.resetColumns()"
-@confirm="stockReturnItemsCols.settingsOpen.value = false"
-          />
-        </div>
-        </template>
-        <div class="ulc-table-wrap">
+    <BaseModal :open="confirmationOpen" title="确认退货" width="900px" :close-on-overlay="false" @close="confirmationOpen = false">
+      <template #body>
+      <div class="ulc-table-wrap return-confirm-table-wrap">
           <el-table
             ref="stockReturnItemsTableRef"
             :data="confirmationRows"
             border
-            stripe
-            class="ulc-table is-sticky"
-            :max-height="fillHeightStockReturnItems.maxHeight"
+            class="ulc-table is-sticky spd-modal-el-table"
+            max-height="420"
             style="width: 100%"
             :empty-text="'暂无退货明细'"
             @header-dragend="(width: number, oldWidth: number, column: any) => stockReturnItemsCols.handleHeaderDragEnd(width, oldWidth, column)"
@@ -843,29 +847,32 @@ ref="stockReturnItemsColSettingsPopRef"
               <MdEmptyState text="暂无退货明细" />
             </template>
           </el-table>
-        </div>
-      </MdDataTableCard>
+      </div>
       <dl class="return-confirm-totals">
         <div><dt>数量汇总</dt><dd>{{ quantitySummary }}</dd></div>
         <div><dt>金额汇总</dt><dd>{{ amountSummary }}</dd></div>
       </dl>
-      <template #footer>
-        <SpdButton label="取消" tone="neutral" @click="confirmationOpen = false"></SpdButton>
-        <SpdButton label="确认提交" tone="primary" :disabled="submitting || !confirmationRows.length" @click="submit(true)"></SpdButton>
+      <div class="return-reason-field">
+        <span>退货原因</span>
+        <input id="stock-return-reason" ref="reasonInput" v-model.trim="reason" class="md-input"
+          placeholder="填写退货原因（必填）" maxlength="500" :disabled="submitting"
+          :aria-invalid="reasonInvalid" :aria-describedby="reasonInvalid ? 'stock-return-reason-error' : undefined"
+          @input="reasonInvalid = false" @keydown.enter="submit" />
+        <small v-if="reasonInvalid" id="stock-return-reason-error" class="return-reason-error" role="alert">请填写退货原因</small>
+      </div>
       </template>
-    </el-dialog>
+      <template #footer>
+        <SpdButton label="取消" tone="neutral" :disabled="submitting" @click="confirmationOpen = false"></SpdButton>
+        <SpdButton tone="primary" :disabled="submitting || !confirmationRows.length" @click="submit">
+          {{ kind === 'department' ? '确认提交预占' : '确认供应商退货' }}
+        </SpdButton>
+      </template>
+    </BaseModal>
+    <SpdConfirmHost />
   </section>
 </template>
 
 <style scoped>
-.return-page .return-filters {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
-  gap: 12px 16px;
-  align-items: end;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--spd-p-border-subtle);
-}
 .return-page-heading,
 .return-page-counts {
   display: flex;
@@ -897,8 +904,7 @@ ref="stockReturnItemsColSettingsPopRef"
 }
 .return-page-counts strong { color: var(--spd-p-text); font-variant-numeric: tabular-nums; }
 .return-workflow-panel { min-width: 0; }
-.return-workflow-panel :deep(.md-table-toolbar-main) { flex: 1; justify-content: space-between; }
-.return-list-summary h2 { margin: 0; font-size: var(--spd-font-size-base); }
+.return-workflow-panel :deep(.md-table-toolbar-main) { flex: 1; justify-content: flex-start; }
 .return-workflow-empty {
   min-height: 180px;
   display: grid;
@@ -911,44 +917,13 @@ ref="stockReturnItemsColSettingsPopRef"
 }
 .return-workflow-empty strong { color: var(--spd-p-text); }
 .return-workflow-empty svg { color: var(--spd-p-primary); }
-.return-search-actions { grid-column: 4; grid-row: 2; justify-self: end; display: flex; flex-wrap: wrap; gap: 8px; }
-.return-filters > label:nth-child(4) { grid-column: 1; }
-@media (max-width: 900px) {
-  .return-page .return-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .return-search-actions { grid-column: 1 / -1; grid-row: auto; }
-  .return-filters > label:nth-child(4) { grid-column: auto; }
-}
-.return-list-summary { display:flex; align-items:center; gap:8px; margin-inline-end:auto; }
-.return-page .return-submit-bar {
-  align-items: end;
-  border-top: 1px solid var(--spd-p-border-subtle);
-  background: var(--spd-p-bg-muted);
-  padding: 12px 16px;
-  margin: 0;
-}
-.return-submit-reason {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 4px 10px;
-  flex: 1 1 280px;
-  max-width: 460px;
-  margin-inline-end: auto;
-}
-.return-submit-reason input { min-width: 0; }
-.return-submit-reason label { white-space: nowrap; font-weight: 600; }
-.return-submit-reason .return-reason-error { grid-column: 2; }
-@media (max-width: 480px) {
-  .return-submit-reason { grid-template-columns: minmax(0, 1fr); }
-  .return-submit-reason .return-reason-error { grid-column: 1; }
-}
+
+.return-list-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.return-register-panel .md-table-toolbar .md-table-toolbar-main { justify-content: flex-start; }
 .return-reason-error { color: var(--spd-p-danger-strong); }
 .return-page .return-actions label { flex:1 1 200px; max-width:460px; }
-@media (max-width: 720px) { .return-page .return-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 480px) { .return-page .return-filters { grid-template-columns: minmax(0, 1fr); } }
 
 .hospital-catalog-panel { padding: 12px 16px; }
-.return-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px,100%),1fr)); gap: 10px; align-items: end; }
 .return-filters label, .return-actions label { display: grid; gap: 4px; min-width: 0; }
 .return-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-top: 12px; }
 .return-confirm-table { max-height: min(44vh, 420px); overflow: auto; }
@@ -966,7 +941,17 @@ ref="stockReturnItemsColSettingsPopRef"
  *     └─ 页签条
  *         └─ 面板（筛选栏在顶部 → 列表卡片 → 底部动作条）
  * ============================================================ */
-.return-page { display: grid; gap: 16px; padding: 16px; }
+.return-page { display: grid; gap: 16px; padding: 16px 20px 24px; background: var(--spd-p-bg, #fff) !important; background-image: none !important; }
+/* 页签条：登记退货 / 退货记录 同级切换，同一时间只展示一张列表 */
+.return-page-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--spd-p-border-subtle); padding-bottom: 0; }
+.return-page-tabs button { position: relative; min-height: 38px; padding-inline: 16px; border: 0; background: transparent; color: var(--spd-p-text-secondary); font: inherit; cursor: pointer; }
+.return-page-tabs button.active { color: var(--spd-p-primary); font-weight: 600; }
+.return-page-tabs button.active::after { content: ''; position: absolute; inset: auto 12px -1px; height: 2px; background: currentColor; }
+/* 筛选框单边框：筛选栏独立于列表卡片，只保留自身一圈；el-select 根节点不描边 */
+.return-register-panel, .return-records-panel { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.return-page .spd-filter-bar { border: 1px solid var(--spd-p-border, #d5e0e5) !important; border-radius: 8px !important; background: var(--spd-p-bg, #fff) !important; box-shadow: none !important; }
+.return-page .spd-filter-bar .el-select { border: 0 !important; box-shadow: none !important; background: transparent !important; }
+.return-page .ulc-table-wrap { border: 0 !important; background: transparent !important; box-shadow: none !important; }
 /* 面板容器：只承载当前页签的一张列表（不再有「上面登记 + 下面记录」两块） */
 .return-panel { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; }
 /* 可退库存 / 退货记录两个页签的筛选栏都迁移到 SpdFilterBar：
@@ -1124,11 +1109,6 @@ ref="stockReturnItemsColSettingsPopRef"
    数字使用等宽字体便于纵向比对。
    具体样式统一由 styles/list/unified-list.css 的 .ulc-number 提供，
    这里不再重复定义，避免各页面出现不同的对齐口径。 */
-:global(.stock-return-confirm-overlay .el-overlay-dialog) {
-  display: grid;
-  place-items: center;
-  padding: 16px;
-}
 :global(.el-dialog.stock-return-confirm-dialog) {
   max-width: calc(100vw - 32px) !important;
   max-height: calc(100dvh - 32px) !important;

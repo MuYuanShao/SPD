@@ -64,12 +64,39 @@ export function fetchLicenseDetail(licenseId: number) {
   return getData<LicenseRow & { attachments: LicenseAttachment[] }>(`/licenses/${licenseId}`)
 }
 
+// 前后端写入校验均不允许字符串中存在空格及换行符（前端 http.ts / 后端 WriteFieldWhitespace）。
+// 文本字段在提交前去除全部空白字符；文件名中的空白替换为下划线后重新构造 File。
+// 仅在前端处理，不修改后端代码，也不改变接口路径与字段。
+const WRITE_WHITESPACE = /[\s\u0085\uFEFF]+/gu
+// 仅用于检测：不能复用带 g 标志的正则做 test()（lastIndex 会残留导致漏检）
+const WRITE_WHITESPACE_TEST = /[\s\u0085\uFEFF]/u
+
+function sanitizeWriteText(value: unknown): unknown {
+  if (typeof value === 'string') return value.replace(WRITE_WHITESPACE, '')
+  if (Array.isArray(value)) return value.map(sanitizeWriteText)
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, entry]) => [key, sanitizeWriteText(entry)]),
+    )
+  }
+  return value
+}
+
+function sanitizeLicensePayload(payload: LicensePayload): LicensePayload {
+  return sanitizeWriteText(payload) as LicensePayload
+}
+
+function sanitizeUploadFilename(name: string): string {
+  const sanitized = name.replace(WRITE_WHITESPACE, '_')
+  return sanitized.trim() || 'attachment'
+}
+
 export function createLicense(payload: LicensePayload) {
-  return postData<{ id: number }>('/licenses', payload)
+  return postData<{ id: number }>('/licenses', sanitizeLicensePayload(payload))
 }
 
 export function updateLicense(licenseId: number, payload: LicensePayload) {
-  return putData<{ id: number }>(`/licenses/${licenseId}`, payload)
+  return putData<{ id: number }>(`/licenses/${licenseId}`, sanitizeLicensePayload(payload))
 }
 
 export function removeLicense(licenseId: number) {
@@ -82,7 +109,10 @@ export function fetchLicenseAttachments(licenseId: number) {
 
 export function uploadLicenseAttachment(licenseId: number, file: File, category = 'other') {
   const form = new FormData()
-  form.append('file', file)
+  const safeFile = WRITE_WHITESPACE_TEST.test(file.name)
+    ? new File([file], sanitizeUploadFilename(file.name), { type: file.type, lastModified: file.lastModified })
+    : file
+  form.append('file', safeFile)
   form.append('category', category)
   return postData<{ attachmentId: number }>(`/licenses/${licenseId}/attachments`, form, {
     headers: { 'Content-Type': 'multipart/form-data' },
@@ -118,4 +148,4 @@ export function fetchLicenseOwnerOptions(type: string, keyword: string, page = 1
   return getPage<LicenseOwnerOption>('/licenses/owner-options', { params: { type, keyword, page, size: 10 } })
 }
 export function fetchLicenseHistory(id: number) { return getData<{ history: LicenseRevision[] }>(`/licenses/${id}/history`) }
-export function renewLicense(id: number, payload: LicensePayload) { return postData<{ id: number }>(`/licenses/${id}/renew`, payload) }
+export function renewLicense(id: number, payload: LicensePayload) { return postData<{ id: number }>(`/licenses/${id}/renew`, sanitizeLicensePayload(payload)) }

@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { AlertTriangle, ArrowLeft, Eye, History, Info, Minus, Plus, RotateCcw, Search, ShoppingCart, UserPlus, X } from '@lucide/vue'
-import { ElDialog } from 'element-plus'
-import 'element-plus/theme-chalk/el-dialog.css'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import StatusMessage from '../../components/common/StatusMessage.vue'
+import BaseModal from '../../components/common/BaseModal.vue'
 import EmptyState from '../../components/common/EmptyState.vue'
 import {
   analyzeDepartmentRequisition,
@@ -44,9 +43,24 @@ import { useFillHeightTable } from '../../composables/useFillHeightTable'
 const notify = useNotify()
 
 
+const productDetailOpen = ref(false)
+const activeProductDetail = ref<RequisitionCatalogItem | null>(null)
+const removingSelectedDetail = ref(false)
+
+function openProductDetail(row: RequisitionCatalogItem) {
+  activeProductDetail.value = row
+  productDetailOpen.value = true
+}
+
+function closeProductDetail() {
+  productDetailOpen.value = false
+  activeProductDetail.value = null
+}
+
+
 interface RequisitionCatalogItem extends DepartmentRequisitionCatalogRow {
   selected: boolean
-  quantity: number
+  quantity: number | string
   mode: RequisitionMode
 }
 
@@ -110,6 +124,7 @@ const historySize = ref(20)
 const historyTotal = ref(0)
 /** 历史申领单加载失败：统一用通用消息接口抛出，不渲染内联错误面板 */
 const historyLoadError = ref('')
+const showMoreHistory = ref(false)
 const {
   filters: historyFilters, filterError: historyFilterError, apply: applyHistoryFilters,
   reset: resetHistoryFilters, load: loadRequisitionOrders, beginRequest: beginHistoryRequest
@@ -191,7 +206,6 @@ const warehouseSetupMessage = computed(() => {
   if (!linkedWarehouses.value.length) return '当前科室暂无启用的收货库房，请先在科室管理中关联库房'
   if (!selectedWarehouse.value) return '请选择收货库房'
   if (!sourceWarehouses.value.length) return '收货库房所在院区暂无启用的一级库或中心库，请先维护供货库房'
-  if (!filters.sourceWarehouseId) return '当前院区有多个供货库房，请选择本次从哪个库房发货'
   return ''
 })
 const selectedItems = computed(() => products.value.filter((item) => item.selected))
@@ -288,7 +302,8 @@ async function loadLinkedWarehouses() {
 }
 
 function selectDefaultSourceWarehouse() {
-  filters.sourceWarehouseId = sourceWarehouses.value.length === 1 ? sourceWarehouses.value[0].warehouseId : ''
+  // 多个供货库房时默认选中第一个，避免「查询点击无反应」的假象；用户仍可切换。
+  filters.sourceWarehouseId = sourceWarehouses.value[0]?.warehouseId ?? ''
 }
 
 async function loadCatalog() {
@@ -442,9 +457,21 @@ function closeDetails() {
   detailRows.value = []
 }
 
-function searchCatalog() {
+async function searchCatalog() {
+  if (submitting.value) return
+  if (optionsLoading.value) {
+    notify.warning('正在加载科室库房信息，请稍候')
+    return
+  }
+  if (warehouseSetupMessage.value) {
+    notify.warning(warehouseSetupMessage.value, { duration: 6000 })
+    return
+  }
   currentPage.value = 1
-  void loadCatalog()
+  await loadCatalog()
+  if (!products.value.length && !error.value) {
+    notify.warning('当前条件下暂无可申领商品，请调整筛选条件', { duration: 6000 })
+  }
 }
 
 /** 页头刷新：按当前视图刷新历史订单或申领目录 */
@@ -462,15 +489,21 @@ function availableByMode(item: RequisitionCatalogItem) {
 }
 
 function unitByMode(item: RequisitionCatalogItem) {
-  if (item.mode === 'high_value') return '件（拣配时选码）'
+  if (item.mode === 'high_value') return '件'
   return item.mode === 'quota_package' ? '包' : item.baseUnit
+}
+
+function modeLabel(mode: RequisitionMode) {
+  if (mode === 'quota_package') return '定数包'
+  if (mode === 'high_value') return '高值耗材'
+  return '散货'
 }
 
 function baseQtyByMode(item: RequisitionCatalogItem) {
   if (item.mode === 'quota_package') {
-    return Number(item.packageQuantity || item.conversionRate || 1) * item.quantity
+    return Number(item.packageQuantity || item.conversionRate || 1) * Number(item.quantity || 1)
   }
-  return item.quantity
+  return Number(item.quantity || 1)
 }
 
 function stepQuantity(item: RequisitionCatalogItem, delta: number) {
@@ -480,9 +513,14 @@ function stepQuantity(item: RequisitionCatalogItem, delta: number) {
 }
 
 function normalizeQuantity(item: RequisitionCatalogItem) {
-  const quantity = Number(item.quantity)
-  item.quantity = Number.isFinite(quantity) && quantity > 0 ? quantity : 1
-  if (!Number.isInteger(quantity)) error.value = "申领数量必须为整数，不支持小数"
+  const quantity = item.quantity
+  const invalidInteger = quantity !== '' && quantity !== null && quantity !== undefined && !Number.isInteger(Number(quantity))
+  if (quantity === '' || quantity === null || quantity === undefined) {
+    item.quantity = ''
+    return
+  }
+  item.quantity = Number.isFinite(Number(quantity)) && Number(quantity) > 0 ? Number(quantity) : 1
+  if (invalidInteger) error.value = "申领数量必须为整数，不支持小数"
   else if (error.value === "申领数量必须为整数，不支持小数") error.value = ''
 }
 
@@ -496,7 +534,7 @@ async function submitSelectedRequisitions() {
     notify.warning('请先勾选需要申领的商品')
     return
   }
-  if (selectedItems.value.some(item => !Number.isInteger(Number(item.quantity)) || Number(item.quantity) <= 0)) {
+  if (selectedItems.value.some(item => !item.quantity || !Number.isInteger(Number(item.quantity)) || Number(item.quantity) <= 0)) {
     notify.warning("申领数量必须为正整数，不支持小数")
     return
   }
@@ -550,18 +588,16 @@ function toggleAllProducts(event: Event) {
   })
 }
 
-/** 从请购列表移除已选商品（取消勾选） */
-function removeFromSelection(item: RequisitionCatalogItem) {
-  item.selected = false
-}
-
 async function openSmartReplenishment() {
   if (warehouseSetupMessage.value) {
-    notify.warning(warehouseSetupMessage.value)
+    notify.warning(warehouseSetupMessage.value, { duration: 6000 })
     return
   }
   const deptCode = selectedDepartment.value?.deptCode
-  if (!deptCode) return
+  if (!deptCode) {
+    notify.warning('请先选择科室', { duration: 6000 })
+    return
+  }
   smartOpen.value = true
   smartLoading.value = true
   smartRows.value = []
@@ -715,29 +751,19 @@ const deptReqOrdersColSettingsPop = useColSettingsPopover({
      - max-height 让表体成为独立滚动区，表头天然固定。
    ===================================================================== */
 const DEPTREQPRODUCTS_COL_DEFAULTS: ListColumnConfig[] = [
-  { key: 'col0', label: '', width: 60, visible: true, weight: 1, minWidth: 48, maxWidth: 80 },
-  { key: 'productCode', label: '商品编码', width: 160, visible: true, weight: 3, minWidth: 120, maxWidth: 210 },
-  { key: 'productName', label: '商品名称', width: 190, visible: true, weight: 6, minWidth: 130, maxWidth: 320 },
-  { key: 'spec', label: '规格型号', width: 170, visible: true, weight: 4, minWidth: 120, maxWidth: 260 },
-  { key: 'col4', label: '生产厂家', width: 170, visible: true, weight: 5, minWidth: 120, maxWidth: 280 },
-  { key: 'baseUnit', label: '基本单位', width: 110, visible: true, weight: 2, minWidth: 80, maxWidth: 150 },
-  { key: 'looseAvailable', label: '散货可用', width: 140, visible: true, weight: 3, minWidth: 100, maxWidth: 200 },
-  { key: 'packageAvailable', label: '定数包可用', width: 140, visible: true, weight: 3, minWidth: 100, maxWidth: 200 },
-  { key: 'defaultRequisition', label: '默认申领', width: 140, visible: true, weight: 3, minWidth: 110, maxWidth: 200 },
-  { key: 'requisitionQty', label: '申领数量', width: 150, visible: true, weight: 3, minWidth: 110, maxWidth: 210 },
-  { key: 'convertedQty', label: '本次折算', width: 140, visible: true, weight: 3, minWidth: 100, maxWidth: 200 },
-  { key: 'template', label: '模板', width: 150, visible: true, weight: 4, minWidth: 110, maxWidth: 240 },
-  { key: 'status', label: '状态', width: 120, visible: true, weight: 2, minWidth: 90, maxWidth: 160 },
-  { key: 'unitPrice', label: '单价', width: 120, visible: true, weight: 2, minWidth: 90, maxWidth: 160 },
-  { key: 'chargeable', label: '是否收费', width: 110, visible: true, weight: 2, minWidth: 90, maxWidth: 150 },
-  { key: 'centralized', label: '是否集采', width: 110, visible: true, weight: 2, minWidth: 90, maxWidth: 150, fill: true }
+  { key: 'col0', label: '', width: 48, visible: true, weight: 1, minWidth: 48, maxWidth: 48 },
+  { key: 'productName', label: '商品信息', width: 300, visible: true, weight: 5, minWidth: 300, maxWidth: 300 },
+  { key: 'available', label: '可用库存', width: 140, visible: true, weight: 2, minWidth: 140, maxWidth: 140 },
+  { key: 'defaultRequisition', label: '申领形式', width: 140, visible: true, weight: 2, minWidth: 140, maxWidth: 140 },
+  { key: 'requisitionQty', label: '申领数量', width: 210, visible: true, weight: 3, minWidth: 210, maxWidth: 210 },
+  { key: 'actions', label: '操作', width: 150, visible: true, weight: 2, minWidth: 150, maxWidth: 150 }
 ]
 
 const deptReqProductsCols = useListColumns({
-  storageKey: 'spd-dept-req-products-cols-v1',
+  storageKey: 'spd-dept-req-products-cols-v3',
   defaults: DEPTREQPRODUCTS_COL_DEFAULTS,
-  fitMode: 'hybrid',
-  reservedWidth: 0
+  fitMode: 'fixed',
+  reservedWidth: 4
 })
 
 const deptReqProductsTableRef = deptReqProductsCols.tableRef
@@ -851,14 +877,7 @@ const deptReqSmartColSettingsPop = useColSettingsPopover({
       <StatusMessage :message="message" tone="success" />
 
       <section class="dept-req-table-wrap dept-req-history-card">
-        <div class="dept-req-section-title">
-          <History :size="18" />
-          <h3>历史申领单</h3><span class="md-chip primary">共 {{ historyTotal }} 条</span>
-          <SpdButton label="新增申领" tone="primary" class="dept-req-create-btn" v-if="canCreateRequisition" @click="startRequisition">
-          <template #icon><UserPlus :size="16" /></template>
-        </SpdButton>
-        </div>
-        <SpdFilterBar role="search" aria-label="历史申领单查询" @submit="submitHistoryFilters" @reset="resetHistoryFilters">
+        <SpdFilterBar role="search" aria-label="历史申领单查询" collapsible :expanded="showMoreHistory" @submit="submitHistoryFilters" @reset="resetHistoryFilters" @toggle="(v: boolean) => { showMoreHistory = v }">
           <label><span>开始日期</span>
             <el-date-picker
               v-model="historyFilters.dateFrom"
@@ -885,31 +904,31 @@ const deptReqSmartColSettingsPop = useColSettingsPopover({
           </label>
           <label>
             <span>状态</span>
-            <select v-model="historyFilters.status">
-              <option value="">全部状态</option>
-              <option v-for="status in historyStatuses" :key="status" :value="status">{{ formatStatusText(status) }}</option>
-            </select>
+            <el-select v-model="historyFilters.status" popper-class="spd-select-popper" placeholder="全部状态">
+              <el-option label="全部状态" value="" />
+              <el-option v-for="status in historyStatuses" :key="status" :label="formatStatusText(status)" :value="status" />
+            </el-select>
           </label>
-          <label><span>科室</span><input v-model.trim="historyFilters.deptName" type="search" placeholder="输入科室名称" /></label>
-          <label><span>申领单号</span><input v-model.trim="historyFilters.requisitionNo" type="search" placeholder="输入申领单号" /></label>
+          <template v-if="showMoreHistory">
+          <label><span>科室</span><input v-model.trim="historyFilters.deptName" class="md-input" type="search" placeholder="输入科室名称" /></label>
+          <label><span>申领单号</span><input v-model.trim="historyFilters.requisitionNo" class="md-input" type="search" placeholder="输入申领单号" /></label>
           <label>
             <span>排序</span>
-            <select v-model="historyFilters.sort" @change="applyHistoryFilters">
-              <option value="timeDesc">申领时间从新到旧</option>
-              <option value="timeAsc">申领时间从旧到新</option>
-              <option value="departmentAsc">科室名称升序</option>
-              <option value="departmentDesc">科室名称降序</option>
-            </select>
+            <el-select v-model="historyFilters.sort" popper-class="spd-select-popper" placeholder="请选择排序" @change="applyHistoryFilters">
+              <el-option label="申领时间从新到旧" value="timeDesc" />
+              <el-option label="申领时间从旧到新" value="timeAsc" />
+              <el-option label="科室名称升序" value="departmentAsc" />
+              <el-option label="科室名称降序" value="departmentDesc" />
+            </el-select>
           </label>
+          </template>
         </SpdFilterBar>
         <StatusMessage :message="historyFilterError" tone="error" role="alert" />
-              <MdDataTableCard>
+      <MdDataTableCard>
         <template #toolbar>
+        <SpdButton v-if="canCreateRequisition" tone="primary" @click="startRequisition"><template #icon><UserPlus :size="16" /></template>新增申领</SpdButton>
         <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="deptReqOrdersColSettingsAnchorRef"
-           
-           
-            @click="deptReqOrdersCols.settingsOpen.value = !deptReqOrdersCols.settingsOpen.value">
+          <SpdButton label="列设置" tone="neutral" variant="ghost" ref="deptReqOrdersColSettingsAnchorRef" @click="deptReqOrdersCols.settingsOpen.value = !deptReqOrdersCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
           <SpdColumnSettings
@@ -929,6 +948,7 @@ ref="deptReqOrdersColSettingsPopRef"
         <div class="ulc-table-wrap">
           <el-table
             ref="deptReqOrdersTableRef"
+            v-loading="loading"
             :data="requisitionOrders"
             row-key="requisitionNo"
             border
@@ -1040,7 +1060,7 @@ ref="deptReqOrdersColSettingsPopRef"
                 <span class="ulc-th-text">状态</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-wrap-text">{{ formatStatusText(row.status) }}</span>
+                <SpdStatusChip dot :tone="row.status === 'pending_approval' || row.status === 'pending' ? 'warning' : row.status === 'picked' ? 'success' : row.status === 'partial_picked' ? 'info' : row.status === 'rejected' || row.status === 'cancelled' ? 'danger' : row.status === 'approved' ? 'success' : 'neutral'" :label="formatStatusText(row.status)" />
               </template>
             </el-table-column>
             <el-table-column
@@ -1056,10 +1076,8 @@ ref="deptReqOrdersColSettingsPopRef"
               </template>
               <template #default="{ row }">
               <div class="ulc-actions">
-                <button @click="openDetails(row.bizNo)" class="ulc-action btn-sm" type="button"><Eye :size="15" />
-                    查看明细</button>
-                <button v-if="canApproveRequisition && row.status === 'pending_approval'" :disabled="!!approvingRequisitionNo"
-                    @click="approveRequisition(row)" class="ulc-action btn-sm btn-primary" type="button">{{ approvingRequisitionNo === row.bizNo ? '审批中…' : '审批通过' }}</button>
+                <SpdButton tone="info" @click="openDetails(row.bizNo)"><template #icon><Eye :size="14" /></template>查看明细</SpdButton>
+                <SpdButton v-if="canApproveRequisition && row.status === 'pending_approval'" tone="success" :disabled="!!approvingRequisitionNo" @click="approveRequisition(row)">{{ approvingRequisitionNo === row.bizNo ? '审批中…' : '审批通过' }}</SpdButton>
               </div>
               </template>
             </el-table-column>
@@ -1082,72 +1100,59 @@ ref="deptReqOrdersColSettingsPopRef"
       </MdDataTableCard>
       </section>
 
-    <ElDialog
-      v-model="requisitionStarted"
+    <BaseModal
+      :open="requisitionStarted"
       title="新增科室申领"
-      width="min(1240px, 97vw)"
-      :close-on-click-modal="false"
-      :close-on-press-escape="!submitting"
-      @closed="leaveRequisition"
-      class="dept-req-dialog dept-req-new-dialog"
+      subtitle="先选择申领条件，再从当前科室库房目录中选择商品"
+      size="xl"
+      body-flex
+      body-max-height="none"
+      :close-on-overlay="false"
+      :show-close="!submitting"
+      @close="leaveRequisition"
     >
-      <!-- 弹窗头部右侧主操作 -->
-      <template #header>
-        <div class="dept-req-dialog-title">
-          <span>新增科室申领</span>
-          <div class="dept-req-dialog-submit">
-            <span class="dept-req-selected-count">
-              <ShoppingCart :size="14" />
-              已选 <strong>{{ selectedItems.length }}</strong> 条
-            </span>
-            <SpdButton label="智能补货" tone="neutral" :disabled="loading || optionsLoading || submitting || !!warehouseSetupMessage" @click="openSmartReplenishment">
-          <template #icon><AlertTriangle :size="14" /></template>
-        </SpdButton>
-
-          </div>
-        </div>
+      <template #status>
+        <span class="dept-req-create-count"><ShoppingCart :size="14" />已选 {{ selectedItems.length }} 条</span>
       </template>
-
-      <!-- 筛选条：单行紧凑 -->
+      <template #body>
+      <!-- 筛选条：统一栅格，所有标签、控件与按钮共用同一基线和字段高度 -->
       <div class="dept-req-filterbar">
         <label class="dept-req-filterbar-item">
           <span>申领类型</span>
-          <select v-model="requisitionType" :disabled="submitting || optionsLoading">
-            <option value="">请选择（选填）</option>
-            <option v-for="option in options.requisitionTypes" :key="option.optionValue" :value="option.optionValue">
-              {{ option.optionLabel }}
-            </option>
-          </select>
+          <el-select v-model="requisitionType" :disabled="submitting || optionsLoading" popper-class="spd-select-popper" placeholder="请选择（选填）">
+            <el-option label="请选择（选填）" value="" />
+            <el-option v-for="option in options.requisitionTypes" :key="option.optionValue" :label="option.optionLabel" :value="option.optionValue" />
+          </el-select>
         </label>
         <label class="dept-req-filterbar-item">
           <span>科室</span>
-          <select v-model="filters.targetDeptCode" :disabled="submitting" @change="changeDepartment">
-            <option value="">请选择科室</option>
-            <option v-for="dept in options.departments" :key="dept.deptCode" :value="dept.deptCode">{{ dept.deptName }}</option>
-          </select>
+          <el-select v-model="filters.targetDeptCode" :disabled="submitting" popper-class="spd-select-popper" placeholder="请选择科室" @change="changeDepartment">
+            <el-option label="请选择科室" value="" />
+            <el-option v-for="dept in options.departments" :key="dept.deptCode" :label="dept.deptName" :value="dept.deptCode" />
+          </el-select>
         </label>
         <label class="dept-req-filterbar-item">
           <span>收货库房</span>
-          <select v-model="filters.warehouseId" aria-label="收货库房" :disabled="submitting" @change="selectDefaultSourceWarehouse(); changeWarehouse()">
-            <option value="">请选择收货库房</option>
-            <option v-for="warehouse in linkedWarehouses" :key="warehouse.code" :value="warehouse.warehouseId">{{ warehouse.name }}</option>
-          </select>
+          <el-select v-model="filters.warehouseId" aria-label="收货库房" :disabled="submitting" popper-class="spd-select-popper" placeholder="请选择收货库房" @change="selectDefaultSourceWarehouse(); changeWarehouse()">
+            <el-option label="请选择收货库房" value="" />
+            <el-option v-for="warehouse in linkedWarehouses" :key="warehouse.code" :label="warehouse.name" :value="warehouse.warehouseId" />
+          </el-select>
         </label>
         <label class="dept-req-filterbar-item">
           <span>供货库房</span>
-          <select v-model="filters.sourceWarehouseId" aria-label="供货库房" :disabled="submitting || !sourceWarehouses.length" @change="changeWarehouse">
-            <option value="">请选择供货库房</option>
-            <option v-for="warehouse in sourceWarehouses" :key="warehouse.code" :value="warehouse.warehouseId">{{ warehouse.code }} · {{ warehouse.name }}</option>
-          </select>
+          <el-select v-model="filters.sourceWarehouseId" aria-label="供货库房" :disabled="submitting || !sourceWarehouses.length" popper-class="spd-select-popper" placeholder="请选择供货库房" @change="changeWarehouse">
+            <el-option label="请选择供货库房" value="" />
+            <el-option v-for="warehouse in sourceWarehouses" :key="warehouse.code" :label="`${warehouse.code} · ${warehouse.name}`" :value="warehouse.warehouseId" />
+          </el-select>
         </label>
         <label class="dept-req-filterbar-item">
           <span>申领形式</span>
-          <select v-model="filters.mode">
-            <option value="">全部</option>
-            <option value="quota_package">定数包优先</option>
-            <option value="high_value">高值耗材</option>
-            <option value="loose">散货申领</option>
-          </select>
+          <el-select v-model="filters.mode" popper-class="spd-select-popper" placeholder="全部">
+            <el-option label="全部" value="" />
+            <el-option label="定数包优先" value="quota_package" />
+            <el-option label="高值耗材" value="high_value" />
+            <el-option label="散货申领" value="loose" />
+          </el-select>
         </label>
         <label class="dept-req-filterbar-item">
           <span>商品编码</span>
@@ -1166,7 +1171,7 @@ ref="deptReqOrdersColSettingsPopRef"
           <input v-model.trim="filters.manufacturerName" placeholder="生产厂家" />
         </label>
         <div class="dept-req-filterbar-actions">
-          <SpdButton label="查询" tone="primary" :disabled="loading" @click="searchCatalog">
+          <SpdButton label="查询" tone="primary" :loading="loading" :disabled="submitting" @click="searchCatalog">
           <template #icon><Search :size="14" /></template>
         </SpdButton>
           <SpdButton label="重置" tone="neutral" :disabled="loading || submitting" @click="resetFilters">
@@ -1175,90 +1180,27 @@ ref="deptReqOrdersColSettingsPopRef"
         </div>
       </div>
 
-      <!-- 已选条：始终显示一行小标签，便于确认 -->
-      <div v-if="selectedItems.length || submittedCount" class="dept-req-summary">
-        <span v-if="submittedCount" class="dept-req-summary-ok">
-          <Info :size="14" />本次已成功提交 {{ submittedCount }} 条申领记录
-        </span>
-        <span v-else class="dept-req-summary-hint">
-          <Info :size="14" />当前库房：{{ selectedWarehouseLabel }} · 目录来自当前科室有效库房绑定 · 同一申领单支持高值耗材、定数包和散货
-        </span>
-      </div>
+      <StatusMessage v-if="submittedCount" :message="`本次已成功提交 ${submittedCount} 条申领记录`" tone="success" />
+      <StatusMessage v-else-if="warehouseSetupMessage" :message="warehouseSetupMessage" tone="warning" />
 
-      <!-- 已选列表：淡色面板 -->
-      <div v-if="selectedItems.length" class="dept-req-selected">
-        <div class="dept-req-selected-head">
-          <strong>请购列表（{{ selectedItems.length }}）</strong>
-          <span>可调整默认申领类型与数量，不需要的商品可直接移除</span>
-        </div>
-        <ul class="dept-req-selected-list">
-          <li v-for="item in selectedItems" :key="item.productCode">
-            <span class="selected-code">{{ item.productCode }}</span>
-            <strong class="selected-name">{{ item.productName }}</strong>
-            <small class="selected-spec">{{ item.specModel }}</small>
-            <label>
-              <span>默认申领</span>
-              <select v-model="item.mode" :disabled="submitting" @change="normalizeQuantity(item)">
-                <option v-if="item.allowedModes.includes('loose')" value="loose">散货</option>
-                <option v-if="item.allowedModes.includes('quota_package')" value="quota_package">定数包</option>
-                <option v-if="item.allowedModes.includes('high_value')" value="high_value">高值耗材</option>
-              </select>
-            </label>
-            <div class="qty-stepper">
-              <SpdButton variant="text" :icon-only="true" aria-label="减少申领数量" :disabled="submitting" @click="stepQuantity(item, -1)">
-                <template #icon><Minus :size="12" /></template>
-              </SpdButton>
-              <input v-integer-quantity v-model.number="item.quantity" type="number" min="1" step="1" aria-label="申领数量" :disabled="submitting" @change="normalizeQuantity(item)" />
-              <SpdButton variant="text" :icon-only="true" aria-label="增加申领数量" :disabled="submitting" @click="stepQuantity(item, 1)">
-                <template #icon><Plus :size="12" /></template>
-              </SpdButton>
-            </div>
-            <span class="selected-total">{{ baseQtyByMode(item) }} {{ item.baseUnit }}</span>
-            <SpdButton label="移除" :disabled="submitting" @click="removeFromSelection(item)">
-              <template #icon><X :size="14" /></template>
-            </SpdButton>
-          </li>
-        </ul>
-      </div>
-
-      <!-- 目录表：占大头 -->
+      <!-- 目录区：工具条放智能补货入口（依赖弹窗内科室/库房选择）+ 目录表 -->
       <div class="dept-req-catalog">
-        <div class="dept-req-catalog-head">
-          <h3><ShoppingCart :size="16" />科室申领目录</h3>
-          <span class="dept-req-catalog-meta">共 {{ totalItems }} 条 · 第 {{ currentPage }} / {{ Math.max(1, Math.ceil(totalItems / pageSize)) }} 页</span>
+        <div class="dept-req-catalog-toolbar">
+          <SpdButton v-if="canSmartAnalyze" tone="primary" :disabled="submitting || !products.length" @click="openSmartReplenishment">
+            <template #icon><AlertTriangle :size="16" /></template>智能补货
+          </SpdButton>
         </div>
-        <div class="dept-req-catalog-body">
-                  <MdDataTableCard>
-          <template #toolbar>
-          <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="neutral" ref="deptReqProductsColSettingsAnchorRef"
-             
-             
-              @click="deptReqProductsCols.settingsOpen.value = !deptReqProductsCols.settingsOpen.value">
-          <template #icon><Columns3 :size="16" /></template>
-        </SpdButton>
-            <SpdColumnSettings
-v-if="deptReqProductsCols.settingsOpen.value"
-ref="deptReqProductsColSettingsPopRef"
-:class="{ 'is-align-right': deptReqProductsColSettingsPop.align.value === 'right', 'is-align-up': deptReqProductsColSettingsPop.vertical.value === 'up' }"
-:style="deptReqProductsColSettingsPop.popStyle.value"
-:columns="deptReqProductsCols.columns.value"
-:visible-column-count="deptReqProductsCols.visibleColumnCount.value"
-@toggle="deptReqProductsCols.setColumnVisible"
-@move="deptReqProductsCols.moveColumn"
-@reset="deptReqProductsCols.resetColumns()"
-@confirm="deptReqProductsCols.settingsOpen.value = false"
-          />
-          </div>
-          </template>
-          <div class="ulc-table-wrap">
-            <el-table
+
+    <div class="dept-req-catalog-body">
+      <div class="dept-req-catalog-scroll">
+        <div class="ulc-table-wrap">
+          <el-table
               ref="deptReqProductsTableRef"
+              v-loading="loading"
               :data="filteredProducts"
               border
-              stripe
-              class="ulc-table is-sticky"
-              :max-height="fillHeightDeptReqProducts.maxHeight"
+              class="ulc-table is-sticky spd-modal-el-table dept-req-catalog-table"
+              max-height="420"
               style="width: 100%"
               :empty-text="'暂无可申领商品'"
               @header-dragend="(width: number, oldWidth: number, column: any) => deptReqProductsCols.handleHeaderDragEnd(width, oldWidth, column)"
@@ -1299,78 +1241,23 @@ ref="deptReqProductsColSettingsPopRef"
                   <span class="ulc-th-text">商品名称</span>
                 </template>
                 <template #default="{ row }">
-                  <div class="ulc-cell-stack">
+                  <div class="ulc-cell-stack dept-req-product-cell">
                     <strong>{{ row.productName }}</strong>
-                    <small>{{ row.supplierName }}</small>
+                    <small>{{ row.productCode }} · {{ row.specModel }}</small>
                   </div>
                 </template>
               </el-table-column>
               <el-table-column
-                column-key="spec"
-                v-if="isDeptReqProductsColVisible('spec')"
-                label="规格型号"
-                v-bind="deptReqProductsColBinding('spec')"
+                column-key="available"
+                v-if="isDeptReqProductsColVisible('available')"
+                label="可用库存"
+                v-bind="deptReqProductsColBinding('available')"
               >
                 <template #header>
-                  <span class="ulc-th-text">规格型号</span>
+                  <span class="ulc-th-text">可用库存</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-wrap-text">{{ row.specModel }}</span>
-                </template>
-              </el-table-column>
-              <el-table-column
-                column-key="col4"
-                v-if="isDeptReqProductsColVisible('col4')"
-                label="生产厂家"
-                v-bind="deptReqProductsColBinding('col4')"
-              >
-                <template #header>
-                  <span class="ulc-th-text">生产厂家</span>
-                </template>
-                <template #default="{ row }">
-                  <span class="ulc-wrap-text">{{ row.manufacturerName }}</span>
-                </template>
-              </el-table-column>
-              <el-table-column
-                column-key="baseUnit"
-                v-if="isDeptReqProductsColVisible('baseUnit')"
-                label="基本单位"
-                v-bind="deptReqProductsColBinding('baseUnit')"
-              >
-                <template #header>
-                  <span class="ulc-th-text">基本单位</span>
-                </template>
-                <template #default="{ row }">
-                  <span class="ulc-wrap-text">{{ row.baseUnit }}</span>
-                </template>
-              </el-table-column>
-              <el-table-column
-                column-key="looseAvailable"
-                v-if="isDeptReqProductsColVisible('looseAvailable')"
-                label="散货可用"
-                v-bind="deptReqProductsColBinding('looseAvailable')"
-              >
-                <template #header>
-                  <span class="ulc-th-text">散货可用</span>
-                </template>
-                <template #default="{ row }">
-                  <span class="ulc-joined">{{ row.looseAvailableQty }} {{ row.baseUnit }}</span>
-                </template>
-              </el-table-column>
-              <el-table-column
-                column-key="packageAvailable"
-                v-if="isDeptReqProductsColVisible('packageAvailable')"
-                label="定数包可用"
-                v-bind="deptReqProductsColBinding('packageAvailable')"
-              >
-                <template #header>
-                  <span class="ulc-th-text">定数包可用</span>
-                </template>
-                <template #default="{ row }">
-                  <div class="ulc-cell-stack">
-                    <strong>{{ row.packageAvailableQty }} 包</strong>
-                    <small v-if="row.packageQuantity">1 包 = {{ row.packageQuantity }} {{ row.packageUnit }}</small>
-                  </div>
+                  <span class="ulc-joined dept-req-available">{{ availableByMode(row) }} {{ unitByMode(row) }}</span>
                 </template>
               </el-table-column>
               <el-table-column
@@ -1383,11 +1270,11 @@ ref="deptReqProductsColSettingsPopRef"
                   <span class="ulc-th-text">默认申领</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-wrap-text"><select v-model="row.mode" :disabled="submitting" @change="normalizeQuantity(row)">
-                      <option v-if="row.allowedModes.includes('loose')" value="loose">散货</option>
-                      <option v-if="row.allowedModes.includes('quota_package')" value="quota_package">定数包</option>
-                      <option v-if="row.allowedModes.includes('high_value')" value="high_value">高值耗材</option>
-                    </select></span>
+                  <span class="ulc-wrap-text"><el-select v-model="row.mode" :disabled="submitting" popper-class="spd-select-popper" @change="normalizeQuantity(row)">
+                      <el-option v-if="row.allowedModes.includes('loose')" label="散货" value="loose" />
+                      <el-option v-if="row.allowedModes.includes('quota_package')" label="定数包" value="quota_package" />
+                      <el-option v-if="row.allowedModes.includes('high_value')" label="高值耗材" value="high_value" />
+                    </el-select></span>
                 </template>
               </el-table-column>
               <el-table-column
@@ -1404,106 +1291,50 @@ ref="deptReqProductsColSettingsPopRef"
                     <SpdButton variant="text" :icon-only="true" aria-label="减少申领数量" :disabled="submitting" @click="stepQuantity(row, -1)">
                       <template #icon><Minus :size="12" /></template>
                     </SpdButton>
-                    <input v-integer-quantity v-model.number="row.quantity" type="number" min="1" step="1" aria-label="申领数量" :disabled="submitting" @change="normalizeQuantity(row)" />
+                    <input
+                      v-model.number="row.quantity"
+                      type="number"
+                      min="1"
+                      step="1"
+                      inputmode="numeric"
+                      aria-label="申领数量"
+                      :disabled="submitting"
+                      @input="normalizeQuantity(row)"
+                    />
                     <SpdButton variant="text" :icon-only="true" aria-label="增加申领数量" :disabled="submitting" @click="stepQuantity(row, 1)">
                       <template #icon><Plus :size="12" /></template>
                     </SpdButton>
                   </div>
-                    <small>{{ unitByMode(row) }}</small>
-                    <small v-if="row.quantity > availableByMode(row)" class="shortage">超过当前可用库存，按实际需求申领</small>
+                  <small class="qty-hint">{{ unitByMode(row) }}<template v-if="row.quantity > availableByMode(row)"> · 超可用库存</template></small>
                 </template>
               </el-table-column>
               <el-table-column
-                column-key="convertedQty"
-                v-if="isDeptReqProductsColVisible('convertedQty')"
-                label="本次折算"
-                v-bind="deptReqProductsColBinding('convertedQty')"
+                column-key="actions"
+                v-if="isDeptReqProductsColVisible('actions')"
+                label="操作"
+                v-bind="deptReqProductsColBinding('actions')"
               >
                 <template #header>
-                  <span class="ulc-th-text">本次折算</span>
+                  <span class="ulc-th-text">操作</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-joined">{{ baseQtyByMode(row) }} {{ row.baseUnit }}</span>
-                </template>
-              </el-table-column>
-              <el-table-column
-                column-key="template"
-                v-if="isDeptReqProductsColVisible('template')"
-                label="模板"
-                v-bind="deptReqProductsColBinding('template')"
-              >
-                <template #header>
-                  <span class="ulc-th-text">模板</span>
-                </template>
-                <template #default="{ row }">
-                  <div class="ulc-cell-stack">
-                    <strong>{{ row.templateCode }}</strong>
-                    <small>{{ row.templateName }}</small>
-                  </div>
-                </template>
-              </el-table-column>
-              <el-table-column
-                column-key="status"
-                v-if="isDeptReqProductsColVisible('status')"
-                label="状态"
-                v-bind="deptReqProductsColBinding('status')"
-              >
-                <template #header>
-                  <span class="ulc-th-text">状态</span>
-                </template>
-                <template #default="{ row }">
-                  <span class="ulc-wrap-text">{{ formatStatusText(row.requisitionStatus) }}</span>
-                </template>
-              </el-table-column>
-              <el-table-column
-                column-key="unitPrice"
-                v-if="isDeptReqProductsColVisible('unitPrice')"
-                label="单价"
-                v-bind="deptReqProductsColBinding('unitPrice')"
-              >
-                <template #header>
-                  <span class="ulc-th-text">单价</span>
-                </template>
-                <template #default="{ row }">
-                  <span class="ulc-number">{{ row.unitPrice }}</span>
-                </template>
-              </el-table-column>
-              <el-table-column
-                column-key="chargeable"
-                v-if="isDeptReqProductsColVisible('chargeable')"
-                label="是否收费"
-                v-bind="deptReqProductsColBinding('chargeable')"
-              >
-                <template #header>
-                  <span class="ulc-th-text">是否收费</span>
-                </template>
-                <template #default="{ row }">
-                  <span class="ulc-wrap-text">{{ Number(row.chargeable) === 1 ? '是' : '否' }}</span>
-                </template>
-              </el-table-column>
-              <el-table-column
-                column-key="centralized"
-                v-if="isDeptReqProductsColVisible('centralized')"
-                label="是否集采"
-                v-bind="deptReqProductsColBinding('centralized')"
-              >
-                <template #header>
-                  <span class="ulc-th-text">是否集采</span>
-                </template>
-                <template #default="{ row }">
-                  <span class="ulc-wrap-text">{{ Number(row.centralized) === 1 ? '是' : '否' }}</span>
+                  <SpdButton label="查看详情" tone="primary" variant="ghost" :disabled="submitting" @click="openProductDetail(row)">
+                    <template #icon><Eye :size="14" /></template>
+                  </SpdButton>
                 </template>
               </el-table-column>
               <template #empty>
-                <!-- 空态优先显示前置条件提示：
-                     未选科室 / 未关联收货库房 / 未选供货库房时，
-                     说明具体原因，而不是笼统显示「暂无可申领商品」。 -->
-                <MdEmptyState :show-notice="!loading" :text="error || warehouseSetupMessage || '暂无可申领商品'" hint="可调整查询条件后重新检索" />
+                <!-- 表格空态固定显示：查询后无论是否有前置条件，都必须出现「无数据」字样。 -->
+                <MdEmptyState
+                  :show-notice="!loading"
+                  :text="error || warehouseSetupMessage || '无数据'"
+                  hint="可调整查询条件后重新检索"
+                />
               </template>
             </el-table>
           </div>
-        <template #pagination>
-          <MdPagination
+        </div>
+        <MdPagination
             :page="currentPage"
             :total-pages="Math.max(1, Math.ceil(totalItems / pageSize))"
             :total="totalItems"
@@ -1512,63 +1343,90 @@ ref="deptReqProductsColSettingsPopRef"
             @update:page="changePage"
             @update:size="changePageSize"
           />
-        </template>
-        </MdDataTableCard>
         </div>
       </div>
+      </template>
       <template #footer>
-        <div class="dept-req-dialog-footer__actions">
-          <SpdButton label="取消" tone="neutral" :disabled="submitting" @click="requisitionStarted = false" />
-          <SpdButton label="提交申领" tone="primary" :disabled="loading || submitting || selectedItems.length === 0" @click="submitSelectedRequisitions">
-          <template #icon><ShoppingCart :size="14" /></template>
+        <SpdButton label="取消" tone="neutral" :disabled="submitting" @click="leaveRequisition" />
+        <SpdButton tone="primary" :disabled="loading || submitting || selectedItems.length === 0" @click="submitSelectedRequisitions">
+          <template #icon><ShoppingCart :size="16" /></template>提交申领{{ selectedItems.length ? `（${selectedItems.length}）` : '' }}
         </SpdButton>
+      </template>
+    </BaseModal>
+
+    <BaseModal
+      :open="productDetailOpen"
+      title="申领商品详情"
+      :subtitle="activeProductDetail ? `${activeProductDetail.productCode} · ${activeProductDetail.productName}` : ''"
+      width="840px"
+      @close="closeProductDetail"
+    >
+      <template #body>
+        <div v-if="activeProductDetail" class="dept-req-product-detail">
+          <section>
+            <h4>基础信息</h4>
+            <dl>
+              <div><dt>商品编码</dt><dd>{{ activeProductDetail.productCode || '-' }}</dd></div>
+              <div><dt>商品名称</dt><dd>{{ activeProductDetail.productName || '-' }}</dd></div>
+              <div><dt>规格型号</dt><dd>{{ activeProductDetail.specModel || '-' }}</dd></div>
+              <div><dt>生产厂家</dt><dd>{{ activeProductDetail.manufacturerName || '-' }}</dd></div>
+              <div><dt>供应商</dt><dd>{{ activeProductDetail.supplierName || '-' }}</dd></div>
+              <div><dt>目录状态</dt><dd>{{ formatStatusText(activeProductDetail.requisitionStatus) }}</dd></div>
+            </dl>
+          </section>
+          <section>
+            <h4>单位与价格</h4>
+            <dl>
+              <div><dt>基本单位</dt><dd>{{ activeProductDetail.baseUnit || '-' }}</dd></div>
+              <div><dt>采购单位</dt><dd>{{ activeProductDetail.purchaseUnit || '-' }}</dd></div>
+              <div><dt>换算比例</dt><dd>{{ activeProductDetail.conversionRate || '-' }}</dd></div>
+              <div><dt>单价</dt><dd>{{ activeProductDetail.unitPrice ?? '-' }}</dd></div>
+              <div><dt>是否收费</dt><dd>{{ Number(activeProductDetail.chargeable) === 1 ? '是' : '否' }}</dd></div>
+              <div><dt>是否集采</dt><dd>{{ Number(activeProductDetail.centralized) === 1 ? '是' : '否' }}</dd></div>
+            </dl>
+          </section>
+          <section>
+            <h4>申领与库存</h4>
+            <dl>
+              <div><dt>默认申领形式</dt><dd>{{ modeLabel(activeProductDetail.defaultMode) }}</dd></div>
+              <div><dt>可用申领形式</dt><dd>{{ activeProductDetail.allowedModes.map(modeLabel).join('、') || '-' }}</dd></div>
+              <div><dt>散货可用</dt><dd>{{ activeProductDetail.looseAvailableQty ?? '-' }} {{ activeProductDetail.baseUnit }}</dd></div>
+              <div><dt>定数包可用</dt><dd>{{ activeProductDetail.packageAvailableQty ?? '-' }} 包</dd></div>
+              <div><dt>唯一码可用</dt><dd>{{ activeProductDetail.uniqueCodeAvailableQty ?? '-' }} 件</dd></div>
+              <div><dt>高值耗材</dt><dd>{{ Number(activeProductDetail.highValue) === 1 ? '是' : '否' }}</dd></div>
+            </dl>
+          </section>
+          <section>
+            <h4>定数包模板</h4>
+            <dl>
+              <div><dt>模板编码</dt><dd>{{ activeProductDetail.templateCode || '-' }}</dd></div>
+              <div><dt>模板名称</dt><dd>{{ activeProductDetail.templateName || '-' }}</dd></div>
+              <div><dt>每包数量</dt><dd>{{ activeProductDetail.packageQuantity ?? '-' }} {{ activeProductDetail.packageUnit }}</dd></div>
+              <div><dt>定数包管理</dt><dd>{{ Number(activeProductDetail.quotaManaged) === 1 ? '是' : '否' }}</dd></div>
+              <div><dt>源库房</dt><dd>{{ selectedWarehouse?.name || '-' }}</dd></div>
+              <div><dt>申领科室</dt><dd>{{ selectedDepartment?.deptName || '-' }}</dd></div>
+            </dl>
+          </section>
         </div>
       </template>
-    </ElDialog>
+      <template #footer>
+        <SpdButton label="关闭" tone="neutral" @click="closeProductDetail" />
+      </template>
+    </BaseModal>
 
-    <div v-if="detailOpen" class="dept-req-modal-backdrop" @click.self="closeDetails">
-      <section class="dept-req-modal" role="dialog" aria-modal="true" aria-labelledby="requisition-detail-title">
-        <header>
-          <div>
-            <span id="requisition-detail-title">{{ approvalMode ? '科室申领审批' : '科室请购明细' }}</span>
-            <strong>{{ activeRequisitionNo }}</strong>
-          </div>
-          <SpdButton label="关闭" :disabled="!!approvingRequisitionNo" @click="closeDetails">
-          <template #icon><X :size="16" /></template>
-        </SpdButton>
-        </header>
+    <BaseModal :open="detailOpen" :title="approvalMode ? '科室申领审批' : '科室请购明细'" :subtitle="activeRequisitionNo" width="1100px" :close-on-overlay="false" @close="closeDetails">
+      <template #body>
         <StatusMessage :message="approvalError" tone="error" />
-                <MdDataTableCard>
-          <template #toolbar>
-          <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="neutral" ref="deptReqDetailColSettingsAnchorRef"
-             
-             
-              @click="deptReqDetailCols.settingsOpen.value = !deptReqDetailCols.settingsOpen.value">
-          <template #icon><Columns3 :size="16" /></template>
-        </SpdButton>
-            <SpdColumnSettings
-v-if="deptReqDetailCols.settingsOpen.value"
-ref="deptReqDetailColSettingsPopRef"
-:class="{ 'is-align-right': deptReqDetailColSettingsPop.align.value === 'right', 'is-align-up': deptReqDetailColSettingsPop.vertical.value === 'up' }"
-:style="deptReqDetailColSettingsPop.popStyle.value"
-:columns="deptReqDetailCols.columns.value"
-:visible-column-count="deptReqDetailCols.visibleColumnCount.value"
-@toggle="deptReqDetailCols.setColumnVisible"
-@move="deptReqDetailCols.moveColumn"
-@reset="deptReqDetailCols.resetColumns()"
-@confirm="deptReqDetailCols.settingsOpen.value = false"
-          />
-          </div>
-          </template>
+<div>
           <div class="ulc-table-wrap">
             <el-table
               ref="deptReqDetailTableRef"
+              v-loading="detailLoading"
               :data="detailRows"
               border
               stripe
-              class="ulc-table is-sticky"
-              :max-height="fillHeightDeptReqDetail.maxHeight"
+              class="ulc-table is-sticky spd-modal-el-table"
+              max-height="460"
               style="width: 100%"
               :empty-text="'暂无申领明细'"
               @header-dragend="(width: number, oldWidth: number, column: any) => deptReqDetailCols.handleHeaderDragEnd(width, oldWidth, column)"
@@ -1691,9 +1549,7 @@ ref="deptReqDetailColSettingsPopRef"
                 </template>
                 <template #default="{ row }">
                   <span class="ulc-wrap-text"><template v-if="approvalFactor(row) > 0 && !Number(row.pickedQuantity)">
-                      <input v-model.number="approvalQuantities[Number(row.itemId)]" class="dept-req-approval-quantity"
-                        type="number" inputmode="numeric" min="1" step="1" :aria-label="`${row.productCode} 审批数量`"
-                        :disabled="!!approvingRequisitionNo" />
+                      <input v-model.number="approvalQuantities[Number(row.itemId)]" type="number" min="1" step="1" inputmode="numeric" class="dept-req-approval-quantity" :aria-label="`${row.productCode} 审批数量`" :disabled="!!approvingRequisitionNo" />
                       <small>{{ row.itemType === 'quota_package' ? '包' : row.unit }}</small>
                     </template>
                     <span v-else>沿用申请数量</span></span>
@@ -1756,61 +1612,40 @@ ref="deptReqDetailColSettingsPopRef"
               </template>
             </el-table>
           </div>
-        </MdDataTableCard>
-        <footer v-if="approvalMode" class="dept-req-approval-actions">
-          <SpdButton label="取消" tone="neutral" :disabled="!!approvingRequisitionNo" @click="closeDetails"></SpdButton>
-          <SpdButton tone="primary" :disabled="detailLoading || !detailRows.length || !!approvingRequisitionNo"
-            @click="confirmApproval">
+        </div>
+      </template>
+      <template #footer>
+        <SpdButton label="关闭" tone="neutral" :disabled="!!approvingRequisitionNo" @click="closeDetails"></SpdButton>
+        <SpdButton v-if="approvalMode" tone="primary" :disabled="detailLoading || !detailRows.length || !!approvingRequisitionNo" @click="confirmApproval">
           {{ approvingRequisitionNo ? '审批中…' : '确认通过' }}
         </SpdButton>
-        </footer>
-      </section>
-    </div>
+      </template>
+    </BaseModal>
 
-    <ElDialog v-model="smartOpen" title="智能补货分析" width="min(1000px, 98vw)" :close-on-click-modal="false" class="dept-req-smart-dialog">
+    <BaseModal :open="smartOpen" title="智能补货分析" width="1000px" :close-on-overlay="false" @close="smartOpen = false">
+      <template #body>
       <div class="smart-toolbar">
         <label>
           <span>统计周期</span>
-          <select v-model.number="smartPeriodDays" :disabled="smartLoading || smartGenerating" @change="openSmartReplenishment">
-            <option :value="5">近 5 天</option>
-            <option :value="7">近 7 天</option>
-            <option :value="15">近 15 天</option>
-            <option :value="30">近 30 天</option>
-          </select>
+          <el-select v-model="smartPeriodDays" :disabled="smartLoading || smartGenerating" popper-class="spd-select-popper" placeholder="请选择统计周期" @change="openSmartReplenishment">
+            <el-option label="近 5 天" :value="5" />
+            <el-option label="近 7 天" :value="7" />
+            <el-option label="近 15 天" :value="15" />
+            <el-option label="近 30 天" :value="30" />
+          </el-select>
         </label>
-        <span>建议量可调整；来源中心库不足不会截断真实需求。</span>
+
       </div>
-            <MdDataTableCard>
-        <template #toolbar>
-        <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="deptReqSmartColSettingsAnchorRef"
-           
-           
-            @click="deptReqSmartCols.settingsOpen.value = !deptReqSmartCols.settingsOpen.value">
-          <template #icon><Columns3 :size="16" /></template>
-        </SpdButton>
-          <SpdColumnSettings
-v-if="deptReqSmartCols.settingsOpen.value"
-ref="deptReqSmartColSettingsPopRef"
-:class="{ 'is-align-right': deptReqSmartColSettingsPop.align.value === 'right', 'is-align-up': deptReqSmartColSettingsPop.vertical.value === 'up' }"
-:style="deptReqSmartColSettingsPop.popStyle.value"
-:columns="deptReqSmartCols.columns.value"
-:visible-column-count="deptReqSmartCols.visibleColumnCount.value"
-@toggle="deptReqSmartCols.setColumnVisible"
-@move="deptReqSmartCols.moveColumn"
-@reset="deptReqSmartCols.resetColumns()"
-@confirm="deptReqSmartCols.settingsOpen.value = false"
-          />
-        </div>
-        </template>
+            <div>
         <div class="ulc-table-wrap">
           <el-table
             ref="deptReqSmartTableRef"
+            v-loading="smartLoading"
             :data="smartRows"
             border
             stripe
-            class="ulc-table is-sticky"
-            :max-height="fillHeightDeptReqSmart.maxHeight"
+            class="ulc-table is-sticky spd-modal-el-table"
+            max-height="420"
             style="width: 100%"
             :empty-text="'暂无智能补货建议'"
             @header-dragend="(width: number, oldWidth: number, column: any) => deptReqSmartCols.handleHeaderDragEnd(width, oldWidth, column)"
@@ -1922,7 +1757,7 @@ ref="deptReqSmartColSettingsPopRef"
                 <span class="ulc-th-text">建议申领</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-wrap-text"><input v-integer-quantity v-model.number="row.recommendedQty" type="number" min="0" step="1" :disabled="!row.selected" />
+                <span class="ulc-wrap-text"><input v-model.number="row.recommendedQty" type="number" min="0" step="1" inputmode="numeric" :disabled="!row.selected" />
                 <small>{{ row.itemMode === 'quota_package' ? '包' : row.baseUnit }}</small></span>
               </template>
             </el-table-column>
@@ -1931,25 +1766,77 @@ ref="deptReqSmartColSettingsPopRef"
             </template>
           </el-table>
         </div>
-      </MdDataTableCard>
+            </div>
+      </template>
       <template #footer>
-        <div class="dept-req-smart-footer">
-          <SpdButton label="取消" tone="neutral" :disabled="smartGenerating" @click="smartOpen = false"></SpdButton>
-          <SpdButton tone="primary" :disabled="smartLoading || smartGenerating || !smartRows.some(row => row.selected && Number(row.recommendedQty) > 0)" @click="generateSmartRequisitions">
+        <SpdButton label="取消" tone="neutral" :disabled="smartGenerating" @click="smartOpen = false"></SpdButton>
+        <SpdButton tone="primary" :disabled="smartLoading || smartGenerating || !smartRows.some(row => row.selected && Number(row.recommendedQty) > 0)" @click="generateSmartRequisitions">
           {{ smartGenerating ? '正在生成...' : '确认并生成申领单' }}
         </SpdButton>
-        </div>
       </template>
-    </ElDialog>
+    </BaseModal>
   </section>
 </template>
 
 <style scoped>
-.dept-req-new-dialog .dept-req-filterbar { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px 16px; }
-.dept-req-new-dialog .dept-req-filterbar-actions { grid-column:1 / -1; justify-content:flex-end; }
-.dept-req-new-dialog .dept-req-dialog-footer__actions { display:flex; justify-content:flex-end; gap:8px; }
+/* 新增申领弹窗：内容较多时优先占满可用高度，并让内容区自行滚动。 */
+:global(.base-modal:has(.dept-req-filterbar)) {
+  height: min(900px, calc(100vh - 32px));
+  max-height: calc(100vh - 32px);
+}
+:global(.base-modal:has(.dept-req-filterbar) > .base-modal__body) {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  height: auto !important;
+  overflow-y: auto !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 0 !important;
+  padding: 10px 16px 12px !important;
+}
+.base-modal:has(.dept-req-filterbar) .dept-req-filterbar-item > span {
+  margin-bottom: 3px;
+}
+.base-modal:has(.dept-req-filterbar) .dept-req-filterbar-item > .el-select,
+.base-modal:has(.dept-req-filterbar) .dept-req-filterbar-item > input {
+  height: var(--spd-p-field-height, 30px) !important;
+}
+.base-modal:has(.dept-req-filterbar) .dept-req-filterbar {
+  flex: 0 0 auto;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--spd-p-bg, #fff);
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px 12px;
+  align-items: end;
+}
+.base-modal:has(.dept-req-filterbar) .dept-req-filterbar-actions {
+  grid-column: 1 / -1;
+  justify-content: flex-end;
+}
+.dept-req-create-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--spd-p-border, #d5e0e5);
+  border-radius: 999px;
+  background: var(--spd-p-bg, #fff);
+  color: var(--spd-p-text-secondary, #4a5a66);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 900px) {
+  .base-modal:has(.dept-req-filterbar) .dept-req-filterbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .base-modal:has(.dept-req-filterbar) .dept-req-filterbar { grid-template-columns: minmax(0, 1fr); }
+}
 .dept-req-history-card :deep(.el-table__row) { height:56px; }
-@media(max-width:760px) { .dept-req-new-dialog .dept-req-filterbar { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 
 .dept-req-selected {
   margin: 0;
@@ -2010,7 +1897,7 @@ ref="deptReqSmartColSettingsPopRef"
   white-space: nowrap;
 }
 
-.dept-req-selected-list select {
+.dept-req-selected-list .el-select {
   padding: 4px 6px;
   color: var(--md-text, var(--spd-text-primary));
   background: var(--md-bg-card, var(--spd-p-bg));
@@ -2179,25 +2066,27 @@ ref="deptReqSmartColSettingsPopRef"
 }
 .dept-req-filterbar {
   flex: 0 0 auto;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 10px;
-  padding: 12px 22px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: end;
+  gap: 12px 16px;
+  padding: 0;
   background: var(--spd-p-bg);
-  border-bottom: 1px solid var(--spd-p-bg-muted);
+  border-bottom: 0;
 }
 
 .dept-req-filterbar-item {
-  display: inline-flex;
+  display: flex;
   flex-direction: column;
-  gap: 4px;
-  min-width: 110px;
-  flex: 1 1 110px;
-  max-width: 180px;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
 }
 
 .dept-req-filterbar-item > span {
+  min-height: 20px;
+  display: flex;
+  align-items: center;
   font-size: var(--spd-font-size-sm);
   color: var(--spd-p-text-muted);
   font-weight: 600;
@@ -2205,38 +2094,40 @@ ref="deptReqSmartColSettingsPopRef"
 }
 
 .dept-req-filterbar-item > input,
-.dept-req-filterbar-item > select {
-  height: 30px;
+.dept-req-filterbar-item > .el-select {
+  width: 100%;
+  height: var(--spd-p-field-height, 34px);
+  min-width: 0;
+  box-sizing: border-box;
   padding: 0 10px;
   font-size: var(--spd-font-size-base);
   /* 输入文字：深色（此前误用边框浅色作文字，几乎不可见） */
   color: var(--spd-p-text);
-  background: var(--spd-p-bg-muted);
-  border: 1px solid var(--spd-p-border);
-  border-radius: 5px;
+  background: var(--spd-p-bg);
+  border: 1px solid var(--spd-p-field-border, var(--spd-p-border));
+  border-radius: var(--spd-p-field-radius, 6px);
   transition: border-color 0.15s, background 0.15s;
-  min-width: 0;
 }
 
 .dept-req-filterbar-item > input:focus,
-.dept-req-filterbar-item > select:focus {
+.dept-req-filterbar-item > .el-select:focus {
   border-color: var(--spd-p-info);
   background: var(--spd-p-bg);
   outline: none;
 }
 
 .dept-req-filterbar-actions {
-  margin-left: auto;
+  grid-column: 1 / -1;
   display: inline-flex;
+  justify-content: flex-end;
   gap: 8px;
-  flex: 0 0 auto;
 }
 
 .dept-req-filterbar-actions .btn {
-  height: 30px;
+  height: var(--spd-p-control-height);
   padding: 0 12px;
   font-size: var(--spd-font-size-base);
-  border-radius: 5px;
+  border-radius: var(--spd-p-control-radius);
 }
 .dept-req-selected {
   flex: 0 0 auto;
@@ -2321,7 +2212,7 @@ ref="deptReqSmartColSettingsPopRef"
   color: var(--spd-p-text-muted);
 }
 
-.dept-req-selected-list label select {
+.dept-req-selected-list label .el-select {
   height: 26px;
   font-size: var(--spd-font-size-sm);
   border: 1px solid var(--spd-p-border);
@@ -2436,6 +2327,8 @@ ref="deptReqSmartColSettingsPopRef"
      4. 提示条由彩色块改为可扫读的单行提示
    ===================================================================== */
 .dept-req-page {
+  background: var(--spd-p-bg, #fff) !important;
+  background-image: none !important;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -2548,10 +2441,10 @@ ref="deptReqSmartColSettingsPopRef"
 .dept-req-table-wrap {
   min-width: 0;
   overflow: auto;
-  background: var(--md-bg-card, var(--spd-p-bg));
-  border: 1px solid var(--md-border, var(--spd-border-subtle));
-  border-radius: var(--md-radius-md, 10px);
-  box-shadow: var(--spd-p-shadow-1);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 /* ---------------------------------------------------------------------
@@ -2686,7 +2579,7 @@ ref="deptReqSmartColSettingsPopRef"
   font-size: var(--spd-font-size-sm);
 }
 
-.requisition-catalog-table select {
+.requisition-catalog-table .el-select {
   min-height: 30px;
   padding: 0 8px;
   color: var(--md-text, var(--spd-text-primary));
@@ -2745,19 +2638,32 @@ ref="deptReqSmartColSettingsPopRef"
   padding: 0 6px;
   border: 0;
   border-inline: 1px solid var(--md-border, var(--spd-border-subtle));
+  border-radius: 0;
+  background: var(--spd-p-field-bg, var(--spd-p-bg, #fff));
+  color: var(--spd-p-text, var(--spd-text-strong, #1f2d37));
   text-align: center;
+  font: inherit;
   font-size: var(--spd-font-size-base);
   font-variant-numeric: tabular-nums;
+  appearance: textfield;
 }
 
-/* ---------- 明细弹窗（标准 el-dialog） ----------
-   【标准化·重构】原来的 .dept-req-modal-backdrop / .dept-req-modal
-   （手写遮罩 + 手写卡片）已全部移除，弹窗改用标准 <el-dialog>：
-     - 外壳（宽度 / 居中 / 头 / 身 / 底）由**全局样式表**提供，
-       因为 el-dialog 默认 append-to-body，scoped 的 data-v 标记命中不到弹窗根节点；
-     - 这里只保留**写在模板里的元素**（带作用域标记，可以命中）的排版：
-       .dept-req-detail-body / .dept-req-detail-meta / .dept-req-detail-footer
-       与审批数量输入框。 */
+.qty-stepper input::-webkit-inner-spin-button,
+.qty-stepper input::-webkit-outer-spin-button {
+  margin: 0;
+  appearance: none;
+}
+
+.qty-stepper input:focus {
+  outline: 2px solid var(--spd-p-primary, var(--primary, #1f6f6d));
+  outline-offset: -2px;
+}
+
+/* ---------- 明细弹窗 ----------
+   明细弹窗外壳是本页手写的 .dept-req-modal-backdrop / .dept-req-modal（见模板），
+   这里只保留**写在模板里的元素**（带作用域标记，可以命中）的排版：
+   .dept-req-detail-body / .dept-req-detail-meta / .dept-req-detail-footer
+   与审批数量输入框。 */
 .dept-req-detail-body {
   display: flex;
   flex-direction: column;
@@ -2953,7 +2859,7 @@ ref="deptReqSmartColSettingsPopRef"
   gap: 8px;
 }
 
-.smart-toolbar select {
+.smart-toolbar .el-select {
   min-height: 30px;
   padding: 0 10px;
   border: 1px solid var(--spd-p-border);
@@ -3014,9 +2920,9 @@ ref="deptReqSmartColSettingsPopRef"
    新增申领弹窗（标准弹窗）
    ---------------------------------------------------------------------
    【为什么这里只剩「插槽内容」样式，弹窗本体样式在全局样式表】
-   <el-dialog> 默认 append-to-body，弹窗根节点被 teleport 到 <body>，
+   弹窗组件默认 append-to-body，弹窗根节点被 teleport 到 <body>，
    Vue 的 scoped 标记（data-v-xxx）**不会**加到子组件根节点上，
-   因此 `.dept-req-standard-dialog.el-dialog[data-v-xxx]` 永远匹配不到弹窗本体。
+   因此 `.dept-req-standard-dialog[data-v-xxx]` 永远匹配不到弹窗本体。
    弹窗本体（宽度 / 居中 / 头 / 身 / 底）统一放在全局样式表
    frontend/src/styles/supply-chain/department-requisition.css
    （由 styles/main.css 引入），按本页专有类名 .dept-req-standard-dialog 限定作用域。
@@ -3467,10 +3373,10 @@ ref="deptReqSmartColSettingsPopRef"
   min-height: 120px !important;
 }
 
-/* 目录块：flex-basis: 0，高度完全由弹窗主体的剩余空间决定。 */
-.dept-req-standard-dialog :deep(.dept-req-catalog) {
-  flex: 1 1 0;
-  min-height: 0 !important;
+/* 目录块：剩余高度不足时仍保留 300px，超出部分由弹窗主体统一滚动。 */
+.base-modal:has(.dept-req-filterbar) :deep(.dept-req-catalog) {
+  flex: 1 0 300px;
+  min-height: 300px;
 }
 
 .dept-req-catalog-body {
@@ -3492,4 +3398,167 @@ ref="deptReqSmartColSettingsPopRef"
    数字使用等宽字体，便于纵向比对。
    具体样式统一由 styles/list/unified-list.css 的 .ulc-number 提供，
    这里不再重复定义，避免各页面出现不同的对齐口径。 */
+/* dept req standard tail */
+.dept-req-page .dept-req-history-card > .spd-filter-bar { border: 1px solid var(--spd-p-border, #d5e0e5) !important; border-radius: 8px !important; background: var(--spd-p-bg, #fff) !important; box-shadow: none !important; }
+.dept-req-page .spd-filter-bar .el-select { border: 0 !important; box-shadow: none !important; background: transparent !important; }
+.dept-req-page .ulc-table-wrap { border: 0 !important; background: transparent !important; box-shadow: none !important; }
+.dept-req-page .md-table-toolbar-main { justify-content: flex-start; }
+.dept-req-page .el-input-number { width: 110px; }
+
+/* ===== 新增申领弹窗筛选区：去外边框 + 去灰底（纯白单边框输入） ===== */
+.dept-req-filterbar {
+  background: var(--spd-p-bg, #fff) !important;
+  border: 0 !important;
+  border-bottom: 0 !important;
+  box-shadow: none !important;
+  padding: 4px 0 8px !important;
+}
+.dept-req-filterbar-item > input {
+  background: var(--spd-p-bg, #fff) !important;
+}
+.dept-req-filterbar-item > .el-select {
+  border: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+.base-modal .dept-req-filterbar .el-select { border: 0 !important; box-shadow: none !important; background: transparent !important; }
+.base-modal .dept-req-filterbar .el-select__wrapper { background: var(--spd-p-bg, #fff) !important; }
+.base-modal .dept-req-selected { background: var(--spd-p-bg, #fff) !important; border: 0 !important; box-shadow: none !important; margin: 0 0 12px !important; padding: 0 !important; }
+.dept-req-catalog-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 0; padding: 0 0 6px; }
+:global(.base-modal:has(.dept-req-filterbar) .el-table.dept-req-catalog-table .el-table__cell) {
+  padding-top: 4px !important;
+  padding-bottom: 4px !important;
+}
+:global(.base-modal:has(.dept-req-filterbar) .el-table.dept-req-catalog-table .cell) {
+  line-height: 1.3;
+}
+:global(.base-modal:has(.dept-req-filterbar) .el-table.dept-req-catalog-table .cell .qty-hint) {
+  display: block;
+  color: var(--spd-text-muted, #6b7c88);
+  font-size: var(--spd-font-size-xs, 12px);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+:global(.base-modal:has(.dept-req-filterbar) .el-table.dept-req-catalog-table .cell .ulc-cell-stack small) {
+  display: block;
+  margin-top: 2px;
+  color: var(--spd-text-muted, #6b7c88);
+  font-size: var(--spd-font-size-xs, 12px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:global(.base-modal:has(.dept-req-filterbar) .el-table.dept-req-catalog-table .cell .ulc-cell-stack strong) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:global(.base-modal:has(.dept-req-filterbar) .el-table.dept-req-catalog-table .cell .dept-req-available) {
+  color: var(--spd-text-secondary, #4a5a66);
+  font-weight: 600;
+}
+:global(.base-modal:has(.dept-req-filterbar) .el-table.dept-req-catalog-table .cell .spd-btn) {
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: nowrap;
+}
+:global(.base-modal:has(.dept-req-filterbar) .el-table.dept-req-catalog-table .cell .spd-btn__label) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:global(.base-modal:has(.dept-req-filterbar) .el-table.dept-req-catalog-table .cell .qty-stepper) {
+  grid-template-columns: 28px 100px 28px;
+}
+:global(.base-modal:has(.dept-req-filterbar) .el-table.dept-req-catalog-table .cell .qty-stepper input) {
+  width: 100px;
+}
+.dept-req-product-detail {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.dept-req-product-detail section {
+  padding: 14px 16px;
+  background: var(--spd-p-bg-muted, #f7f9fa);
+  border: 1px solid var(--spd-p-border-subtle, #dbe4e9);
+  border-radius: 8px;
+}
+.dept-req-product-detail h4 {
+  margin: 0 0 12px;
+  padding-left: 8px;
+  border-left: 3px solid var(--primary, #1f6f6d);
+  color: var(--spd-text-strong, #1f2d37);
+  font-size: var(--spd-font-size-base, 14px);
+  font-weight: 600;
+}
+.dept-req-product-detail dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px 12px;
+  margin: 0;
+}
+.dept-req-product-detail dl > div {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+  min-width: 0;
+}
+.dept-req-product-detail dt {
+  color: var(--spd-text-muted, #6b7c88);
+  font-size: var(--spd-font-size-sm, 13px);
+}
+.dept-req-product-detail dd {
+  margin: 0;
+  color: var(--spd-text, #24333d);
+  font-size: var(--spd-font-size-sm, 13px);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .dept-req-product-detail { grid-template-columns: minmax(0, 1fr); }
+}
+:global(.base-modal:has(.dept-req-filterbar) .el-table.dept-req-catalog-table .cell .ulc-joined) {
+  white-space: nowrap;
+}
+.dept-req-empty-notice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--spd-p-warning-border, var(--spd-p-border));
+  border-radius: var(--spd-p-radius-md, 8px);
+  background: var(--spd-p-warning-bg, var(--spd-p-bg-muted));
+  color: var(--spd-p-text-secondary, var(--spd-p-text-muted));
+  font-size: var(--spd-font-size-sm);
+  line-height: var(--spd-lh-base, 1.5);
+  text-align: center;
+}
+.dept-req-empty-notice span {
+  flex: 0 0 auto;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--spd-p-warning, var(--spd-p-info));
+  color: var(--spd-p-bg, #fff);
+  font-weight: 600;
+}
+/* ===== 智能补货分析弹窗工具栏：去灰底、去外边框，el-select 只保留内层单边框 ===== */
+.smart-toolbar {
+  background: var(--spd-p-bg, #fff) !important;
+  border-bottom: 0 !important;
+  padding: 4px 0 12px !important;
+}
+.smart-toolbar .el-select {
+  border: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding: 0 !important;
+  min-height: auto !important;
+}
+.smart-toolbar .el-select__wrapper {
+  background: var(--spd-p-bg, #fff) !important;
+}
+
 </style>

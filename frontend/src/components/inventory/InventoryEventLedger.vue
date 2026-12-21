@@ -3,7 +3,8 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElDrawer } from 'element-plus/es/components/drawer/index.mjs'
 import 'element-plus/theme-chalk/el-drawer.css'
 import { useRouter } from 'vue-router'
-import { ChevronDown, Columns3, Eye, Search, SlidersHorizontal } from '@lucide/vue'
+import { Columns3, Eye, Search } from '@lucide/vue'
+import SpdFilterBar from '../common/SpdFilterBar.vue'
 import MdPageHeader from '../master-data/MdPageHeader.vue'
 import MdDataTableCard from '../master-data/MdDataTableCard.vue'
 import MdPagination from '../master-data/MdPagination.vue'
@@ -265,7 +266,15 @@ onMounted(async () => {
     <StatusMessage v-if="error" :message="error" tone="error" />
 
     <section class="hospital-catalog-panel ledger-panel">
-      <form class="ledger-filter" role="search" @submit.prevent="search">
+      <SpdFilterBar
+        class="ledger-filter-bar"
+        collapsible
+        :expanded="advancedOpen"
+        :loading="loading"
+        @submit="search"
+        @reset="reset"
+        @toggle="(v: boolean) => { advancedOpen = v }"
+      >
         <label><span>开始日期</span>
           <el-date-picker
             v-model="query.startTime"
@@ -275,6 +284,7 @@ onMounted(async () => {
             placeholder="开始日期"
             clearable
             class="ledger-date-picker"
+            popper-class="spd-select-popper"
             :disabled-date="disableAfterEnd"
           />
         </label>
@@ -287,22 +297,14 @@ onMounted(async () => {
             placeholder="结束日期"
             clearable
             class="ledger-date-picker"
+            popper-class="spd-select-popper"
             :disabled-date="disableBeforeStart"
           />
         </label>
-        <label><span>交易类型</span><select v-model="query.transactionTypeCode" class="md-select"><option value="">全部类型</option><option v-for="type in types" :key="type.code" :value="type.code">{{ type.label }}</option></select></label>
+        <label><span>交易类型</span><el-select v-model="query.transactionTypeCode" popper-class="spd-select-popper" placeholder="全部类型" clearable><el-option label="全部类型" value="" /><el-option v-for="type in types" :key="type.code" :label="type.label" :value="type.code" /></el-select></label>
         <label><span>库房</span><input v-model.trim="query.warehouseName" class="md-input" placeholder="库房名称" /></label>
         <label><span>商品</span><input v-model.trim="query.productName" class="md-input" placeholder="商品名称" /></label>
-        <div class="ledger-filter-actions">
-          <SpdButton label="查询" tone="primary" type="submit" :disabled="loading">
-          <template #icon><Search :size="15" /></template>
-        </SpdButton>
-          <SpdButton label="重置" tone="neutral" @click="reset"></SpdButton>
-          <SpdButton label="高级筛选" class="advanced-toggle" :class="{ active: advancedOpen || hasAdvancedFilter }" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
-          <template #icon><SlidersHorizontal :size="15" /></template>
-        </SpdButton>
-        </div>
-        <div v-if="advancedOpen" class="advanced-filters">
+        <template v-if="advancedOpen">
           <label><span>科室</span><input v-model.trim="query.deptName" class="md-input" placeholder="科室名称" /></label>
           <label><span>商品编码</span><input v-model.trim="query.productCode" class="md-input" placeholder="商品编码" /></label>
           <label><span>系统批次</span><input v-model.trim="query.batchNo" class="md-input" placeholder="系统批次号" /></label>
@@ -310,19 +312,8 @@ onMounted(async () => {
           <label><span>厂家</span><input v-model.trim="query.manufacturerName" class="md-input" placeholder="生产厂家" /></label>
           <label><span>供应商</span><input v-model.trim="query.supplierName" class="md-input" placeholder="供应商" /></label>
           <label><span>来源单据</span><input v-model.trim="query.sourceBizNo" class="md-input" placeholder="来源单号" /></label>
-        </div>
-      </form>
-
-      <div v-if="summary" class="ledger-summary" aria-label="当前筛选汇总">
-        <span>入库 <strong>{{ number(summary.inboundQty, 4) }}</strong></span>
-        <span>出库 <strong>{{ number(summary.outboundQty, 4) }}</strong></span>
-        <span>净变动 <strong>{{ signed(summary.netQty) }}</strong></span>
-        <span>交易金额 <strong>¥ {{ number(summary.movementAmount) }}</strong></span>
-        <span>调价价值变化 <strong>¥ {{ signed(summary.valuationChange) }}</strong></span>
-      </div>
-
-      <SectionTitle title="流水明细" :level="3"><span class="muted-hint">共 {{ total }} 条事件</span></SectionTitle>
-      <StatusMessage v-if="loading" message="正在加载库存交易流水..." tone="info" />
+        </template>
+      </SpdFilterBar>
 
       <MdDataTableCard class="ledger-table-card">
         <template #toolbar>
@@ -347,10 +338,6 @@ ref="ledgerColSettingsPopRef"
           />
           </div>
         </template>
-        <template #meta-extra>
-          <span class="md-chip primary">共 {{ total }} 条</span>
-        </template>
-
         <div class="ulc-table-wrap">
           <el-table
             ref="ledgerTableRef"
@@ -506,7 +493,7 @@ ref="ledgerColSettingsPopRef"
               </template>
               <template #default="{ row }">
                 <div class="ulc-actions ledger-actions">
-                  <button class="ulc-action" type="button" @click="openDetail(row)">
+                  <button class="ulc-action is-info" type="button" @click="openDetail(row)">
                     <Eye :size="15" />详情
                   </button>
                 </div>
@@ -529,23 +516,78 @@ ref="ledgerColSettingsPopRef"
       </MdDataTableCard>
     </section>
 
-    <el-drawer v-model="detailOpen" title="库存流水详情" size="min(720px, 92vw)" destroy-on-close>
+    <el-drawer v-model="detailOpen" title="库存流水详情" size="min(720px, 92vw)" destroy-on-close class="ledger-detail-drawer">
       <StatusMessage v-if="detailLoading" message="正在加载流水详情..." tone="info" />
       <div v-else-if="detail" class="ledger-detail">
-        <div class="detail-grid">
-          <div><span>事件号</span><strong>{{ detail.eventNo }}</strong></div><div><span>交易类型</span><strong>{{ detail.transactionTypeName }}</strong></div>
-          <div><span>科室</span><strong>{{ detail.deptName || '无科室归属' }}</strong></div><div><span>库房</span><strong>{{ detail.warehouseName }}</strong></div>
-          <div><span>商品</span><strong>{{ detail.productName }}（{{ detail.productCode }}）</strong></div><div><span>规格 / 单位</span><strong>{{ detail.specModel || '-' }} / {{ detail.unit || '-' }}</strong></div>
-          <div><span>系统批次 / 生产批号</span><strong>{{ detail.batchNo || '-' }} / {{ detail.productionBatchNo || '-' }}</strong></div><div><span>注册证号</span><strong>{{ detail.registrationNo || '-' }}</strong></div>
-          <div><span>厂家</span><strong>{{ detail.manufacturerName || '-' }}</strong></div><div><span>供应商</span><strong>{{ detail.supplierName || '-' }}</strong></div>
-          <div><span>事件价格 / 金额</span><strong>¥ {{ number(detail.unitPrice) }} / ¥ {{ number(detail.amount) }}</strong></div><div><span>发生时间</span><strong>{{ detail.eventTime }}</strong></div>
-          <div v-if="detail.eventCategory === 'valuation'"><span>调价前 / 调价后</span><strong>¥ {{ number(detail.oldUnitPrice) }} → ¥ {{ number(detail.newUnitPrice) }}</strong></div><div v-if="detail.eventCategory === 'valuation'"><span>影响数量 / 价值变化</span><strong>{{ number(detail.affectedQty, 4) }} / ¥ {{ signed(detail.valueChange) }}</strong></div>
-          <div><span>来源单据</span><strong><button v-if="detail.sourceBizNo && canOpenSource(detail)" class="source-link" type="button" @click="openSource(detail)">{{ detail.sourceBizNo }}</button><template v-else>{{ detail.sourceBizNo || '-' }}</template></strong></div><div><span>快照来源</span><strong>{{ detail.snapshotOrigin === 'captured' ? '事件发生时固化' : '历史迁移补录' }}</strong></div>
+        <div class="ledger-detail-hero">
+          <div class="ledger-detail-hero__main">
+            <span class="ledger-detail-hero__no">{{ detail.eventNo }}</span>
+            <span class="event-type-chip" :class="detail.eventCategory">{{ detail.transactionTypeName }}</span>
+          </div>
+          <div class="ledger-detail-hero__nums">
+            <div class="ledger-detail-hero__num">
+              <span>数量变动</span>
+              <strong :class="{ 'qty-out': Number(detail.qtyChange) < 0 }">{{ detail.eventCategory === 'valuation' ? '0.0000' : signed(detail.qtyChange) }}</strong>
+            </div>
+            <div class="ledger-detail-hero__num">
+              <span>{{ detail.eventCategory === 'valuation' ? '价值变化' : '金额' }}</span>
+              <strong>¥ {{ number(detail.eventCategory === 'valuation' ? detail.valueChange : detail.amount) }}</strong>
+            </div>
+            <div class="ledger-detail-hero__num">
+              <span>结存</span>
+              <strong>{{ number(detail.qtyAfter, 4) }}</strong>
+            </div>
+          </div>
+          <div class="ledger-detail-hero__time">{{ detail.eventTime }}</div>
         </div>
-        <SectionTitle title="追溯对象" :level="3" />
-        <div v-if="detail.traceCodes?.length" class="trace-list"><div v-for="trace in detail.traceCodes" :key="trace.traceCodeId"><strong>{{ trace.packageLabelNo || trace.udiCode || trace.uniqueCode || trace.traceCodeId }}</strong><span>{{ trace.traceType }} · 数量 {{ trace.linkedQuantity }}</span></div></div>
-        <EmptyState v-else message="该事件未关联唯一码或定数包标签" align="left" />
-        <SectionTitle title="备注" :level="3" /><p class="detail-remark">{{ detailRemark || '无' }}</p>
+
+        <section class="ledger-detail-section">
+          <h4>商品信息</h4>
+          <dl class="ledger-detail-list">
+            <div><dt>商品</dt><dd>{{ detail.productName }}（{{ detail.productCode }}）</dd></div>
+            <div><dt>规格 / 单位</dt><dd>{{ detail.specModel || '-' }} / {{ detail.unit || '-' }}</dd></div>
+            <div><dt>厂家</dt><dd>{{ detail.manufacturerName || '-' }}</dd></div>
+            <div><dt>供应商</dt><dd>{{ detail.supplierName || '-' }}</dd></div>
+            <div><dt>注册证号</dt><dd>{{ detail.registrationNo || '-' }}</dd></div>
+            <div><dt>事件单价</dt><dd>¥ {{ number(detail.unitPrice) }}</dd></div>
+          </dl>
+        </section>
+
+        <section class="ledger-detail-section">
+          <h4>批次与归属</h4>
+          <dl class="ledger-detail-list">
+            <div><dt>科室</dt><dd>{{ detail.deptName || '无科室归属' }}</dd></div>
+            <div><dt>库房</dt><dd>{{ detail.warehouseName }}</dd></div>
+            <div><dt>系统批次</dt><dd>{{ detail.batchNo || '-' }}</dd></div>
+            <div><dt>生产批号</dt><dd>{{ detail.productionBatchNo || '-' }}</dd></div>
+            <template v-if="detail.eventCategory === 'valuation'">
+              <div><dt>调价前 / 后</dt><dd>¥ {{ number(detail.oldUnitPrice) }} → ¥ {{ number(detail.newUnitPrice) }}</dd></div>
+              <div><dt>影响数量</dt><dd>{{ number(detail.affectedQty, 4) }}</dd></div>
+            </template>
+          </dl>
+        </section>
+
+        <section class="ledger-detail-section">
+          <h4>来源</h4>
+          <dl class="ledger-detail-list">
+            <div>
+              <dt>来源单据</dt>
+              <dd><button v-if="detail.sourceBizNo && canOpenSource(detail)" class="source-link" type="button" @click="openSource(detail)">{{ detail.sourceBizNo }}</button><template v-else>{{ detail.sourceBizNo || '-' }}</template></dd>
+            </div>
+            <div><dt>快照来源</dt><dd>{{ detail.snapshotOrigin === 'captured' ? '事件发生时固化' : '历史迁移补录' }}</dd></div>
+          </dl>
+        </section>
+
+        <section class="ledger-detail-section">
+          <h4>追溯对象</h4>
+          <div v-if="detail.traceCodes?.length" class="trace-list"><div v-for="trace in detail.traceCodes" :key="trace.traceCodeId"><strong>{{ trace.packageLabelNo || trace.udiCode || trace.uniqueCode || trace.traceCodeId }}</strong><span>{{ trace.traceType }} · 数量 {{ trace.linkedQuantity }}</span></div></div>
+          <EmptyState v-else message="该事件未关联唯一码或定数包标签" align="left" />
+        </section>
+
+        <section v-if="detailRemark" class="ledger-detail-section">
+          <h4>备注</h4>
+          <p class="detail-remark">{{ detailRemark }}</p>
+        </section>
       </div>
     </el-drawer>
   </section>
@@ -575,7 +617,9 @@ ref="ledgerColSettingsPopRef"
   flex-direction: column;
   gap: 14px;
   min-width: 0;
-  padding: 0 20px;
+  padding: 0 20px 20px;
+  background: var(--spd-p-bg) !important;
+  background-image: none !important;
 }
 
 /* ---------- 面板卡片 ---------- */
@@ -584,11 +628,12 @@ ref="ledgerColSettingsPopRef"
   flex-direction: column;
   gap: 12px;
   min-width: 0;
-  padding: 14px 16px 16px;
-  background: var(--md-bg-card, var(--spd-p-bg));
-  border: 1px solid var(--md-border, var(--spd-border-subtle));
-  border-radius: var(--md-radius-md, 10px);
-  box-shadow: var(--spd-p-shadow-1);
+  padding: 0;
+  background: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
 }
 
 /* 表格卡片与外层面板之间留出呼吸感 */
@@ -603,130 +648,32 @@ ref="ledgerColSettingsPopRef"
   min-width: 0;
 }
 
-/* ---------- 查询区 ---------- */
-.ledger-filter {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(150px, 1fr));
-  gap: 10px 14px;
-  align-items: end;
-  padding: 12px;
-  background: var(--md-bg-muted, var(--spd-bg-page));
-  border: 1px solid var(--md-border-soft, var(--spd-border-subtle));
-  border-radius: var(--md-radius, 6px);
+/* ---------- 查询区（医院目录标准：SpdFilterBar 白底、控件单边框） ---------- */
+.inventory-ledger-page .ledger-filter-bar {
+  background: var(--spd-p-bg) !important;
 }
 
-.ledger-filter label,
-.advanced-filters label {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-
-.ledger-filter label > span,
-.advanced-filters label > span {
-  color: var(--md-text-secondary, var(--spd-text-secondary));
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-  line-height: var(--spd-lh-tight);
-}
-
-.ledger-filter .md-input,
-.ledger-filter .md-select,
-.advanced-filters .md-input {
-  min-height: 30px;
-  font-size: var(--spd-font-size-base);
-}
-
-/* ---------- 日期选择器（Element Plus 中文日期选择器） ----------
-   el-date-picker 的外壳是 .el-input__wrapper，共享样式表
-   styles/components/spd-input.css 已经把它的高度 / 圆角 / 边框 / 字号
-   统一到字段令牌（34px / --spd-p-field-radius / 1px 内阴影环 / 基础字号），
-   这里只做两件事：
-     1) 让选择器撑满栅格列宽（否则它是 inline-block，宽度不跟着 label 走）；
-     2) 去掉 EP 默认的「内层 input 再画一层框」的可能，宽度 100% 由外层 wrapper 承担。
-   三套配色方案（标准白 / 静墨宣纸 / 暗夜黑）都走同一批令牌，无需额外适配。 */
-.ledger-filter .ledger-date-picker {
+.ledger-filter-bar .el-select {
   width: 100%;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
 }
 
-.ledger-filter .ledger-date-picker .el-input__wrapper {
-  width: 100%;
+.ledger-filter-bar .el-select__wrapper {
+  height: var(--spd-p-field-height) !important;
+  min-height: var(--spd-p-field-height) !important;
+  max-height: var(--spd-p-field-height) !important;
 }
 
-.ledger-filter-actions {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
+.ledger-filter-bar .el-date-picker {
+  width: 100% !important;
+  min-width: 0 !important;
 }
 
-.ledger-filter-actions .md-btn {
-  min-height: 30px;
-  padding: 0 12px;
-  font-size: var(--spd-font-size-base);
-}
-
-.ledger-filter-actions .md-btn svg {
-  width: 15px;
-  height: 15px;
-  flex-shrink: 0;
-}
-
-.advanced-toggle {
-  position: relative;
-}
-
-/* 高级筛选启用态：用主色令牌，不再使用硬编码蓝 */
-.advanced-toggle.active {
-  border-color: var(--md-primary, var(--spd-primary));
-  color: var(--md-primary, var(--spd-primary));
-  background: var(--md-primary-soft, var(--spd-primary-bg));
-}
-
-.filter-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--md-primary, var(--spd-primary));
-}
-
-.advanced-filters {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(150px, 1fr));
-  gap: 10px 14px;
-  padding: 12px;
-  background: var(--md-bg-card, var(--spd-p-bg));
-  border: 1px solid var(--md-border-soft, var(--spd-border-subtle));
-  border-radius: var(--md-radius, 6px);
-}
-
-/* ---------- 汇总条 ---------- */
-.ledger-summary {
-  display: flex;
-  gap: 8px 22px;
-  flex-wrap: wrap;
-  align-items: center;
-  padding: 9px 12px;
-  border: 1px solid var(--md-border-soft, var(--spd-border-subtle));
-  border-left: 3px solid var(--md-primary, var(--spd-primary));
-  border-radius: var(--md-radius, 6px);
-  background: var(--md-bg-muted, var(--spd-bg-page));
-  color: var(--md-text-secondary, var(--spd-text-secondary));
-  font-size: var(--spd-font-size-sm);
-}
-
-.ledger-summary strong {
-  margin-left: 5px;
-  color: var(--md-text-heading, var(--spd-text-heading));
-  font-family: var(--spd-font-family-mono);
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-}
-
-.muted-hint {
-  color: var(--md-text-muted, var(--spd-text-tertiary));
-  font-size: var(--spd-font-size-sm);
+.ledger-filter-bar .el-date-picker .el-input__wrapper {
+  height: var(--spd-p-field-height) !important;
+  min-height: var(--spd-p-field-height) !important;
 }
 
 /* ---------- 表格 ----------
@@ -824,38 +771,112 @@ ref="ledgerColSettingsPopRef"
 
 /* ---------- 详情抽屉 ---------- */
 .ledger-detail {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 18px;
 }
 
-.detail-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  border-top: 1px solid var(--md-border-soft, var(--spd-p-text));
-  border-left: 1px solid var(--md-border-soft, var(--spd-p-text));
-  border-radius: var(--md-radius, 6px);
-  overflow: hidden;
+.ledger-detail-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--spd-p-border-subtle);
+  border-radius: 8px;
+  background: var(--spd-p-bg-subtle, var(--spd-p-bg-muted));
 }
 
-.detail-grid > div {
-  display: grid;
-  gap: 5px;
-  padding: 11px;
-  border-right: 1px solid var(--md-border-soft, var(--spd-p-text));
-  border-bottom: 1px solid var(--md-border-soft, var(--spd-p-text));
+.ledger-detail-hero__main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
-.detail-grid span,
-.trace-list span {
-  color: var(--md-text-muted, var(--spd-text-tertiary));
+.ledger-detail-hero__no {
+  color: var(--spd-p-text-strong);
+  font-family: var(--spd-font-family-mono);
+  font-size: var(--spd-font-size-base);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.ledger-detail-hero__nums {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ledger-detail-hero__num {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.ledger-detail-hero__num span {
+  color: var(--spd-p-text-muted);
   font-size: var(--spd-font-size-sm);
 }
 
-.detail-grid strong {
-  color: var(--md-text-heading, var(--spd-text-heading));
+.ledger-detail-hero__num strong {
+  color: var(--spd-p-text-strong);
+  font-family: var(--spd-font-family-mono);
+  font-variant-numeric: tabular-nums;
+  /* 数值强调：--spd-font-size-md（跟随三档字号） */
+  font-size: var(--spd-font-size-md);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.ledger-detail-hero__time {
+  color: var(--spd-p-text-muted);
+  font-size: var(--spd-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.ledger-detail-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ledger-detail-section h4 {
+  margin: 0;
+  color: var(--spd-p-text-strong);
   font-size: var(--spd-font-size-base);
-  font-weight: 600;
-  word-break: break-all;
+  font-weight: 700;
+}
+
+.ledger-detail-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  border-top: 1px solid var(--spd-p-border-subtle);
+}
+
+.ledger-detail-list > div {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 12px;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--spd-p-border-subtle);
+}
+
+.ledger-detail-list dt {
+  color: var(--spd-p-text-muted);
+  font-size: var(--spd-font-size-sm);
+  line-height: 1.5;
+}
+
+.ledger-detail-list dd {
+  margin: 0;
+  color: var(--spd-p-text-strong);
+  font-size: var(--spd-font-size-base);
+  font-weight: 500;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 .source-link {
@@ -882,36 +903,38 @@ ref="ledgerColSettingsPopRef"
   justify-content: space-between;
   gap: 16px;
   padding: 10px 12px;
-  border: 1px solid var(--md-border-soft, var(--spd-p-text));
-  border-radius: var(--md-radius, 6px);
+  border: 1px solid var(--spd-p-border-subtle);
+  border-radius: 6px;
+  background: var(--spd-p-bg);
 }
 
 .trace-list strong {
   font-family: var(--spd-font-family-mono);
   font-size: var(--spd-font-size-sm);
-  color: var(--md-text-heading, var(--spd-text-heading));
+  color: var(--spd-p-text-strong);
+  overflow-wrap: anywhere;
+}
+
+.trace-list span {
+  color: var(--spd-p-text-muted);
+  font-size: var(--spd-font-size-sm);
+  white-space: nowrap;
 }
 
 .detail-remark {
   margin: 0;
   padding: 10px 12px;
-  background: var(--md-bg-muted, var(--spd-bg-page));
-  border-radius: var(--md-radius, 6px);
-  color: var(--md-text, var(--spd-text-primary));
+  background: var(--spd-p-bg-subtle, var(--spd-p-bg-muted));
+  border-radius: 6px;
+  color: var(--spd-p-text-strong);
   font-size: var(--spd-font-size-base);
+  line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
 /* ---------- 响应式 ---------- */
 @media (max-width: 1280px) {
-  .ledger-filter {
-    grid-template-columns: repeat(3, minmax(150px, 1fr));
-  }
-
-  .advanced-filters {
-    grid-template-columns: repeat(3, minmax(150px, 1fr));
-  }
 }
 
 @media (max-width: 760px) {
@@ -919,19 +942,13 @@ ref="ledgerColSettingsPopRef"
     padding: 12px 12px 20px;
   }
 
-  .ledger-filter,
-  .advanced-filters,
-  .detail-grid {
+  .ledger-detail-hero__nums {
     grid-template-columns: 1fr;
   }
 
-  .ledger-filter-actions {
-    grid-column: 1;
-  }
-
-  .ledger-summary {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
+  .ledger-detail-list > div {
+    grid-template-columns: 1fr;
+    gap: 2px;
   }
 }
 </style>

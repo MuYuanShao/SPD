@@ -6,8 +6,7 @@ const fields = defineModel<Record<string, string | null> | undefined>()
 defineProps<{ readonly?: boolean }>()
 const labelPrefix = useId()
 
-function update(key: string, event: Event) {
-  const value = (event.target as HTMLInputElement | HTMLSelectElement).value
+function update(key: string, value: string) {
   fields.value = { ...fields.value, [key]: value }
 }
 </script>
@@ -20,12 +19,13 @@ function update(key: string, event: Event) {
       <label v-for="field in group.fields" :key="field.key">
         <span :id="`${labelPrefix}-${field.key}`">{{ field.label }}</span>
         <span v-if="readonly" class="catalog-additional-value">{{ displayCatalogAdditionalField(fields, field.key, field.type) }}</span>
-        <select v-else-if="field.type === 'b'" :aria-labelledby="`${labelPrefix}-${field.key}`"
-          :value="fields?.[field.key] ?? ''" @change="update(field.key, $event)">
-          <option value="">未填写</option>
-          <option value="true">是</option>
-          <option value="false">否</option>
-        </select>
+        <el-select v-else-if="field.type === 'b'" :aria-labelledby="`${labelPrefix}-${field.key}`"
+          :model-value="fields?.[field.key] ?? ''" popper-class="spd-select-popper"
+          @change="(value: string) => update(field.key, value)">
+          <el-option label="未填写" value="" />
+          <el-option label="是" value="true" />
+          <el-option label="否" value="false" />
+        </el-select>
         <input
           v-else
           :value="fields?.[field.key] ?? ''"
@@ -34,7 +34,7 @@ function update(key: string, event: Event) {
           :min="field.type === 'text' ? undefined : 0"
           :max="field.type === 'p' ? 100 : undefined"
           :step="field.type === 'text' ? undefined : 0.0001"
-          @input="update(field.key, $event)"
+          @input="update(field.key, ($event.target as HTMLInputElement).value)"
         />
       </label>
     </fieldset>

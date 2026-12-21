@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Building2, Layers3, Save, Search, X } from '@lucide/vue'
+import { Building2, Layers3, Save, Search } from '@lucide/vue'
+import BaseModal from '../common/BaseModal.vue'
 import type {
   DepartmentWarehouseCatalogBatchPayload,
   DepartmentWarehouseRelation
@@ -83,24 +84,15 @@ function toggleAllFiltered() {
 </script>
 
 <template>
-  <div
-    v-if="open"
-    class="attachment-preview-mask"
-    @click.self="!saving && emit('close')"
-    @keydown.esc="!saving && emit('close')"
+  <BaseModal
+    :open="open"
+    size="xl"
+    title="批量目录维护"
+    subtitle="科室库房目录"
+    body-flex
+    @close="!saving && emit('close')"
   >
-    <section class="batch-catalog-dialog" role="dialog" aria-modal="true" aria-labelledby="batch-catalog-title" aria-describedby="batch-catalog-description">
-      <header class="batch-catalog-header">
-        <div>
-          <p class="batch-catalog-kicker"><Layers3 :size="15" /> 科室库房目录</p>
-          <h3 id="batch-catalog-title">批量目录维护</h3>
-          <span id="batch-catalog-description">为一个科室库房一次维护多种可申领商品</span>
-        </div>
-        <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" :disabled="saving" @click="emit('close')">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-      </header>
-
+    <template #body>
       <form class="batch-catalog-form" @submit.prevent="emit('save')">
         <div class="batch-catalog-fields">
           <div class="batch-catalog-scope-heading">
@@ -139,25 +131,24 @@ function toggleAllFiltered() {
 
           <label>
             <span>关联库房 *</span>
-            <select
+            <el-select
               v-model="form.warehouseName"
-              required
+              placeholder="请选择关联库房"
               :disabled="saving || !form.deptName"
+              clearable
+              popper-class="spd-select-popper"
               @change="emit('changeWarehouse', form.warehouseName)"
             >
-              <option value="">请选择关联库房</option>
-              <option v-for="warehouse in warehouses" :key="warehouse.code" :value="warehouse.name">
-                {{ warehouse.name }}
-              </option>
-            </select>
+              <el-option v-for="warehouse in warehouses" :key="warehouse.code" :label="warehouse.name" :value="warehouse.name" />
+            </el-select>
           </label>
 
           <label>
             <span>目录状态</span>
-            <select v-model.number="form.status" :disabled="saving">
-              <option :value="1">启用</option>
-              <option :value="0">停用</option>
-            </select>
+            <el-select v-model.number="form.status" :disabled="saving" popper-class="spd-select-popper">
+              <el-option label="启用" :value="1" />
+              <el-option label="停用" :value="0" />
+            </el-select>
           </label>
         </div>
 
@@ -215,104 +206,36 @@ function toggleAllFiltered() {
           </div>
           <p class="product-hint">已存在目录会更新状态，已删除目录会恢复；单次最多维护 500 项。</p>
         </section>
-
-        <div class="batch-catalog-actions">
-          <SpdButton label="取消" :disabled="saving" @click="emit('close')"></SpdButton>
-          <SpdButton tone="primary" type="submit" :disabled="saving || !form.productCodes.length">
-          <template #icon><Save :size="16" /></template>
-          {{ saving ? '正在保存...' : `保存 ${form.productCodes.length} 项目录` }}
-        </SpdButton>
-        </div>
       </form>
-    </section>
-  </div>
+    </template>
+
+    <template #footer>
+      <SpdButton label="取消" :disabled="saving" @click="emit('close')"></SpdButton>
+      <SpdButton tone="primary" type="button" :disabled="saving || !form.productCodes.length" @click="emit('save')">
+        <template #icon><Save :size="16" /></template>
+        {{ saving ? '正在保存...' : `保存 ${form.productCodes.length} 项目录` }}
+      </SpdButton>
+    </template>
+  </BaseModal>
 </template>
 
 <style scoped>
-.batch-catalog-dialog {
+.batch-catalog-form {
   --bcd-primary: var(--spd-primary, var(--spd-p-primary));
   --bcd-primary-dark: var(--spd-primary-dark, var(--spd-p-primary-strong));
   --bcd-primary-soft: color-mix(in srgb, var(--bcd-primary) 8%, var(--spd-p-bg));
   --bcd-primary-border: color-mix(in srgb, var(--bcd-primary) 26%, var(--spd-p-bg));
   --bcd-text: var(--spd-p-text);
   --bcd-muted: var(--spd-p-info-text);
-  width: min(960px, calc(100vw - 32px));
-  max-height: calc(100vh - 48px);
-  overflow: auto;
-  background: var(--spd-p-bg);
-  border: 1px solid var(--bcd-primary-border);
-  border-radius: 10px;
-  box-shadow: var(--spd-p-shadow-dialog);
-}
-.batch-catalog-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 18px 22px;
-  color: var(--spd-p-bg);
-  background: linear-gradient(
-    135deg,
-    var(--bcd-primary) 0%,
-    var(--bcd-primary-dark) 100%
-  );
-  border-bottom: 1px solid var(--bcd-primary-border);
-}
-
-.batch-catalog-header p,
-.batch-catalog-header h3 {
-  margin: 0;
-}
-
-.batch-catalog-header p {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 6px;
-  padding: 2px 10px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--spd-p-bg) 18%, transparent);
-  color: var(--spd-p-bg);
-  /* 与 .catalog-dialog-kicker 统一：--spd-font-size-sm + 字重 800 */
-  font-size: var(--spd-font-size-sm);
-  font-weight: 800;
-}
-
-.batch-catalog-header h3 {
-  color: var(--spd-p-bg);
-  font-size: var(--spd-font-size-2xl);
-  font-weight: 700;
-  letter-spacing: 0.3px;
-}
-
-.batch-catalog-header span {
-  display: block;
-  margin-top: 6px;
-  color: color-mix(in srgb, var(--spd-p-bg) 88%, transparent);
-  font-size: var(--spd-font-size-sm);
-}
-.batch-catalog-header .btn-icon {
-  background: color-mix(in srgb, var(--spd-p-bg) 16%, transparent);
-  color: var(--spd-p-bg);
-  border-color: color-mix(in srgb, var(--spd-p-bg) 24%, transparent);
-}
-
-.batch-catalog-header .btn-icon:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--spd-p-bg) 28%, transparent);
-  color: var(--spd-p-bg);
-}
-
-.batch-catalog-form {
-  padding: 20px 22px;
 }
 .batch-catalog-fields {
   display: grid;
   grid-template-columns: 1.2fr 1.2fr 0.7fr;
   gap: 14px;
   padding: 16px;
-  border: 1px solid var(--bcd-primary-border);
-  border-radius: 10px;
-  background: var(--bcd-primary-soft);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .batch-catalog-scope-heading {
@@ -629,12 +552,6 @@ function toggleAllFiltered() {
   border-top: 1px solid var(--bcd-primary-border);
   background: var(--bcd-primary-soft);
   font-size: var(--spd-font-size-sm);
-}
-.batch-catalog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  padding-top: 16px;
 }
 
 </style>

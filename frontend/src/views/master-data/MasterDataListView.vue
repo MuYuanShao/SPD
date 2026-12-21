@@ -8,8 +8,6 @@ import {
   CheckSquare,
   Columns3,
   Download,
-  Ellipsis,
-  Edit3,
   Eye,
   Factory,
   FileDown,
@@ -21,7 +19,7 @@ import {
   PackageCheck,
   Pencil,
   Plus,
-  RefreshCw,
+  Power,
   Search,
   ShieldCheck,
   Trash2,
@@ -348,6 +346,9 @@ const {
   batchProductForm,
   openCreateProduct,
   saveProduct,
+  isCreateProductDialog,
+  fillExampleProduct,
+  clearProductForm,
   batchEditSelectedProducts,
   saveBatchProductEdit,
   disableProducts,
@@ -657,11 +658,6 @@ const fillHeightDepartmentCatalog = useFillHeightTable({
   minHeight: 260,
   paginationReserve: 76
 })
-const departmentCatalogFilterSummary = computed(() => {
-  const { deptName, warehouseName, productKeyword, status } = appliedDepartmentCatalogFilters.value
-  return [deptName || '全部科室', warehouseName, productKeyword, status || '全部状态'].filter(Boolean).join(' · ')
-})
-
 const isWarehouseColVisible = (key: string) => warehouseCols.isColumnVisible(key)
 const warehouseColWidth = (key: string) => warehouseCols.columnWidth(key)
 
@@ -854,6 +850,15 @@ const warehouseColSettingsPop = useColSettingsPopover({
       'master-page--aligned': isHospitalCatalog || isSupplierManagement || isManufacturerManagement || isCampusManagement || isDepartmentManagement || isDepartmentWarehouseCatalog || isWarehouseManagement
     }"
   >
+    <!-- 标准页没有「面包屑 + 大标题 + 副标题」的 hero 条：
+         只保留隐藏的无障碍标题与右上角「刷新」按钮（MdPageHeader）。 -->
+    <MdPageHeader
+      v-if="isPartnerCombined"
+      title="供应商厂家管理"
+      :loading="loading"
+      @refresh="loadPage"
+    />
+
     <nav v-if="isPartnerCombined" class="md-tabs sys-master-tabs" aria-label="供应商厂家页签">
       <button
         type="button"
@@ -1010,7 +1015,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
            
             :disabled="!selectedCodes.length"
             @click="batchEditSelectedProducts">
-          <template #icon><Edit3 :size="16" /></template>
+          <template #icon><ListPlus :size="16" /></template>
         </SpdButton>
           <SpdButton label="停用" tone="danger" v-if="authStore.canWrite(code)"
            
@@ -1023,7 +1028,7 @@ const warehouseColSettingsPop = useColSettingsPopover({
           <template #icon><Download :size="16" /></template>
         </SpdButton>
           <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="warning" variant="ghost" ref="hospitalColSettingsAnchorRef"
+            <SpdButton label="列设置" tone="neutral" variant="ghost" ref="hospitalColSettingsAnchorRef"
              
              
               @click="hospitalColSettingsOpen = !hospitalColSettingsOpen">
@@ -1215,11 +1220,11 @@ ref="hospitalColSettingsPopRef"
 
               <template #default="{ row }">
                 <div class="ulc-actions">
-                  <RouterLink class="ulc-action is-neutral" :to="{ name: 'hospital-product-detail', params: { productCode: String((row as Record<string, unknown>).code) } }">查看</RouterLink>
-                  <button v-if="authStore.canWrite(code)" type="button" class="ulc-action" @click="editHospitalProduct(String((row as Record<string, unknown>).code))">修改</button>
+                  <RouterLink class="ulc-action is-neutral" :to="{ name: 'hospital-product-detail', params: { productCode: String((row as Record<string, unknown>).code) } }"><Eye :size="14" aria-hidden="true" />查看</RouterLink>
+                  <button v-if="authStore.canWrite(code)" type="button" class="ulc-action" @click="editHospitalProduct(String((row as Record<string, unknown>).code))"><Pencil :size="14" aria-hidden="true" />修改</button>
                   <template v-if="authStore.canWrite(code)">
-                    <button v-if="row.status === '停用'" type="button" class="ulc-action is-success" @click="enableProducts([String(row.code)])">启用</button>
-                    <button v-else type="button" class="ulc-action is-warning" @click="disableProducts([String((row as Record<string, unknown>).code)])">停用</button>
+                    <button v-if="row.status === '停用'" type="button" class="ulc-action is-success" @click="enableProducts([String(row.code)])"><Power :size="14" aria-hidden="true" />启用</button>
+                    <button v-else type="button" class="ulc-action is-warning" @click="disableProducts([String((row as Record<string, unknown>).code)])"><Ban :size="14" aria-hidden="true" />停用</button>
                   </template>
                 </div>
               </template>
@@ -1537,7 +1542,7 @@ ref="hospitalColSettingsPopRef"
         <input type="text" placeholder="搜索编码、名称、联系人..." />
       </div>
       <SpdButton label="新增" tone="primary">
-          <template #icon><Plus :size="17" /></template>
+          <template #icon><Plus :size="16" /></template>
         </SpdButton>
     </section>
 
@@ -1610,7 +1615,7 @@ ref="hospitalColSettingsPopRef"
         </SpdButton>
           <input ref="importInput" class="hidden-file-input" type="file" accept=".csv" @change="handleSupplierImport" />
           <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="warning" variant="ghost" ref="supplierColSettingsAnchorRef" @click="supplierCols.settingsOpen.value = !supplierCols.settingsOpen.value">
+            <SpdButton label="列设置" tone="neutral" variant="ghost" ref="supplierColSettingsAnchorRef" @click="supplierCols.settingsOpen.value = !supplierCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
             <SpdColumnSettings
@@ -1823,14 +1828,16 @@ ref="supplierColSettingsPopRef"
                     class="ulc-action"
                     @click="openEditSupplier(row, false)"
                   >
-                    修改
+                    <Pencil :size="14" aria-hidden="true" />修改
                   </button>
                   <button
                     v-if="authStore.canWrite(code)"
                     type="button"
-                    class="ulc-action" :class="{ 'is-danger': row.status !== '停用' }"
+                    class="ulc-action" :class="row.status === '停用' ? 'is-success' : 'is-warning'"
                     @click="openPartnerStatusConfirm('supplier', [String(row.code)], row.status === '停用' ? 1 : 0)"
                   >
+                    <Power v-if="row.status === '停用'" :size="14" aria-hidden="true" />
+                    <Ban v-else :size="14" aria-hidden="true" />
                     {{ row.status === '停用' ? '启用' : '停用' }}
                   </button>
                 </div>
@@ -1859,12 +1866,6 @@ ref="supplierColSettingsPopRef"
         :loading="loading"
       >
         <template #toolbar>
-          <div class="manufacturer-list-summary">
-            <strong>厂家列表</strong>
-            <span class="md-chip primary">共 {{ partnerTotal }} 条</span>
-            <small>{{ appliedManufacturerStatus === '' ? '全部状态' : formatStatusText(appliedManufacturerStatus) }}</small>
-            <span v-if="selectedCodes.length" class="md-chip primary">已选 {{ selectedCodes.length }} 条</span>
-          </div>
           <div class="manufacturer-list-buttons">
           <SpdButton label="新增厂家" tone="primary" v-if="authStore.canWrite(code)"
            
@@ -1911,7 +1912,7 @@ ref="supplierColSettingsPopRef"
             @change="handleManufacturerImport"
           />
           <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="warning" variant="ghost" ref="manufacturerColSettingsAnchorRef" @click="manufacturerCols.settingsOpen.value = !manufacturerCols.settingsOpen.value">
+            <SpdButton label="列设置" tone="neutral" variant="ghost" ref="manufacturerColSettingsAnchorRef" @click="manufacturerCols.settingsOpen.value = !manufacturerCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
             <SpdColumnSettings
@@ -2077,14 +2078,16 @@ ref="manufacturerColSettingsPopRef"
                     class="ulc-action"
                     @click="openEditManufacturer(row, false)"
                   >
-                    修改
+                    <Pencil :size="14" aria-hidden="true" />修改
                   </button>
                   <button
                     v-if="authStore.canWrite(code)"
                     type="button"
-                    class="ulc-action" :class="{ 'is-danger': row.status !== '停用' }"
+                    class="ulc-action" :class="row.status === '停用' ? 'is-success' : 'is-warning'"
                     @click="openPartnerStatusConfirm('manufacturer', [String(row.code)], row.status === '停用' ? 1 : 0)"
                   >
+                    <Power v-if="row.status === '停用'" :size="14" aria-hidden="true" />
+                    <Ban v-else :size="14" aria-hidden="true" />
                     {{ row.status === '停用' ? '启用' : '停用' }}
                   </button>
                 </div>
@@ -2135,7 +2138,7 @@ ref="manufacturerColSettingsPopRef"
           <template #icon><Trash2 :size="16" /></template>
         </SpdButton>
           <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="warning" variant="ghost" ref="campusColSettingsAnchorRef" @click="campusCols.settingsOpen.value = !campusCols.settingsOpen.value">
+            <SpdButton label="列设置" tone="neutral" variant="ghost" ref="campusColSettingsAnchorRef" @click="campusCols.settingsOpen.value = !campusCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
             <SpdColumnSettings
@@ -2307,7 +2310,7 @@ ref="campusColSettingsPopRef"
                     class="ulc-action"
                     @click="openEditCampus(row, false)"
                   >
-                    编辑
+                    <Pencil :size="14" aria-hidden="true" />编辑
                   </button>
                   <button
                     v-if="authStore.canWrite(code)"
@@ -2315,7 +2318,7 @@ ref="campusColSettingsPopRef"
                     class="ulc-action is-danger"
                     @click="deleteSelectedCampuses([String(row.code)])"
                   >
-                    删除
+                    <Trash2 :size="14" aria-hidden="true" />删除
                   </button>
                 </div>
               </template>
@@ -2366,7 +2369,7 @@ ref="campusColSettingsPopRef"
           <template #icon><Link2 :size="16" /></template>
         </SpdButton>
           <details class="batch-edit-menu">
-            <summary class="md-btn md-btn-primary" aria-label="打开科室导入菜单">
+            <summary class="md-btn md-btn-success" aria-label="打开科室导入菜单">
               <Upload :size="16" />
               <span>导入</span>
             </summary>
@@ -2397,7 +2400,7 @@ ref="campusColSettingsPopRef"
             @change="handleDepartmentImport"
           />
           <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="warning" variant="ghost" ref="departmentColSettingsAnchorRef" @click="departmentCols.settingsOpen.value = !departmentCols.settingsOpen.value">
+            <SpdButton label="列设置" tone="neutral" variant="ghost" ref="departmentColSettingsAnchorRef" @click="departmentCols.settingsOpen.value = !departmentCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
             <SpdColumnSettings
@@ -2616,14 +2619,14 @@ ref="departmentColSettingsPopRef"
 
               <template #default="{ row }">
                 <div class="ulc-actions">
-                  <button type="button" class="ulc-action" @click="openEditDepartment(row, false)">编辑</button>
-                  <button type="button" class="ulc-action is-info" @click="openDepartmentWarehouseDialog(row, false)">关联库房</button>
+                  <button type="button" class="ulc-action" @click="openEditDepartment(row, false)"><Pencil :size="14" aria-hidden="true" />编辑</button>
+                  <button type="button" class="ulc-action is-info" @click="openDepartmentWarehouseDialog(row, false)"><Link2 :size="14" aria-hidden="true" />关联库房</button>
                   <button
                     type="button"
                     class="ulc-action is-danger"
                     @click="deleteSelectedDepartments([String(row.code)])"
                   >
-                    删除
+                    <Trash2 :size="14" aria-hidden="true" />删除
                   </button>
                 </div>
               </template>
@@ -2652,13 +2655,8 @@ ref="departmentColSettingsPopRef"
         :loading="loading"
       >
         <template #toolbar>
-          <div class="department-catalog-summary">
-            <strong>科室库房目录</strong>
-            <span class="md-chip primary">共 {{ catalogTotal }} 条</span>
-            <small>{{ departmentCatalogFilterSummary }}</small>
-            <span v-if="selectedCodes.length" class="md-chip primary">已选 {{ selectedCodes.length }} 条</span>
-          </div>
           <div class="department-catalog-buttons">
+          <span v-if="selectedCodes.length" class="md-chip primary">已选 {{ selectedCodes.length }} 条</span>
           <SpdButton v-if="authStore.canWrite(code)" label="新增目录" tone="primary" @click="openCreateDepartmentWarehouseCatalog">
             <template #icon><Plus :size="16" /></template>
           </SpdButton>
@@ -2681,7 +2679,7 @@ ref="departmentColSettingsPopRef"
            
             :disabled="!selectedCodes.length || loading"
             @click="updateSelectedDepartmentWarehouseCatalogStatus(1)">
-          <template #icon><RefreshCw :size="16" /></template>
+          <template #icon><Power :size="16" /></template>
         </SpdButton>
           <SpdButton label="停用" tone="danger" v-if="authStore.canWrite(code)"
            
@@ -2698,7 +2696,7 @@ ref="departmentColSettingsPopRef"
           <template #icon><Trash2 :size="16" /></template>
         </SpdButton>
           <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="warning" variant="ghost" ref="catalogColSettingsAnchorRef" @click="catalogCols.settingsOpen.value = !catalogCols.settingsOpen.value">
+            <SpdButton label="列设置" tone="neutral" variant="ghost" ref="catalogColSettingsAnchorRef" @click="catalogCols.settingsOpen.value = !catalogCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
             <SpdColumnSettings
@@ -2883,24 +2881,24 @@ ref="catalogColSettingsPopRef"
 
             <template #default="{ row }">
               <div v-if="authStore.canWrite(code)" class="ulc-actions department-catalog-row-actions">
-                <button type="button" class="ulc-action" @click="openEditDepartmentWarehouseCatalog(row, false)">编辑</button>
+                <button type="button" class="ulc-action is-info" @click="openEditDepartmentWarehouseCatalog(row, false)"><Pencil :size="14" aria-hidden="true" />编辑</button>
                 <button
                   type="button"
                   class="ulc-action"
+                  :class="String(row.status) === '停用' ? 'is-success' : 'is-danger'"
                   @click="updateSelectedDepartmentWarehouseCatalogStatus(String(row.status) === '停用' ? 1 : 0, [String(row.code)])"
                 >
+                  <Power v-if="String(row.status) === '停用'" :size="14" aria-hidden="true" />
+                  <Ban v-else :size="14" aria-hidden="true" />
                   {{ String(row.status) === '停用' ? '启用' : '停用' }}
                 </button>
-                <el-dropdown trigger="click" @command="deleteSelectedDepartmentWarehouseCatalogs([String(row.code)])">
-                  <button type="button" class="ulc-action" :aria-label="`${row.productName || row.productCode}的更多操作`">
-                    <Ellipsis :size="16" aria-hidden="true" />
-                  </button>
-                  <template #dropdown>
-                    <el-dropdown-menu>
-                      <el-dropdown-item command="delete">删除</el-dropdown-item>
-                    </el-dropdown-menu>
-                  </template>
-                </el-dropdown>
+                <button
+                  type="button"
+                  class="ulc-action is-danger"
+                  @click="deleteSelectedDepartmentWarehouseCatalogs([String(row.code)])"
+                >
+                  <Trash2 :size="14" aria-hidden="true" />删除
+                </button>
               </div>
             </template>
           </el-table-column>
@@ -2950,12 +2948,12 @@ ref="catalogColSettingsPopRef"
           <template #icon><Trash2 :size="16" /></template>
         </SpdButton>
           <details class="batch-edit-menu">
-            <summary class="md-btn md-btn-primary" aria-label="打开库房导入菜单">
+            <summary class="md-btn md-btn-success" aria-label="打开库房导入菜单">
               <Upload :size="16" />
               <span>导入</span>
             </summary>
             <div class="supplier-import-menu">
-              <SpdButton label="导入模板下载" tone="neutral" @click="downloadWarehouseTemplate">
+              <SpdButton label="导入模板下载" tone="info" @click="downloadWarehouseTemplate">
                 <template #icon><FileDown :size="16" /></template>
               </SpdButton>
               <SpdButton label="上传 CSV 文件" tone="success" @click="triggerWarehouseImport">
@@ -2963,7 +2961,7 @@ ref="catalogColSettingsPopRef"
               </SpdButton>
             </div>
           </details>
-          <SpdButton label="导出 Excel" tone="primary" @click="exportWarehouseRows">
+          <SpdButton label="导出 Excel" tone="info" @click="exportWarehouseRows">
           <template #icon><Download :size="16" /></template>
         </SpdButton>
           <SpdButton label="维护货位" tone="primary" v-if="authStore.canWrite(code)"
@@ -2981,7 +2979,7 @@ ref="catalogColSettingsPopRef"
             @change="handleWarehouseImport"
           />
           <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="warning" variant="ghost" ref="warehouseColSettingsAnchorRef" @click="warehouseCols.settingsOpen.value = !warehouseCols.settingsOpen.value">
+            <SpdButton label="列设置" tone="neutral" variant="ghost" ref="warehouseColSettingsAnchorRef" @click="warehouseCols.settingsOpen.value = !warehouseCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
             <SpdColumnSettings
@@ -3210,7 +3208,7 @@ ref="warehouseColSettingsPopRef"
                     class="ulc-action"
                     @click="openEditWarehouse(row, false)"
                   >
-                    编辑
+                    <Pencil :size="14" aria-hidden="true" />编辑
                   </button>
                   <button
                     v-if="authStore.canWrite(code)"
@@ -3218,7 +3216,7 @@ ref="warehouseColSettingsPopRef"
                     class="ulc-action is-info"
                     @click="openWarehouseLocationDialog(row)"
                   >
-                    货位
+                    <Layers :size="14" aria-hidden="true" />货位
                   </button>
                   <button
                     v-if="authStore.canWrite(code)"
@@ -3226,7 +3224,7 @@ ref="warehouseColSettingsPopRef"
                     class="ulc-action is-danger"
                     @click="deleteSelectedWarehouses([String(row.code)])"
                   >
-                    删除
+                    <Trash2 :size="14" aria-hidden="true" />删除
                   </button>
                 </div>
               </template>
@@ -3259,11 +3257,14 @@ ref="warehouseColSettingsPopRef"
     <ProductDialog
       :open="productDialogOpen"
       :saving="productSaving"
+      :is-create="isCreateProductDialog"
       :form="productForm"
       :manufacturer-options="manufacturerOptions"
       :supplier-options="supplierOptions"
       @close="closeProductDialog"
       @save="saveProduct"
+      @fill-example="fillExampleProduct"
+      @clear-form="clearProductForm"
     />
 
     <BatchProductDialog

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
-  Activity, AlertTriangle, BellRing, Building2, ChevronDown, Columns3, Database, RefreshCw, TrendingUp
+  AlertTriangle, BellRing, Building2, Columns3, Database, RefreshCw, TrendingUp
 } from '@lucide/vue'
 import MdDataTableCard from '../../components/master-data/MdDataTableCard.vue'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
@@ -247,16 +247,13 @@ onBeforeUnmount(() => window.clearInterval(clockTimer))
 <template>
   <main class="operation-cockpit-page spd-unified-list">
     <header class="cockpit-header">
-      <div class="cockpit-brand">
-        <span class="cockpit-brand-mark"><Activity :size="25" /></span>
-        <div><strong>智慧医院 SPD</strong><small>精益供应 · 智慧管理</small></div>
-      </div>
+      <h1 class="cockpit-title">全院耗材使用监控</h1>
       <label class="cockpit-month">
         <span>统计月份</span>
-        <input v-model="selectedMonth" type="month" @change="loadCockpit" />
+        <el-date-picker v-model="selectedMonth" type="month" value-format="YYYY-MM" format="YYYY-MM" placeholder="请选择月份" :clearable="false" popper-class="spd-select-popper" @change="loadCockpit" />
       </label>
-      <div class="cockpit-title"><i></i><h1>全院耗材使用监控大屏</h1><i></i></div>
-      <div class="cockpit-clock"><span>每日更新{{ data.statisticsDate ? ` · 数据日 ${data.statisticsDate}` : '' }}</span><strong>{{ clock }}</strong></div>
+      <span v-if="data.statisticsDate" class="cockpit-data-date">数据日 {{ data.statisticsDate }}</span>
+      <span class="cockpit-clock">{{ clock }}</span>
     </header>
 
     <!-- 请求失败统一由通用消息接口（Element Plus 消息弹层）抛出，
@@ -372,9 +369,7 @@ onBeforeUnmount(() => window.clearInterval(clockTimer))
                   @click="cockpitTablePanel = 'category'" />
               </div>
               <div class="ulc-col-settings">
-                <SpdButton label="列设置" tone="neutral" ref="cockpitColSettingsAnchorRef"
-                 
-                 
+                <SpdButton label="列设置" tone="neutral" variant="ghost" ref="cockpitColSettingsAnchorRef"
                   @click="activeCockpitCols.settingsOpen.value = !activeCockpitCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
@@ -391,9 +386,6 @@ ref="cockpitColSettingsPopRef"
 @confirm="activeCockpitCols.settingsOpen.value = false"
           />
               </div>
-            </template>
-            <template #meta-extra>
-              <span class="md-chip primary">共 {{ activeCockpitCols.visibleColumnCount.value }} 列</span>
             </template>
 
             <div class="ulc-table-wrap cockpit-table-wrap">
@@ -591,9 +583,6 @@ ref="cockpitColSettingsPopRef"
      4. 文字层级 —— --spd-p-text-strong / --spd-p-text-secondary /
         --spd-p-text-muted，不再用「深底白字」的自定义色。
    ===================================================================== */
-.main-area:has(.operation-cockpit-page) { padding: 0; overflow: auto; background: var(--spd-p-bg-page); }
-.main-area:has(.operation-cockpit-page) > .topbar { display: none; }
-
 .operation-cockpit-page {
   /* 面板层次令牌：全部由 --spd-p-* 派生，不引入新的色相 */
   --cockpit-panel-border: var(--spd-p-border);
@@ -602,125 +591,52 @@ ref="cockpitColSettingsPopRef"
   --cockpit-text-main: var(--spd-p-text-strong);
   --cockpit-text-dim: var(--spd-p-text-muted);
   --cockpit-accent: var(--spd-p-primary);
-  min-width: 1280px;
+  min-width: 0;
   min-height: 100vh;
   color: var(--cockpit-text-main);
-  background: var(--spd-p-bg-page);
+  background: var(--spd-p-bg);
   padding: 18px 22px 22px;
   font-family: var(--spd-font-family);
   position: relative;
 }
 
-.operation-cockpit-page > * { position: relative; z-index: 1; }
-
 /* ---------- 顶部条 ---------- */
 .cockpit-header {
-  display: grid;
-  grid-template-columns: 260px 230px minmax(380px, 1fr) 240px;
+  display: flex;
   align-items: center;
-  gap: 18px;
-  min-height: 72px;
-  padding: 0 6px;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  min-height: 48px;
+  padding: 0 2px 12px;
+  border-bottom: 1px solid var(--spd-p-border-subtle);
 }
-.cockpit-brand { display: flex; align-items: center; gap: 14px; }
-.cockpit-brand-mark {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 10px;
-  color: var(--spd-p-text-on-primary);
-  background: var(--cockpit-accent);
-  transition: transform .25s ease;
-}
-/* 旧版这里是 conic-gradient 旋转光圈 + blur 辉光，
-   在浅底上形成一圈杂色描边；这里改为纯主色方块。 */
-.cockpit-brand:hover .cockpit-brand-mark { transform: scale(1.04); }
-.cockpit-brand div { display: grid; gap: 4px; }
-.cockpit-brand strong {
-  font-size: var(--spd-font-size-lg);
+.cockpit-title {
+  margin: 0;
+  font-size: var(--spd-font-size-2xl);
   letter-spacing: .04em;
-  color: var(--cockpit-text-main);
   font-weight: 800;
+  color: var(--cockpit-text-main);
 }
-.cockpit-brand small { color: var(--cockpit-text-dim); font-size: var(--spd-font-size-xs); letter-spacing: .08em; }
-
 .cockpit-month {
   display: flex;
   align-items: center;
-  height: var(--spd-p-field-height);
-  border: 1px solid var(--spd-p-border);
-  border-radius: var(--spd-p-field-radius);
-  background: var(--spd-p-bg);
-  overflow: hidden;
-  transition: border-color .2s, box-shadow .2s;
-}
-.cockpit-month:focus-within {
-  border-color: var(--spd-p-field-focus-border);
-  box-shadow: 0 0 0 var(--spd-p-focus-width) var(--spd-p-field-focus-ring);
-}
-.cockpit-month span {
-  padding: 0 12px;
+  gap: 8px;
   color: var(--cockpit-text-dim);
   font-size: var(--spd-font-size-sm);
-  letter-spacing: .06em;
   font-weight: 600;
-  white-space: nowrap;
-}
-.cockpit-month input {
-  width: 140px;
-  height: 100%;
-  border: 0;
-  border-left: 1px solid var(--spd-p-border-subtle);
-  color: var(--cockpit-text-main);
-  background: transparent;
-  padding: 0 10px;
-  font: inherit;
-  font-weight: 600;
-  letter-spacing: .02em;
-}
-
-.cockpit-title {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: center;
-  gap: 18px;
-  text-align: center;
-  position: relative;
-}
-.cockpit-title h1 {
-  margin: 0;
-  /* M-15 驾驶舱主标题：--spd-font-size-5xl（38/40/42px），跟随字号档位 */
-  font-size: var(--spd-font-size-5xl);
-  letter-spacing: .1em;
-  font-weight: 800;
-  /* 旧版用 background-clip:text 渐变字（白→青→蓝），
-     在浅底上对比度极低；这里改为纯 --spd-p-text-strong。 */
-  color: var(--cockpit-text-main);
-  position: relative;
-  padding: 0 4px;
-}
-.cockpit-title i {
-  height: 1px;
-  background: var(--spd-p-border-subtle);
-}
-
-/* 数据时钟：只保留信息层级，不再发光 */
-.cockpit-clock {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
-}
-.cockpit-clock span { color: var(--cockpit-text-dim); font-size: var(--spd-font-size-xs); letter-spacing: .06em; }
-.cockpit-clock strong {
-  font-size: var(--spd-font-size-4xl);
-  font-variant-numeric: tabular-nums;
-  color: var(--cockpit-text-main);
   letter-spacing: .04em;
-  font-weight: 700;
-  line-height: 1;
+}
+.cockpit-month .el-date-editor { width: 160px; }
+.cockpit-data-date,
+.cockpit-clock {
+  color: var(--cockpit-text-dim);
+  font-size: var(--spd-font-size-sm);
+  letter-spacing: .04em;
+}
+.cockpit-clock {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
 }
 
 /* ---------- 顶部核心指标摘要条 ----------
@@ -768,8 +684,8 @@ ref="cockpitColSettingsPopRef"
 /* ---------- 6 宫格面板 ---------- */
 .cockpit-grid {
   display: grid;
-  grid-template-columns: 1.05fr 1.4fr 1.08fr;
-  grid-template-rows: 348px 332px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: minmax(300px, auto);
   gap: 14px;
 }
 .cockpit-panel {
@@ -967,7 +883,7 @@ ref="cockpitColSettingsPopRef"
 .department-row > small { color: var(--cockpit-text-dim); font-size: var(--spd-font-size-xs); }
 
 /* 重点监控耗材 */
-.focus-panel { grid-column: 1 / 2; }
+.focus-panel { grid-column: auto; }
 .focus-panel > header > span { display: flex; align-items: center; gap: 8px; }
 .current-dot, .previous-dot { width: 10px; height: 10px; border-radius: 2px; }
 /* 本月 = 主色，上月 = 中性石板色（同一色相家族的明度差） */
@@ -1000,7 +916,7 @@ ref="cockpitColSettingsPopRef"
 
 /* 耗材分类对比 —— 通用表格外观由 unified-list.css 提供；
    这里只做驾驶舱面板内的表格容器适配。 */
-.compare-panel { grid-column: 2 / 4; }
+.compare-panel { grid-column: span 2; }
 .cockpit-compare-card {
   display: flex;
   flex-direction: column;
@@ -1126,12 +1042,17 @@ ref="cockpitColSettingsPopRef"
 }
 
 @media (max-width: 1400px) {
-  .operation-cockpit-page { min-width: 1080px; padding: 14px; }
-  .cockpit-header { grid-template-columns: 220px 210px 1fr 200px; }
-  .cockpit-grid { grid-template-columns: 1fr 1.28fr 1.05fr; }
+  .operation-cockpit-page { padding: 14px; }
+  .cockpit-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .department-row { grid-template-columns: 20px 70px minmax(55px, 1fr) 50px 46px auto; gap: 5px; }
-  /* M-15 窄屏降档：改用 -4xl 令牌，仍跟随字号档位 */
-  .cockpit-title h1 { font-size: var(--spd-font-size-4xl); }
+}
+
+@media (max-width: 900px) {
+  .cockpit-grid { grid-template-columns: minmax(0, 1fr); }
+  .compare-panel { grid-column: auto; }
+  .cockpit-summary-strip { gap: 8px 16px; }
+  .category-content { grid-template-columns: minmax(0, 1fr); }
+  .category-donut { max-width: 140px; }
 }
 
 /* 暗色滚动条 */

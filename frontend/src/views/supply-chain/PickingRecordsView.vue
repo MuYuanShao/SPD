@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref, watch, computed } from 'vue'
-import { History, RotateCcw, Search } from '@lucide/vue'
+import { Check, Eye } from '@lucide/vue'
+import BaseModal from '../../components/common/BaseModal.vue'
 import EmptyState from '../../components/common/EmptyState.vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
@@ -16,8 +17,7 @@ import MdDataTableCard from '../../components/master-data/MdDataTableCard.vue'
 import MdEmptyState from '../../components/master-data/MdEmptyState.vue'
 
 import {
-  Columns3,
-  ChevronDown
+  Columns3
 } from '@lucide/vue'
 import { useAuthStore } from '../../stores/auth'
 import { useFillHeightTable } from '../../composables/useFillHeightTable'
@@ -29,6 +29,7 @@ const auth = useAuthStore()
 const loading = ref(false)
 const message = ref('')
 const signingNo = ref('')
+const showMoreFilters = ref(false)
 type PickingRecord = Record<string, unknown> & { labelCodes: string[] }
 
 const rows = ref<PickingRecord[]>([])
@@ -225,42 +226,38 @@ const pickingRecordsColSettingsPop = useColSettingsPopover({
     <StatusMessage :message="message" tone="error" />
 
     <section class="record-workspace" aria-label="拣配记录查询与列表">
-      <SpdFilterBar class="record-query-grid" role="search" :loading="loading" @submit="search" @reset="reset">
+      <SpdFilterBar class="record-query-grid" role="search" collapsible :expanded="showMoreFilters" :loading="loading" @submit="search" @reset="reset" @toggle="(v: boolean) => { showMoreFilters = v }">
         <label><span>配送单号</span><input v-model.trim="query.deliveryNo" class="md-input" placeholder="请输入配送单号" /></label>
         <label><span>申领单号</span><input v-model.trim="query.requisitionNo" class="md-input" placeholder="请输入申领单号" /></label>
         <label><span>科室</span><input v-model.trim="query.deptName" class="md-input" placeholder="请输入科室名称" /></label>
-        <label><span>库房</span><input v-model.trim="query.warehouseName" class="md-input" placeholder="请输入库房名称" /></label>
-        <label><span>商品</span><input v-model.trim="query.productKeyword" class="md-input" placeholder="商品编码 / 名称" /></label>
-        <label><span>定数包码</span><input v-model.trim="query.labelNo" class="md-input" placeholder="请输入定数包码" /></label>
         <label>
           <span>状态</span>
-          <select v-model="query.status" class="md-select">
-            <option value="">全部</option>
-            <option value="picked">待签收</option>
-            <option value="signed">已签收</option>
-          </select>
+          <el-select v-model="query.status" popper-class="spd-select-popper" placeholder="全部状态">
+            <el-option label="全部状态" value="" />
+            <el-option label="待签收" value="picked" />
+            <el-option label="已签收" value="signed" />
+          </el-select>
         </label>
-        <label>
-          <span>时间口径</span>
-          <select v-model="query.dateType" class="md-select">
-            <option value="picking">配送单拣配时间</option>
-            <option value="approval">申领单审批通过时间</option>
-          </select>
-        </label>
-        <label><span>开始日期</span><input v-model="query.dateFrom" class="md-input" type="date" /></label>
-        <label><span>结束日期</span><input v-model="query.dateTo" class="md-input" type="date" /></label>
+        <label><span>开始日期</span><el-date-picker v-model="query.dateFrom" class="md-input" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" placeholder="请选择开始日期" clearable :disabled-date="(d: Date) => query.dateTo ? d.getTime() > new Date(query.dateTo).getTime() : false" popper-class="spd-select-popper" /></label>
+        <label><span>结束日期</span><el-date-picker v-model="query.dateTo" class="md-input" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" placeholder="请选择结束日期" clearable :disabled-date="(d: Date) => query.dateFrom ? d.getTime() < new Date(query.dateFrom).getTime() : false" popper-class="spd-select-popper" /></label>
+        <template v-if="showMoreFilters">
+          <label><span>库房</span><input v-model.trim="query.warehouseName" class="md-input" placeholder="请输入库房名称" /></label>
+          <label><span>商品</span><input v-model.trim="query.productKeyword" class="md-input" placeholder="商品编码 / 名称" /></label>
+          <label><span>定数包码</span><input v-model.trim="query.labelNo" class="md-input" placeholder="请输入定数包码" /></label>
+          <label>
+            <span>时间口径</span>
+            <el-select v-model="query.dateType" popper-class="spd-select-popper" placeholder="请选择时间口径">
+              <el-option label="配送单拣配时间" value="picking" />
+              <el-option label="申领单审批通过时间" value="approval" />
+            </el-select>
+          </label>
+        </template>
       </SpdFilterBar>
 
-      <div class="record-table-title">
-        <History :size="19" />
-        <h3>拣配记录列表</h3>
-        <span>共 {{ total }} 条</span>
-      </div>
-
-            <MdDataTableCard>
+      <MdDataTableCard>
         <template #toolbar>
         <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="pickingRecordsColSettingsAnchorRef"
+          <SpdButton label="列设置" tone="neutral" variant="ghost" ref="pickingRecordsColSettingsAnchorRef"
            
            
             @click="pickingRecordsCols.settingsOpen.value = !pickingRecordsCols.settingsOpen.value">
@@ -283,6 +280,7 @@ ref="pickingRecordsColSettingsPopRef"
         <div class="ulc-table-wrap">
           <el-table
             ref="pickingRecordsTableRef"
+            v-loading="loading"
             :data="rows"
             row-key="deliveryNo"
             border
@@ -411,8 +409,8 @@ ref="pickingRecordsColSettingsPopRef"
                 <span class="ulc-th-text">定数包码</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-wrap-text"><SpdButton tone="primary" size="small" v-if="row.labelCodes.length" @click="showLabelDetail(row)">
-          查看详情（{{ row.labelCodes.length }}）
+                <span class="ulc-wrap-text"><SpdButton tone="info" size="small" v-if="row.labelCodes.length" @click="showLabelDetail(row)">
+          <template #icon><Eye :size="14" /></template>查看详情（{{ row.labelCodes.length }}）
         </SpdButton>
                 <span v-else>-</span></span>
               </template>
@@ -498,8 +496,12 @@ ref="pickingRecordsColSettingsPopRef"
               </template>
               <template #default="{ row }">
               <div class="ulc-actions">
-                <button v-if="row.status === 'picked'"
-                  :disabled="loading || Boolean(signingNo)" @click="confirmReceipt(row)" class="ulc-action btn-sm" type="button">{{ signingNo === row.bizNo ? '签收中…' : '确认签收' }}</button>
+                <SpdButton v-if="row.status === 'picked'"
+                  tone="success"
+                  :label="signingNo === row.bizNo ? '签收中…' : '确认签收'"
+                  :disabled="loading || Boolean(signingNo)" @click="confirmReceipt(row)" class="ulc-action btn-sm">
+                  <template #icon><Check :size="14" /></template>
+                </SpdButton>
               </div>
               </template>
             </el-table-column>
@@ -522,46 +524,24 @@ ref="pickingRecordsColSettingsPopRef"
       </MdDataTableCard>
     </section>
 
-    <el-dialog v-model="labelDetailOpen" title="定数包码详情" width="min(560px, 92vw)" append-to-body destroy-on-close>
-      <template v-if="labelDetail">
-        <p class="label-detail-summary">配送单号 {{ labelDetail.bizNo || '-' }} · 共 {{ labelDetail.labelCodes.length }} 个</p>
-        <div class="label-detail-scroll" role="region" aria-label="完整定数包码列表" tabindex="0">
-          <ol class="label-detail-list">
-            <li v-for="code in labelDetail.labelCodes" :key="code"><code>{{ code }}</code></li>
-          </ol>
-        </div>
+    <BaseModal :open="labelDetailOpen" title="定数包码详情" width="560px" @close="labelDetailOpen = false">
+      <template #body>
+        <template v-if="labelDetail">
+          <p class="label-detail-summary">配送单号 {{ labelDetail.bizNo || '-' }} · 共 {{ labelDetail.labelCodes.length }} 个</p>
+          <div class="label-detail-scroll" role="region" aria-label="完整定数包码列表" tabindex="0">
+            <ol class="label-detail-list">
+              <li v-for="code in labelDetail.labelCodes" :key="code"><code>{{ code }}</code></li>
+            </ol>
+          </div>
+        </template>
       </template>
       <template #footer><SpdButton label="关闭" tone="neutral" @click="labelDetailOpen = false"></SpdButton></template>
-    </el-dialog>
+    </BaseModal>
   </section>
 </template>
 
 <style scoped>
-.record-table-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  color: var(--md-primary, var(--primary));
-}
 
-.record-table-title h3 {
-  margin: 0;
-  color: var(--md-text-heading, var(--spd-text-heading));
-  font-size: var(--spd-font-size-lg);
-  font-weight: 600;
-}
-
-.record-table-title > span {
-  margin-left: auto;
-  color: var(--md-text-muted, var(--spd-text-tertiary));
-  font-size: var(--spd-font-size-sm);
-  font-variant-numeric: tabular-nums;
-}
-
-</style>
-
-<style scoped>
 /* =====================================================================
    拣配记录 picking-record-page
    ---------------------------------------------------------------------
@@ -594,6 +574,8 @@ ref="pickingRecordsColSettingsPopRef"
 }
 
 .picking-record-page {
+  background: var(--spd-p-bg, #fff) !important;
+  background-image: none !important;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -632,6 +614,20 @@ ref="pickingRecordsColSettingsPopRef"
   border: 0;
   border-radius: 0;
   box-shadow: none;
+}
+
+/* 筛选框单边框：外层工作区不描边，只留 SpdFilterBar 自身一圈；
+   el-select 根节点不描边，只由内部 wrapper 承担一圈内边框。 */
+.picking-record-page .record-workspace > .spd-filter-bar {
+  border: 1px solid var(--spd-p-border, var(--md-border, #d5e0e5)) !important;
+  border-radius: 8px !important;
+  background: var(--spd-p-bg, #fff) !important;
+  box-shadow: none !important;
+}
+.picking-record-page .spd-filter-bar .el-select {
+  border: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
 }
 
 /* 表格宿主不再自己画外边框 —— 列表卡片（.md-table-card）已提供唯一边框，

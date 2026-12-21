@@ -1,31 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  AlertCircle,
-  BarChart3,
   Building2,
   Calendar,
-  ChevronLeft,
-  ChevronRight,
-  ClipboardCheck,
-  CircleX,
   Download,
-  FileSpreadsheet,
-  Filter,
   Hash,
-  Info,
-  Layers,
-  Pill,
-  Printer,
-  RefreshCw,
   Search,
   ShieldCheck,
-  Stethoscope,
   Tag,
-  Truck,
-  User,
-  Wallet
+  User
 } from '@lucide/vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
@@ -34,15 +18,13 @@ import { useChargeDetailQuery } from '../../composables/useChargeDetailQuery'
 import { notifyError } from '../../composables/useNotify'
 import { useAuthStore } from '../../stores/auth'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
-import { useActionColumnFix } from '../../composables/useActionColumnFix'
 import { useColSettingsPopover } from '../../composables/useColSettingsPopover'
 import MdDataTableCard from '../../components/master-data/MdDataTableCard.vue'
 import MdEmptyState from '../../components/master-data/MdEmptyState.vue'
+import BaseModal from '../../components/common/BaseModal.vue'
+import { Eye, ClipboardCheck } from '@lucide/vue'
 
-import {
-  Columns3,
-  ChevronDown
-} from '@lucide/vue'
+import { Columns3 } from '@lucide/vue'
 import type { HighValueChargeDetail } from '../../api/highValueCharges'
 import { useFillHeightTable } from '../../composables/useFillHeightTable'
 
@@ -61,7 +43,46 @@ function switchTab(tab: ChargeTab) {
 
 /** 默认只展示常用条件，UDI/供应商/厂家/注册证折叠 */
 const showAllFilters = ref(false)
-const errorMessage = ref('')
+const detailOpen = ref(false)
+const detailRow = ref<HighValueChargeDetail | null>(null)
+function openDetail(row: HighValueChargeDetail) { detailRow.value = row; detailOpen.value = true }
+const copiedKey = ref('')
+let copiedTimer: ReturnType<typeof setTimeout> | undefined
+async function copyText(text?: string | null, key = '') {
+  if (!text) return
+  let copied = false
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      copied = true
+    }
+  } catch {
+    copied = false
+  }
+  if (!copied) {
+    // 兜底：非安全上下文 / 剪贴板权限被拒时走 textarea + execCommand
+    try {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.focus()
+      ta.select()
+      copied = document.execCommand('copy')
+      ta.remove()
+    } catch {
+      copied = false
+    }
+  }
+  if (key) {
+    copiedKey.value = copied ? key : ''
+    if (copiedTimer) clearTimeout(copiedTimer)
+    if (copied) copiedTimer = setTimeout(() => { copiedKey.value = '' }, 1800)
+  }
+  // 提示写在按钮本身（弹窗内）：ElMessage 的默认层级低于弹窗遮罩，会被盖住看不见
+  if (!copied) notify('error', '复制失败，请手动选择复制')
+}
 
 const { filters, rows, loading, currentPage, pageSize, totalItems, summary: chargeSummary,
   loadData, search, reset, changePage, changePageSize, notify, confirm } = useChargeDetailQuery()
@@ -109,75 +130,15 @@ function submitChargeSearch() {
   void search()
 }
 
-/** 统一列表的表格容器（用于横向滚动按钮定位到 el-table 内部滚动区） */
-const tableScrollRef = ref<HTMLElement | null>(null)
-const tableScrollState = ref({ left: 0, max: 0 })
-let resizeObserver: ResizeObserver | undefined
-
-/**
- * 取得 el-table 内部真正负责横向滚动的容器。
- * 统一列表改造后表格由 Element Plus 自己滚动（.el-scrollbar__wrap），
- * 外层 .ulc-table-wrap 不再滚动。
- */
-function getChargeTableScrollEl(): HTMLElement | null {
-  const root = tableScrollRef.value
-  if (!root) return null
-  const wrap = root.querySelector<HTMLElement>('.el-scrollbar__wrap')
-  return wrap || root
-}
-
-function updateTableScrollState() {
-  const el = getChargeTableScrollEl()
-  if (!el) {
-    tableScrollState.value = { left: 0, max: 0 }
-    return
-  }
-  tableScrollState.value = {
-    left: el.scrollLeft,
-    max: Math.max(0, el.scrollWidth - el.clientWidth)
-  }
-}
-
-function setChargeTableScrollLeft(left: number) {
-  const el = getChargeTableScrollEl()
-  if (!el) return
-  const max = Math.max(0, el.scrollWidth - el.clientWidth)
-  el.scrollLeft = Math.min(max, Math.max(0, left))
-  updateTableScrollState()
-}
-
-function scrollChargeTable(direction: 'left' | 'right') {
-  const el = getChargeTableScrollEl()
-  if (!el) return
-  updateTableScrollState()
-  const distance = Math.max(360, Math.round(el.clientWidth * 0.72))
-  setChargeTableScrollLeft(el.scrollLeft + (direction === 'left' ? -distance : distance))
-}
-
 function money(value: number | null, digits = 2) {
   return value == null ? '-' : value.toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits })
 }
 
-const summary = computed(() => {
-  const list = rows.value
-  const total = totalItems.value
-  const totalAmount = chargeSummary.value.totalAmount
-  const totalQty = chargeSummary.value.totalQuantity
-  const udiCount = list.filter((row) => !!row.udiCode).length
-  const patientSet = new Set<string>()
-  for (const row of list) {
-    if (row.patientNo) patientSet.add(row.patientNo)
-  }
-  const avgPrice = totalQty > 0 ? totalAmount / totalQty : 0
-  return [
-    { label: '当前明细', value: total, tone: 'blue', icon: Layers },
-    { label: '收费总金额', value: '¥' + money(totalAmount), tone: 'green', icon: Wallet, raw: totalAmount },
-    { label: '收费总数量', value: String(totalQty), tone: 'amber', icon: Pill, raw: totalQty },
-    { label: '本页已绑 UDI', value: `${udiCount} 条`, tone: 'cyan', icon: ShieldCheck, raw: udiCount },
-    { label: '本页患者数', value: `${patientSet.size} 人`, tone: 'purple', icon: User, raw: patientSet.size },
-    { label: '平均单价', value: '¥' + money(avgPrice, 4), tone: 'red', icon: BarChart3, raw: avgPrice }
-  ]
-})
+const summary = computed(() => [
+  { label: '收费总金额', value: '¥' + money(chargeSummary.value.totalAmount) },
+  { label: '收费总数量', value: String(chargeSummary.value.totalQuantity) },
+  { label: '总条数', value: String(totalItems.value) }
+])
 
 function exportRows() {
   if (!rows.value.length) {
@@ -221,61 +182,6 @@ function exportRows() {
   URL.revokeObjectURL(url)
 }
 
-function printTable() {
-  window.print()
-}
-
-function timeTone(value?: string | null) {
-  if (!value) return 'gray'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return 'gray'
-  const now = new Date()
-  const diff = now.getTime() - date.getTime()
-  const oneDay = 24 * 60 * 60 * 1000
-  if (diff <= oneDay) return 'green'
-  if (diff <= 7 * oneDay) return 'blue'
-  if (diff <= 30 * oneDay) return 'amber'
-  return 'gray'
-}
-
-function timeText(value?: string | null) {
-  if (!value) return '—'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return String(value)
-  const now = new Date()
-  const diff = now.getTime() - date.getTime()
-  const oneDay = 24 * 60 * 60 * 1000
-  if (diff <= oneDay) return '今日'
-  if (diff <= 7 * oneDay) return '7 天内'
-  if (diff <= 30 * oneDay) return '30 天内'
-  return '更早'
-}
-
-const expandedRow = ref<string | null>(null)
-function toggleRow(row: HighValueChargeDetail) {
-  const key = String(row.bizNo)
-  expandedRow.value = expandedRow.value === key ? null : key
-}
-
-watch(rows, async () => { await nextTick(); updateTableScrollState() })
-onMounted(async () => {
-  await nextTick()
-  resizeObserver = new ResizeObserver(updateTableScrollState)
-  const root = tableScrollRef.value
-  if (root) {
-    resizeObserver.observe(root)
-    const wrap = root.querySelector<HTMLElement>('.el-scrollbar__wrap')
-    if (wrap) {
-      resizeObserver.observe(wrap)
-      wrap.addEventListener('scroll', updateTableScrollState, { passive: true })
-    }
-    const table = root.querySelector('table')
-    if (table) resizeObserver.observe(table)
-  }
-  updateTableScrollState()
-})
-onBeforeUnmount(() => resizeObserver?.disconnect())
-
 /* ===== 统一列表：列宽拖拽 + 列设置 + localStorage 持久化 =====
    ---------------------------------------------------------------------
    与其它统一列表页共用同一套列宽机制（useListColumns）：
@@ -293,7 +199,8 @@ const HVCHARGEDETAIL_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'quantity', label: '数量', width: 110, visible: true, weight: 3, minWidth: 95, maxWidth: 170 },
   { key: 'unitPrice', label: '单价', width: 110, visible: true, weight: 3, minWidth: 95, maxWidth: 170 },
   { key: 'amount', label: '金额', width: 120, visible: true, weight: 4, minWidth: 100, maxWidth: 180 },
-  { key: 'chargeTime', label: '计费时间', width: 170, visible: true, weight: 4, minWidth: 140, maxWidth: 240, fill: true }
+  { key: 'chargeTime', label: '计费时间', width: 170, visible: true, weight: 4, minWidth: 140, maxWidth: 240 },
+  { key: 'actions', label: '操作', width: 110, visible: true, weight: 3, minWidth: 90, maxWidth: 160, fill: true }
 ]
 
 const hvChargeDetailCols = useListColumns({
@@ -356,38 +263,35 @@ const hvChargeDetailColSettingsPop = useColSettingsPopover({
 
     <template v-else>
       <!-- ============ 工作台：常用条件 + 更多条件 + 操作 ============ -->
-      <form class="charge-panel charge-filters" :class="{ 'is-expanded': showAllFilters }" @submit.prevent="submitChargeSearch">
-        <div class="charge-filter-head">
-          <span class="charge-filter-icon"><Filter :size="16" /></span>
-          <div>
-            <strong>查询条件</strong>
-            <small>支持按患者号、姓名、商品、日期、唯一码、UDI、供应商、厂家、注册证等组合筛选</small>
-          </div>
-        </div>
+      <form class="charge-filters" :class="{ 'is-expanded': showAllFilters }" @submit.prevent="submitChargeSearch">
         <SpdFilterBar
           class="charge-query-grid"
-          :submit-label="'查询'"
+          role="search"
+          collapsible
+          :expanded="showAllFilters"
+          :loading="loading"
           @submit="submitChargeSearch"
           @reset="reset"
+          @toggle="(v: boolean) => { showAllFilters = v }"
         >
           <label class="charge-filter-primary">
-            <span><User :size="12" /> 患者号 / 住院号</span>
+            <span>患者号 / 住院号</span>
             <input v-model.trim="filters.patientNo" placeholder="患者号、住院号" />
           </label>
           <label class="charge-filter-primary">
-            <span><Stethoscope :size="12" /> 患者姓名</span>
+            <span>患者姓名</span>
             <input v-model.trim="filters.patientName" placeholder="支持脱敏姓名" />
           </label>
           <label class="charge-filter-primary">
-            <span><Hash :size="12" /> 商品编码</span>
+            <span>商品编码</span>
             <input v-model.trim="filters.productCode" placeholder="医院目录编码" />
           </label>
           <label class="charge-filter-primary">
-            <span><Pill :size="12" /> 商品名称</span>
+            <span>商品名称</span>
             <input v-model.trim="filters.productName" placeholder="耗材名称" />
           </label>
           <label class="charge-filter-primary">
-            <span><Calendar :size="12" /> 开始日期</span>
+            <span>开始日期</span>
             <el-date-picker
               v-model="filters.dateFrom"
               type="date"
@@ -400,7 +304,7 @@ const hvChargeDetailColSettingsPop = useColSettingsPopover({
             />
           </label>
           <label class="charge-filter-primary">
-            <span><Calendar :size="12" /> 结束日期</span>
+            <span>结束日期</span>
             <el-date-picker
               v-model="filters.dateTo"
               type="date"
@@ -413,87 +317,37 @@ const hvChargeDetailColSettingsPop = useColSettingsPopover({
             />
           </label>
           <label class="charge-filter-primary">
-            <span><Tag :size="12" /> 唯一码</span>
+            <span>唯一码</span>
             <input v-model.trim="filters.uid" placeholder="唯一码" />
           </label>
-          <label class="charge-filter-extra">
-            <span><ShieldCheck :size="12" /> UDI / DI</span>
+          <template v-if="showAllFilters">
+          <label>
+            <span>UDI / DI</span>
             <input v-model.trim="filters.udi" placeholder="UDI-DI / UDI" />
           </label>
-          <label class="charge-filter-extra">
-            <span><Truck :size="12" /> 供应商</span>
+          <label>
+            <span>供应商</span>
             <input v-model.trim="filters.supplierName" placeholder="供应商名称" />
           </label>
-          <label class="charge-filter-extra">
-            <span><Building2 :size="12" /> 生产厂家</span>
+          <label>
+            <span>生产厂家</span>
             <input v-model.trim="filters.manufacturerName" placeholder="生产厂家" />
           </label>
-          <label class="charge-filter-extra">
-            <span><FileSpreadsheet :size="12" /> 注册证号</span>
+          <label>
+            <span>注册证号</span>
             <input v-model.trim="filters.registrationNo" placeholder="注册证号" />
           </label>
-          <template #actions>
-            <SpdButton label="重置" tone="neutral" class="charge-action-reset" @click="reset">
-              <template #icon><CircleX :size="15" /></template>
-            </SpdButton>
-            <SpdButton label="查询" tone="primary" class="charge-action-search" type="submit">
-              <template #icon><Search :size="15" /></template>
-            </SpdButton>
-            <SpdButton tone="neutral" class="charge-action-toggle" :aria-expanded="showAllFilters" @click="showAllFilters = !showAllFilters">
-              <template #icon><Filter :size="14" /></template>
-              {{ showAllFilters ? '收起条件' : '更多条件' }}
-            </SpdButton>
           </template>
         </SpdFilterBar>
       </form>
 
-      <!-- ============ 汇总条 ============ -->
-      <section class="charge-summary" aria-label="查询结果汇总">
-        <div
-          v-for="item in summary"
-          :key="item.label"
-          class="charge-summary-item"
-          :class="`tone-${item.tone}`"
-        >
-          <span class="charge-summary-icon"><component :is="item.icon" :size="14" /></span>
-          <span class="charge-summary-label">{{ item.label }}</span>
-          <strong class="charge-summary-value">{{ item.value }}</strong>
-        </div>
-      </section>
-
       <!-- ============ 收费明细表 ============ -->
-      <section class="charge-panel charge-table-panel" :aria-busy="loading">
-        <div class="charge-section-title">
-          <div class="charge-section-title-left">
-            <span class="charge-section-icon"><ClipboardCheck :size="16" /></span>
-            <div>
-              <h3>收费明细</h3>
-              <p>共 {{ totalItems }} 条 · 当前第 {{ currentPage }} / {{ Math.max(1, Math.ceil(totalItems / pageSize)) }} 页</p>
-            </div>
-          </div>
-          <div class="charge-section-title-right">
-            <SpdButton label="刷新" tone="neutral" :disabled="loading" @click="loadData">
-              <template #icon><RefreshCw :size="14" /></template>
-            </SpdButton>
-            <SpdButton label="导出 CSV" tone="primary" :disabled="!rows.length" @click="exportRows">
-              <template #icon><Download :size="14" /></template>
-            </SpdButton>
-            <SpdButton label="打印" tone="neutral" :disabled="!rows.length" @click="printTable">
-              <template #icon><Printer :size="14" /></template>
-            </SpdButton>
-            <div class="charge-scroll-actions" aria-label="收费明细横向滚动控制">
-              <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="向左滚动" :disabled="tableScrollState.max <= 0" @click="scrollChargeTable('left')">
-                <template #icon><ChevronLeft :size="16" /></template>
-              </SpdButton>
-              <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="向右滚动" :disabled="tableScrollState.max <= 0" @click="scrollChargeTable('right')">
-                <template #icon><ChevronRight :size="16" /></template>
-              </SpdButton>
-            </div>
-          </div>
-        </div>
-
-                <MdDataTableCard>
+      <section class="charge-table-panel" :aria-busy="loading">
+        <MdDataTableCard>
           <template #toolbar>
+            <SpdButton label="导出 CSV" tone="info" :disabled="!rows.length" @click="exportRows">
+              <template #icon><Download :size="16" /></template>
+            </SpdButton>
           <div class="ulc-col-settings">
             <SpdButton label="列设置" tone="neutral" ref="hvChargeDetailColSettingsAnchorRef"
              
@@ -515,7 +369,10 @@ ref="hvChargeDetailColSettingsPopRef"
           />
           </div>
           </template>
-          <div ref="tableScrollRef" class="ulc-table-wrap">
+          <template #meta-extra>
+            <span v-for="item in summary" :key="item.label" class="md-chip">{{ item.label }} <strong>{{ item.value }}</strong></span>
+          </template>
+          <div class="ulc-table-wrap">
             <el-table
               ref="hvChargeDetailTableRef"
               :data="rows"
@@ -525,7 +382,9 @@ ref="hvChargeDetailColSettingsPopRef"
               class="ulc-table is-sticky"
               :max-height="fillHeightHvChargeDetail.maxHeight"
               style="width: 100%"
+              v-loading="loading"
               :empty-text="'暂无计费明细'"
+              @row-click="(row: HighValueChargeDetail) => openDetail(row)"
               @header-dragend="(width: number, oldWidth: number, column: any) => hvChargeDetailCols.handleHeaderDragEnd(width, oldWidth, column)"
             >
               <el-table-column
@@ -698,18 +557,16 @@ ref="hvChargeDetailColSettingsPopRef"
                   <span class="ulc-th-text">计费时间</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="time-pill" :class="`tone-${timeTone(row.chargeTime || row.createTime)}`">
-                        {{ timeText(row.chargeTime || row.createTime) }}
-                      </span>
-                      <span class="muted-cell charge-time">
-                        <Calendar :size="11" />
-                        {{ row.chargeTime || row.createTime || '-' }}
-                      </span>
+                  <span class="ulc-wrap-text">{{ row.chargeTime || row.createTime || '-' }}</span>
                 </template>
               </el-table-column>
-              <template #empty>
-                <MdEmptyState text="暂无计费明细" />
-              </template>
+              <el-table-column column-key="actions" v-if="isHvChargeDetailColVisible('actions')" label="操作" v-bind="hvChargeDetailColBinding('actions')" align="center">
+                <template #header><span class="ulc-th-text">操作</span></template>
+                <template #default="{ row }">
+                  <div class="ulc-actions"><button @click.stop="openDetail(row)" class="ulc-action is-info" type="button"><Eye :size="14" />详情</button></div>
+                </template>
+              </el-table-column>
+              <template #empty><MdEmptyState text="暂无计费明细" /></template>
             </el-table>
           </div>
           <template #pagination>
@@ -725,6 +582,45 @@ ref="hvChargeDetailColSettingsPopRef"
           </template>
         </MdDataTableCard>
       </section>
+    <BaseModal :open="detailOpen" title="收费耗材明细" width="920px" @close="detailOpen = false">
+      <template #body>
+        <div v-if="detailRow" class="charge-detail-sections">
+          <section class="charge-detail-section">
+            <h4 class="charge-detail-section-title">计费与患者</h4>
+            <dl class="charge-detail-modal-grid">
+              <div><dt>计费单号</dt><dd>{{ detailRow.bizNo || '-' }}<small v-if="detailRow.externalChargeNo">外单 {{ detailRow.externalChargeNo }}</small></dd></div>
+              <div><dt>患者</dt><dd>{{ detailRow.patientName || '-' }}<small>{{ detailRow.patientNo || '-' }} · {{ detailRow.deptName || '-' }}</small></dd></div>
+              <div><dt>计费时间</dt><dd>{{ detailRow.chargeTime || detailRow.createTime || '-' }}</dd></div>
+            </dl>
+          </section>
+          <section class="charge-detail-section">
+            <h4 class="charge-detail-section-title">商品与注册</h4>
+            <dl class="charge-detail-modal-grid">
+              <div><dt>商品</dt><dd>{{ detailRow.productName || '-' }}<small>{{ detailRow.productCode || '-' }} · {{ detailRow.specModel || '-' }} · {{ detailRow.unit || '-' }}</small></dd></div>
+              <div><dt>供应商 / 厂家</dt><dd>{{ detailRow.supplierName || '-' }}<small>{{ detailRow.manufacturerName || '-' }}</small></dd></div>
+              <div><dt>注册证</dt><dd>{{ detailRow.registrationNo || '-' }}<small v-if="detailRow.registrationExpireDate">到期 {{ detailRow.registrationExpireDate }}</small></dd></div>
+            </dl>
+          </section>
+          <section class="charge-detail-section">
+            <h4 class="charge-detail-section-title">追溯码</h4>
+            <dl class="charge-detail-modal-grid">
+              <div><dt>唯一码</dt><dd class="charge-mono">{{ detailRow.uniqueCode || '-' }}<button v-if="detailRow.uniqueCode" type="button" class="charge-copy-btn" :class="{ 'is-copied': copiedKey === 'unique' }" @click="copyText(detailRow.uniqueCode, 'unique')">{{ copiedKey === 'unique' ? '已复制' : '复制' }}</button></dd></div>
+              <div><dt>UDI</dt><dd class="charge-mono">{{ detailRow.udiCode || '-' }}<button v-if="detailRow.udiCode" type="button" class="charge-copy-btn" :class="{ 'is-copied': copiedKey === 'udi' }" @click="copyText(detailRow.udiCode, 'udi')">{{ copiedKey === 'udi' ? '已复制' : '复制' }}</button></dd></div>
+            </dl>
+          </section>
+          <section class="charge-detail-section">
+            <h4 class="charge-detail-section-title">收费金额</h4>
+            <dl class="charge-detail-modal-grid">
+              <div><dt>数量</dt><dd>{{ detailRow.chargeQuantity ?? '-' }}</dd></div>
+              <div><dt>单价</dt><dd>¥{{ money(detailRow.unitPrice, 4) }}</dd></div>
+              <div><dt>金额</dt><dd class="charge-amount-strong">¥{{ money(detailRow.chargeAmount) }}</dd></div>
+            </dl>
+          </section>
+        </div>
+        <MdEmptyState v-else text="暂无明细" />
+      </template>
+      <template #footer><SpdButton label="关闭" tone="primary" @click="detailOpen = false" /></template>
+    </BaseModal>
     </template>
   </section>
 </template>
@@ -806,84 +702,27 @@ ref="hvChargeDetailColSettingsPopRef"
 .charge-panel {
   box-sizing: border-box;
   min-width: 0;
-  padding: 14px 16px 16px;
-  border: 1px solid var(--spd-border-subtle);
-  border-radius: var(--spd-radius-md, 10px);
-  background: var(--spd-bg-container);
-  box-shadow: var(--spd-shadow-1);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
+
+
 
 /* ---------- 查询条件卡 ---------- */
 .charge-filters {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  border-left: 3px solid var(--spd-p-info);
-  background: linear-gradient(180deg, var(--spd-p-bg) 0%, var(--spd-p-bg-subtle) 100%);
 }
 
-.charge-filter-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding-bottom: 8px;
-  border-bottom: 1px dashed var(--spd-p-border);
-}
-
-.charge-filter-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  color: var(--spd-p-info);
-  background: var(--spd-p-border);
-  border-radius: 8px;
-}
-
-.charge-filter-head strong {
-  display: block;
-  color: var(--spd-text-heading);
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-}
-
-.charge-filter-head small {
-  display: block;
-  color: var(--spd-text-secondary);
-  font-size: var(--spd-font-size-sm);
-}
-
-/* =====================================================================
-   「更多条件」弹窗（次要筛选条件承载）
-   ---------------------------------------------------------------------
-   弹窗外壳与「UDI/唯一码追溯」页保持一致：
-     - 覆盖层 grid + place-items:center → 真正的屏幕居中；
-     - 头部：主色竖条 + 主副标题 + 关闭按钮；
-     - 底部：分隔线 + 右对齐按钮。
-   ⚠️ 共享样式 styles/components/modal.css 有一条全站规则
-   `.el-dialog { width: min(1280px, ...) !important }`，
-   会把本页按元素指定的小宽度（560px）顶成 1280px，
-   因此这里用 `body .el-dialog.charge-dialog` 提高特指度改回本页设定值。
-   ===================================================================== */
-/* 弹窗外壳（遮罩 / 头部 / 内容区 / 底部操作条）已统一由
-   frontend/src/components/common/BaseModal.vue 提供，
-   本页只描述弹窗**内容**的排版规则。 */
-
-/* 本页筛选区已迁移为统一筛选栏组件 <SpdFilterBar>：
-   栅格列数 / 换行规则 / 控件高度 / 标签排版 / 操作区位置
-   全部由 styles/components/spd-filter-bar.css 的「标准规则」统一控制，
-   本页不再覆写，只保留本页特有的图标标签与「更多条件」显隐逻辑。
-
-   外壳底色 / 边框 / 圆角一律沿用 <SpdFilterBar> 的统一规格
-   （白底 + --spd-p-border 边框 + 12px 圆角），与「科室库房目录」完全一致，
-   不再由本页自行去掉边框 / 底色，避免筛选区看起来是「透明的一层」。 */
-.charge-query-grid {
-  padding: 16px 18px;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 12px;
-  background: var(--spd-p-bg);
-}
+/* ---------- 筛选条 ----------
+   本页筛选区走统一筛选栏组件 <SpdFilterBar>：
+   外壳底色 / 边框 / 字段高度 / 标签排版 / 操作区位置全部由
+   styles/components/spd-filter-bar.css 提供，本页只保留
+   「常用条件 / 更多条件」的显隐逻辑。 */
 
 .charge-query-grid label {
   display: grid;
@@ -1056,55 +895,12 @@ ref="hvChargeDetailColSettingsPopRef"
   color: var(--spd-p-danger-strong);
 }
 
-/* ---------- 明细表面板 ---------- */
+/* ---------- 明细表面板 ----------
+   动作按钮全部在 MdDataTableCard 的 #toolbar 中，面板本身不再画卡片边框。 */
 .charge-table-panel {
-  padding: 14px 16px 16px;
-}
-
-.charge-section-title {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
-  flex-wrap: wrap;
-}
-
-.charge-section-title-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.charge-section-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  color: var(--spd-p-info);
-  background: var(--spd-p-border);
-  border-radius: 6px;
-}
-
-.charge-section-title h3 {
-  margin: 0;
-  color: var(--spd-text-heading);
-  font-size: var(--spd-font-size-lg);
-  font-weight: 600;
-}
-
-.charge-section-title p {
-  margin: 2px 0 0;
-  color: var(--spd-text-secondary);
-  font-size: var(--spd-font-size-sm);
-}
-
-.charge-section-title-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  min-width: 0;
 }
 
 .tool-btn {
@@ -1233,7 +1029,7 @@ ref="hvChargeDetailColSettingsPopRef"
   /* 表头文字：深色强调文字（深字浅底，保证可读）。
      此前误用 --spd-p-bg-muted（浅灰）配浅蓝底，导致表头文字几乎不可见。 */
   color: var(--spd-p-text-strong) !important;
-  background: linear-gradient(180deg, var(--spd-p-bg-subtle) 0%, var(--spd-p-primary-bg) 100%) !important;
+  background: var(--spd-p-bg-subtle) !important;
   border-bottom: 1px solid var(--spd-p-border) !important;
   text-align: left;
   white-space: nowrap;
@@ -1422,7 +1218,7 @@ ref="hvChargeDetailColSettingsPopRef"
 .charge-detail-row td {
   padding: 0 !important;
   border-bottom: 1px solid var(--spd-p-info-border) !important;
-  background: linear-gradient(180deg, var(--spd-p-info-bg) 0%, var(--spd-p-info-bg) 100%) !important;
+  background: var(--spd-p-info-bg) !important;
 }
 
 .charge-detail-grid {
@@ -1475,8 +1271,20 @@ ref="hvChargeDetailColSettingsPopRef"
     min-width: 0;
     flex: 1 1 45%;
   }
-  .charge-section-title-right {
-    width: 100%;
-  }
 }
+
+/* ===== 标准化追加 ===== */
+.charge-detail-page :deep(.el-table__body tr) { cursor: pointer; }
+.charge-detail-sections { display: grid; gap: 0; }
+.charge-detail-section { padding: 16px 18px; background: var(--spd-p-bg-subtle, #f5f7fa); }
+.charge-detail-section + .charge-detail-section { border-top: 1px solid var(--spd-p-border, #dcdfe6); }
+.charge-detail-section-title { margin: 0 0 12px; color: var(--spd-p-text-heading, #1f2937); font-size: var(--spd-font-size-base); font-weight: 700; }
+.charge-detail-modal-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px 24px; margin: 0; }
+.charge-detail-modal-grid div { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--spd-p-border-subtle, #e5e7eb); border-radius: 6px; background: var(--spd-p-bg, #fff); }
+.charge-detail-modal-grid dt { color: var(--spd-p-text-secondary); font-size: var(--spd-font-size-sm); font-weight: 600; }
+.charge-detail-modal-grid dd { margin: 0; overflow-wrap: anywhere; }
+.charge-detail-modal-grid dd small { display: block; color: var(--spd-p-text-muted); font-size: var(--spd-font-size-sm); margin-top: 2px; }
+.charge-copy-btn { margin-left: 8px; padding: 1px 8px; border: 1px solid var(--spd-p-border); border-radius: 4px; background: var(--spd-p-bg); color: var(--spd-p-info-strong); font-size: var(--spd-font-size-sm); cursor: pointer; }
+.charge-copy-btn.is-copied { border-color: var(--spd-p-success-border, #a7d8b7); background: var(--spd-p-success-bg, #e9f7ee); color: var(--spd-p-success-strong, #137333); }
+@media (max-width: 700px) { .charge-detail-modal-grid { grid-template-columns: 1fr; } }
 </style>

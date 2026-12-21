@@ -2,59 +2,23 @@
 /**
  * 配置命中说明（系统管理 / 配置命中说明）
  * ---------------------------------------------------------------------
- * 造型与系统管理其他页面保持一致：
- *   - MdPageHeader（无 actions 按钮）
- *   - 4 张主题色 KPI 卡
- *   - 查询条件卡：Filter 图标 + section-title
- *   - 命中结果：左右双面板（最终配置 / 优先级规则）+ 候选链路表
- *   - 命中行：浅绿底；被覆盖行：灰底
+ * 标准列表页结构：筛选区（SpdFilterBar）→ 命中摘要 → 详情 → 候选配置表。
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import {
-  Activity,
-  AlertCircle,
-  ArrowRight,
-  Award,
-  BookOpen,
   CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Clock,
   Columns3,
-  Database,
-  FileSearch,
-  Filter,
-  GitBranch,
-  Globe,
-  Hash,
-  History,
-  Info,
-  Layers,
-  Lightbulb,
   RefreshCw,
-  Save,
-  Search,
-  Settings,
-  Shield,
-  SlidersHorizontal,
-  Tag,
-  X
+  Search
 } from '@lucide/vue'
 import { fetchConfigHitExplanation, fetchConfigKeyOptions, type ConfigHitExplanation, type ConfigKeyOption } from '../../api/systemConfig'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import MdDataTableCard from '../../components/master-data/MdDataTableCard.vue'
 import MdEmptyState from '../../components/master-data/MdEmptyState.vue'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
-import { useActionColumnFix } from '../../composables/useActionColumnFix'
 import { useColSettingsPopover } from '../../composables/useColSettingsPopover'
 
-/* ===== 统一列表：列宽拖拽 + 列设置 + localStorage 持久化 =====
-   ---------------------------------------------------------------------
-   与其它统一列表页共用同一套列宽机制（useListColumns）：
-     - fitMode 默认 'fixed'：每列宽度互相独立，拖拽某一列不影响其它列；
-     - 列宽与列显隐持久化到 localStorage；
-     - max-height 让表体成为独立滚动区，表头天然固定。
-   ===================================================================== */
+/* ===== 统一列表：列宽拖拽 + 列设置 + localStorage 持久化 ===== */
 const CONFIG_HIT_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'hit', label: '命中', width: 110, visible: true, weight: 3, minWidth: 95, maxWidth: 150 },
   { key: 'priority', label: '优先级', width: 90, visible: true, weight: 2, minWidth: 80, maxWidth: 130 },
@@ -73,8 +37,6 @@ const CONFIG_HIT_COL_DEFAULTS: ListColumnConfig[] = [
 const configHitCols = useListColumns({
   storageKey: 'spd-config-hit-cols-v1',
   defaults: CONFIG_HIT_COL_DEFAULTS,
-  // 混合策略：按权重把内容区宽度铺满给所有列，
-  // 「配置值 / 匹配原因」等长文本列额外享有「理想宽度优先」调剂。
   fitMode: 'hybrid',
   reservedWidth: 0
 })
@@ -219,219 +181,68 @@ onMounted(loadKeys)
       @refresh="loadExplanation"
     />
 
-    <!-- 查询条件卡 -->
-    <div class="sys-form-section">
-      <div class="sys-form-section-header">
-        <i class="sys-form-section-icon is-green"><Filter :size="15" /></i>
-        <div>
-          <h4>查询上下文</h4>
-          <p>选择配置类型与配置项，再填写上下文；不同配置键互不覆盖</p>
-        </div>
-      </div>
-      <div class="sys-form-grid">
-        <label><span>业务页面</span><input v-model.trim="query.businessPage" class="sys-input" /></label>
-        <label><span>配置类型</span>
-          <el-select v-model="query.configType" popper-class="spd-select-popper">
-            <el-option v-for="t in configTypes" :key="t.code" :label="t.label" :value="t.code" />
-          </el-select>
-        </label>
-        <label><span>配置项</span>
-          <el-select v-model="query.configKey" popper-class="spd-select-popper" :disabled="keysLoading || !keyOptions.length" :placeholder="keysLoading ? '正在加载配置项' : '请选择配置项'">
-            <el-option label="" value="" />
-            <el-option v-for="option in keyOptions" :key="option.configKey" :label="`${option.configName}（${option.configKey}）`" :value="option.configKey" />
-          </el-select>
-        </label>
-        <label><span>用户</span><input v-model.trim="query.userId" class="sys-input" /></label>
-        <label><span>模块</span><input v-model.trim="query.moduleId" class="sys-input" /></label>
-        <label><span>库房</span><input v-model.trim="query.warehouseId" class="sys-input" /></label>
-        <label><span>科室</span><input v-model.trim="query.departmentId" class="sys-input" /></label>
-        <label><span>院区</span><input v-model.trim="query.campusId" class="sys-input" /></label>
-        <label><span>医院</span><input v-model.trim="query.hospitalId" class="sys-input" /></label>
-        <div class="sys-form-actions">
-          <SpdButton label="重置" tone="neutral" @click="resetQuery">
-          <template #icon><RefreshCw :size="15" /></template>
-        </SpdButton>
-          <SpdButton label="查看命中" tone="primary" :disabled="loading || keysLoading || !query.configKey" @click="loadExplanation">
-          <template #icon><Search :size="15" /></template>
-        </SpdButton>
-        </div>
-      </div>
-    </div>
+    <!-- 筛选区 -->
+    <SpdFilterBar :loading="loading" @submit="loadExplanation" @reset="resetQuery">
+      <label><span>业务页面</span><input v-model.trim="query.businessPage" class="md-input" /></label>
+      <label><span>配置类型</span>
+        <el-select v-model="query.configType" popper-class="spd-select-popper">
+          <el-option v-for="t in configTypes" :key="t.code" :label="t.label" :value="t.code" />
+        </el-select>
+      </label>
+      <label><span>配置项</span>
+        <el-select v-model="query.configKey" popper-class="spd-select-popper" :disabled="keysLoading || !keyOptions.length" :placeholder="keysLoading ? '正在加载配置项' : '请选择配置项'">
+          <el-option v-for="option in keyOptions" :key="option.configKey" :label="`${option.configName}（${option.configKey}）`" :value="option.configKey" />
+        </el-select>
+      </label>
+      <label><span>用户</span><input v-model.trim="query.userId" class="md-input" /></label>
+      <label><span>模块</span><input v-model.trim="query.moduleId" class="md-input" /></label>
+      <label><span>库房</span><input v-model.trim="query.warehouseId" class="md-input" /></label>
+      <label><span>科室</span><input v-model.trim="query.departmentId" class="md-input" /></label>
+      <label><span>院区</span><input v-model.trim="query.campusId" class="md-input" /></label>
+      <label><span>医院</span><input v-model.trim="query.hospitalId" class="md-input" /></label>
+    </SpdFilterBar>
 
-    <p v-if="!keysLoading && !keyOptions.length && !error" class="sys-error">当前配置类型没有可查询的配置项</p>
+    <p v-if="!keysLoading && !keyOptions.length && !error" class="sys-inline-message">当前配置类型没有可查询的配置项</p>
+
     <!-- 加载 / 错误 -->
     <div v-if="loading" class="sys-loading-card" role="status">
       <i class="sys-loading-icon"><Search :size="20" /></i>
       <p>正在计算配置命中...</p>
     </div>
-    <div v-else-if="error" class="sys-error" role="alert">{{ error }}</div>
+    <div v-else-if="error" class="sys-inline-message is-error" role="alert">{{ error }}</div>
 
     <!-- 命中结果 -->
     <template v-else-if="explanation">
-      <div :class="explanation.conflict ? 'sys-error' : 'sys-form-section'" role="status">
-        <strong>{{ explanation.matchReason }}</strong>
-        <p>{{ explanation.executionNote }}</p>
+      <!-- 命中结果摘要：与统一列表卡片一致的单层细边框提示条 -->
+      <div :class="['config-hit-summary', { 'is-error': explanation.conflict }]" role="status">
+        <CheckCircle2 v-if="!explanation.conflict" :size="16" class="config-hit-summary-icon" aria-hidden="true" />
+        <div class="config-hit-summary-text">
+          <strong>{{ explanation.matchReason }}</strong>
+          <p>{{ explanation.executionNote }}</p>
+        </div>
       </div>
 
-      <!-- 命中结果 KPI（第 2 行，4 张） -->
-      <section class="sys-kpi-card" aria-label="命中结果详情">
-        <div class="sys-kpi-item is-green">
-          <i class="sys-kpi-icon is-check"><CheckCircle2 :size="18" /></i>
-          <div>
-            <span class="sys-kpi-label">最终来源层级</span>
-            <strong class="sys-kpi-value">{{ explanation.sourceLevel || '-' }}</strong>
-            <span class="sys-kpi-hint">命中的最细粒度层级</span>
-          </div>
-        </div>
-        <div class="sys-kpi-item is-blue">
-          <i class="sys-kpi-icon is-tag"><Tag :size="18" /></i>
-          <div>
-            <span class="sys-kpi-label">来源配置编号</span>
-            <strong class="sys-kpi-value" style="font-size: var(--spd-font-size-lg)">
-              {{ explanation.sourceConfigId ? `CFG-${explanation.sourceConfigId}` : '-' }}
-            </strong>
-            <span class="sys-kpi-hint">当前键的匹配配置编号</span>
-          </div>
-        </div>
-        <div class="sys-kpi-item is-orange">
-          <i class="sys-kpi-icon is-branch"><GitBranch :size="18" /></i>
-          <div>
-            <span class="sys-kpi-label">覆盖上级配置</span>
-            <strong class="sys-kpi-value">{{ explanation.conflict ? '待核对冲突' : explanation.overridesParent ? '是' : '无继承配置' }}</strong>
-            <span class="sys-kpi-hint">是否覆盖了上级通用配置</span>
-          </div>
-        </div>
-        <div class="sys-kpi-item is-purple">
-          <i class="sys-kpi-icon is-award"><Award :size="18" /></i>
-          <div>
-            <span class="sys-kpi-label">匹配状态</span>
-            <strong class="sys-kpi-value" style="font-size: var(--spd-font-size-base)">
-              {{ explanation.approvalStatus }}
-            </strong>
-            <span class="sys-kpi-hint">记录匹配结果，非审批进度</span>
-          </div>
-        </div>
-      </section>
-
-      <!-- 左右双面板：最终命中配置 + 优先级规则 -->
-      <div class="sys-two-col">
-
-        <!-- 左：最终命中配置详情 -->
-        <article class="sys-detail-card">
-          <div class="sys-detail-card-header">
-            <i class="sys-detail-card-icon"><SlidersHorizontal :size="15" /></i>
-            <div>
-              <h4>最终命中配置</h4>
-              <p>业务页面 <code>{{ explanation.businessPage || '-' }}</code> 的匹配值</p>
-            </div>
-          </div>
-          <div class="sys-detail-body">
-            <dl class="sys-detail-dl">
-              <div class="sys-detail-row">
-                <dt>业务页面</dt>
-                <dd>{{ explanation.businessPage || '-' }}</dd>
-              </div>
-              <div class="sys-detail-row">
-                <dt>配置类型</dt>
-                <dd>
-                  <span class="sys-tag is-type">{{ labelFor(explanation.configType) }}</span>
-                </dd>
-              </div>
-              <div class="sys-detail-row">
-                <dt>配置键</dt><dd>{{ explanation.configKey }}</dd>
-              </div>
-              <div class="sys-detail-row">
-                <dt>匹配原因</dt><dd>{{ explanation.matchReason }}</dd>
-              </div>
-              <div class="sys-detail-row is-wide">
-                <dt>匹配值</dt>
-                <dd class="sys-json-inline">{{ explanation.finalValue }}</dd>
-              </div>
-              <div class="sys-detail-row">
-                <dt>来源层级</dt>
-                <dd>{{ explanation.sourceLevel || '-' }}</dd>
-              </div>
-              <div class="sys-detail-row">
-                <dt>来源配置编号</dt>
-                <dd>
-                  <span class="sys-tag is-code">{{ explanation.sourceConfigId ? `CFG-${explanation.sourceConfigId}` : '-' }}</span>
-                </dd>
-              </div>
-              <div class="sys-detail-row">
-                <dt>适用对象</dt>
-                <dd>{{ explanation.scopeType }} / {{ explanation.scopeId }}</dd>
-              </div>
-              <div class="sys-detail-row">
-                <dt>生效时间</dt>
-                <dd>{{ explanation.effectiveTime || '-' }}</dd>
-              </div>
-              <div class="sys-detail-row">
-                <dt>失效时间</dt>
-                <dd>{{ explanation.expireTime || '-' }}</dd>
-              </div>
-              <div class="sys-detail-row is-wide">
-                <dt>继承来源</dt>
-                <dd>{{ explanation.parentConfigId ? `CFG-${explanation.parentConfigId} / ${explanation.parentSourceLevel}` : '无继承配置' }}</dd>
-              </div>
-              <div class="sys-detail-row is-wide">
-                <dt>上级配置值</dt>
-                <dd class="sys-json-inline is-parent">{{ explanation.parentValue || '-' }}</dd>
-              </div>
-              <div class="sys-detail-row is-wide">
-                <dt>最近变更人</dt>
-                <dd>{{ explanation.lastChangedBy || '-' }}</dd>
-              </div>
-            </dl>
-          </div>
-        </article>
-
-        <!-- 右：优先级规则 -->
-        <article class="sys-detail-card">
-          <div class="sys-detail-card-header">
-            <i class="sys-detail-card-icon is-orange"><Lightbulb :size="15" /></i>
-            <div>
-              <h4>优先级规则</h4>
-              <p>系统如何按层级由粗到细匹配并覆盖配置</p>
-            </div>
-          </div>
-          <div class="sys-detail-body">
-            <ol class="sys-rule-list">
-              <li v-for="(rule, i) in explanation.priorityRules" :key="i" class="sys-rule-item">
-                <i class="sys-rule-num">{{ i + 1 }}</i>
-                <span>{{ rule }}</span>
-              </li>
-            </ol>
-          </div>
-        </article>
-
-      </div>
-
-      <!-- 候选配置链路表 -->
+      <!-- 最终结果优先：候选链路表紧随摘要，用户无需滚动即可查看命中链路。 -->
       <MdDataTableCard class="master-table-card">
         <template #toolbar>
           <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="neutral" ref="configHitColSettingsAnchorRef"
-             
-             
+            <SpdButton label="列设置" tone="neutral" variant="ghost" ref="configHitColSettingsAnchorRef"
               @click="configHitCols.settingsOpen.value = !configHitCols.settingsOpen.value">
-          <template #icon><Columns3 :size="16" /></template>
-        </SpdButton>
+              <template #icon><Columns3 :size="16" /></template>
+            </SpdButton>
             <SpdColumnSettings
-v-if="configHitCols.settingsOpen.value"
-ref="configHitColSettingsPopRef"
-:class="{ 'is-align-right': configHitColSettingsPop.align.value === 'right', 'is-align-up': configHitColSettingsPop.vertical.value === 'up' }"
-:style="configHitColSettingsPop.popStyle.value"
-:columns="configHitCols.columns.value"
-:visible-column-count="configHitCols.visibleColumnCount.value"
-@toggle="configHitCols.setColumnVisible"
-@move="configHitCols.moveColumn"
-@reset="configHitCols.resetColumns()"
-@confirm="configHitCols.settingsOpen.value = false"
-          />
+              v-if="configHitCols.settingsOpen.value"
+              ref="configHitColSettingsPopRef"
+              :class="{ 'is-align-right': configHitColSettingsPop.align.value === 'right', 'is-align-up': configHitColSettingsPop.vertical.value === 'up' }"
+              :style="configHitColSettingsPop.popStyle.value"
+              :columns="configHitCols.columns.value"
+              :visible-column-count="configHitCols.visibleColumnCount.value"
+              @toggle="configHitCols.setColumnVisible"
+              @move="configHitCols.moveColumn"
+              @reset="configHitCols.resetColumns()"
+              @confirm="configHitCols.settingsOpen.value = false"
+            />
           </div>
-        </template>
-        <template #meta-extra>
-          <span class="md-chip primary">共 {{ explanation.candidates.length }} 条</span>
         </template>
 
         <div class="ulc-table-wrap">
@@ -443,7 +254,7 @@ ref="configHitColSettingsPopRef"
             border
             stripe
             class="ulc-table is-sticky"
-            max-height="560"
+            max-height="360"
             style="width: 100%"
             :empty-text="'当前上下文未命中已生效配置'"
             @header-dragend="(width: number, oldWidth: number, column: any) => configHitCols.handleHeaderDragEnd(width, oldWidth, column)"
@@ -626,214 +437,254 @@ ref="configHitColSettingsPopRef"
         </div>
       </MdDataTableCard>
 
+      <!-- 辅助信息：命中表格已能一屏展示，详情与规则作为补充说明继续展示。 -->
+      <div class="sys-two-col">
+        <!-- 最终命中配置详情 -->
+        <article class="sys-detail-card">
+          <div class="sys-detail-card-header">
+            <h4>最终命中配置</h4>
+            <span class="sys-detail-card-meta">当前生效值</span>
+          </div>
+          <div class="sys-detail-body">
+            <dl class="sys-detail-dl">
+              <div class="sys-detail-row config-hit-primary-row is-wide">
+                <dt>匹配值</dt>
+                <dd class="sys-json-inline">{{ explanation.finalValue }}</dd>
+              </div>
+              <div class="sys-detail-row">
+                <dt>业务页面</dt>
+                <dd>{{ explanation.businessPage || '-' }}</dd>
+              </div>
+              <div class="sys-detail-row">
+                <dt>配置类型</dt>
+                <dd>
+                  <span class="sys-tag is-type">{{ labelFor(explanation.configType) }}</span>
+                </dd>
+              </div>
+              <div class="sys-detail-row">
+                <dt>配置键</dt><dd>{{ explanation.configKey }}</dd>
+              </div>
+              <div class="sys-detail-row">
+                <dt>来源层级</dt>
+                <dd>{{ explanation.sourceLevel || '-' }}</dd>
+              </div>
+              <div class="sys-detail-row">
+                <dt>来源配置编号</dt>
+                <dd>
+                  <span class="sys-tag is-code">{{ explanation.sourceConfigId ? `CFG-${explanation.sourceConfigId}` : '-' }}</span>
+                </dd>
+              </div>
+              <div class="sys-detail-row">
+                <dt>适用对象</dt>
+                <dd>{{ explanation.scopeType }} / {{ explanation.scopeId }}</dd>
+              </div>
+              <div class="sys-detail-row">
+                <dt>生效时间</dt>
+                <dd>{{ explanation.effectiveTime || '-' }}</dd>
+              </div>
+              <div class="sys-detail-row">
+                <dt>失效时间</dt>
+                <dd>{{ explanation.expireTime || '-' }}</dd>
+              </div>
+              <div class="sys-detail-row is-wide">
+                <dt>继承来源</dt>
+                <dd>{{ explanation.parentConfigId ? `CFG-${explanation.parentConfigId} / ${explanation.parentSourceLevel}` : '无继承配置' }}</dd>
+              </div>
+              <div class="sys-detail-row is-wide">
+                <dt>上级配置值</dt>
+                <dd class="sys-json-inline is-parent">{{ explanation.parentValue || '-' }}</dd>
+              </div>
+              <div class="sys-detail-row is-wide">
+                <dt>最近变更人</dt>
+                <dd>{{ explanation.lastChangedBy || '-' }}</dd>
+              </div>
+            </dl>
+          </div>
+        </article>
+
+        <!-- 优先级规则 -->
+        <article class="sys-detail-card">
+          <div class="sys-detail-card-header">
+            <h4>优先级规则</h4>
+            <span class="sys-detail-card-meta">由高到低</span>
+          </div>
+          <div class="sys-detail-body">
+            <ol class="sys-rule-list">
+              <li v-for="(rule, i) in explanation.priorityRules" :key="i" class="sys-rule-item">
+                <i class="sys-rule-num">{{ i + 1 }}</i>
+                <span>{{ rule }}</span>
+              </li>
+            </ol>
+          </div>
+        </article>
+      </div>
+
     </template>
 
   </div>
 </template>
 
 <style scoped>
-.sys-kpi-card {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.sys-kpi-item {
+/* =====================================================================
+   系统管理 · 配置命中说明
+   ---------------------------------------------------------------------
+   紧凑白底布局：筛选区（SpdFilterBar）→ 命中摘要 → 详情 → 候选配置表。
+   ===================================================================== */
+.sys-page {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 18px;
-  border: 1px solid;
-  border-radius: var(--spd-radius-md, 10px);
-  background: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-1);
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
-}
-
-.sys-kpi-item:hover {
-  transform: translateY(-1px);
-  box-shadow: var(--spd-p-shadow-2);
-}
-
-.sys-kpi-item.is-blue    { background: linear-gradient(180deg, var(--spd-p-border) 0%, var(--spd-p-info-border) 100%); border-color: var(--spd-p-info-border); }
-.sys-kpi-item.is-green   { background: linear-gradient(180deg, var(--spd-p-success-bg) 0%, var(--spd-p-success-border) 100%); border-color: var(--spd-p-success); }
-.sys-kpi-item.is-orange  { background: linear-gradient(180deg, var(--spd-p-warning-bg) 0%, var(--spd-p-warning-border) 100%); border-color: var(--spd-p-warning-border); }
-.sys-kpi-item.is-purple  { background: linear-gradient(180deg, var(--spd-p-info-bg) 0%, var(--spd-p-info-bg) 100%); border-color: var(--spd-p-info-border); }
-.sys-kpi-item.is-rose    { background: linear-gradient(180deg, var(--spd-p-danger-bg) 0%, var(--spd-p-danger-border) 100%); border-color: var(--spd-p-danger-border); }
-.sys-kpi-item.is-cyan    { background: linear-gradient(180deg, var(--spd-p-info-bg) 0%, var(--spd-p-success-border) 100%); border-color: var(--spd-p-success); }
-.sys-kpi-item.is-teal    { background: linear-gradient(180deg, var(--spd-p-primary-bg) 0%, var(--spd-p-primary-border) 100%); border-color: var(--spd-p-primary-hover); }
-
-.sys-kpi-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--spd-p-bg) 65%, transparent);
-  flex-shrink: 0;
-  border: 1px solid color-mix(in srgb, var(--spd-p-bg) 90%, transparent);
-}
-
-.sys-kpi-item.is-blue   .sys-kpi-icon { color: var(--spd-p-info-strong); }
-.sys-kpi-item.is-green  .sys-kpi-icon { color: var(--spd-p-success-strong); }
-.sys-kpi-item.is-orange .sys-kpi-icon { color: var(--spd-p-warning-text); }
-.sys-kpi-item.is-purple .sys-kpi-icon { color: var(--spd-p-primary); }
-.sys-kpi-item.is-rose   .sys-kpi-icon { color: var(--spd-p-danger-strong); }
-.sys-kpi-item.is-cyan   .sys-kpi-icon { color: var(--spd-p-success-text); }
-.sys-kpi-item.is-teal   .sys-kpi-icon { color: var(--spd-p-primary); }
-
-.sys-kpi-item > div {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  flex: 1;
-}
-
-.sys-kpi-label { font-size: var(--spd-font-size-sm); font-weight: 500; opacity: 0.85; }
-.sys-kpi-value {
-  font-size: var(--spd-font-size-2xl);
-  font-weight: 700;
-  line-height: var(--spd-lh-tight);
-  font-variant-numeric: tabular-nums;
-}
-.sys-kpi-hint { font-size: var(--spd-font-size-xs); font-weight: 400; line-height: var(--spd-lh-tight); opacity: 0.75; }
-
-.sys-kpi-item.is-blue   .sys-kpi-label,
-.sys-kpi-item.is-blue   .sys-kpi-value,
-.sys-kpi-item.is-blue   .sys-kpi-hint { color: var(--spd-p-info-strong); }
-.sys-kpi-item.is-green  .sys-kpi-label,
-.sys-kpi-item.is-green  .sys-kpi-value,
-.sys-kpi-item.is-green  .sys-kpi-hint { color: var(--spd-p-primary-strong); }
-.sys-kpi-item.is-orange .sys-kpi-label,
-.sys-kpi-item.is-orange .sys-kpi-value,
-.sys-kpi-item.is-orange .sys-kpi-hint { color: var(--spd-p-warning-strong); }
-.sys-kpi-item.is-purple .sys-kpi-label,
-.sys-kpi-item.is-purple .sys-kpi-value,
-.sys-kpi-item.is-purple .sys-kpi-hint { color: var(--spd-p-primary-strong); }
-.sys-kpi-item.is-rose   .sys-kpi-label,
-.sys-kpi-item.is-rose   .sys-kpi-value,
-.sys-kpi-item.is-rose   .sys-kpi-hint { color: var(--spd-p-danger-strong); }
-.sys-kpi-item.is-cyan   .sys-kpi-label,
-.sys-kpi-item.is-cyan   .sys-kpi-value,
-.sys-kpi-item.is-cyan   .sys-kpi-hint { color: var(--spd-p-info); }
-.sys-kpi-item.is-teal   .sys-kpi-label,
-.sys-kpi-item.is-teal   .sys-kpi-value,
-.sys-kpi-item.is-teal   .sys-kpi-hint { color: var(--spd-p-primary-strong); }
-.sys-form-section {
-  background: var(--spd-p-bg);
-  border: 1px solid var(--spd-p-border);
-  border-radius: var(--spd-radius-md, 10px);
-  padding: 18px;
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-.sys-form-section-header {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin-bottom: 14px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--spd-p-border);
-}
-
-.sys-form-section-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  flex-shrink: 0;
-}
-
-.sys-form-section-icon.is-green { background: var(--spd-p-success-bg); color: var(--spd-p-success-strong); }
-.sys-form-section-icon.is-orange { background: var(--spd-p-warning-bg); color: var(--spd-p-warning-text); }
-
-.sys-form-section-header h4 {
-  margin: 0;
-  font-size: var(--spd-font-size-base);
-  font-weight: 700;
-  color: var(--spd-text-heading);
-}
-
-.sys-form-section-header p {
-  margin: 3px 0 0;
-  font-size: var(--spd-font-size-sm);
-  color: var(--spd-text-tertiary);
-}
-
-.sys-form-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px 16px;
-}
-
-.sys-form-grid label {
-  display: grid;
-  gap: 5px;
-  font-size: var(--spd-font-size-sm);
-  font-weight: 600;
-  color: var(--spd-p-text-secondary);
-}
-
-.sys-form-actions {
-  grid-column: 1 / -1;
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-  padding-top: 4px;
-}
-
-.sys-input,
-.sys-select {
+  flex-direction: column;
+  gap: 14px;
   width: 100%;
-  min-height: 34px;
-  height: 34px;
-  border: 1px solid var(--spd-p-border-strong);
-  border-radius: 6px;
-  background: var(--spd-p-bg);
-  color: var(--spd-p-text);
-  padding: 0 10px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 500;
-  transition: border-color 0.15s;
+  min-width: 0;
+  padding: 16px 20px 24px;
+  box-sizing: border-box;
 }
 
-.sys-input:focus,
-.sys-select:focus { outline: none; }
-.btn {
+/* ---------- 列表卡片占满剩余高度 ---------- */
+.sys-page > .md-table-card {
+  flex: 1 1 auto;
+  min-height: 320px;
+}
+
+/* ---------- 行内提示（无可查询配置项 / 加载失败 / 命中摘要） ---------- */
+.sys-inline-message {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 10px 14px;
+  background: var(--spd-p-bg-muted);
+  border: 1px solid var(--spd-p-border);
+  border-radius: 8px;
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+.sys-inline-message strong { color: var(--spd-p-text-strong); font-size: var(--spd-font-size-base); }
+.sys-inline-message p { margin: 0; }
+
+.sys-inline-message.is-error {
+  background: var(--spd-p-danger-bg);
+  border-color: var(--spd-p-danger-border);
+  color: var(--spd-p-danger-strong);
+}
+.sys-inline-message.is-error strong { color: var(--spd-p-danger-strong); }
+
+/* ---------- 通用 tag / chip / badge ---------- */
+.sys-tag {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  min-height: 32px;
-  height: 32px;
-  padding: 0 14px;
-  border: 1px solid var(--spd-p-border-strong);
+  border: 1px solid;
   border-radius: 6px;
-  background: var(--spd-p-bg);
-  color: var(--spd-p-text-secondary);
+  padding: 2px 8px;
   font-size: var(--spd-font-size-base);
   font-weight: 600;
-  cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  text-align: center;
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  gap: 4px;
 }
 
-.btn:hover:not(:disabled) { background: var(--spd-p-bg-muted); border-color: var(--spd-p-text-muted); color: var(--spd-p-text-strong); }
-.btn:disabled { opacity: 0.55; cursor: not-allowed; }
-
-.btn-primary {
-  background: linear-gradient(180deg, var(--spd-p-success) 0%, var(--spd-p-success) 100%);
-  border-color: var(--spd-p-success-strong);
-  color: var(--spd-p-bg);
+.sys-tag.is-code {
+  color: var(--spd-p-text-secondary);
+  background: var(--spd-p-bg-muted);
+  border-color: var(--spd-p-border);
+  font-family: var(--spd-p-family-mono, var(--spd-p-font-family-mono));
+  font-size: var(--spd-font-size-sm);
+  word-break: break-word;
 }
 
-.btn-primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, var(--spd-p-success) 0%, var(--spd-p-success-strong) 100%);
-  border-color: var(--spd-p-primary-strong);
-  color: var(--spd-p-bg);
+.sys-tag.is-priority {
+  color: var(--spd-p-info-strong);
+  background: var(--spd-p-info-bg);
+  border-color: var(--spd-p-info-border);
+  font-family: var(--spd-p-font-family-mono);
 }
+
+.sys-tag.is-level {
+  color: var(--spd-p-primary);
+  background: var(--spd-p-info-bg);
+  border-color: var(--spd-p-info-border);
+}
+
+.sys-tag.is-scope {
+  color: var(--spd-p-warning-text);
+  background: var(--spd-p-warning-bg);
+  border-color: var(--spd-p-warning-border);
+}
+
+.sys-tag.is-type {
+  color: var(--spd-p-success-strong);
+  background: var(--spd-p-success-bg);
+  border-color: var(--spd-p-success);
+  font-size: var(--spd-font-size-base);
+}
+
+/* 风险 chip */
+.sys-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: var(--spd-font-size-base);
+  font-weight: 600;
+  border: 1px solid;
+  text-align: center;
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.sys-chip.is-risk-high   { color: var(--spd-p-danger-strong); background: var(--spd-p-danger-bg); border-color: var(--spd-p-danger-border); }
+.sys-chip.is-risk-medium { color: var(--spd-p-warning-text); background: var(--spd-p-warning-bg); border-color: var(--spd-p-warning-border); }
+.sys-chip.is-risk-low    { color: var(--spd-p-primary-strong); background: var(--spd-p-success-bg); border-color: var(--spd-p-success); }
+.sys-chip.is-risk-default { color: var(--spd-p-text-secondary); background: var(--spd-p-bg-muted); border-color: var(--spd-p-border); }
+
+/* 状态 badge */
+.sys-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: var(--spd-font-size-base);
+  font-weight: 600;
+}
+
+.sys-badge.is-hit {
+  color: var(--spd-p-primary-strong);
+  background: var(--spd-p-success-bg);
+  border: 1px solid var(--spd-p-success);
+}
+
+.sys-badge.is-overridden {
+  color: var(--spd-p-text-secondary);
+  background: var(--spd-p-bg-muted);
+  border: 1px solid var(--spd-p-border);
+}
+
+.sys-badge.is-none {
+  color: var(--spd-p-text-muted);
+  background: transparent;
+  border: 1px solid var(--spd-p-border);
+}
+
+.sys-badge.is-pending {
+  color: var(--spd-p-warning-text);
+  background: var(--spd-p-warning-bg);
+  border: 1px solid var(--spd-p-warning-border);
+}
+
+.sys-badge.is-approved {
+  color: var(--spd-p-primary-strong);
+  background: var(--spd-p-success-bg);
+  border: 1px solid var(--spd-p-success);
+}
+
+/* ---------- 加载卡片 ---------- */
 .sys-loading-card {
   display: flex;
   flex-direction: column;
@@ -860,17 +711,7 @@ ref="configHitColSettingsPopRef"
 
 .sys-loading-card p { margin: 0; font-size: var(--spd-font-size-base); }
 
-.sys-error {
-  display: flex;
-  align-items: center;
-  padding: 10px 14px;
-  background: var(--spd-p-danger-bg);
-  border: 1px solid var(--spd-p-danger-border);
-  border-radius: 8px;
-  color: var(--spd-p-danger-strong);
-  font-size: var(--spd-font-size-sm);
-  box-shadow: var(--spd-p-shadow-1);
-}
+/* ---------- 左右双面板 ---------- */
 .sys-two-col {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -878,9 +719,6 @@ ref="configHitColSettingsPopRef"
   align-items: start;
 }
 
-@media (max-width: 1000px) {
-  .sys-two-col { grid-template-columns: 1fr; }
-}
 .sys-detail-card {
   background: var(--spd-p-bg);
   border: 1px solid var(--spd-p-border);
@@ -893,26 +731,11 @@ ref="configHitColSettingsPopRef"
 
 .sys-detail-card-header {
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 14px 16px;
+  align-items: center;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--spd-p-border);
   background: var(--spd-p-bg);
 }
-
-.sys-detail-card-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  background: var(--spd-p-success-bg);
-  color: var(--spd-p-success-strong);
-  flex-shrink: 0;
-}
-
-.sys-detail-card-icon.is-orange { background: var(--spd-p-warning-bg); color: var(--spd-p-warning-text); }
 
 .sys-detail-card-header h4 {
   margin: 0;
@@ -921,26 +744,8 @@ ref="configHitColSettingsPopRef"
   color: var(--spd-text-heading);
 }
 
-.sys-detail-card-header p {
-  margin: 3px 0 0;
-  font-size: var(--spd-font-size-sm);
-  color: var(--spd-text-tertiary);
-}
+.sys-detail-body { padding: 12px 16px; }
 
-.sys-detail-card-header code {
-  /* 浅底深字（此前误用近黑底配深灰字，几乎不可见） */
-  background: var(--spd-p-bg-muted);
-  border: 1px solid var(--spd-p-border);
-  border-radius: 4px;
-  padding: 1px 6px;
-  font-family: var(--spd-font-family-mono);
-  font-size: var(--spd-font-size-xs);
-  color: var(--spd-p-text-secondary);
-}
-
-.sys-detail-body {
-  padding: 14px 16px;
-}
 .sys-detail-dl {
   display: grid;
   grid-template-columns: 1fr;
@@ -952,7 +757,7 @@ ref="configHitColSettingsPopRef"
   grid-template-columns: 100px minmax(0, 1fr);
   gap: 8px 14px;
   padding: 7px 0;
-  border-bottom: 1px solid var(--spd-p-text-strong);
+  border-bottom: 1px solid var(--spd-p-border);
   align-items: start;
 }
 
@@ -989,11 +794,13 @@ ref="configHitColSettingsPopRef"
   overflow: auto;
 }
 
+/* 上级配置值：继承来源的语义高亮（浅橙底，非装饰渐变） */
 .sys-json-inline.is-parent {
   background: var(--spd-p-warning-bg);
   border-color: var(--spd-p-warning-border);
   color: var(--spd-p-warning-strong);
 }
+
 .sys-rule-list {
   margin: 0;
   padding: 0;
@@ -1025,284 +832,121 @@ ref="configHitColSettingsPopRef"
   width: 22px;
   height: 22px;
   border-radius: 999px;
-  background: linear-gradient(180deg, var(--spd-p-success) 0%, var(--spd-p-success) 100%);
+  background: var(--spd-p-success);
   color: var(--spd-p-bg);
   font-size: var(--spd-font-size-xs);
   font-weight: 700;
   flex-shrink: 0;
 }
-.sys-table-card {
-  background: var(--spd-p-bg);
-  border: 1px solid var(--spd-p-border);
-  border-radius: var(--spd-radius-md, 10px);
-  overflow: hidden;
-  box-shadow: var(--spd-p-shadow-1);
-  display: flex;
-  flex-direction: column;
-}
 
-.sys-table-card-header {
+/* 命中摘要：取代原先的灰色提示块，使用统一卡片边框和语义图标。 */
+.config-hit-summary {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--spd-p-border);
-  background: var(--spd-p-bg);
-  gap: 12px;
-}
-
-.sys-table-card-header h4 {
-  margin: 0;
-  font-size: var(--spd-font-size-base);
-  font-weight: 700;
-  color: var(--spd-text-heading);
-}
-
-.sys-table-card-header p {
-  margin: 3px 0 0;
-  font-size: var(--spd-font-size-sm);
-  color: var(--spd-text-tertiary);
-}
-
-.sys-table-card-meta {
-  font-size: var(--spd-font-size-sm);
-  color: var(--spd-p-text-secondary);
-  white-space: nowrap;
-  padding-top: 2px;
-}
-
-.sys-table-card-meta strong { color: var(--spd-p-success-strong); font-weight: 700; }
-
-.sys-table-scroll { overflow-x: auto; }
-
-.sys-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--spd-font-size-base);
-}
-
-.sys-table thead tr {
-  background: linear-gradient(180deg, var(--spd-p-primary-bg) 0%, var(--spd-p-success-bg) 100%);
-  border-bottom: 1px solid var(--spd-p-success);
-}
-
-.sys-table th {
-  color: var(--spd-p-primary-strong);
-  font-weight: 700;
-  font-size: var(--spd-font-size-table-head);
-  text-align: left;
-  padding: 10px 12px;
-  white-space: nowrap;
-  letter-spacing: 0.3px;
-}
-
-.sys-table td {
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--spd-p-text-strong);
-  color: var(--spd-p-text-secondary);
-  vertical-align: middle;
-}
-
-.sys-table tbody tr:hover td { background: var(--spd-p-bg-muted); }
-.sys-table tbody tr:last-child td { border-bottom: none; }
-.sys-table tbody tr.is-hit td {
-  background: color-mix(in srgb, var(--spd-p-success) 7%, transparent) !important;
-  border-bottom-color: color-mix(in srgb, var(--spd-p-success) 15%, transparent);
-}
-
-.sys-table tbody tr.is-overridden td {
-  background: var(--spd-p-bg-muted) !important;
-  color: var(--spd-p-text-muted);
-}
-
-.text-center { text-align: center; }
-.muted { color: var(--spd-p-text-muted); padding: 32px 16px; font-size: var(--spd-font-size-base); }
-
-.config-value-cell {
-  max-width: 200px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--spd-font-family-mono);
-  font-size: var(--spd-font-size-base);
-  color: var(--spd-p-text-secondary);
-}
-
-.sys-tag.is-type {
-  color: var(--spd-p-success-strong);
-  background: var(--spd-p-success-bg);
-  border-color: var(--spd-p-success);
-  font-size: var(--spd-font-size-base);
-}
-
-.sys-tag.is-level {
-  color: var(--spd-p-primary);
-  background: var(--spd-p-info-bg);
-  border-color: var(--spd-p-info-border);
-}
-
-.sys-badge.is-approved {
-  color: var(--spd-p-primary-strong);
-  background: var(--spd-p-success-bg);
-  border: 1px solid var(--spd-p-success);
-}
-@media (max-width: 1200px) {
-  .sys-kpi-card { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .sys-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-
-</style>
-
-<style scoped>
-/* =====================================================================
-   系统管理 · 配置命中说明
-   ---------------------------------------------------------------------
-   【标准化】页面结构：筛选区（SpdFilterBar）→ 列表（MdDataTableCard）。
-   - 顶部标题、命中结果 KPI 卡、左右双面板（最终配置 / 优先级规则）已移除；
-   - 筛选区与列表之间**不留嵌套边框**，只靠背景色区分；
-   - 列表卡片吃掉页面剩余高度，表格独立滚动。
-   ===================================================================== */
-.sys-page {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  width: 100%;
-  min-width: 0;
-  padding: 16px 20px 24px;
-  box-sizing: border-box;
-}
-
-/* ---------- 筛选区与列表之间的间距（按标准页：略大） ---------- */
-.sys-page > .spd-filter-bar {
-  margin-bottom: 6px;
-}
-
-/* ---------- 列表卡片占满剩余高度 ---------- */
-.sys-page > .md-table-card {
-  flex: 1 1 auto;
-  min-height: 320px;
-}
-
-/* ---------- 行内提示（无可查询配置项 / 加载失败） ---------- */
-.sys-inline-message {
-  margin: 0;
+  gap: 10px;
   padding: 10px 14px;
-  background: var(--spd-p-bg-muted);
+  background: var(--spd-p-bg);
   border: 1px solid var(--spd-p-border);
-  border-radius: 8px;
+  border-radius: var(--spd-p-field-radius, 8px);
+  box-shadow: var(--spd-p-shadow-1);
   color: var(--spd-p-text-secondary);
   font-size: var(--spd-font-size-sm);
 }
 
-.sys-inline-message.is-error {
+.config-hit-summary-icon {
+  margin-top: 2px;
+  color: var(--spd-p-primary);
+  flex-shrink: 0;
+}
+
+.config-hit-summary-text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.config-hit-summary strong {
+  color: var(--spd-p-text-strong);
+  font-size: var(--spd-font-size-base);
+  font-weight: 700;
+}
+
+.config-hit-summary p { margin: 0; }
+
+.config-hit-summary.is-error {
   background: var(--spd-p-danger-bg);
   border-color: var(--spd-p-danger-border);
   color: var(--spd-p-danger-strong);
 }
 
-/* ---------- 通用 tag / chip / badge ---------- */
-.sys-tag {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid;
+.config-hit-summary.is-error strong { color: var(--spd-p-danger-strong); }
+
+/* 最终命中值优先展示，避免用户在一长串元数据里寻找结论。 */
+.config-hit-primary-row {
+  background: var(--spd-p-primary-bg);
   border-radius: 6px;
-  padding: 2px 8px;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.config-hit-primary-row dt { color: var(--spd-p-primary-text); }
+.config-hit-primary-row dd { color: var(--spd-p-text-strong); font-weight: 700; }
+
+.sys-detail-card {
+  box-shadow: none;
+}
+
+.sys-detail-card-header {
+  min-height: 42px;
+  padding: 9px 16px;
+}
+
+.sys-detail-card-header h4 {
   font-size: var(--spd-font-size-base);
-  font-weight: 600;
-  /* 文字居中于色块内；宽度不足时换行而不是横向溢出侵占相邻列 */
-  text-align: center;
-  max-width: 100%;
-  min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  gap: 4px;
+  color: var(--spd-p-text-strong);
 }
 
-.sys-tag.is-code {
-  color: var(--spd-p-text-secondary);
-  /* 浅底深字 */
-  background: var(--spd-p-bg-muted);
-  border-color: var(--spd-p-border);
-  font-family: var(--spd-p-family-mono, var(--spd-p-font-family-mono));
-  font-size: var(--spd-font-size-sm);
-  /* 配置键是长英文标识，需要在断点处折行 */
-  word-break: break-word;
-}
-
-.sys-tag.is-priority {
-  color: var(--spd-p-info-strong);
-  background: var(--spd-p-border);
-  border-color: var(--spd-p-info-border);
-  font-family: var(--spd-p-font-family-mono);
-}
-
-.sys-tag.is-scope {
-  color: var(--spd-p-warning-text);
-  background: var(--spd-p-warning-bg);
-  border-color: var(--spd-p-warning-border);
-}
-
-/* 风险 chip */
-.sys-chip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 6px;
-  padding: 2px 8px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-  border: 1px solid;
-  /* 文字居中于色块内；宽度不足时换行而不是横向溢出侵占相邻列 */
-  text-align: center;
-  max-width: 100%;
-  min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.sys-chip.is-risk-high   { color: var(--spd-p-danger-strong); background: var(--spd-p-danger-bg); border-color: var(--spd-p-danger-border); }
-.sys-chip.is-risk-medium { color: var(--spd-p-warning-text); background: var(--spd-p-warning-bg); border-color: var(--spd-p-warning-border); }
-.sys-chip.is-risk-low    { color: var(--spd-p-primary-strong); background: var(--spd-p-success-bg); border-color: var(--spd-p-success); }
-.sys-chip.is-risk-default { color: var(--spd-p-text-secondary); background: var(--spd-p-bg-muted); border-color: var(--spd-p-border); }
-
-/* 状态 badge */
-.sys-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border-radius: 999px;
-  padding: 2px 10px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-}
-
-.sys-badge.is-hit {
-  color: var(--spd-p-primary-strong);
-  background: var(--spd-p-success-bg);
-  border: 1px solid var(--spd-p-success);
-}
-
-.sys-badge.is-overridden {
-  /* 浅底深字 */
-  color: var(--spd-p-text-secondary);
-  background: var(--spd-p-bg-muted);
-  border: 1px solid var(--spd-p-border);
-}
-
-.sys-badge.is-none {
+.sys-detail-card-meta {
+  margin-left: auto;
   color: var(--spd-p-text-muted);
-  background: transparent;
-  border: 1px solid var(--spd-p-border);
+  font-size: var(--spd-font-size-xs);
+  font-weight: 500;
+  white-space: nowrap;
 }
 
-.sys-badge.is-pending {
-  color: var(--spd-p-warning-text);
-  background: var(--spd-p-warning-bg);
-  border: 1px solid var(--spd-p-warning-border);
+.sys-detail-body { padding: 12px 16px 14px; }
+
+.sys-detail-row {
+  align-items: center;
+  padding: 6px 0;
+}
+
+.sys-detail-row.is-wide { align-items: start; }
+
+.sys-json-inline {
+  max-height: 112px;
+  background: var(--spd-p-bg-muted);
+}
+
+.sys-rule-item {
+  padding: 7px 10px;
+  background: var(--spd-p-bg-muted);
+}
+
+.sys-rule-item:hover {
+  background: var(--spd-p-primary-bg);
+}
+
+.sys-rule-num {
+  background: var(--spd-p-primary);
+  color: var(--spd-p-text-on-primary);
 }
 
 /* ---------- 响应式 ---------- */
+@media (max-width: 1000px) {
+  .sys-two-col { grid-template-columns: 1fr; }
+}
+
 @media (max-width: 640px) {
   .sys-page { padding: 12px; }
 }

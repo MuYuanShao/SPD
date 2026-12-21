@@ -21,6 +21,7 @@ export function useQuotaSafetyDialog(options: {
 }) {
   const safetyDialogOpen = ref(false)
   const safetyDialogMode = ref<'create' | 'edit'>('create')
+  const safetySubmitting = ref(false)
   const editingSafetyId = ref<number | null>(null)
 
   function fillSafety(row: QuotaSafetyRow) {
@@ -65,10 +66,12 @@ export function useQuotaSafetyDialog(options: {
   }
 
   async function submitSafety() {
+    if (safetySubmitting.value) return
     if (Number(options.safetyForm.minQty) > Number(options.safetyForm.maxQty)) {
       options.message.value = { text: '安全下限不能大于安全上限', tone: 'error' }
       return
     }
+    safetySubmitting.value = true
     try {
       const result = await saveQuotaSafety(options.safetyForm)
       options.message.value = {
@@ -83,12 +86,15 @@ export function useQuotaSafetyDialog(options: {
         text: error?.response?.data?.message || error?.message || '安全量保存失败，请重试',
         tone: 'error'
       }
+    } finally {
+      safetySubmitting.value = false
     }
   }
 
   return {
     safetyDialogOpen,
     safetyDialogMode,
+    safetySubmitting,
     editingSafetyId,
     fillSafety,
     resetSafetyForm,

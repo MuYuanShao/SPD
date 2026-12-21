@@ -188,14 +188,8 @@
   --spd-gray-900: #2b2823;
   --spd-gray-950: #1d1b17;
 
-  /* —— 内容区渐变：宣纸质感（极淡，不抢内容） —— */
-  --spd-bg-page-gradient: linear-gradient(
-    180deg,
-    #f8f5ef 0%,
-    #f6f3ec 38%,
-    #f4f1ea 72%,
-    #f6f3ec 100%
-  );
+  /* —— 内容区背景：统一纯白（与标准页一致，不使用渐变）—— */
+  --spd-bg-page-gradient: #fdfbf7;
 
   /* —— 阴影：宣纸底上不需要重阴影，层次靠描边 —— */
   --spd-shadow-1: 0 1px 2px rgba(60, 52, 38, 0.04);

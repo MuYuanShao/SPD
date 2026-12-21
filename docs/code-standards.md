@@ -15,6 +15,14 @@ This project is moving toward shared UI components and service-layer business ru
 - Do not commit generated frontend build/type-check files under `frontend/src`, including `*.vue.js` and same-name `.ts -> .js` output files.
 - Keep `vue-tsc` as a type checker only. `frontend/tsconfig.json` must keep `noEmit: true`.
 
+### Date Pickers And Dropdowns
+
+- Date and time fields must use Element Plus `el-date-picker` / `el-time-picker`. The global Chinese locale comes from `el-config-provider :locale="zhCn"` in `App.vue` plus the `dayjs/locale/zh-cn` import in `main.ts`; do not re-register locales per component.
+- Always set `value-format` (and usually `format`) to the exact string format the API expects, e.g. `YYYY-MM-DD` for DATE columns. Component substitution must not change payload shapes.
+- Dropdowns must use `el-select` + `el-option`, with `popper-class="spd-select-popper"` (or the module's existing popper class) for consistent styling.
+- Forbidden: native `<input type="date|datetime-local|month|time">`, native `<select>`/`<option>`, third-party date/picker libraries, and hand-rolled dropdown markup. Required/disabled/clearable/filterable/multiple semantics must be preserved when migrating.
+- When a native control carried HTML `required`, move the check into the page/composable validation so behavior is unchanged.
+
 ## Backend
 
 - Controllers bind request parameters, call services, and return `ApiResponse`.

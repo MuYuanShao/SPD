@@ -89,19 +89,19 @@ async function submitBatchEdit() {
         <div class="product-form-grid batch-edit-fields">
           <label>
             <span>是否带量</span>
-            <select v-model="form.volumeBased">
-              <option value="">不修改</option>
-              <option value="是">是</option>
-              <option value="否">否</option>
-            </select>
+            <el-select v-model="form.volumeBased" popper-class="spd-select-popper">
+              <el-option label="不修改" value="" />
+              <el-option label="是" value="是" />
+              <el-option label="否" value="否" />
+            </el-select>
           </label>
           <label>
             <span>是否国产</span>
-            <select v-model="form.domestic">
-              <option value="">不修改</option>
-              <option value="是">是</option>
-              <option value="否">否</option>
-            </select>
+            <el-select v-model="form.domestic" popper-class="spd-select-popper">
+              <el-option label="不修改" value="" />
+              <el-option label="是" value="是" />
+              <el-option label="否" value="否" />
+            </el-select>
           </label>
           <label>
             <span>单价</span>
@@ -133,11 +133,11 @@ async function submitBatchEdit() {
           </label>
           <label>
             <span>是否收费</span>
-            <select v-model="form.chargeable">
-              <option value="">不修改</option>
-              <option value="是">是</option>
-              <option value="否">否</option>
-            </select>
+            <el-select v-model="form.chargeable" popper-class="spd-select-popper">
+              <el-option label="不修改" value="" />
+              <el-option label="是" value="是" />
+              <el-option label="否" value="否" />
+            </el-select>
           </label>
         </div>
       </section>

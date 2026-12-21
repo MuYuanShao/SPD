@@ -1,15 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import {
-  CheckCircle2,
-  FileText,
-  FileSpreadsheet,
-  Receipt,
-  Stamp,
-} from '@lucide/vue'
+import { CheckCircle2, Columns3, Plus, RefreshCw } from '@lucide/vue'
+import BaseModal from '../../components/common/BaseModal.vue'
+import BaseConfirmModal from '../../components/common/BaseConfirmModal.vue'
+import SpdButton from '../../components/common/SpdButton.vue'
+import SpdStatusChip from '../../components/common/SpdStatusChip.vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
-import StatusMessage from '../../components/common/StatusMessage.vue'
 import type { SpdStatusChipTone } from '../../components/common/SpdStatusChip.vue'
 import {
   createInvoice,
@@ -24,11 +21,8 @@ import { useActionColumnFix } from '../../composables/useActionColumnFix'
 import { useColSettingsPopover } from '../../composables/useColSettingsPopover'
 import MdDataTableCard from '../../components/master-data/MdDataTableCard.vue'
 import MdEmptyState from '../../components/master-data/MdEmptyState.vue'
+import SpdFilterBar from '../../components/common/SpdFilterBar.vue'
 
-import {
-  Columns3,
-  ChevronDown
-} from '@lucide/vue'
 import { useNotify } from '../../composables/useNotify'
 import { useFillHeightTable } from '../../composables/useFillHeightTable'
 
@@ -37,8 +31,10 @@ const notify = useNotify()
 
 const loading = ref(false)
 const saving = ref(false)
-const message = ref('')
-const messageTone = ref<'info' | 'success' | 'error'>('info')
+const registerDialogOpen = ref(false)
+const verifyConfirmOpen = ref(false)
+const verifying = ref(false)
+const pendingVerifyRow = ref<InvoiceRow | null>(null)
 const rows = ref<InvoiceRow[]>([])
 const suppliers = ref<Array<{ supplierId: number; supplierName: string }>>([])
 const page = ref(1)
@@ -55,28 +51,10 @@ const form = reactive({
   remark: '',
 })
 
-const invoiceTotalCount = computed(() => total.value)
-const invoiceVerifiedCount = computed(() => rows.value.filter((row) => row.status === 'verified').length)
-const invoicePendingCount = computed(() => rows.value.filter((row) => row.status === 'pending_verification').length)
-const invoiceVerifiedAmount = computed(() =>
-  rows.value
-    .filter((row) => row.status === 'verified')
-    .reduce((sum, row) => sum + Number(row.amount || 0), 0)
-)
-const invoiceTotalAmount = computed(() =>
-  rows.value.reduce((sum, row) => sum + Number(row.amount || 0), 0)
-)
-const invoiceSupplierCount = computed(() => {
-  const set = new Set<string>()
-  for (const row of rows.value) {
-    if (row.supplierName) set.add(row.supplierName)
-  }
-  return set.size
-})
+
 
 function flash(text: string, tone: 'info' | 'success' | 'error' = 'info') {
-  message.value = text
-  messageTone.value = tone
+  notify.show(tone === 'error' ? 'error' : tone === 'success' ? 'success' : 'info', text)
 }
 
 async function load() {
@@ -121,11 +99,8 @@ async function submit() {
       invoiceNumber: form.invoiceNumber.trim(),
     })
     flash(`发票 ${result.invoiceNo} 已登记`, 'success')
-    form.invoiceCode = ''
-    form.invoiceNumber = ''
-    form.amount = 0
-    form.taxAmount = 0
-    form.remark = ''
+    registerDialogOpen.value = false
+    resetForm()
     page.value = 1
     await load()
   } catch (error) {
@@ -136,13 +111,28 @@ async function submit() {
 }
 
 async function verify(row: InvoiceRow) {
+  verifying.value = true
   try {
     await verifyInvoice(row.invoiceNo)
     flash(`发票 ${row.invoiceNo} 已核验`, 'success')
+    verifyConfirmOpen.value = false
+    pendingVerifyRow.value = null
     await load()
   } catch (error) {
     flash(error instanceof Error ? error.message : '核验失败', 'error')
+  } finally {
+    verifying.value = false
   }
+}
+
+function openVerifyConfirm(row: InvoiceRow) {
+  pendingVerifyRow.value = row
+  verifyConfirmOpen.value = true
+}
+
+function cancelVerifyConfirm() {
+  verifyConfirmOpen.value = false
+  pendingVerifyRow.value = null
 }
 
 function changePage(value: number) {
@@ -154,6 +144,15 @@ function changeSize(value: number) {
   size.value = value
   page.value = 1
   load()
+}
+
+function openRegisterDialog() {
+  form.invoiceCode = ''
+  form.invoiceNumber = ''
+  form.amount = 0
+  form.taxAmount = 0
+  form.remark = ''
+  registerDialogOpen.value = true
 }
 
 function resetForm() {
@@ -235,71 +234,74 @@ const invoiceDetailColSettingsPop = useColSettingsPopover({
       crumb="结算与财务"
       title="发票管理"
       :loading="loading"
+      :show-refresh="false"
       @refresh="load"
     />
 
     <!-- 消息：操作反馈统一走顶部 ElMessage 弹层 -->
 
-    <!-- 登记发票 -->
-    <section class="invoice-panel invoice-form-panel">
-      <div class="section-title">
-        <i class="section-title-icon is-form"><FileSpreadsheet :size="20" /></i>
-        <div>
-          <h3>登记供应商发票</h3>
-          <p>发票代码、号码、含税金额与税额需完整填写，登记后可在列表中核验。</p>
-        </div>
-      </div>
-      <form class="invoice-form" @submit.prevent="submit">
-        <label><span>供应商</span>
-          <select v-model.number="form.supplierId">
-            <option v-for="item in suppliers" :key="item.supplierId" :value="item.supplierId">{{ item.supplierName }}</option>
-          </select>
-        </label>
-        <label><span>发票代码</span><input v-model="form.invoiceCode" placeholder="如 011002100311" /></label>
-        <label><span>发票号码</span><input v-model="form.invoiceNumber" placeholder="8 位 / 20 位数字" /></label>
-        <label><span>开票日期</span><input v-model="form.invoiceDate" type="date" /></label>
-        <label><span>含税金额（元）</span><input v-model.number="form.amount" type="number" min="0" step="0.01" /></label>
-        <label><span>税额（元）</span><input v-model.number="form.taxAmount" type="number" min="0" step="0.01" /></label>
-        <label class="wide"><span>备注</span><input v-model="form.remark" placeholder="选填，可记录业务背景" /></label>
-        <div class="invoice-form-actions">
-          <SpdButton label="重置" tone="neutral" :disabled="saving" @click="resetForm"></SpdButton>
-          <SpdButton tone="primary" type="submit" :disabled="saving">
-          {{ saving ? '保存中...' : '登记发票' }}
+    <BaseModal :open="registerDialogOpen" title="登记供应商发票" subtitle="登记后可在列表中核验" width="760px" @close="registerDialogOpen = false">
+      <template #body>
+        <form class="invoice-form" @submit.prevent="submit">
+          <label><span>供应商<b class="req-mark">*</b></span>
+            <el-select v-model="form.supplierId" popper-class="spd-select-popper" placeholder="请选择供应商">
+              <el-option v-for="item in suppliers" :key="item.supplierId" :label="item.supplierName" :value="item.supplierId" />
+            </el-select>
+          </label>
+          <label><span>发票代码<b class="req-mark">*</b></span><input v-model="form.invoiceCode" placeholder="如 011002100311" /></label>
+          <label><span>发票号码<b class="req-mark">*</b></span><input v-model="form.invoiceNumber" placeholder="8 位 / 20 位数字" /></label>
+          <label><span>开票日期<b class="req-mark">*</b></span><el-date-picker v-model="form.invoiceDate" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" placeholder="请选择开票日期" popper-class="spd-select-popper" /></label>
+          <label><span>含税金额（元）</span><input v-model.number="form.amount" type="number" min="0" step="0.01" /></label>
+          <label><span>税额（元）</span><input v-model.number="form.taxAmount" type="number" min="0" step="0.01" /></label>
+          <label class="wide"><span>备注</span><input v-model="form.remark" placeholder="选填，可记录业务背景" /></label>
+        </form>
+      </template>
+      <template #footer>
+        <SpdButton label="取消" tone="neutral" :disabled="saving" @click="registerDialogOpen = false" />
+        <SpdButton label="重置" tone="neutral" :disabled="saving" @click="resetForm">
+          <template #icon><RefreshCw :size="16" /></template>
         </SpdButton>
-        </div>
-      </form>
-    </section>
+        <SpdButton label="登记发票" tone="primary" :loading="saving" @click="submit">
+          <template #icon><Plus :size="16" /></template>
+        </SpdButton>
+      </template>
+    </BaseModal>
+
+    <BaseConfirmModal
+      v-model:open="verifyConfirmOpen"
+      title="核验供应商发票"
+      subtitle="核验后将标记为已核验"
+      :description="`确认核验发票 ${pendingVerifyRow?.invoiceNo || ''}？\n核验后该发票将计入财务对账数据。`"
+      tone="primary"
+      confirm-text="确认核验"
+      :loading="verifying"
+      @confirm="pendingVerifyRow && verify(pendingVerifyRow)"
+      @cancel="cancelVerifyConfirm"
+    />
 
     <!-- 发票列表 -->
-    <section class="invoice-panel invoice-list-panel">
-      <div class="section-title">
-        <i class="section-title-icon is-list"><Receipt :size="20" /></i>
-        <div>
-          <h3>发票明细</h3>
-          <p>按登记时间倒序展示，结算关联后会自动回填 SPD 结算单编号。</p>
-        </div>
-        <div class="section-title-tools">
-          <input v-model="query.keyword" placeholder="发票编号 / 代码 / 号码 / 供应商" @keyup.enter="page = 1; load()" />
-          <select v-model="query.status">
-            <option value="">全部状态</option>
-            <option value="pending_verification">待核验</option>
-            <option value="verified">已核验</option>
-          </select>
-          <SpdButton label="查询" tone="primary" @click="page = 1; load()"></SpdButton>
-        </div>
-      </div>
-            <MdDataTableCard>
+    <SpdFilterBar class="invoice-filter-bar" role="search" aria-label="发票管理查询" :fields-per-row="2" :loading="loading" @submit="page = 1; load()" @reset="query.keyword = ''; query.status = ''; page = 1; load()">
+        <label><span>关键字</span><input v-model="query.keyword" class="md-input" placeholder="发票编号 / 代码 / 号码 / 供应商" @keyup.enter="page = 1; load()" /></label>
+        <label><span>状态</span>
+          <el-select v-model="query.status" popper-class="spd-select-popper" placeholder="全部状态">
+            <el-option label="全部状态" value="" />
+            <el-option label="待核验" value="pending_verification" />
+            <el-option label="已核验" value="verified" />
+          </el-select>
+        </label>
+      </SpdFilterBar>
+      <MdDataTableCard>
         <template #meta-extra>
-          <span class="md-chip primary">共 {{ total }} 张发票</span>
-          <span class="md-chip">待核验 {{ invoicePendingCount }}</span>
-          <span class="md-chip">已核验 {{ invoiceVerifiedCount }}</span>
-          <span class="md-chip">含税 ¥ {{ invoiceTotalAmount.toFixed(2) }}</span>
+          <span class="md-chip">待核验 {{ rows.filter(row => row.status === 'pending_verification').length }}</span>
+          <span class="md-chip">已核验 {{ rows.filter(row => row.status === 'verified').length }}</span>
         </template>
         <template #toolbar>
-        <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="invoiceDetailColSettingsAnchorRef"
-           
-           
+        <div class="invoice-table-actions">
+          <SpdButton label="登记发票" tone="primary" :disabled="loading" @click="openRegisterDialog">
+            <template #icon><Plus :size="16" /></template>
+          </SpdButton>
+          <div class="ulc-col-settings">
+          <SpdButton label="列设置" variant="ghost" ref="invoiceDetailColSettingsAnchorRef"
             @click="invoiceDetailCols.settingsOpen.value = !invoiceDetailCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
@@ -315,6 +317,7 @@ ref="invoiceDetailColSettingsPopRef"
 @reset="invoiceDetailCols.resetColumns()"
 @confirm="invoiceDetailCols.settingsOpen.value = false"
           />
+          </div>
         </div>
         </template>
         <div class="ulc-table-wrap">
@@ -466,7 +469,9 @@ ref="invoiceDetailColSettingsPopRef"
               </template>
               <template #default="{ row }">
               <div class="ulc-actions">
-                <button v-if="row.status === 'pending_verification'" @click="verify(row)" class="ulc-action btn-sm btn-primary" type="button">核验</button>
+                <button v-if="row.status === 'pending_verification'" @click="openVerifyConfirm(row)" class="ulc-action is-success" type="button">
+                  <CheckCircle2 :size="14" />核验
+                </button>
               </div>
               </template>
             </el-table-column>
@@ -487,231 +492,8 @@ ref="invoiceDetailColSettingsPopRef"
           />
         </template>
       </MdDataTableCard>
-    </section>
   </section>
 </template>
-
-<style scoped>
-.invoice-kpi-card {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.invoice-kpi-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 18px;
-  border: 1px solid;
-  border-radius: var(--spd-radius-md, 10px);
-  background: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-1);
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
-}
-
-.invoice-kpi-item:hover {
-  transform: translateY(-1px);
-  box-shadow: var(--spd-p-shadow-2);
-}
-.invoice-kpi-item.is-total {
-  background: linear-gradient(180deg, var(--spd-p-border) 0%, var(--spd-p-info-border) 100%);
-  border-color: var(--spd-p-info-border);
-}
-.invoice-kpi-item.is-pending {
-  background: linear-gradient(180deg, var(--spd-p-warning-bg) 0%, var(--spd-p-warning-border) 100%);
-  border-color: var(--spd-p-warning-border);
-}
-.invoice-kpi-item.is-verified {
-  background: linear-gradient(180deg, var(--spd-p-success-bg) 0%, var(--spd-p-success-border) 100%);
-  border-color: var(--spd-p-success);
-}
-.invoice-kpi-item.is-amount {
-  background: linear-gradient(180deg, var(--spd-p-info-bg) 0%, var(--spd-p-info-bg) 100%);
-  border-color: var(--spd-p-info-border);
-}
-
-.invoice-kpi-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--spd-p-bg) 65%, transparent);
-  flex-shrink: 0;
-  border: 1px solid color-mix(in srgb, var(--spd-p-bg) 90%, transparent);
-}
-.invoice-kpi-item.is-total .invoice-kpi-icon {
-  color: var(--spd-p-info-strong);
-}
-
-.invoice-kpi-item.is-pending .invoice-kpi-icon {
-  color: var(--spd-p-warning-text);
-}
-
-.invoice-kpi-item.is-verified .invoice-kpi-icon {
-  color: var(--spd-p-success-strong);
-}
-
-.invoice-kpi-item.is-amount .invoice-kpi-icon {
-  color: var(--spd-p-primary);
-}
-
-.invoice-kpi-item > div {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  flex: 1;
-}
-
-.invoice-kpi-label {
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-  opacity: 0.85;
-}
-
-.invoice-kpi-value {
-  color: var(--spd-text-heading, var(--spd-p-text));
-  font-size: var(--spd-font-size-2xl);
-  font-weight: 800;
-  line-height: var(--spd-lh-tight);
-  font-variant-numeric: tabular-nums;
-}
-
-.invoice-kpi-value small {
-  color: var(--spd-text-tertiary);
-  font-size: var(--spd-font-size-xs);
-  font-weight: 400;
-  margin-left: 2px;
-  opacity: 0.75;
-}
-
-.invoice-kpi-hint {
-  font-size: var(--spd-font-size-xs);
-  font-weight: 400;
-  line-height: var(--spd-lh-base);
-  opacity: 0.75;
-}
-.invoice-kpi-item.is-total .invoice-kpi-label,
-.invoice-kpi-item.is-total .invoice-kpi-value,
-.invoice-kpi-item.is-total .invoice-kpi-hint {
-  color: var(--spd-p-info-strong);
-}
-
-.invoice-kpi-item.is-pending .invoice-kpi-label,
-.invoice-kpi-item.is-pending .invoice-kpi-value,
-.invoice-kpi-item.is-pending .invoice-kpi-hint {
-  color: var(--spd-p-warning-strong);
-}
-
-.invoice-kpi-item.is-verified .invoice-kpi-label,
-.invoice-kpi-item.is-verified .invoice-kpi-value,
-.invoice-kpi-item.is-verified .invoice-kpi-hint {
-  color: var(--spd-p-primary-strong);
-}
-
-.invoice-kpi-item.is-amount .invoice-kpi-label,
-.invoice-kpi-item.is-amount .invoice-kpi-value,
-.invoice-kpi-item.is-amount .invoice-kpi-hint {
-  color: var(--spd-p-primary-strong);
-}
-.invoice-panel {
-  border: 1px solid var(--spd-p-border);
-  border-radius: var(--spd-radius-md, 10px);
-  background: var(--spd-p-bg);
-  padding: 18px;
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-.section-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 14px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--spd-p-border);
-}
-
-.section-title-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  flex-shrink: 0;
-}
-
-.section-title-icon.is-form {
-  background: var(--spd-p-success-bg);
-  color: var(--spd-p-success-strong);
-}
-
-.section-title-icon.is-list {
-  background: var(--spd-p-border);
-  color: var(--spd-p-info-strong);
-}
-
-.section-title h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-lg);
-  font-weight: 600;
-  color: var(--spd-text-heading);
-}
-
-.section-title p {
-  margin: 2px 0 0;
-  font-size: var(--spd-font-size-sm);
-  color: var(--spd-text-tertiary);
-}
-
-.section-title-tools {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.section-title-tools input {
-  min-width: 280px;
-  min-height: 32px;
-  height: 32px;
-  border: 1px solid var(--spd-p-border-strong);
-  border-radius: 6px;
-  padding: 0 11px;
-  background: var(--spd-p-bg);
-  font-size: var(--spd-font-size-base);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.section-title-tools input:focus {
-  outline: none;
-  border-color: var(--spd-p-border-strong);
-  box-shadow: none;
-}
-
-.section-title-tools select {
-  min-height: 32px;
-  height: 32px;
-  border: 1px solid var(--spd-p-border-strong);
-  border-radius: 6px;
-  padding: 0 11px;
-  background: var(--spd-p-bg);
-  font-size: var(--spd-font-size-base);
-  cursor: pointer;
-}
-
-.invoice-form-actions {
-  grid-column: span 4;
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 4px;
-}
-
-</style>
 
 <style scoped>
 /* =====================================================================
@@ -727,17 +509,8 @@ ref="invoiceDetailColSettingsPopRef"
   min-width: 0;
   max-width: none;
   padding: 16px 20px 24px;
-}
-
-/* ---------- 筛选区与列表之间的间距（按标准页：略大） ---------- */
-.invoice-page > .spd-filter-bar {
-  margin-bottom: 6px;
-}
-
-/* 列表卡片占满剩余高度 */
-.invoice-page > .md-table-card {
-  flex: 1 1 auto;
-  min-height: 320px;
+  background: var(--spd-p-bg) !important;
+  background-image: none !important;
 }
 
 .invoice-page > .md-header {
@@ -749,39 +522,39 @@ ref="invoiceDetailColSettingsPopRef"
    本页只描述表单内容排版，不再自绘任何弹窗样式。 */
 .invoice-form {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
   align-items: end;
 }
 
 .invoice-form label {
   display: grid;
   gap: 6px;
-  color: var(--spd-text-secondary);
+  min-width: 0;
+  color: var(--spd-p-field-label);
   font-size: var(--spd-font-size-sm);
   font-weight: 600;
 }
 
 /* 控件高度统一走 --spd-p-field-height（34px），与筛选栏 / 表格控件同高。 */
-.invoice-form input,
-.invoice-form select {
+.invoice-form input {
   box-sizing: border-box;
-  min-height: var(--spd-p-field-height, 34px);
-  height: var(--spd-p-field-height, 34px);
-  border: 1px solid var(--spd-p-border-strong);
-  border-radius: 6px;
-  padding: 0 11px;
-  background: var(--spd-p-bg);
+  height: var(--spd-p-field-height);
+  min-height: var(--spd-p-field-height);
+  max-height: var(--spd-p-field-height);
+  border: var(--spd-p-field-border-width) solid var(--spd-p-field-border);
+  border-radius: var(--spd-p-field-radius);
+  padding: 0 var(--spd-p-field-padding-x);
+  background: var(--spd-p-field-bg);
   font-size: var(--spd-font-size-base);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
-  color: var(--spd-text-primary);
+  color: var(--spd-p-field-text);
 }
 
-.invoice-form input:focus,
-.invoice-form select:focus {
+.invoice-form input:focus {
   outline: none;
-  border-color: var(--spd-p-border-strong);
-  box-shadow: none;
+  border-color: var(--spd-p-field-focus-border);
+  box-shadow: 0 0 0 var(--spd-p-focus-width) var(--spd-p-field-focus-ring);
 }
 
 /* 【标准化】el-select 单层边框：
@@ -793,233 +566,60 @@ ref="invoiceDetailColSettingsPopRef"
 
 .invoice-form :deep(.el-select__wrapper) {
   box-sizing: border-box;
-  height: var(--spd-p-field-height, 34px);
-  min-height: var(--spd-p-field-height, 34px);
-  max-height: var(--spd-p-field-height, 34px);
-  border-radius: 6px;
-  background: var(--spd-p-bg);
-  box-shadow: 0 0 0 1px var(--spd-p-border-strong) inset;
+  height: var(--spd-p-field-height);
+  min-height: var(--spd-p-field-height);
+  max-height: var(--spd-p-field-height);
+  border-radius: var(--spd-p-field-radius);
+  background: var(--spd-p-field-bg);
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border) inset;
+}
+
+.invoice-form :deep(.el-select__wrapper:hover) {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border-hover) inset;
+}
+
+.invoice-form :deep(.el-select__wrapper.is-focused) {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-focus-border) inset,
+    0 0 0 var(--spd-p-focus-width) var(--spd-p-field-focus-ring);
 }
 
 /* el-date-picker 与 el-select 同高、同单层描边 */
 .invoice-form :deep(.el-date-editor.el-input__wrapper),
 .invoice-form :deep(.el-date-editor .el-input__wrapper) {
   box-sizing: border-box;
-  height: var(--spd-p-field-height, 34px);
-  min-height: var(--spd-p-field-height, 34px);
-  max-height: var(--spd-p-field-height, 34px);
-  border-radius: 6px;
-  background: var(--spd-p-bg);
-  box-shadow: 0 0 0 1px var(--spd-p-border-strong) inset;
+  height: var(--spd-p-field-height);
+  min-height: var(--spd-p-field-height);
+  max-height: var(--spd-p-field-height);
+  border-radius: var(--spd-p-field-radius);
+  background: var(--spd-p-field-bg);
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border) inset;
 }
 
 .invoice-form .wide {
-  grid-column: span 3;
+  grid-column: span 2;
 }
 
-/* ---------- 表格：financial 绿色主题 ---------- */
-.invoice-detail-scroll {
-  max-height: min(72vh, 820px);
-  overflow: auto;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 8px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--spd-p-border-strong) transparent;
+/* 页面主体只保留筛选栏和列表卡片各自的标准边框，不再叠加外层面板。 */
+.invoice-page > .invoice-filter-bar,
+.invoice-page > .md-table-card {
+  flex: 0 0 auto;
+}
+.invoice-page > .md-table-card {
+  min-height: 0;
+  flex: 1 1 auto;
+}
+.invoice-filter-bar {
+  margin-bottom: 16px;
 }
 
-.invoice-detail-scroll::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-.invoice-detail-scroll::-webkit-scrollbar-thumb {
-  background: var(--spd-p-border-strong);
-  border-radius: 999px;
-}
-
-.invoice-detail-scroll::-webkit-scrollbar-thumb:hover {
-  background: var(--spd-p-text-muted);
-}
-
-.invoice-detail-table {
-  width: 100%;
-  min-width: 1200px;
-  border-collapse: separate;
-  border-spacing: 0;
-}
-
-.invoice-detail-table th,
-.invoice-detail-table td {
-  padding: 9px 12px;
-  font-size: var(--spd-font-size-base);
-  line-height: var(--spd-lh-tight);
-  border-bottom: 1px solid var(--spd-p-text-strong);
-  text-align: left;
-  white-space: nowrap;
-}
-
-.invoice-detail-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  padding: 10px 12px;
-  background: linear-gradient(180deg, var(--spd-p-primary-bg) 0%, var(--spd-p-success-bg) 100%);
-  color: var(--spd-p-primary-strong);
-  font-size: var(--spd-font-size-table-head);
-  font-weight: 700;
-  letter-spacing: 0.2px;
-  border-bottom: 1px solid var(--spd-p-success);
-}
-
-.invoice-detail-table tbody td {
-  background: var(--spd-p-bg);
-  color: var(--spd-p-text-secondary);
-}
-
-.invoice-detail-table tbody tr:nth-child(even) td {
-  background: var(--spd-p-bg);
-}
-
-.invoice-detail-table tbody tr:hover td {
-  background: var(--spd-p-primary-bg);
-}
-
-.invoice-empty-row td {
-  min-height: min(500px, 60vh);
-  padding: 0 !important;
-  text-align: center !important;
-  vertical-align: middle !important;
-}
-
-.invoice-empty-row .empty-cell {
+.invoice-table-actions {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  height: min(500px, 60vh);
-  color: var(--spd-text-tertiary);
-  font-size: var(--spd-font-size-base);
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
-.invoice-cell-stack {
-  display: grid;
-  gap: 2px;
-  line-height: var(--spd-lh-tight);
-}
-
-.invoice-cell-stack > strong {
-  font-weight: 700;
-  color: var(--spd-text-primary);
-  font-size: var(--spd-font-size-base);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.invoice-cell-meta {
-  color: var(--spd-p-text-secondary);
-  font-size: var(--spd-font-size-xs);
-  font-weight: 400;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.invoice-mono {
-  font-family: var(--spd-font-family-mono);
-  color: var(--spd-p-text-secondary);
-}
-
-.invoice-detail-table .numeric-cell {
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  white-space: nowrap;
-  color: var(--spd-p-text-secondary);
-}
-
-.invoice-detail-table .amount-cell {
-  color: var(--spd-p-success-strong);
-  font-weight: 800;
-  font-size: var(--spd-font-size-base);
-}
-
-.invoice-detail-table .col-invoice-no,
-.invoice-detail-table .col-supplier,
-.invoice-detail-table .col-code,
-.invoice-detail-table .col-number,
-.invoice-detail-table .col-date,
-.invoice-detail-table .col-settlement,
-.invoice-detail-table .col-status,
-.invoice-detail-table .col-action {
-  vertical-align: top;
-}
-
-.invoice-detail-table .col-supplier,
-.invoice-detail-table .col-settlement {
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* 【已移除】本文件原有的 .status-badge 局部样式（22px 高 / 999px 圆角）。
-   列表状态条统一改用 <SpdStatusChip>（styles/components/spd-status-chip.css），
-   全站共享同一套高度 / 内边距 / 圆角 / 浅底深字配色。 */
-
-/* 按钮 */
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-height: 32px;
-  height: 32px;
-  padding: 0 14px;
-  border: 1px solid var(--spd-p-border-strong);
-  border-radius: 6px;
-  background: var(--spd-p-bg);
-  color: var(--spd-p-text-secondary);
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-  line-height: 1;
-  cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-
-.btn:hover:not(:disabled) {
-  background: var(--spd-p-bg-muted);
-  border-color: var(--spd-p-text-muted);
-}
-
-.btn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.btn-primary {
-  background: linear-gradient(180deg, var(--spd-p-success) 0%, var(--spd-p-success) 100%);
-  border-color: var(--spd-p-success-strong);
-  color: var(--spd-p-bg);
-}
-
-.btn-primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, var(--spd-p-success) 0%, var(--spd-p-success-strong) 100%);
-  border-color: var(--spd-p-primary-strong);
-  color: var(--spd-p-bg);
-}
-
-.btn-sm {
-  min-height: 26px;
-  height: 26px;
-  padding: 0 10px;
-  font-size: var(--spd-font-size-sm);
-}
-
-/* 状态消息 */
-.invoice-page :deep(.status-message) {
-  border-radius: 8px;
-}
-
-/* 响应式 */
+/* 结算类页面沿用 Element Plus 表格与共享列设置，不再保留旧版自定义表格 CSS。 */
 @media (max-width: 1100px) {
   .invoice-form {
     grid-template-columns: repeat(2, minmax(0, 1fr));

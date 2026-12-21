@@ -1,16 +1,19 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch, Teleport } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { fetchPurchaseSourceOptions, fetchPurchaseSelectableProducts, type PurchaseProductOption } from '../../api/purchaseOrders'
 import {
   Ban,
+  Check,
   CheckCircle2,
-  ClipboardCheck,
   Copy,
+  Download,
   Eye,
   FileText,
   FileCheck2,
   List,
   MessageSquare,
+  ShoppingCart,
+  ClipboardList,
   PackagePlus,
   Paperclip,
   Plus,
@@ -19,7 +22,6 @@ import {
   Search,
   Send,
   Trash2,
-  ShoppingCart,
   Upload,
   X
 } from '@lucide/vue'
@@ -31,6 +33,7 @@ import { useAuthStore } from '../../stores/auth'
 import EmptyState from '../../components/common/EmptyState.vue'
 import SpdStatusChip from '../../components/common/SpdStatusChip.vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
+import BaseModal from '../../components/common/BaseModal.vue'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
 import { useActionColumnFix } from '../../composables/useActionColumnFix'
 import { useColSettingsPopover } from '../../composables/useColSettingsPopover'
@@ -39,8 +42,7 @@ import MdEmptyState from '../../components/master-data/MdEmptyState.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
 
 import {
-  Columns3,
-  ChevronDown
+  Columns3
 } from '@lucide/vue'
 import { formatBusinessText, formatRemarkText, formatStatusText } from '../../utils/chineseDisplay'
 import { useFillHeightTable } from '../../composables/useFillHeightTable'
@@ -200,6 +202,8 @@ const pickerAvailableRows = computed(() => pickerRows.value.filter(product =>
   !pickerAddedItems.value.some(item => item.productCode === product.productCode)))
 const pickerPageSelected = computed(() => pickerAvailableRows.value.length > 0 &&
   pickerAvailableRows.value.every(product => pickerSelected.has(product.productCode)))
+// reactive Map 的 size 读取不一定触发更新，用 keys 迭代计数保证按钮文案实时刷新
+const pickerSelectedCount = computed(() => Array.from(pickerSelected.keys()).length)
 
 function togglePickerPage(checked: boolean) {
   for (const product of pickerAvailableRows.value) togglePickerProduct(product, checked)
@@ -328,7 +332,7 @@ async function handleOrderAttachmentUpload(event: Event) {
      - max-height 让表体成为独立滚动区，表头天然固定。
    ===================================================================== */
 const PURCHASEORDER_COL_DEFAULTS: ListColumnConfig[] = [
-  { key: 'selection', label: '选择', width: 70, visible: true, weight: 1, minWidth: 56, maxWidth: 90 },
+  { key: 'selection', label: '选择', width: 56, visible: true, weight: 1, minWidth: 48, maxWidth: 72 },
   { key: 'orderNo', label: '订单编号', width: 170, visible: true, weight: 4, minWidth: 130, maxWidth: 260 },
   { key: 'supplierName', label: '供应商', width: 170, visible: true, weight: 5, minWidth: 120, maxWidth: 300 },
   { key: 'source', label: '来源', width: 110, visible: true, weight: 2, minWidth: 80, maxWidth: 150 },
@@ -341,7 +345,7 @@ const PURCHASEORDER_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'createTime', label: '创建时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
   { key: 'updateTime', label: '修改时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
   { key: 'status', label: '状态', width: 90, visible: true, weight: 2, minWidth: 70, maxWidth: 130 },
-  { key: 'actions', label: '操作', width: 200, visible: true, fill: true, minWidth: 150, maxWidth: 320 }
+  { key: 'actions', label: '操作', width: 300, visible: true, fill: true, minWidth: 260, maxWidth: 380 }
 ]
 
 const purchaseOrderCols = useListColumns({
@@ -498,6 +502,10 @@ function exportOrderDetail() {
           :class="{ active: activeTab === tab.key }"
           @click="selectTab(tab.key)"
         >
+          <ClipboardList v-if="tab.key === 'smart'" :size="15" />
+          <List v-else-if="tab.key === 'demands'" :size="15" />
+          <ShoppingCart v-else-if="tab.key === 'orders'" :size="15" />
+          <FileText v-else :size="15" />
           {{ tab.label }}
         </button>
       </div>
@@ -510,44 +518,35 @@ function exportOrderDetail() {
            基础布局由 styles/components/spd-filter-bar.css 的 .spd-action-bar 提供。 -->
       <div v-if="activeTab !== 'demands' && activeTab !== 'orders'" class="spd-action-bar" :class="`action-row--${activeTab}`">
         <div class="spd-action-bar__main">
-          <div class="section-title">
-            <ClipboardCheck :size="20" />
-            <h3>业务动作</h3>
-          </div>
           <label v-if="activeTab === 'smart'" class="inline-field">
             <span>分析周期</span>
-            <select v-model.number="smartSelectedPeriod" class="inline-select md-select">
-              <option v-for="period in smartPeriods" :key="period" :value="period">近{{ period }}天</option>
-            </select>
+            <el-select v-model="smartSelectedPeriod" class="inline-select md-select" popper-class="md-select-popper" placeholder="请选择分析周期">
+              <el-option v-for="period in smartPeriods" :key="period" :label="`近${period}天`" :value="period" />
+            </el-select>
           </label>
         </div>
         <div v-if="hasAsideActions" class="spd-action-bar__aside">
         <SpdButton label="智能补货分析" tone="primary" v-if="activeTab === 'smart'" @click="runSmartAnalysis">
           <template #icon><Search :size="17" /></template>
         </SpdButton>
-        <SpdButton label="清空跟踪" tone="primary" v-if="activeTab === 'tracking' && detail" @click="detail = null">
+        <SpdButton label="清空跟踪" tone="danger" v-if="activeTab === 'tracking' && detail" @click="detail = null">
           <template #icon><X :size="17" /></template>
         </SpdButton>
         </div>
       </div>
 
-      <header v-if="activeTab === 'demands'" class="purchase-demand-heading">
-        <h3>采购需求池</h3>
-        <p>按需求单汇总采购需求。采购需求最终审核通过后，按供应商生成采购订单。</p>
-      </header>
-
       <SpdFilterBar v-if="activeTab !== 'smart'" class="purchase-query-grid" @submit="loadData" @reset="resetQuery">
         <label v-if="activeTab === 'orders'"><span>订单编号</span><input v-model="query.orderNo" class="md-input" placeholder="CG2026..." /></label>
         <label v-if="activeTab === 'demands'"><span>需求编号</span><input v-model="query.demandNo" class="md-input" placeholder="XQ2026..." /></label>
-        <label v-if="activeTab === 'demands'"><span>科室</span><select v-model="query.deptCode" class="md-select"><option value="">全部授权科室</option><option v-for="dept in departments" :key="dept.deptCode" :value="dept.deptCode">{{ dept.deptName }}</option></select></label>
+        <label v-if="activeTab === 'demands'"><span>科室</span><el-select v-model="query.deptCode" class="md-select" popper-class="md-select-popper" placeholder="全部授权科室"><el-option label="全部授权科室" value="" /><el-option v-for="dept in departments" :key="dept.deptCode" :label="dept.deptName" :value="dept.deptCode" /></el-select></label>
         <label v-if="activeTab === 'orders' && query.demandNo"><span>来源需求</span><input v-model="query.demandNo" class="md-input" /></label>
         <label v-if="activeTab === 'orders'"><span>供应商</span><input v-model="query.supplierName" class="md-input" placeholder="模糊查询供应商" /></label>
         <label v-if="activeTab !== 'tracking'"><span>商品</span><input v-model="query.keyword" class="md-input" placeholder="商品编码/名称/规格" /></label>
         <label>
           <span>状态</span>
-          <select v-model="query.status" class="md-select">
-            <option v-for="item in statusOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
-          </select>
+          <el-select v-model="query.status" class="md-select" popper-class="md-select-popper" placeholder="全部状态">
+            <el-option v-for="item in statusOptions" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
         </label>
         <template #actions>
           <SpdButton label="重置" tone="neutral" @click="resetQuery">
@@ -561,19 +560,12 @@ function exportOrderDetail() {
 
       <MdDataTableCard v-if="activeTab === 'demands'" class="purchase-demand-list">
         <template #toolbar>
-          <div class="purchase-demand-summary">
-            <strong>需求列表</strong>
-            <span class="md-chip primary">共 {{ purchasePagination.demands.total }} 条</span>
-            <small>{{ appliedDemandStatus ? statusLabel(appliedDemandStatus) : '全部状态' }} · 按创建时间倒序</small>
-          </div>
           <div class="purchase-demand-buttons">
         <SpdButton label="新增采购" tone="primary" v-if="authStore.hasPermission('purchase-demand:create')" @click="resetDemandForm(); showDemandModal = true">
           <template #icon><PackagePlus :size="18" /></template>
         </SpdButton>
         <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="purchaseDemandColSettingsAnchorRef"
-           
-           
+          <SpdButton label="列设置" tone="warning" variant="ghost" ref="purchaseDemandColSettingsAnchorRef"
             @click="purchaseDemandCols.settingsOpen.value = !purchaseDemandCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
@@ -659,7 +651,7 @@ ref="purchaseDemandColSettingsPopRef"
               <template #default="{ row }">
                 <span class="purchase-demand-inline">
                   <span class="item-summary">{{ row.itemCount }} 种商品</span>
-                  <SpdButton variant="link" label="查看明细" @click="openDemandDetail(row)" />
+                  <SpdButton variant="link" label="查看明细" @click="openDemandDetail(row)"><template #icon><Eye :size="14" /></template></SpdButton>
                 </span>
               </template>
             </el-table-column>
@@ -757,12 +749,12 @@ ref="purchaseDemandColSettingsPopRef"
               </template>
               <template #default="{ row }">
               <div class="ulc-actions purchase-demand-row-actions">
-                <button type="button" class="ulc-action" @click="openDemandDetail(row)">查看</button>
-                <button v-if="row.demandStatus === 'draft' && authStore.hasPermission('purchase-demand:submit')" @click="runDemandAction(row, 'submit')" class="ulc-action" type="button">提交</button>
-                <button v-if="row.demandStatus === 'pending_review' && authStore.hasPermission('purchase-demand:review')" :disabled="pendingDemandActions.has(row.demandNo)" @click="runDemandAction(row, 'approve')" class="ulc-action" type="button">审核通过</button>
-                <button v-if="row.demandStatus === 'approved' && authStore.hasPermission('purchase-demand:review')" :disabled="pendingDemandActions.has(row.demandNo)" @click="runDemandAction(row, 'approve')" class="ulc-action" type="button">生成采购订单</button>
-                <button v-if="row.demandStatus === 'ordered'" @click="showOrdersForDemand(row.demandNo)" class="ulc-action" type="button">查看订单</button>
-                <button v-if="row.demandStatus === 'pending_review' && authStore.hasPermission('purchase-demand:reject')" @click="runDemandAction(row, 'reject')" class="ulc-action is-danger" type="button">驳回</button>
+                <button type="button" class="ulc-action is-info" @click="openDemandDetail(row)"><Eye :size="14" />查看</button>
+                <button v-if="row.demandStatus === 'draft' && authStore.hasPermission('purchase-demand:submit')" @click="runDemandAction(row, 'submit')" class="ulc-action" type="button"><Send :size="14" />提交</button>
+                <button v-if="row.demandStatus === 'pending_review' && authStore.hasPermission('purchase-demand:review')" :disabled="pendingDemandActions.has(row.demandNo)" @click="runDemandAction(row, 'approve')" class="ulc-action is-success" type="button"><CheckCircle2 :size="14" />审核通过</button>
+                <button v-if="row.demandStatus === 'approved' && authStore.hasPermission('purchase-demand:review')" :disabled="pendingDemandActions.has(row.demandNo)" @click="runDemandAction(row, 'approve')" class="ulc-action is-success" type="button"><ShoppingCart :size="14" />生成采购订单</button>
+                <button v-if="row.demandStatus === 'ordered'" @click="showOrdersForDemand(row.demandNo)" class="ulc-action is-info" type="button"><List :size="14" />查看订单</button>
+                <button v-if="row.demandStatus === 'pending_review' && authStore.hasPermission('purchase-demand:reject')" @click="runDemandAction(row, 'reject')" class="ulc-action is-danger" type="button"><Ban :size="14" />驳回</button>
               </div>
               </template>
             </el-table-column>
@@ -786,10 +778,6 @@ ref="purchaseDemandColSettingsPopRef"
 
             <MdDataTableCard v-if="activeTab === 'orders'" class="purchase-orders-list">
         <template #toolbar>
-          <div class="order-list-summary">
-            <strong>订单列表</strong><span class="md-chip primary">共 {{ purchasePagination.orders.total }} 条</span>
-            <small>{{ query.status ? statusLabel(query.status) : '全部状态' }}</small>
-          </div>
         <SpdButton label="新增订单" tone="primary" v-if="authStore.hasPermission('purchase-order:create')" @click="resetOrderForm(); showCreateModal = true">
           <template #icon><PackagePlus :size="18" /></template>
         </SpdButton>
@@ -797,7 +785,7 @@ ref="purchaseDemandColSettingsPopRef"
           <SpdButton label="提交" tone="primary" v-if="authStore.hasPermission('purchase-order:submit')" :disabled="orderActionPending || selectedOrder?.orderStatus !== 'draft'" title="仅草稿订单可提交" @click="runSelectedOrderAction('submit')">
           <template #icon><Send :size="16" /></template>
         </SpdButton>
-          <SpdButton label="审批" tone="primary" v-if="authStore.hasPermission('purchase-order:approve')" :disabled="orderActionPending || selectedOrder?.orderStatus !== 'pending_approval'" title="仅待审批订单可审批" @click="runSelectedOrderAction('approve')">
+          <SpdButton label="审批" tone="success" v-if="authStore.hasPermission('purchase-order:approve')" :disabled="orderActionPending || selectedOrder?.orderStatus !== 'pending_approval'" title="仅待审批订单可审批" @click="runSelectedOrderAction('approve')">
           <template #icon><CheckCircle2 :size="16" /></template>
         </SpdButton>
           <SpdButton label="作废" tone="danger" v-if="authStore.hasPermission('purchase-order:void')"
@@ -807,24 +795,22 @@ ref="purchaseDemandColSettingsPopRef"
             @click="openOrderOperation('void')">
           <template #icon><Ban :size="16" /></template>
         </SpdButton>
-          <SpdButton label="复制订单" tone="primary" v-if="authStore.hasPermission('purchase-order:create')" :disabled="!selectedOrder" @click="copySelectedOrder">
+          <SpdButton label="复制订单" tone="neutral" v-if="authStore.hasPermission('purchase-order:create')" :disabled="!selectedOrder" @click="copySelectedOrder">
           <template #icon><Copy :size="16" /></template>
         </SpdButton>
-          <SpdButton label="上传附件" tone="primary" v-if="authStore.hasPermission('purchase-order:attachment')" :disabled="!selectedOrder" @click="chooseOrderAttachment">
+          <SpdButton label="上传附件" tone="success" v-if="authStore.hasPermission('purchase-order:attachment')" :disabled="!selectedOrder" @click="chooseOrderAttachment">
           <template #icon><Upload :size="16" /></template>
         </SpdButton>
           <input ref="orderAttachmentInput" type="file" hidden @change="handleOrderAttachmentUpload" />
-          <SpdButton label="附件阅览" tone="primary" :disabled="!selectedOrder" @click="openOrderAttachments">
+          <SpdButton label="附件阅览" tone="info" :disabled="!selectedOrder" @click="openOrderAttachments">
           <template #icon><Paperclip :size="16" /></template>
         </SpdButton>
-          <SpdButton label="添加备注" tone="primary" v-if="authStore.hasPermission('purchase-order:remark')" :disabled="!selectedOrder" @click="openOrderOperation('remark')">
+          <SpdButton label="添加备注" tone="warning" v-if="authStore.hasPermission('purchase-order:remark')" :disabled="!selectedOrder" @click="openOrderOperation('remark')">
           <template #icon><MessageSquare :size="16" /></template>
         </SpdButton>
 
         <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="purchaseOrderColSettingsAnchorRef"
-           
-           
+          <SpdButton label="列设置" tone="warning" variant="ghost" ref="purchaseOrderColSettingsAnchorRef"
             @click="purchaseOrderCols.settingsOpen.value = !purchaseOrderCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
@@ -865,13 +851,12 @@ ref="purchaseOrderColSettingsPopRef"
                 <span class="ulc-th-text">选择</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-wrap-text"><input
-                  type="radio"
-                  name="purchase-order-selection"
-                  :checked="selectedOrder?.orderNo === row.orderNo"
+                <el-checkbox
+                  class="purchase-order-check"
+                  :model-value="selectedOrder?.orderNo === row.orderNo"
                   :aria-label="`选择订单 ${row.orderNo}`"
-                  @change="selectOrder(row)"
-                /></span>
+                  @change="(checked: boolean) => { if (checked) selectOrder(row) }"
+                />
               </template>
             </el-table-column>
             <el-table-column
@@ -1051,18 +1036,15 @@ ref="purchaseOrderColSettingsPopRef"
                 <span class="ulc-th-text">操作</span>
               </template>
               <template #default="{ row }">
-              <div class="ulc-actions">
-                <button @click="openDetail(row)" class="ulc-action" type="button"><Eye :size="15" /> 查看</button>
-                <el-dropdown trigger="click">
-                  <button type="button" class="ulc-action" :aria-label="`更多订单操作 ${row.orderNo}`">更多</button>
-                  <template #dropdown><el-dropdown-menu><div class="purchase-row-menu">
-                  <button @click="openTracking(row)" class="ulc-action" type="button"><List :size="15" /> 跟踪</button>
-                <button v-if="row.orderStatus === 'approved' && authStore.hasPermission('purchase-order:send')" :disabled="orderActionPending" @click="runOrderAction(row, 'send')" class="ulc-action" type="button"><Send :size="15" /> 发送</button>
+              <div class="ulc-actions purchase-order-row-actions">
+                <button @click="openDetail(row)" class="ulc-action is-info" type="button"><Eye :size="14" /> 查看</button>
+                <button @click="openTracking(row)" class="ulc-action is-info" type="button"><List :size="14" /> 跟踪</button>
+                <button v-if="row.orderStatus === 'approved' && authStore.hasPermission('purchase-order:send')" :disabled="orderActionPending" @click="runOrderAction(row, 'send')" class="ulc-action is-success" type="button"><Send :size="14" /> 发送</button>
                 <button v-if="['approved', 'sent'].includes(row.orderStatus) && authStore.hasPermission('purchase-order:close')"
-                  :class="{ 'btn-text-muted': !canCloseOrder(row) }"
+                  :class="canCloseOrder(row) ? 'ulc-action is-warning' : 'ulc-action is-neutral'"
                   :title="canCloseOrder(row) ? '填写关闭原因后关闭订单' : '需先完成收货验收'"
-                  @click="requestClose(row)" class="ulc-action" type="button">{{ canCloseOrder(row) ? '关闭' : '待收货' }}</button>
-              </div></el-dropdown-menu></template></el-dropdown></div>
+                  @click="requestClose(row)" type="button"><Ban v-if="canCloseOrder(row)" :size="14" />{{ canCloseOrder(row) ? '关闭' : '待收货' }}</button>
+              </div>
               </template>
             </el-table-column>
             <template #empty>
@@ -1084,60 +1066,81 @@ ref="purchaseOrderColSettingsPopRef"
       </MdDataTableCard>
 
       <div v-if="activeTab === 'tracking'" class="tracking-panel">
-        <div v-if="!detail" class="approval-empty">请从采购订单点击“查看”进入订单跟踪。</div>
+        <div v-if="!detail" class="tracking-empty">
+          <List :size="36" />
+          <strong>尚未选择采购订单</strong>
+          <span>请在「采购订单」页签点击订单的「跟踪」按钮进入订单跟踪。</span>
+        </div>
         <template v-else>
-          <section class="purchase-detail-summary">
-            <span>状态：{{ statusLabel(detail.order.orderStatus) }}</span>
-            <span>金额：¥ {{ Number(detail.order.totalAmount).toFixed(2) }}</span>
-            <span>收货：{{ detail.order.receivedQuantity || 0 }} / {{ detail.order.orderQuantity || 0 }}</span>
-            <span>剩余：{{ remainingQty(detail.order) }}</span>
+          <section class="tracking-overview">
+            <div class="tracking-overview-main">
+              <div class="tracking-overview-title">
+                <span class="tracking-overview-label">采购订单</span>
+                <strong class="tracking-overview-no">{{ detail.order.orderNo }}</strong>
+                <SpdStatusChip :tone="statusTone(detail.order.orderStatus)" :label="statusLabel(detail.order.orderStatus)" size="sm" dot />
+              </div>
+              <div class="tracking-overview-supplier">{{ detail.order.supplierName || '-' }}</div>
+              <div class="tracking-progress">
+                <span>收货进度 {{ detail.order.receivedQuantity || 0 }} / {{ detail.order.orderQuantity || 0 }}</span>
+                <i><b :style="{ width: `${Math.min(100, Math.round((Number(detail.order.receivedQuantity || 0) / Math.max(1, Number(detail.order.orderQuantity || 0))) * 100))}%` }" /></i>
+              </div>
+            </div>
+            <div class="tracking-metrics">
+              <div><span>订单金额</span><strong>¥ {{ Number(detail.order.totalAmount).toFixed(2) }}</strong></div>
+              <div><span>已收货</span><strong>{{ detail.order.receivedQuantity || 0 }}</strong></div>
+              <div><span>剩余数量</span><strong>{{ remainingQty(detail.order) }}</strong></div>
+              <div><span>明细项数</span><strong>{{ detail.items.length }}</strong></div>
+            </div>
           </section>
-          <div class="table-scroll">
-            <table class="master-table purchase-table">
-              <thead>
-                <tr>
-                  <th>商品</th>
-                  <th>订单数量</th>
-                  <th>订单价</th>
-                  <th>最新目录价</th>
-                  <th>价差</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="item in detail.items" :key="String(item.itemId)">
-                  <td>{{ item.productName }}</td>
-                  <td>{{ item.quantity }} {{ item.unit }}</td>
-                  <td>¥ {{ Number(item.estimatedUnitPrice || 0).toFixed(2) }}</td>
-                  <td>¥ {{ Number(item.latestCatalogPrice || 0).toFixed(2) }}</td>
-                  <td>{{ Number(item.priceDiff || 0).toFixed(2) }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="timeline-list">
-            <article v-for="item in detail.tracking" :key="String(item.trackingId)">
-              <strong>{{ formatBusinessText(item.eventType) }}</strong>
-              <span>{{ formatStatusText(item.eventStatus) }} · {{ item.createTime }}</span>
-              <small>{{ formatRemarkText(item.remark) }}</small>
-            </article>
+          <div class="tracking-layout">
+            <section class="tracking-card tracking-items-card">
+              <div class="tracking-card-head"><h4>订单明细</h4><span>共 {{ detail.items.length }} 项</span></div>
+              <div class="table-scroll tracking-table-wrap">
+                <table class="master-table purchase-table tracking-items-table">
+                  <thead>
+                    <tr>
+                      <th>商品</th>
+                      <th class="trk-num">订单数量</th>
+                      <th class="trk-num">订单价</th>
+                      <th class="trk-num">最新目录价</th>
+                      <th class="trk-num">价差</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="item in detail.items" :key="String(item.itemId)">
+                      <td>{{ item.productName }}</td>
+                      <td class="trk-num">{{ item.quantity }} {{ item.unit }}</td>
+                      <td class="trk-num">¥ {{ Number(item.estimatedUnitPrice || 0).toFixed(2) }}</td>
+                      <td class="trk-num">¥ {{ Number(item.latestCatalogPrice || 0).toFixed(2) }}</td>
+                      <td class="trk-num">{{ Number(item.priceDiff || 0).toFixed(2) }}</td>
+                    </tr>
+                    <tr v-if="!detail.items.length"><td colspan="5" class="tracking-empty-cell">暂无明细</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+            <section class="tracking-card tracking-trace-card2">
+              <div class="tracking-card-head"><h4>履约轨迹</h4><span>共 {{ detail.tracking.length }} 条</span></div>
+              <div class="tracking-timeline">
+                <article v-for="item in detail.tracking" :key="String(item.trackingId)">
+                  <i class="tracking-dot" />
+                  <div>
+                    <strong>{{ formatBusinessText(item.eventType) }}</strong>
+                    <span>{{ formatStatusText(item.eventStatus) }} · {{ item.createTime }}</span>
+                    <small v-if="formatRemarkText(item.remark)">{{ formatRemarkText(item.remark) }}</small>
+                  </div>
+                </article>
+                <p v-if="!detail.tracking.length" class="tracking-empty-cell">暂无履约轨迹</p>
+              </div>
+            </section>
           </div>
         </template>
       </div>
     </section>
 
-    <Teleport to="body">
-    <div v-if="showSmartAnalysisDialog" class="modal-mask">
-      <section class="edit-modal purchase-smart-modal">
-        <header>
-          <div>
-            <p>{{ smartAnalysisNo || '正在生成分析' }}</p>
-            <h3>智能补货分析</h3>
-          </div>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" :disabled="demandSubmitting" @click="showSmartAnalysisDialog = false">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-        </header>
-
+    <BaseModal :open="showSmartAnalysisDialog" title="智能补货分析" width="1100px" body-flex
+      :close-on-overlay="!demandSubmitting" @close="showSmartAnalysisDialog = false">
+      <template #body>
         <div class="analysis-summary">
           <span>分析周期：近{{ smartSelectedPeriod }}天</span>
           <span>公式总量：{{ smartTotalFormulaQty }}</span>
@@ -1192,41 +1195,33 @@ ref="purchaseOrderColSettingsPopRef"
             </tbody>
           </table>
         </div>
-
-        <footer>
+      </template>
+      <template #footer>
           <label class="inline-field">
             <span>发起科室</span>
-            <select v-model="smartDeptCode" class="md-select" :disabled="demandSubmitting">
-              <option value="">{{ departments.length ? '请选择授权范围内科室' : '当前账号暂无可选科室' }}</option>
-              <option v-for="dept in departments" :key="dept.deptCode" :value="dept.deptCode">{{ dept.deptName }}</option>
-            </select>
+            <el-select v-model="smartDeptCode" class="md-select" popper-class="md-select-popper" :disabled="demandSubmitting" :placeholder="departments.length ? '请选择授权范围内科室' : '当前账号暂无可选科室'">
+              <el-option :label="departments.length ? '请选择授权范围内科室' : '当前账号暂无可选科室'" value="" />
+              <el-option v-for="dept in departments" :key="dept.deptCode" :label="dept.deptName" :value="dept.deptCode" />
+            </el-select>
           </label>
-          <SpdButton label="关闭" tone="neutral" :disabled="demandSubmitting" @click="showSmartAnalysisDialog = false"></SpdButton>
+          <SpdButton label="关闭" tone="neutral" :disabled="demandSubmitting" @click="showSmartAnalysisDialog = false"><template #icon><X :size="16" /></template></SpdButton>
           <SpdButton label="生成采购需求" tone="primary" :disabled="smartAnalysisLoading || demandSubmitting || !smartDeptCode || smartRows.length === 0" @click="createDemandFromSmartAnalysis">
           <template #icon><PackagePlus :size="18" /></template>
         </SpdButton>
-        </footer>
-      </section>
-    </div>
-    </Teleport>
+      </template>
+    </BaseModal>
 
     <!-- 需求明细弹窗 -->
-    <Teleport to="body">
-    <div v-if="showDemandDetailDialog" class="modal-mask">
-      <section class="edit-modal purchase-detail-modal">
-        <header>
-          <h3>需求明细 - {{ selectedDemandGroup?.demandNo }}</h3>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" @click="showDemandDetailDialog = false">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-        </header>
+    <BaseModal :open="showDemandDetailDialog" :title="`需求明细 - ${selectedDemandGroup?.demandNo ?? ''}`" width="900px" @close="showDemandDetailDialog = false">
+      <template #body>
         <div class="detail-summary-bar">
           <span>来源: {{ selectedDemandGroup?.demandSource }}</span>
           <span>科室: {{ selectedDemandGroup?.deptName || '-' }}</span>
           <span>商品数: {{ selectedDemandGroup?.itemCount }}项</span>
           <span>总数量: {{ selectedDemandGroup?.totalQuantity }}</span>
         </div>
-        <table class="master-table">
+        <div class="table-scroll detail-table-wrap">
+        <table class="master-table purchase-detail-table-fluid">
           <thead>
             <tr>
               <th>商品编码</th>
@@ -1252,26 +1247,16 @@ ref="purchaseOrderColSettingsPopRef"
             </tr>
           </tbody>
         </table>
-        <footer>
-          <SpdButton label="关闭" tone="neutral" @click="showDemandDetailDialog = false"></SpdButton>
-        </footer>
-      </section>
-    </div>
-    </Teleport>
+        </div>
+      </template>
+      <template #footer>
+          <SpdButton label="关闭" tone="neutral" @click="showDemandDetailDialog = false"><template #icon><X :size="16" /></template></SpdButton>
+      </template>
+    </BaseModal>
 
-    <Teleport to="body">
-    <div v-if="showOrderDetailDialog && detail" class="modal-mask purchase-entry-mask" @click.self="showOrderDetailDialog = false">
-      <section class="edit-modal order-detail-modal" role="dialog" aria-modal="true" aria-labelledby="order-detail-title">
-        <header class="purchase-entry-header">
-          <div>
-
-            <h3 id="order-detail-title">订单明细 <span class="md-chip primary">{{ detail.order.orderNo }}</span></h3>
-          </div>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭订单明细" @click="showOrderDetailDialog = false">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-        </header>
-        <div class="order-detail-body">
+    <BaseModal :open="showOrderDetailDialog && !!detail" :title="`订单明细 ${detail?.order.orderNo ?? ''}`" width="1180px" body-flex @close="showOrderDetailDialog = false">
+      <template #body>
+        <div v-if="detail" class="order-detail-body">
           <section class="purchase-detail-summary order-detail-summary">
             <span>供应商：<strong>{{ detail.order.supplierName }}</strong></span>
             <span>状态：<strong>{{ statusLabel(detail.order.orderStatus) }}</strong></span>
@@ -1304,29 +1289,20 @@ ref="purchaseOrderColSettingsPopRef"
             </table>
           </div>
         </div>
-        <footer class="purchase-entry-footer">
+      </template>
+      <template #footer>
           <div class="order-detail-footer-actions">
-            <SpdButton label="导出明细" tone="neutral" @click="exportOrderDetail" />
-            <SpdButton label="关闭" tone="primary" @click="showOrderDetailDialog = false"></SpdButton>
+            <SpdButton label="导出明细" tone="neutral" @click="exportOrderDetail">
+              <template #icon><Download :size="16" /></template>
+            </SpdButton>
+            <SpdButton label="关闭" tone="neutral" @click="showOrderDetailDialog = false"><template #icon><X :size="16" /></template></SpdButton>
           </div>
-        </footer>
-      </section>
-    </div>
-    </Teleport>
+      </template>
+    </BaseModal>
 
-    <Teleport to="body">
-    <div v-if="orderOperationMode && selectedOrder" class="modal-mask" @click.self="orderOperationMode = null">
-      <section class="edit-modal order-operation-modal" role="dialog" aria-modal="true">
-        <header>
-          <div>
-            <p>{{ orderOperationMode === 'void' ? '订单状态处理' : '订单业务记录' }}</p>
-            <h3>{{ orderOperationMode === 'void' ? '作废采购订单' : '添加订单备注' }}</h3>
-          </div>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" @click="orderOperationMode = null">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-        </header>
-        <div class="order-operation-body">
+    <BaseModal :open="!!orderOperationMode && !!selectedOrder" :title="orderOperationMode === 'void' ? '作废采购订单' : '添加订单备注'" width="640px" @close="orderOperationMode = null">
+      <template #body>
+        <div v-if="selectedOrder" class="order-operation-body">
           <div class="order-operation-order">
             <span>订单编号</span>
             <strong>{{ selectedOrder.orderNo }}</strong>
@@ -1340,28 +1316,18 @@ ref="purchaseOrderColSettingsPopRef"
             />
           </label>
         </div>
-        <footer>
-          <SpdButton label="取消" tone="neutral" @click="orderOperationMode = null"></SpdButton>
+      </template>
+      <template #footer>
+          <SpdButton label="取消" tone="neutral" @click="orderOperationMode = null"><template #icon><X :size="16" /></template></SpdButton>
           <SpdButton tone="primary" :class="{ 'btn-danger-soft': orderOperationMode === 'void', 'btn-primary': orderOperationMode === 'remark' }" @click="submitOrderOperation">
-          {{ orderOperationMode === 'void' ? '确认作废' : '保存备注' }}
-        </SpdButton>
-        </footer>
-      </section>
-    </div>
-    </Teleport>
+            <template #icon><Ban v-if="orderOperationMode === 'void'" :size="16" /><Check v-else :size="16" /></template>
+            {{ orderOperationMode === 'void' ? '确认作废' : '保存备注' }}
+          </SpdButton>
+      </template>
+    </BaseModal>
 
-    <Teleport to="body">
-    <div v-if="showOrderAttachmentDialog && selectedOrder" class="modal-mask purchase-entry-mask" @click.self="closeOrderAttachmentDialog">
-      <section class="edit-modal order-attachment-modal" role="dialog" aria-modal="true" aria-labelledby="order-attachment-title">
-        <header class="purchase-entry-header">
-          <div>
-            <p>采购订单附件</p>
-            <h3 id="order-attachment-title">{{ selectedOrder.orderNo }}</h3>
-          </div>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭附件阅览" @click="closeOrderAttachmentDialog">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-        </header>
+    <BaseModal :open="showOrderAttachmentDialog && !!selectedOrder" :title="`采购订单附件 ${selectedOrder?.orderNo ?? ''}`" width="1180px" body-flex @close="closeOrderAttachmentDialog">
+      <template #body>
         <div class="order-attachment-body">
           <aside class="order-attachment-list">
             <SpdButton label="上传附件" tone="primary" @click="chooseOrderAttachment">
@@ -1375,7 +1341,7 @@ ref="purchaseOrderColSettingsPopRef"
                   <strong>{{ attachment.fileName }}</strong>
                   <small>{{ attachment.createTime }} · {{ (attachment.size / 1024).toFixed(1) }} KB</small>
                 </div>
-                <SpdButton label="阅览" @click="previewOrderAttachment(attachment)">
+                <SpdButton label="阅览" tone="info" @click="previewOrderAttachment(attachment)">
                   <template #icon><Eye :size="14" /></template>
                 </SpdButton>
               </li>
@@ -1396,39 +1362,27 @@ ref="purchaseOrderColSettingsPopRef"
             </div>
           </section>
         </div>
-      </section>
-    </div>
-    </Teleport>
+      </template>
+      <template #footer>
+        <SpdButton label="关闭" tone="neutral" @click="closeOrderAttachmentDialog"><template #icon><X :size="16" /></template></SpdButton>
+      </template>
+    </BaseModal>
 
-    <Teleport to="body">
-    <div v-if="showDemandModal" class="modal-mask purchase-entry-mask" tabindex="-1" @keydown.esc="!demandSubmitting && (showDemandModal = false)">
-      <section class="edit-modal purchase-entry-modal" role="dialog" aria-modal="true" aria-labelledby="purchase-entry-title">
-        <header class="purchase-entry-header">
-          <div>
-            <p>采购需求录入</p>
-            <h3 id="purchase-entry-title">新增采购</h3>
-            <small>填写采购申请基本信息并添加商品明细，保存后进入采购需求池。</small>
-          </div>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭新增采购" :disabled="demandSubmitting" @click="showDemandModal = false">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-        </header>
-
+    <BaseModal :open="showDemandModal" title="新增采购" width="900px" body-flex
+      :close-on-overlay="!demandSubmitting" @close="showDemandModal = false">
+      <template #body>
         <div class="purchase-entry-body">
           <section class="form-section purchase-entry-section">
             <div class="purchase-entry-section-heading">
-              <div>
-                <h4>采购信息</h4>
-                <small>带 <em>*</em> 的字段为必填项</small>
-              </div>
+              <h4>采购信息</h4>
             </div>
             <div class="purchase-entry-meta-grid">
               <label>
                 <span><em>*</em> 发起科室</span>
-                <select v-model="demandForm.deptCode" @change="demandForm.deptName = departments.find((item) => item.deptCode === demandForm.deptCode)?.deptName || ''">
-                  <option value="">请选择授权范围内科室</option>
-                  <option v-for="dept in departments" :key="dept.deptCode" :value="dept.deptCode">{{ dept.deptName }}</option>
-                </select>
+                <el-select v-model="demandForm.deptCode" popper-class="md-select-popper" placeholder="请选择授权范围内科室" @change="demandForm.deptName = departments.find((item) => item.deptCode === demandForm.deptCode)?.deptName || ''">
+                  <el-option label="请选择授权范围内科室" value="" />
+                  <el-option v-for="dept in departments" :key="dept.deptCode" :label="dept.deptName" :value="dept.deptCode" />
+                </el-select>
               </label>
               <label>
                 <span><em>*</em> 采购来源</span>
@@ -1460,7 +1414,6 @@ ref="purchaseOrderColSettingsPopRef"
             <div class="purchase-entry-section-heading">
               <div>
                 <h4>采购明细</h4>
-                <small>从医院商品目录选择商品并填写采购数量。</small>
               </div>
               <div class="purchase-entry-summary">
                 <span>已选 <strong>{{ demandValidItemCount }}</strong> 项</span>
@@ -1533,11 +1486,10 @@ ref="purchaseOrderColSettingsPopRef"
             </div>
           </section>
         </div>
-
-        <footer class="purchase-entry-footer">
-          <span>保存后可提交审核，最终审核通过后生成采购订单。</span>
-          <div>
-            <SpdButton label="取消" tone="neutral" :disabled="demandSubmitting" @click="showDemandModal = false"></SpdButton>
+      </template>
+      <template #footer>
+          <div class="purchase-entry-footer-actions">
+            <SpdButton label="取消" tone="neutral" :disabled="demandSubmitting" @click="showDemandModal = false"><template #icon><X :size="16" /></template></SpdButton>
             <SpdButton tone="neutral" :disabled="demandSubmitting || !purchaseSourceOptions.length" @click="submitDemand(true)">
           <template #icon><Plus :size="16" /></template>
           {{ demandSubmitting ? '保存中…' : '保存并新建' }}
@@ -1547,50 +1499,35 @@ ref="purchaseOrderColSettingsPopRef"
           {{ demandSubmitting ? '保存中…' : '保存并关闭' }}
         </SpdButton>
           </div>
-        </footer>
-      </section>
-    </div>
-    </Teleport>
+      </template>
+    </BaseModal>
 
-    <Teleport to="body">
-    <div v-if="showCreateModal" class="modal-mask purchase-create-mask" :inert="showProductPicker && pickerScope === 'order'" tabindex="-1" @click.self="showCreateModal = false" @keydown.esc="showCreateModal = false">
-      <section class="edit-modal purchase-create-modal" role="dialog" aria-modal="true" aria-labelledby="purchase-order-create-title">
-
-        <header class="purchase-create-header">
-          <div>
-            <p><ShoppingCart :size="15" aria-hidden="true" /> 采购订单录入</p>
-            <h3 id="purchase-order-create-title">新增采购订单</h3>
-          </div>
-          <SpdButton icon-only tone="neutral" variant="ghost" aria-label="关闭新增采购订单" @click="showCreateModal = false">
-            <template #icon><X :size="18" /></template>
-          </SpdButton>
-        </header>
-
-        <div class="purchase-create-body">
+    <BaseModal :open="showCreateModal" title="新增采购订单" width="1100px" body-flex @close="showCreateModal = false">
+      <template #body>
+        <div class="purchase-create-body" :inert="showProductPicker && pickerScope === 'order'">
           <section class="purchase-create-panel">
             <div class="purchase-create-panel-header">
               <h4>订单信息</h4>
-              <small>带 <em>*</em> 为必填</small>
             </div>
             <div class="purchase-create-form-grid">
               <label>
                 <span>供应商 <em>*</em></span>
-                <select v-model="form.supplierName" :disabled="orderItemCount > 0" :title="orderItemCount > 0 ? '清空明细后可更换供应商' : ''" required>
-                  <option value="">请选择供应商</option>
-                  <option v-for="supplier in suppliers" :key="supplier.supplierName" :value="supplier.supplierName">{{ supplier.supplierName }}</option>
-                </select>
+                <el-select v-model="form.supplierName" :disabled="orderItemCount > 0" :title="orderItemCount > 0 ? '清空明细后可更换供应商' : ''" popper-class="md-select-popper" placeholder="请选择供应商">
+                  <el-option label="请选择供应商" value="" />
+                  <el-option v-for="supplier in suppliers" :key="supplier.supplierName" :label="supplier.supplierName" :value="supplier.supplierName" />
+                </el-select>
               </label>
               <label>
                 <span>采购类型</span>
-                <select v-model="form.purchaseType">
-                  <option value="regular">常规采购</option>
-                  <option value="temporary">临时采购</option>
-                  <option value="urgent">紧急采购</option>
-                </select>
+                <el-select v-model="form.purchaseType" popper-class="md-select-popper" placeholder="请选择采购类型">
+                  <el-option label="常规采购" value="regular" />
+                  <el-option label="临时采购" value="temporary" />
+                  <el-option label="紧急采购" value="urgent" />
+                </el-select>
               </label>
               <label>
                 <span>预计到货日期</span>
-                <input v-model="form.expectedArrivalDate" type="date" />
+                <el-date-picker v-model="form.expectedArrivalDate" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" placeholder="请选择预计到货日期" clearable popper-class="spd-select-popper" />
               </label>
               <label>
                 <span>备注</span>
@@ -1603,7 +1540,6 @@ ref="purchaseOrderColSettingsPopRef"
             <div class="purchase-create-panel-header">
               <h4>耗材明细</h4>
               <span class="md-chip primary">已选 {{ orderItemCount }} 项</span>
-              <small>单价与金额按当前医院目录价自动计算</small>
             </div>
             <div class="purchase-create-items">
               <div class="purchase-create-search">
@@ -1638,7 +1574,7 @@ ref="purchaseOrderColSettingsPopRef"
               </div>
               <button type="button" class="purchase-create-add" @click="openProductPicker('order')">
                 <Plus :size="16" aria-hidden="true" />
-                <strong>添加商品</strong><span>从所选供应商的医院目录中批量添加</span>
+                <strong>添加商品</strong>
               </button>
             </div>
             <div class="purchase-create-summary">
@@ -1648,30 +1584,22 @@ ref="purchaseOrderColSettingsPopRef"
             </div>
           </section>
         </div>
-
-        <footer class="purchase-create-footer">
-          <span>保存后可在「采购订单」中继续提交、审批、发送与收货验收。</span>
-          <div>
-            <SpdButton label="取消" tone="neutral" @click="showCreateModal = false" />
+      </template>
+      <template #footer>
+          <div class="purchase-create-footer-actions">
+            <SpdButton label="取消" tone="neutral" @click="showCreateModal = false"><template #icon><X :size="16" /></template></SpdButton>
             <SpdButton tone="primary" :disabled="orderSubmitting" @click="submitCreate">
               <template #icon><Save :size="15" /></template>
               {{ orderSubmitting ? '保存中…' : '保存采购订单' }}
             </SpdButton>
           </div>
-        </footer>
-      </section>
-    </div>
-    </Teleport>
+      </template>
+    </BaseModal>
 
-    <Teleport to="body">
-    <div v-if="showProductPicker && (pickerScope === 'order' ? showCreateModal : showDemandModal)" class="modal-mask purchase-product-picker-mask" @click.self="showProductPicker = false" @keydown.esc.stop="showProductPicker = false">
-      <section class="edit-modal wide" role="dialog" aria-modal="true" aria-labelledby="purchase-product-picker-title">
-        <header>
-          <h3 id="purchase-product-picker-title">{{ pickerScope === 'order' ? '供应商商品目录' : pickerScope === 'department' ? '科室目录新增' : '新增商品' }}</h3>
-          <SpdButton icon-only variant="ghost" tone="neutral" aria-label="关闭商品选择" @click="showProductPicker = false">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-        </header>
+    <BaseModal :open="showProductPicker && (pickerScope === 'order' ? showCreateModal : showDemandModal)"
+      :title="pickerScope === 'order' ? '供应商商品目录' : pickerScope === 'department' ? '科室目录新增' : '新增商品'"
+      width="1080px" body-flex @close="showProductPicker = false">
+      <template #body>
         <p v-if="pickerScope === 'department'" class="purchase-picker-dept">发起科室：<strong>{{ demandForm.deptName }}</strong></p>
         <p v-if="pickerScope === 'order'" class="purchase-picker-dept">供应商：<strong>{{ form.supplierName }}</strong></p>
         <form class="purchase-picker-search-form" @submit.prevent="loadPickerProducts()">
@@ -1685,22 +1613,21 @@ ref="purchaseOrderColSettingsPopRef"
         </form>
         <p v-if="pickerError" class="inline-message" role="alert">{{ pickerError }}</p>
 
-        <div class="table-scroll">
+        <div class="table-scroll purchase-picker-table-wrap">
           <table class="master-table purchase-picker-table">
             <colgroup>
               <col class="purchase-picker-select-col" />
-              <col /><col class="purchase-picker-name-col" /><col /><col /><col class="purchase-picker-unit-col" /><col />
+              <col class="purchase-picker-code-col" /><col class="purchase-picker-name-col" /><col class="purchase-picker-spec-col" /><col class="purchase-picker-maker-col" /><col class="purchase-picker-unit-col" /><col class="purchase-picker-price-col" />
             </colgroup>
             <thead><tr><th scope="col">
-              <input v-if="pickerScope === 'order'" type="checkbox" aria-label="全选本页商品"
+              <input type="checkbox" class="purchase-check-input" aria-label="全选本页商品"
                 :checked="pickerPageSelected" :indeterminate="!pickerPageSelected && pickerAvailableRows.some(product => pickerSelected.has(product.productCode))"
                 :disabled="pickerLoading || !pickerAvailableRows.length" @change="togglePickerPage(($event.target as HTMLInputElement).checked)" />
-              <span v-else>选择</span>
             </th><th scope="col">商品编码</th><th scope="col">商品名称</th><th scope="col">规格型号</th><th scope="col">厂家</th><th scope="col">单位</th><th scope="col">参考单价</th></tr></thead>
             <tbody>
               <tr v-if="pickerLoading"><td colspan="7">正在加载商品目录...</td></tr>
               <tr v-for="product in pickerRows" v-else :key="product.productCode" :class="{ 'is-picked': pickerAddedItems.some(item => item.productCode === product.productCode) }">
-                <td><input type="checkbox" class="picker-checkbox" :aria-label="`选择商品 ${product.productCode}`" :checked="pickerSelected.has(product.productCode) || pickerAddedItems.some(item => item.productCode === product.productCode)" :disabled="pickerAddedItems.some(item => item.productCode === product.productCode)" :title="pickerAddedItems.some(item => item.productCode === product.productCode) ? '该商品已添加至当前明细' : ''" @change="togglePickerProduct(product, ($event.target as HTMLInputElement).checked)" /></td>
+                <td><input type="checkbox" class="picker-checkbox purchase-check-input" :aria-label="`选择商品 ${product.productCode}`" :checked="pickerSelected.has(product.productCode) || pickerAddedItems.some(item => item.productCode === product.productCode)" :disabled="pickerAddedItems.some(item => item.productCode === product.productCode)" :title="pickerAddedItems.some(item => item.productCode === product.productCode) ? '该商品已添加至当前明细' : ''" @change="togglePickerProduct(product, ($event.target as HTMLInputElement).checked)" /></td>
                 <td>{{ product.productCode }}</td><td>{{ product.productName }}</td><td>{{ product.specModel || '-' }}</td>
                 <td>{{ product.manufacturerName || '—' }}</td><td>{{ product.unit }}</td><td>¥ {{ Number(product.purchasePrice || 0).toFixed(2) }}</td>
               </tr>
@@ -1717,26 +1644,18 @@ ref="purchaseOrderColSettingsPopRef"
           @update:page="loadPickerProducts"
           @update:size="pickerPagination.size = $event; loadPickerProducts()"
         />
-        <footer>
-          <span>已选 {{ pickerSelected.size }} 项（支持跨页多选）</span>
+      </template>
+      <template #footer>
           <div class="purchase-picker-actions">
-            <SpdButton label="取消" tone="neutral" @click="showProductPicker = false"></SpdButton>
-            <SpdButton label="加入采购明细" tone="primary" :disabled="!pickerSelected.size || pickerLoading || !!pickerError" @click="addSelectedProducts"></SpdButton>
+            <SpdButton label="取消" tone="neutral" @click="showProductPicker = false"><template #icon><X :size="16" /></template></SpdButton>
+            <SpdButton :label="`加入采购明细${pickerSelectedCount ? `（${pickerSelectedCount}）` : ''}`" tone="primary" :disabled="!pickerSelectedCount || pickerLoading || !!pickerError" @click="addSelectedProducts"><template #icon><Plus :size="16" /></template></SpdButton>
           </div>
-        </footer>
-      </section>
-    </div>
-    </Teleport>
+      </template>
+    </BaseModal>
 
-    <Teleport to="body">
-    <div v-if="closeTarget" class="modal-mask">
-      <section class="edit-modal">
-        <header>
-          <h3>关闭采购订单</h3>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" @click="closeTarget = null">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-        </header>
+    <BaseModal :open="!!closeTarget" title="关闭采购订单" width="560px" @close="closeTarget = null">
+      <template #body>
+        <div v-if="closeTarget" class="close-target-body">
         <div class="close-check-panel">
           <article>
             <span>订单编号</span>
@@ -1755,29 +1674,26 @@ ref="purchaseOrderColSettingsPopRef"
           <span>关闭原因</span>
           <textarea v-model="closeReason" rows="4" placeholder="请填写关闭原因，系统将写入订单跟踪和审计日志" />
         </label>
-        <footer>
-          <SpdButton label="取消" tone="neutral" @click="closeTarget = null"></SpdButton>
-          <SpdButton label="确认关闭" tone="primary" :disabled="!closeReason.trim()" @click="submitClose"></SpdButton>
-        </footer>
-      </section>
-    </div>
-    </Teleport>
+        </div>
+      </template>
+      <template #footer>
+          <SpdButton label="取消" tone="neutral" @click="closeTarget = null"><template #icon><X :size="16" /></template></SpdButton>
+          <SpdButton label="确认关闭" tone="warning" :disabled="!closeReason.trim()" @click="submitClose"><template #icon><Ban :size="16" /></template></SpdButton>
+      </template>
+    </BaseModal>
   </section>
 </template>
 
 <style scoped>
-.order-list-summary { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-inline-end:auto; }
-.order-list-summary small { color:var(--spd-p-text-muted); }
 .purchase-orders-list :deep(.md-table-toolbar-main) { flex-wrap: wrap; width: 100%; }
 .purchase-orders-list :deep(.el-table__row) { height:64px; }
 .purchase-orders-list :deep(.ulc-actions) { flex-wrap:nowrap !important; gap:6px; }
 .purchase-row-menu { display:grid; gap:4px; padding:6px; }
-.order-detail-modal.order-detail-modal { width:min(1180px, 100%) !important; max-height:92dvh; height:auto; }
-.order-detail-modal .order-detail-summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); gap:8px; margin-bottom:10px; }
-.order-detail-modal .order-detail-summary > span { display:grid; gap:4px; padding:8px; border:1px solid var(--spd-p-border); }
-.order-detail-modal .order-detail-table { width:100%; min-width:720px; }
-.order-detail-modal .order-detail-table :is(th,td) { padding-inline:6px; overflow-wrap:anywhere; }
-.order-detail-modal .order-detail-number { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.order-detail-summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(125px,1fr)); gap:8px; margin-bottom:10px; }
+.order-detail-summary > span { display:grid; gap:4px; padding:8px; border:1px solid var(--spd-p-border); }
+.order-detail-table { width:100%; min-width:720px; }
+.order-detail-table :is(th,td) { padding-inline:6px; overflow-wrap:anywhere; }
+.order-detail-number { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .order-detail-table tfoot { background:var(--spd-p-bg-muted); font-weight:600; text-align:right; }
 .order-detail-options { margin:0 0 8px; }
 .order-detail-options > div { display:flex; flex-wrap:wrap; gap:10px; padding:6px 0; }
@@ -1791,14 +1707,12 @@ ref="purchaseOrderColSettingsPopRef"
   justify-content: space-between;
   min-width: 0;
 }
-.purchase-demand-summary,
 .purchase-demand-buttons {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
-.purchase-demand-summary small { color: var(--spd-p-text-muted); }
 .purchase-demand-inline { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .purchase-demand-inline :deep(button) { min-height: 26px; padding: 0 2px; }
 .purchase-demand-item-count {
@@ -1812,11 +1726,11 @@ ref="purchaseOrderColSettingsPopRef"
 .purchase-demand-list :deep(.spd-status-chip__label) { white-space: nowrap; }
 .purchase-demand-list :deep(.purchase-demand-row-actions) { flex-wrap: nowrap !important; gap: 5px; }
 .purchase-demand-row-actions .ulc-action { min-height: 26px; min-width: 0; padding-inline: 5px; white-space: nowrap; }
-.purchase-entry-modal .purchase-entry-search { width: auto; flex: 1 1 180px; min-width: 0; }
-.purchase-entry-modal .purchase-entry-toolbar { flex-wrap: wrap; }
-.purchase-entry-modal .purchase-entry-table input { width: 64px; }
-.purchase-entry-modal .purchase-entry-table th,
-.purchase-entry-modal .purchase-entry-table td { padding-inline: 8px; }
+.purchase-entry-search { width: auto; flex: 1 1 180px; min-width: 0; }
+.purchase-entry-toolbar { flex-wrap: wrap; }
+.purchase-entry-table input { width: 64px; }
+.purchase-entry-table th,
+.purchase-entry-table td { padding-inline: 8px; }
 .purchase-entry-empty {
   display: grid;
   min-height: 132px;
@@ -1826,11 +1740,7 @@ ref="purchaseOrderColSettingsPopRef"
 }
 .purchase-entry-empty small,
 .purchase-entry-empty svg,
-.purchase-entry-header small,
 .purchase-entry-meta-grid small { color: var(--spd-p-text-muted); }
-.purchase-entry-modal .purchase-entry-footer,
-.purchase-entry-modal .purchase-entry-footer > div { flex-wrap: wrap; }
-.purchase-entry-modal .purchase-entry-footer :deep(button) { min-height: 40px; }
 .purchase-source-retry {
   border: 0;
   padding: 0;
@@ -1856,88 +1766,32 @@ ref="purchaseOrderColSettingsPopRef"
 .purchase-urgency input:focus-visible + span { outline: 2px solid var(--spd-p-primary); outline-offset: 2px; }
 
 @media (max-width: 680px) {
-  .purchase-entry-modal .purchase-entry-meta-grid { grid-template-columns: minmax(0, 1fr); }
-}
-.order-detail-modal {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  width: min(1500px, 100%);
-  height: min(760px, 90vh);
-  max-height: 90vh;
-  overflow: hidden;
-  padding: 0;
+  .purchase-entry-meta-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
-.order-operation-modal {
-  width: min(560px, 100%);
+.order-operation-body { display: grid; gap: 12px; }
+.order-operation-order { display: flex; align-items: center; gap: 8px; color: var(--spd-p-text-secondary); font-size: var(--spd-font-size-sm); }
+.order-operation-order strong { color: var(--spd-p-text-strong); font-family: var(--spd-font-family-mono); }
+.order-operation-body label { display: grid; gap: 6px; color: var(--spd-p-text-strong); font-size: var(--spd-font-size-sm); font-weight: 600; }
+.order-operation-body textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--spd-p-field-border);
+  border-radius: var(--spd-p-field-radius, 6px);
+  background: var(--spd-p-field-bg);
+  color: var(--spd-p-field-text);
+  font: inherit;
+  resize: vertical;
 }
 
-.order-operation-modal header p,
-.order-operation-modal header h3 {
-  margin: 0;
-}
+.close-target-body { display: grid; gap: 12px; }
 
-.order-operation-modal header p {
-  margin-bottom: 3px;
-  color: var(--spd-p-text-muted);
-  font-size: var(--spd-font-size-sm);
-}
-
-.order-attachment-modal {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  width: min(1080px, 100%);
-  height: min(680px, 88vh);
-  max-height: 88vh;
-  overflow: hidden;
-  padding: 0;
-}
-
-.tracking-header,
-.edit-modal header,
-.edit-modal footer {
+.tracking-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-}
-
-.modal-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 2000;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background: color-mix(in srgb, var(--spd-p-text) 35%, transparent);
-}
-
-.edit-modal {
-  width: min(720px, 100%);
-  max-height: 88vh;
-  overflow: auto;
-  border-radius: 8px;
-  padding: 22px;
-  background: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-dialog);
-}
-
-.edit-modal.wide {
-  width: min(980px, 100%);
-}
-
-.modal-mask.purchase-product-picker-mask {
-  z-index: 100000 !important;
-}
-
-.purchase-product-picker-mask .edit-modal.wide {
-  width: min(1080px, 100%);
-  height: min(820px, 96vh);
-  max-height: 96vh;
-  display: flex;
-  flex-direction: column;
-  padding: 18px 22px 18px;
-  overflow: hidden;
 }
 
 .purchase-picker-dept {
@@ -1967,49 +1821,6 @@ ref="purchaseOrderColSettingsPopRef"
 .purchase-entry-search > span {
   flex-shrink: 0;
   white-space: nowrap;
-}
-
-.purchase-entry-mask {
-  padding: 20px;
-}
-
-.purchase-entry-modal {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  width: min(980px, 100%) !important;
-  max-height: 92dvh;
-  border-radius: 14px;
-  overflow: hidden;
-  padding: 0;
-}
-
-.purchase-entry-header {
-  padding: 16px 22px;
-  border-bottom: 1px solid var(--spd-p-border);
-  background: var(--spd-p-bg);
-}
-
-.purchase-entry-header p,
-.purchase-entry-header h3 {
-  margin: 0;
-}
-
-.purchase-entry-header p {
-  margin-bottom: 3px;
-  color: var(--spd-p-text-secondary);
-  font-size: var(--spd-font-size-sm);
-}
-
-.purchase-entry-header h3 {
-  color: var(--spd-p-success-text);
-  font-size: var(--spd-font-size-2xl);
-}
-
-.purchase-entry-body {
-  min-height: 0;
-  overflow: auto;
-  padding: 18px 22px;
-  background: var(--spd-p-bg-page);
 }
 
 .purchase-entry-section {
@@ -2071,7 +1882,7 @@ ref="purchaseOrderColSettingsPopRef"
   line-height: 20px;
 }
 
-.purchase-entry-meta-grid > label > select,
+.purchase-entry-meta-grid > label > .el-select,
 .purchase-entry-meta-grid > label > input,
 .purchase-entry-meta-grid :deep(.el-select__wrapper) {
   height: var(--purchase-info-control-height);
@@ -2085,9 +1896,9 @@ ref="purchaseOrderColSettingsPopRef"
 }
 
 .purchase-entry-meta-grid input,
-.purchase-entry-meta-grid select,
+.purchase-entry-meta-grid .el-select,
 .purchase-entry-table input,
-.purchase-entry-table select {
+.purchase-entry-table .el-select {
   min-height: 38px;
   border: 1px solid var(--spd-p-border);
   border-radius: 6px;
@@ -2098,9 +1909,9 @@ ref="purchaseOrderColSettingsPopRef"
 }
 
 .purchase-entry-meta-grid input:focus,
-.purchase-entry-meta-grid select:focus,
+.purchase-entry-meta-grid .el-select:focus,
 .purchase-entry-table input:focus,
-.purchase-entry-table select:focus,
+.purchase-entry-table .el-select:focus,
 .purchase-entry-search:focus-within {
   border-color: var(--spd-p-primary);
   outline: 2px solid color-mix(in srgb, var(--spd-p-primary) 12%, transparent);
@@ -2178,7 +1989,7 @@ ref="purchaseOrderColSettingsPopRef"
   vertical-align: middle;
 }
 
-.purchase-entry-table select {
+.purchase-entry-table .el-select {
   width: 100%;
   min-width: 250px;
 }
@@ -2308,11 +2119,11 @@ ref="purchaseOrderColSettingsPopRef"
   flex-direction: column;
   gap: 12px;
   min-width: 0;
-  background: var(--md-bg-card, var(--spd-p-bg));
-  border: 1px solid var(--md-border, var(--spd-border-subtle));
-  border-radius: var(--md-radius-md, 10px);
-  box-shadow: var(--spd-p-shadow-1);
-  padding: 14px 16px 16px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
 }
 
 /* ---------- 页签 ---------- */
@@ -2395,17 +2206,17 @@ ref="purchaseOrderColSettingsPopRef"
   cursor: not-allowed;
 }
 
-.purchase-product-picker-mask .master-table {
+.purchase-picker-table .master-table {
   font-size: var(--spd-font-size-base) !important;
   line-height: var(--spd-lh-base);
 }
 
-.purchase-product-picker-mask .master-table thead th {
+.purchase-picker-table .master-table thead th {
   font-size: var(--spd-font-size-table-head) !important;
   padding: 10px 12px !important;
 }
 
-.purchase-product-picker-mask .master-table tbody td {
+.purchase-picker-table .master-table tbody td {
   font-size: var(--spd-font-size-base) !important;
   padding: 10px 12px !important;
   line-height: var(--spd-lh-base);
@@ -3081,7 +2892,7 @@ ref="purchaseOrderColSettingsPopRef"
   letter-spacing: 0.2px;
   white-space: nowrap;
   color: var(--md-text-heading) !important;
-  background: linear-gradient(180deg, var(--spd-p-bg-subtle) 0%, var(--spd-p-success-bg) 100%) !important;
+  background: var(--spd-p-bg-subtle) !important;
   border-bottom: 1px solid var(--md-border, var(--spd-border-default)) !important;
 }
 
@@ -3683,27 +3494,6 @@ ref="purchaseOrderColSettingsPopRef"
   color: var(--spd-p-text-secondary);
 }
 
-.purchase-product-picker-mask header {
-  margin: 0 0 10px;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.purchase-product-picker-mask header h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-lg);
-  font-weight: 600;
-  color: var(--spd-p-text);
-  line-height: var(--spd-lh-tight);
-}
-
-.purchase-product-picker-mask header .btn-icon {
-  margin-left: auto;
-}
-
 .purchase-picker-search-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -3723,37 +3513,20 @@ ref="purchaseOrderColSettingsPopRef"
 }
 
 .purchase-picker-search-field input { width: 100%; min-width: 0; }
-.purchase-product-picker-mask .purchase-picker-table { width: 100%; min-width: 700px; table-layout: fixed; }
+.purchase-picker-table { width: 100%; min-width: 700px; table-layout: fixed; }
 .purchase-picker-select-col, .purchase-picker-unit-col { width: 60px; }
 .purchase-picker-name-col { width: 24%; }
 .purchase-picker-table :is(th, td):first-child { text-align: center; }
 .purchase-picker-table :is(th, td):last-child { text-align: right; font-variant-numeric: tabular-nums; }
 .purchase-picker-table td { overflow-wrap: anywhere; }
 
-.purchase-product-picker-mask .table-scroll {
+.purchase-picker-table-wrap {
   flex: 1;
   min-height: 0;
   max-height: none;
   overflow: auto;
   border: 1px solid var(--spd-p-border);
   border-radius: 7px;
-}
-
-.purchase-product-picker-mask .pagination-controls,
-.purchase-product-picker-mask .master-pagination {
-  flex-shrink: 0;
-  margin-top: 10px;
-}
-
-.purchase-product-picker-mask footer {
-  flex-shrink: 0;
-  margin-top: 12px;
-  padding: 12px 0 0;
-  border-top: 1px solid var(--spd-p-info-bg);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
 }
 
 .purchase-code-cell {
@@ -3776,21 +3549,11 @@ ref="purchaseOrderColSettingsPopRef"
   white-space: nowrap;
 }
 
-.modal-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(180px, 1fr));
-  gap: 14px;
-  margin: 18px 0;
-}
-
-.modal-grid label,
 .item-editor article {
   display: grid;
   gap: 6px;
 }
 
-.modal-grid input,
-.modal-grid select,
 .item-editor input,
 .item-editor select {
   min-height: 40px;
@@ -3812,34 +3575,6 @@ ref="purchaseOrderColSettingsPopRef"
 }
 
 /* 新增采购订单 */
-.purchase-create-mask { padding: 24px; }
-
-.edit-modal.purchase-create-modal {
-  display: flex;
-  flex-direction: column;
-  width: min(1240px, 100%);
-  max-width: none;
-  max-height: 92dvh;
-  overflow: hidden;
-  padding: 0;
-  border-radius: 14px;
-  background: var(--spd-p-bg-subtle);
-}
-
-.purchase-create-modal .purchase-create-header,
-.purchase-create-modal .purchase-create-footer {
-  display: flex;
-  flex: 0 0 auto;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 0;
-  padding: 14px 18px;
-  background: var(--spd-p-bg-subtle);
-}
-
-.purchase-create-modal .purchase-create-header { align-items: flex-start; border-bottom: 1px solid var(--spd-p-border); }
-.purchase-create-header p { display: flex; align-items: center; gap: 7px; margin: 0 0 9px; color: var(--spd-p-primary); font-weight: 700; }
-.purchase-create-header h3 { margin: 0; color: var(--spd-p-text-strong); font-size: 1.25rem; }
 .purchase-create-body { min-height: 0; display: grid; gap: 12px; padding: 14px 18px 12px; overflow: auto; }
 .purchase-create-panel { min-width: 0; border: 1px solid var(--spd-p-border); border-radius: 9px; background: var(--spd-p-bg); overflow: hidden; }
 .purchase-create-panel-header { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--spd-p-border-subtle); }
@@ -3869,18 +3604,14 @@ ref="purchaseOrderColSettingsPopRef"
 .purchase-create-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--spd-p-border-subtle); background: var(--spd-p-bg-subtle); }
 .purchase-create-summary > div { display: grid; gap: 5px; padding: 10px 14px; }
 .purchase-create-summary > div + div { border-inline-start: 1px solid var(--spd-p-border-subtle); }
-.purchase-create-summary span, .purchase-create-footer > span { color: var(--spd-p-text-muted); font-size: var(--spd-font-size-sm); }
+.purchase-create-summary span { color: var(--spd-p-text-muted); font-size: var(--spd-font-size-sm); }
 .purchase-create-summary strong { font-variant-numeric: tabular-nums; }
 .purchase-create-summary > div:last-child strong { color: var(--spd-p-primary); }
-.purchase-create-modal .purchase-create-footer { align-items: center; flex-wrap: wrap; border-top: 1px solid var(--spd-p-border); }
-.purchase-create-footer > div { display: flex; gap: 8px; margin-inline-start: auto; }
-.purchase-create-footer :deep(.spd-btn) { min-height: 40px; min-width: 96px; }
 
 @media (max-width: 960px) {
   .purchase-create-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 540px) {
-  .purchase-create-mask { padding: 10px; }
   .purchase-create-form-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
@@ -4063,7 +3794,197 @@ ref="purchaseOrderColSettingsPopRef"
   }}
 
 @media (max-width: 560px) {
-  .purchase-create-modal .modal-grid,
   .item-editor article {
     grid-template-columns: 1fr;
-  }}</style>
+  }
+}
+/* =====================================================================
+   采购管理 · 统一按钮 / 状态条 / 弹窗下拉（本页最终口径，后置覆盖）
+   - 按钮：横向 padding 固定 10px，图标与文字同行不换行（icon-only 除外）
+   - 状态条：固定 padding（2px 10px）+ box-sizing，文字在边框内换行，
+     不超出边框、不截断（允许增高，title 保留全文）
+   - 弹窗下拉：el-select 根元素不画边框，只保留 wrapper 一层 inset 描边
+   ⚠️ BaseModal 通过 Teleport 挂到 body，弹窗内元素不再是 .purchase-page
+      的子孙，故弹窗相关规则不带页面父级、只按本页元素类命中（scoped
+      data-v 属性在 Teleport 后仍保留）。
+   ===================================================================== */
+.spd-btn:not(.spd-btn--icon-only) {
+  padding: 0 10px !important;
+  white-space: nowrap;
+}
+.spd-btn__icon svg { flex-shrink: 0; }
+.purchase-tabs button { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; }
+.purchase-tabs button svg { flex-shrink: 0; }
+
+/* 操作列：按钮整体可换行，单个按钮文字不拆行 */
+.purchase-page .ulc-actions { flex-wrap: wrap !important; }
+.purchase-page .ulc-action { padding: 0 10px !important; white-space: nowrap !important; overflow-wrap: normal !important; }
+.purchase-demand-row-actions .ulc-action { padding-inline: 10px !important; }
+
+/* 状态条：固定内边距，宽度不超过列宽，文字在框内换行完整显示 */
+.purchase-page .spd-status-chip {
+  box-sizing: border-box;
+  padding: var(--spd-p-chip-padding-y, 2px) var(--spd-p-chip-padding-x, 10px) !important;
+  max-width: 100%;
+  min-width: 0;
+}
+.purchase-page .spd-status-chip__label {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.purchase-demand-list :deep(.spd-status-chip__label) { white-space: normal !important; }
+.purchase-page .quantity-gap {
+  box-sizing: border-box;
+  padding: 2px 10px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* 弹窗内下拉：去掉根元素外边框，只保留 wrapper 一层描边 */
+.purchase-entry-meta-grid .el-select,
+.purchase-create-form-grid .el-select,
+.pm-field-grid .el-select,
+.inline-field .el-select,
+.purchase-picker-search-form .el-select {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+.purchase-entry-meta-grid :deep(.el-select__wrapper),
+.purchase-create-form-grid :deep(.el-select__wrapper),
+.pm-field-grid :deep(.el-select__wrapper),
+.inline-field :deep(.el-select__wrapper),
+.purchase-picker-search-form :deep(.el-select__wrapper) {
+  border: 0 !important;
+  border-radius: var(--spd-p-field-radius, 6px) !important;
+  background: var(--spd-p-field-bg) !important;
+  box-shadow: 0 0 0 var(--spd-p-field-border-width, 1px) var(--spd-p-field-border) inset !important;
+}
+.purchase-entry-meta-grid :deep(.el-select__wrapper.is-focused),
+.purchase-create-form-grid :deep(.el-select__wrapper.is-focused),
+.pm-field-grid :deep(.el-select__wrapper.is-focused),
+.inline-field :deep(.el-select__wrapper.is-focused),
+.purchase-picker-search-form :deep(.el-select__wrapper.is-focused) {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width, 1px) var(--spd-p-field-focus-border) inset,
+    0 0 0 var(--spd-focus-width, 2px) var(--spd-p-field-focus-ring) !important;
+}
+
+/* el-select 带 md-select 时根元素不画外框，只保留 wrapper 一层 */
+.el-select.md-select{border:0 !important;background:transparent !important;box-shadow:none !important}
+.el-select.md-select:hover{border-color:transparent !important}
+.el-select.md-select:focus{box-shadow:none !important}
+
+/* 采购需求池 · 搜索复合框只保留外层一圈边框，内层 input 不再描边
+   （全局 input 规则会给内层 input 再画一圈，形成双边框） */
+.purchase-entry-search input,
+.purchase-create-search input {
+  border: 0 !important;
+  box-shadow: none !important;
+  outline: none !important;
+  background: transparent !important;
+}
+/* 新增采购弹窗底部三个按钮之间留间距 */
+.purchase-entry-footer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+}
+.purchase-picker-actions { gap: 12px; }
+
+/* ===== 弹窗列表文字换行（覆盖 master-table 的 nowrap，防重叠/溢出） ===== */
+/* 科室目录新增 / 新增商品 / 供应商商品目录 共用选择表 */
+.purchase-picker-table { table-layout: fixed !important; }
+.purchase-picker-table :is(th, td) {
+  white-space: normal !important;
+  overflow-wrap: anywhere !important;
+  word-break: break-word !important;
+  vertical-align: top !important;
+}
+.purchase-picker-select-col { width: 48px; }
+.purchase-picker-code-col { width: 15%; }
+.purchase-picker-name-col { width: 26%; }
+.purchase-picker-spec-col { width: 17%; }
+.purchase-picker-maker-col { width: 22%; }
+.purchase-picker-unit-col { width: 56px; }
+.purchase-picker-price-col { width: 11%; }
+.purchase-picker-table td:last-child { white-space: nowrap !important; }
+
+/* 查看弹窗（需求明细 / 订单明细）列表：容器滚动 + 单元格内换行 */
+.detail-table-wrap, .order-detail-table-wrap {
+  overflow: auto !important;
+  max-width: 100%;
+}
+.purchase-detail-table-fluid { width: 100%; min-width: 760px; }
+.purchase-detail-table-fluid :is(th, td),
+.order-detail-table :is(th, td) {
+  white-space: normal !important;
+  overflow-wrap: anywhere !important;
+  word-break: break-word !important;
+}
+.order-detail-table { min-width: 900px; }
+.order-detail-table td { min-width: 0 !important; }
+.order-detail-number { white-space: nowrap !important; }
+
+/* 新增采购订单弹窗底部按钮间距 */
+.purchase-create-footer-actions {
+  display: flex; align-items: center; justify-content: flex-end; gap: 12px;
+}
+.order-detail-footer-actions {
+  display: flex; align-items: center; gap: 12px;
+}
+
+/* ===== 勾选框统一（订单选择 / 商品选择与全站 el-checkbox 同尺寸同主色） ===== */
+.purchase-order-check { display: inline-flex; align-items: center; justify-content: center; }
+.purchase-order-check :deep(.el-checkbox__inner) { width: 16px; height: 16px; border-radius: 4px; }
+.purchase-order-check :deep(.el-checkbox__input.is-checked .el-checkbox__inner) { background: var(--spd-p-primary) !important; border-color: var(--spd-p-primary) !important; }
+.purchase-check-input { width: 16px; height: 16px; margin: 0; vertical-align: middle; accent-color: var(--spd-p-primary); cursor: pointer; flex-shrink: 0; }
+.purchase-check-input:disabled { cursor: not-allowed; }
+
+/* ===== 附件预览：浅色背景 ===== */
+.order-attachment-preview { background: var(--spd-p-bg-subtle) !important; padding: 12px; }
+.order-attachment-preview img, .order-attachment-preview iframe { background: var(--spd-p-bg); border: 1px solid var(--spd-p-border); border-radius: 6px; }
+.order-attachment-preview .approval-empty { width:100%; height:100%; background: var(--spd-p-bg); border:1px dashed var(--spd-p-border); border-radius:6px; color: var(--spd-p-text-secondary); }
+
+/* ===== 订单跟踪整页布局 ===== */
+.tracking-empty { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; padding:56px 16px; text-align:center; border:1px dashed var(--spd-p-border); border-radius:8px; background:var(--spd-p-bg); color:var(--spd-p-text-secondary); }
+.tracking-empty svg { color: var(--spd-p-primary); }
+.tracking-empty strong { color: var(--spd-p-text-strong); font-size: var(--spd-font-size-lg); }
+.tracking-overview { display:flex; flex-wrap:wrap; align-items:stretch; gap:16px 24px; padding:16px 18px; border:1px solid var(--spd-p-border); border-radius:8px; background:var(--spd-p-bg); }
+.tracking-overview-main { flex:1 1 320px; min-width:0; display:grid; gap:8px; align-content:start; }
+.tracking-overview-title { display:flex; align-items:center; flex-wrap:wrap; gap:8px 10px; }
+.tracking-overview-label { color:var(--spd-p-text-muted); font-size:var(--spd-font-size-sm); }
+.tracking-overview-no { font-family:var(--spd-font-family-mono); font-size:var(--spd-font-size-lg); color:var(--spd-p-text-strong); overflow-wrap:anywhere; }
+.tracking-overview-supplier { color:var(--spd-p-text-secondary); overflow-wrap:anywhere; }
+.tracking-progress { display:grid; gap:5px; color:var(--spd-p-text-secondary); font-size:var(--spd-font-size-sm); }
+.tracking-progress i { display:block; height:6px; border-radius:999px; background:var(--spd-p-bg-muted); overflow:hidden; }
+.tracking-progress b { display:block; height:100%; border-radius:inherit; background:var(--spd-p-primary); transition:width .2s ease; }
+.tracking-metrics { display:grid; grid-template-columns:repeat(4,minmax(96px,1fr)); gap:8px; flex:0 1 auto; }
+.tracking-metrics > div { display:grid; gap:4px; align-content:start; padding:10px 12px; border:1px solid var(--spd-p-border-subtle); border-radius:8px; background:var(--spd-p-bg-subtle); }
+.tracking-metrics span { color:var(--spd-p-text-muted); font-size:var(--spd-font-size-sm); white-space:nowrap; }
+.tracking-metrics strong { color:var(--spd-p-text-strong); font-size:var(--spd-font-size-lg); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.tracking-layout { display:grid; grid-template-columns:minmax(0,2fr) minmax(280px,1fr); gap:16px; align-items:start; min-height:0; }
+.tracking-card { min-width:0; border:1px solid var(--spd-p-border); border-radius:8px; background:var(--spd-p-bg); overflow:hidden; }
+.tracking-card-head { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 14px; border-bottom:1px solid var(--spd-p-border-subtle); }
+.tracking-card-head h4 { margin:0; color:var(--spd-p-text-strong); }
+.tracking-card-head span { color:var(--spd-p-text-muted); font-size:var(--spd-font-size-sm); }
+.tracking-table-wrap { overflow:auto; max-width:100%; }
+.tracking-items-table { width:100%; min-width:560px; }
+.tracking-items-table :is(th,td) { white-space:normal !important; overflow-wrap:anywhere; word-break:break-word; vertical-align:top; }
+.tracking-items-table .trk-num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap !important; }
+.tracking-timeline { display:grid; gap:0; padding:12px 14px; max-height:52vh; overflow:auto; }
+.tracking-timeline article { position:relative; display:flex; gap:10px; padding:0 0 16px 2px; }
+.tracking-timeline article::before { content:""; position:absolute; left:8px; top:16px; bottom:0; width:1px; background:var(--spd-p-border); }
+.tracking-timeline article:last-child::before { display:none; }
+.tracking-dot { flex:0 0 auto; width:13px; height:13px; margin-top:2px; border-radius:50%; border:2px solid var(--spd-p-primary); background:var(--spd-p-bg); z-index:1; }
+.tracking-timeline article > div { display:grid; gap:3px; min-width:0; }
+.tracking-timeline strong { color:var(--spd-p-text-strong); overflow-wrap:anywhere; }
+.tracking-timeline span, .tracking-timeline small { color:var(--spd-p-text-secondary); overflow-wrap:anywhere; }
+.tracking-empty-cell { text-align:center; color:var(--spd-p-text-muted); padding:18px 10px !important; }
+.purchase-order-row-actions { flex-wrap:wrap !important; justify-content:flex-start; }
+@media (max-width:1080px){ .tracking-layout{grid-template-columns:minmax(0,1fr);} .tracking-metrics{grid-template-columns:repeat(2,minmax(120px,1fr)); flex:1 1 100%;} }
+</style>

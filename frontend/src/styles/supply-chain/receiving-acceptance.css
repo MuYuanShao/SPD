@@ -23,11 +23,11 @@
   flex-direction: column;
   gap: 12px;
   min-width: 0;
-  background: var(--md-bg-card, var(--spd-p-bg));
-  border: 1px solid var(--md-border, var(--spd-border-subtle));
-  border-radius: var(--md-radius-md, 10px);
-  box-shadow: var(--spd-p-shadow-1);
-  padding: 14px 16px 16px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
 }
 
 /* ---------- 状态页签 ---------- */
@@ -709,7 +709,7 @@
   padding: 10px 18px;
   margin-top: auto;
   border-top: 1px solid var(--md-border, var(--spd-p-border));
-  background: var(--md-bg-muted, var(--spd-p-row-stripe));
+  background: transparent;
   position: sticky;
   bottom: 0;
   z-index: 3;

@@ -66,6 +66,30 @@
   margin: 0 !important;
   line-height: var(--spd-lh-tight) !important;
 }
+
+/* 审批详情头部：白色扁平、纵向堆叠（面包屑行 + 标题/动作行），
+   不参与上面「横向 flex 标题条」的通用规则。 */
+.main-area .approval-detail-page > .approval-detail-header {
+  display: grid !important;
+  align-items: stretch;
+  gap: 10px !important;
+  padding: 14px 16px !important;
+  background: var(--spd-p-bg) !important;
+  border: 1px solid var(--spd-p-border) !important;
+  box-shadow: none !important;
+}
+.main-area .approval-detail-page > .approval-detail-header .approval-detail-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 900px) {
+  .main-area .approval-detail-page > .approval-detail-header .approval-actions {
+    justify-content: flex-start;
+  }
+}
 .main-area :is(.hospital-catalog-panel, .master-table-card, .master-toolbar,
 .metric-panel, .module-card, .approval-list-panel, .approval-sidebar,
 .approval-detail-panel, .config-card, .config-panel, .department-panel, .picking-panel,

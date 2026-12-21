@@ -24,7 +24,15 @@ type PackingTaskForm = {
   remark: string
 }
 
-async function confirmAction(message: string, title: string, confirmButtonText: string) {
+type AskConfirmFn = (options: { title?: string; description?: string | string[]; details?: string | string[]; tone?: 'danger' | 'warning' | 'primary' | 'success' | 'info'; confirmText?: string }) => Promise<boolean>
+
+async function confirmAction(message: string, title: string, confirmButtonText: string, askConfirm?: AskConfirmFn) {
+  if (askConfirm) {
+    try {
+      const tone = /取消|终止/.test(confirmButtonText) ? 'warning' : 'primary'
+      return await askConfirm({ title, description: message, tone, confirmText: confirmButtonText })
+    } catch { return false }
+  }
   try {
     await ElMessageBox.confirm(h('div', { style: { whiteSpace: 'pre-line' } }, message), title, {
       confirmButtonText,
@@ -53,6 +61,7 @@ export function useQuotaPackingTaskActions(options: {
   taskReservations: Ref<Record<string, unknown>[]>
   reload: () => Promise<void>
   showGeneratedLabels?: (labelNos: string[]) => Promise<void> | void
+  askConfirm?: AskConfirmFn
 }) {
   const auth = useAuthStore()
   function setResult(text: string, tone: 'success' | 'error' | 'warning' = 'success') {
@@ -130,7 +139,7 @@ export function useQuotaPackingTaskActions(options: {
   }
 
   async function cancelTask(row: PackingTaskRow) {
-    if (!await confirmAction(`确认取消打包任务 ${row.taskNo} 并释放预占散货？`, '取消打包任务', '确认取消')) return
+    if (!await confirmAction(`确认取消打包任务 ${row.taskNo} 并释放预占散货？`, '取消打包任务', '确认取消', options.askConfirm)) return
     try {
       const result = await cancelPackingTask(row.taskNo, '页面取消打包任务')
       setResult(`${result.taskNo} 已取消，预占散货已释放`)
@@ -143,7 +152,7 @@ export function useQuotaPackingTaskActions(options: {
   }
 
   async function terminateTask(row: PackingTaskRow) {
-    if (!await confirmAction(`确认终止打包任务 ${row.taskNo}？仅未进入配送、签收、消耗或结算的标签可回退。`, '终止打包任务', '确认终止')) return
+    if (!await confirmAction(`确认终止打包任务 ${row.taskNo}？仅未进入配送、签收、消耗或结算的标签可回退。`, '终止打包任务', '确认终止', options.askConfirm)) return
     try {
       const result = await terminatePackingTask(row.taskNo, '页面终止打包任务并退回散货库存')
       setResult(`${result.taskNo} 已终止，退回散货 ${result.restoredLooseQty}`)

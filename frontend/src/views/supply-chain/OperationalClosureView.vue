@@ -1,32 +1,34 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import { notifyError as notifyErrorShared, notifyWarning } from '../../composables/useNotify'
-import { ElDialog } from 'element-plus/es/components/dialog/index.mjs'
-import 'element-plus/theme-chalk/el-dialog.css'
 import 'element-plus/theme-chalk/el-message.css'
-import 'element-plus/theme-chalk/el-message-box.css'
 import { useRoute, useRouter } from 'vue-router'
 import {
   AlertTriangle,
+  Ban,
   Building2,
   CheckCircle2,
   ClipboardCheck,
   FileCheck2,
   FileText,
+  Download,
+  Eye,
   History,
   PackageCheck,
   RefreshCw,
   RotateCcw,
   Save,
   ScanLine,
+  Sparkles,
   Search,
+  ShieldCheck,
   Smartphone,
-  Truck,
-  X
+  Truck
 } from '@lucide/vue'
 import EmptyState from '../../components/common/EmptyState.vue'
 import StatusMessage from '../../components/common/StatusMessage.vue'
+import BaseModal from '../../components/common/BaseModal.vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
 import PageHeader from '../../components/common/PageHeader.vue'
@@ -86,9 +88,11 @@ import {
 } from '@lucide/vue'
 import { confirmWarehouseReturn, fetchWarehouseReturnQueue, type ReturnRecord } from '../../api/stockReturns'
 import { useFillHeightTable } from '../../composables/useFillHeightTable'
+import { useSpdConfirm } from '../../composables/useSpdConfirm'
 
 const route = useRoute()
 const router = useRouter()
+const { ask, ConfirmHost: SpdConfirmHost } = useSpdConfirm()
 const loading = ref(false)
 const actionError = ref('')
 const recallDialogError = ref('')
@@ -122,7 +126,11 @@ const pickingPackageRows = ref<Record<string, unknown>[]>([])
 const selectedPickingRequisitionNo = ref('')
 const selectedPickingItemId = ref('')
 const selectedPickingItemType = ref('loose')
+const selectedPickingRequisition = ref<Record<string, unknown> | null>(null)
 const selectedPickingLabels = ref<string[]>([])
+const pickingDialogOpen = ref(false)
+const completedPickingItemIds = ref<Set<string>>(new Set())
+const PICKING_DIALOG_TABLE_MAX_HEIGHT = 360
 const pickingPackageScanCode = ref('')
 const pickingUniqueCodeRows = ref<Array<Record<string, unknown>>>([])
 const selectedPickingUniqueCodes = ref<string[]>([])
@@ -225,6 +233,9 @@ const form = reactive({
 const consumptionQueryCode = ref('')
 const consumptionResolved = ref<Record<string, unknown> | null>(null)
 const consumptionResolving = ref(false)
+const consumptionSubmitting = ref(false)
+const consumptionScanInputRef = ref<HTMLInputElement | null>(null)
+const consumptionQtyInputRef = ref<HTMLInputElement | null>(null)
 const recallBatches = ref<Array<Record<string, unknown>>>([])
 const recallBatchesLoading = ref(false)
 const recallBatchId = ref<number | null>(null)
@@ -238,6 +249,27 @@ const appliedRecallHistoryFilters = ref({ ...defaultRecallHistoryFilters })
 const recallHistoryError = ref('')
 const recallDetailOpen = ref(false)
 const recallDetailRow = ref<Record<string, unknown> | null>(null)
+const showRecallMoreFilters = ref(false)
+const showPdaMoreFilters = ref(false)
+const showSettlementMoreFilters = ref(false)
+const recallTabs = [
+  { key: 'inventory', label: '可召回库存' },
+  { key: 'history', label: '召回与隔离记录' }
+] as const
+type RecallTab = typeof recallTabs[number]['key']
+const recallTab = ref<RecallTab>('inventory')
+function changeRecallTab(tab: RecallTab) {
+  if (recallTab.value === tab) return
+  recallTab.value = tab
+  if (tab === 'history') { currentPage.value = 1; void loadData() }
+  else void loadRecallInventory()
+}
+function openRecallDetail(row: Record<string, unknown>) { recallDetailRow.value = row; recallDetailOpen.value = true }
+const recallPageSummary = computed(() => [
+  { label: '记录总数', value: totalItems.value },
+  { label: '本页召回', value: rows.value.filter((r) => String(r.businessType || '') === 'recall').length },
+  { label: '本页隔离', value: rows.value.filter((r) => String(r.businessType || '') === 'isolate').length }
+])
 const receivingRecallNo = ref('')
 const recallBatchNo = ref('')
 const recallInventoryRows = ref<Array<Record<string, unknown>>>([])
@@ -262,11 +294,16 @@ const titleMap: Record<string, string> = {
   requisition: '科室申领',
   consumption: '科室消耗',
   settlement: '结算对账',
-  pda: 'PDA 基础作业与离线补传',
+  pda: 'PDA 离线记录',
   risk: '冷链异常 / 召回隔离',
   'high-value': '高值使用计费基础'
 }
-const title = computed(() => pageCode.value === 'red-flush-management' ? '红冲管理' : titleMap[type.value])
+const title = computed(() => {
+  if (pageCode.value === 'red-flush-management') return '红冲管理'
+  if (isRecallPage.value) return '召回与隔离'
+  if (pageCode.value === 'cold-chain-monitoring') return '冷链监控'
+  return titleMap[type.value]
+})
 
 /**
  * 动作条右侧是否有可显示的按钮。
@@ -289,6 +326,39 @@ const hasActionButtons = computed(() => {
 })
 
 const replenishmentDayOptions = [5, 7, 15, 30]
+// 科室消耗「登记消耗」可用条件：已扫码定位商品、已选科室/库房、数量为正整数
+const canRegisterConsumption = computed(() => {
+  if (type.value !== 'consumption') return false
+  if (!consumptionResolved.value) return false
+  if (!form.deptCode && !form.deptName) return false
+  if (!form.warehouseId && !form.warehouseName) return false
+  const qty = Number(form.quantity)
+  return Number.isInteger(qty) && qty > 0
+})
+function focusConsumptionScan() {
+  nextTick(() => consumptionScanInputRef.value?.focus())
+}
+function clearConsumptionEntry() {
+  consumptionQueryCode.value = ''
+  consumptionResolved.value = null
+  form.quantity = 1
+  form.uniqueCodes = ''
+  focusConsumptionScan()
+}
+async function submitConsumption() {
+  if (consumptionSubmitting.value) return
+  if (!form.deptCode && !form.deptName) { notifyError('请先选择科室', 'warning'); return }
+  if (!form.warehouseId && !form.warehouseName) { notifyError('请先选择库房', 'warning'); return }
+  if (!consumptionResolved.value) { notifyError('请先扫码定位商品，再登记消耗', 'warning'); focusConsumptionScan(); return }
+  const qty = Number(form.quantity)
+  if (!Number.isInteger(qty) || qty <= 0) { notifyError('消耗数量必须为正整数', 'warning'); return }
+  consumptionSubmitting.value = true
+  try {
+    await runAction('consumption')
+  } finally {
+    consumptionSubmitting.value = false
+  }
+}
 const selectedDepartment = computed(() => options.value.departments.find(item =>
   type.value === 'consumption' && form.deptCode ? item.deptCode === form.deptCode : item.deptName === form.deptName))
 const warehouseChoices = computed(() => {
@@ -322,11 +392,6 @@ const settlementSort = computed(() => {
 const settlementSortLabel = computed(() => OCSETTLEMENT_COL_DEFAULTS.find(column => column.key === settlementSort.value?.prop)?.label)
 const settlementAnnouncement = ref('')
 const settlementDatePreset = ref('')
-const settlementRange = computed(() => {
-  const filter = appliedSettlementFilters.value
-  return [filter.dateFrom || filter.dateTo ? `${filter.dateFrom || '不限'} – ${filter.dateTo || '不限'}` : '全部日期',
-    filter.goodsType ? settlementGoodsLabel(filter.goodsType) : '全部货型'].join(' · ')
-})
 const redFlushOptions = ref<Awaited<ReturnType<typeof fetchRedFlushOptions>>>({ departments: [], warehouses: [] })
 const redFlushFilters = reactive({ deptCode: '', warehouseId: '' })
 const appliedRedFlushFilters = ref({ ...redFlushFilters })
@@ -616,7 +681,11 @@ const deliveryTabs = [
   { key: 'recalls', label: '召回确认' }
 ] as const
 type DeliveryTab = typeof deliveryTabs[number]['key']
+/** 拣配配送只保留待拣配申领单一张列表；拣配明细统一在选择后的弹窗中展示 */
 const deliveryTab = ref<DeliveryTab>('picking')
+function isPickingCompleted(row: Record<string, unknown>) {
+  return completedPickingItemIds.value.has(String(row.itemId || ''))
+}
 const visibleDeliveryTabs = computed(() => auth.canWrite('picking-delivery') ? deliveryTabs : deliveryTabs.slice(0, 1))
 
 function useDeliveryQueue<T>(fetchPage: (params: { page: number; size: number }) => Promise<PageResult<T>>, errorMessage: string) {
@@ -682,12 +751,14 @@ async function confirmDepartmentReturn(row: ReturnRecord) {
   if (row.status !== 'pending_confirm' || confirmingWarehouseReturn.value || !auth.canWrite('picking-delivery')) return
   confirmingWarehouseReturn.value = row.returnNo
   try {
-    try {
-      await ElMessageBox.confirm(
-        `确认退库单「${row.returnNo}」的实物已到达 ${row.destinationWarehouse || '中心库'}？`,
-        '确认科室退库', { type: 'warning', confirmButtonText: '确认退库', cancelButtonText: '取消' }
-      )
-    } catch {
+    const confirmed = await ask({
+      title: '确认科室退库',
+      description: `确认退库单「${row.returnNo}」的实物已到达 ${row.destinationWarehouse || '中心库'}？`,
+      confirmText: '确认退库',
+      cancelText: '取消',
+      tone: 'warning'
+    })
+    if (!confirmed) {
       return
     }
     await confirmWarehouseReturn(row.returnNo)
@@ -717,13 +788,15 @@ function applyFilterBarFilters() {
     return
   }
   if (isRecallPage.value) {
-    applyRecallHistoryFilters()
+    // 顶部筛选栏只查询「可召回库存」范围，与下方历史记录筛选相互独立，避免误刷新历史列表
+    void loadRecallInventory()
     return
   }
   if (type.value === 'shortage') {
     if (loading.value) return
     appliedReplenishmentFilters.value = {
       deptName: form.deptName,
+      warehouseName: form.warehouseName,
       periodDays: String(effectiveReplenishmentDays.value)
     }
   }
@@ -740,7 +813,11 @@ function resetFilterBarFilters() {
     return
   }
   if (isRecallPage.value) {
-    resetRecallHistoryFilters()
+    recallScope.value = 'all'
+    form.deptName = ''
+    form.warehouseName = ''
+    form.productCode = ''
+    recallInventoryRows.value = []
     return
   }
   form.deptName = ''
@@ -784,12 +861,14 @@ async function confirmRecallReceipt(row: PendingRecallReceipt) {
   if (receivingRecallNo.value || !auth.canWrite('picking-delivery')) return
   receivingRecallNo.value = recallNo
   try {
-    try {
-      await ElMessageBox.confirm(
-        `确认召回单「${recallNo}」的实物已到达 ${destinationWarehouse}？`,
-        '确认签收入库', { type: 'warning', confirmButtonText: '签收入库', cancelButtonText: '取消' }
-      )
-    } catch {
+    const confirmed = await ask({
+      title: '确认签收入库',
+      description: `确认召回单「${recallNo}」的实物已到达 ${destinationWarehouse}？`,
+      confirmText: '签收入库',
+      cancelText: '取消',
+      tone: 'warning'
+    })
+    if (!confirmed) {
       return
     }
     await receiveRecall(recallNo)
@@ -821,19 +900,26 @@ async function loadPickingRequisitions(isCurrent = () => type.value === 'deliver
   if (!isCurrent() || request !== pickingRequestVersion) return
   pickingRequisitionRows.value = result.rows || []
   pickingTotal.value = pickingRequisitionRows.value.length
-  const selectedStillPending = pickingRequisitionRows.value.some(row => String(row.itemId || '') === selectedPickingItemId.value)
-  if ((!selectedPickingItemId.value || !selectedStillPending) && pickingRequisitionRows.value[0]) {
-    await selectPickingRequisition(pickingRequisitionRows.value[0])
-  } else if (!selectedStillPending) {
+  const selectedStillPending = !isPickingCompleted({ itemId: selectedPickingItemId.value })
+    && pickingRequisitionRows.value.some(row => String(row.itemId || '') === selectedPickingItemId.value)
+  if (!selectedPickingItemId.value) {
     selectedPickingRequisitionNo.value = ''
     selectedPickingItemId.value = ''
-    selectedPickingItemType.value = ''
+    selectedPickingRequisition.value = null
     selectedPickingLabels.value = []
     pickingPackageRows.value = []
     pickingUniqueCodeRows.value = []
     pickingLooseRows.value = []
-  } else if (selectedPickingItemId.value) {
+  } else if (selectedStillPending) {
     await loadPickingSources()
+  } else {
+    selectedPickingRequisitionNo.value = ''
+    selectedPickingItemId.value = ''
+    selectedPickingRequisition.value = null
+    selectedPickingLabels.value = []
+    pickingPackageRows.value = []
+    pickingUniqueCodeRows.value = []
+    pickingLooseRows.value = []
   }
 }
 
@@ -845,6 +931,8 @@ async function applyPickingFilters() {
   appliedPickingFilters.value = { ...pickingFilters }
   pickingPage.value = 1
   selectedPickingItemId.value = ''
+  selectedPickingRequisition.value = null
+  pickingDialogOpen.value = false
   try {
     await loadPickingRequisitions()
   } catch (cause) {
@@ -873,17 +961,32 @@ function itemTypeLabel(itemType: unknown) {
 }
 
 async function selectPickingRequisition(row: Record<string, unknown>) {
+  if (isPickingCompleted(row)) return
   selectedPickingRequisitionNo.value = String(row.requisitionNo || '')
   selectedPickingItemId.value = String(row.itemId || '')
+  selectedPickingRequisition.value = row
   selectedPickingItemType.value = row.itemType === 'high_value' ? 'unique_code' : String(row.itemType || 'loose')
   form.requisitionNo = selectedPickingRequisitionNo.value
   form.deptName = String(row.deptName || form.deptName)
   if (row.sourceWarehouseName) form.warehouseName = String(row.sourceWarehouseName)
   form.productCode = String(row.productCode || form.productCode)
   form.quantity = Number(row.remainingQty || row.requisitionQty || 1)
+  pickingDialogOpen.value = true
+  pickingDetailPage.value = 1
   selectedPickingLabels.value = []
   selectedPickingUniqueCodes.value = []
   await loadPickingSources()
+}
+
+function openSelectedPickingDialog() {
+  if (!selectedPickingItemId.value || isPickingCompleted({ itemId: selectedPickingItemId.value })) return
+  pickingDialogOpen.value = true
+  pickingDetailPage.value = 1
+}
+
+function closePickingDialog() {
+  if (deliverySubmitting.value) return
+  pickingDialogOpen.value = false
 }
 
 async function loadPickingSources() {
@@ -1031,10 +1134,14 @@ async function confirmSelectedPicking() {
       itemId: Number(selectedPickingItemId.value),
       traceCodeIds
     })
-    notifySuccess(`拣配出库完成：${result.deliveryNo}，唯一码 ${selectedPickingUniqueCodes.value.length} 个`)
-    selectedPickingUniqueCodes.value = []
-    await loadData()
-    return
+  const completedItemId = selectedPickingItemId.value
+  selectedPickingRequisition.value = null
+  notifySuccess(`拣配出库完成：${result.deliveryNo}，唯一码 ${selectedPickingUniqueCodes.value.length} 个`)
+  selectedPickingUniqueCodes.value = []
+  completedPickingItemIds.value = new Set([...completedPickingItemIds.value, completedItemId])
+  pickingDialogOpen.value = false
+  await loadData()
+  return
   }
 
   // 履约模式必须与已审批申领快照一致。
@@ -1055,9 +1162,13 @@ async function confirmSelectedPicking() {
     const looseResult = await confirmLoosePicking({ ...basePayload, quantity: looseQty })
     done.push(`散货 ${looseQty}（${looseResult.deliveryNo}）`)
   }
+  const completedItemId = selectedPickingItemId.value
+  selectedPickingRequisition.value = null
   notifySuccess(`拣配出库完成：${done.join('、')}`)
   selectedPickingLabels.value = []
   pickingLooseRows.value = pickingLooseRows.value.map((row) => ({ ...row, pickQty: 0 }))
+  completedPickingItemIds.value = new Set([...completedPickingItemIds.value, completedItemId])
+  pickingDialogOpen.value = false
   await loadData()
 }
 
@@ -1134,6 +1245,10 @@ async function resolveConsumption() {
       }
     }
     notifySuccess(`已定位商品：${result.productCode} / ${result.productName}（${result.sourceType === 'package' ? '定数包码' : 'UDI/唯一码'}）`)
+    // 定位成功后把焦点移至数量（散货可改量）；定数包/高值数量只读则聚焦登记按钮区，避免焦点丢失
+    if (result.sourceType !== 'package' && Number(result.highValue) !== 1) {
+      nextTick(() => consumptionQtyInputRef.value?.focus())
+    }
   } catch (error) {
     notifyError(apiErrorText(error, '查询码解析失败'))
   } finally {
@@ -1209,10 +1324,32 @@ async function openRecallDialog() {
 
 async function submitRecallDialog() {
   if (recallSubmitting.value) return
+  // 原生 required 约束迁移：el-select 没有 HTML 约束校验，这里保留原有必填语义
+  if (['secondary', 'tertiary'].includes(recallScope.value) && !form.deptName) {
+    recallDialogError.value = '请选择科室'
+    return
+  }
+  if (recallScope.value !== 'all' && !form.warehouseName) {
+    recallDialogError.value = '请选择库房'
+    return
+  }
+  if (!form.productCode) {
+    recallDialogError.value = '请选择商品'
+    return
+  }
+  if (!recallBatchNo.value.trim()) {
+    recallDialogError.value = '请填写批号'
+    return
+  }
+  if (!form.reason.trim()) {
+    recallDialogError.value = '请填写原因'
+    return
+  }
   recallSubmitting.value = true
   try {
     // runAction 内部已统一兜底错误提示；失败时保留弹窗与已填内容
     if (await runAction('recall')) {
+      recallTab.value = 'history'
       recallDialogOpen.value = false
     } else {
       recallDialogError.value = '召回隔离登记失败，请重试'
@@ -1286,12 +1423,14 @@ async function confirmConsumptionReversal(row: Record<string, unknown>) {
     || !auth.hasPermission('reverse-consumption:write')) return
   reversingConsumption.value = true
   try {
-    try {
-      await ElMessageBox.confirm(
-        `确认冲销消耗单「${sourceNo}」？冲销后将恢复原批次库存，并撤销该单待确认的结算明细。`,
-        '确认反消耗', { type: 'warning', confirmButtonText: '确认冲销', cancelButtonText: '取消' }
-      )
-    } catch {
+    const confirmed = await ask({
+      title: '确认反消耗',
+      description: `确认冲销消耗单「${sourceNo}」？冲销后将恢复原批次库存，并撤销该单待确认的结算明细。`,
+      confirmText: '确认冲销',
+      cancelText: '取消',
+      tone: 'warning'
+    })
+    if (!confirmed) {
       return
     }
     await runAction('reverse', row)
@@ -1343,6 +1482,9 @@ async function performAction(action: string, row?: Record<string, unknown>) {
     notifySuccess(`科室消耗已登记：${result.consumptionNo}${settlementNos.length ? `，结算单：${settlementNos.join('、')}` : ''}`)
     consumptionQueryCode.value = ''
     consumptionResolved.value = null
+    form.quantity = 1
+    form.uniqueCodes = ''
+    focusConsumptionScan()
   }
   if (action === 'reverse') {
     const sourceNo = String(row?.bizNo || '').trim()
@@ -1418,10 +1560,9 @@ async function openSmartAnalysis() {
   }
 }
 
-function updateAnalysisQty(row: Record<string, unknown>, event: Event) {
-  const input = event.target as HTMLInputElement
-  const value = Number(input.value)
-  row.recommendedQty = Number.isFinite(value) && value >= 0 ? value : 0
+function updateAnalysisQty(row: Record<string, unknown>, value: number | undefined) {
+  const qty = Number(value ?? 0)
+  row.recommendedQty = Number.isFinite(qty) && qty >= 0 ? qty : 0
 }
 
 async function createTaskFromAnalysis(row: Record<string, unknown>) {
@@ -1438,6 +1579,8 @@ async function createTaskFromAnalysis(row: Record<string, unknown>) {
 onMounted(loadData)
 watch([type, isRecallPage], () => {
   deliveryTab.value = 'picking'
+  pickingDialogOpen.value = false
+  recallTab.value = 'inventory'
   currentPage.value = 1
   autoSmartAnalysisHandled.value = false
   loadData()
@@ -1832,19 +1975,8 @@ const ocPickingLooseCols = useListColumns({
 })
 
 const ocPickingLooseTableRef = ocPickingLooseCols.tableRef
-const fillHeightOcPickingLoose = useFillHeightTable({ tableRef: ocPickingLooseTableRef })
 const isOcPickingLooseColVisible = (key: string) => ocPickingLooseCols.isColumnVisible(key)
 const ocPickingLooseColBinding = (key: string) => ocPickingLooseCols.columnBinding(key)
-
-/** 「列设置」浮层的视口定位（右侧空间不足时自动改为右对齐） */
-const ocPickingLooseColSettingsAnchorRef = ref<HTMLElement | null>(null)
-const ocPickingLooseColSettingsPopRef = ref<HTMLElement | null>(null)
-const ocPickingLooseColSettingsPop = useColSettingsPopover({
-  open: ocPickingLooseCols.settingsOpen,
-  anchorRef: ocPickingLooseColSettingsAnchorRef,
-  popRef: ocPickingLooseColSettingsPopRef
-})
-
 /* ===== 统一列表：列宽拖拽 + 列设置 + localStorage 持久化 =====
    ---------------------------------------------------------------------
    与其它统一列表页共用同一套列宽机制（useListColumns）：
@@ -1870,19 +2002,8 @@ const ocPickingQuotaPackageCols = useListColumns({
 })
 
 const ocPickingQuotaPackageTableRef = ocPickingQuotaPackageCols.tableRef
-const fillHeightOcPickingQuotaPackage = useFillHeightTable({ tableRef: ocPickingQuotaPackageTableRef })
 const isOcPickingQuotaPackageColVisible = (key: string) => ocPickingQuotaPackageCols.isColumnVisible(key)
 const ocPickingQuotaPackageColBinding = (key: string) => ocPickingQuotaPackageCols.columnBinding(key)
-
-/** 「列设置」浮层的视口定位（右侧空间不足时自动改为右对齐） */
-const ocPickingQuotaPackageColSettingsAnchorRef = ref<HTMLElement | null>(null)
-const ocPickingQuotaPackageColSettingsPopRef = ref<HTMLElement | null>(null)
-const ocPickingQuotaPackageColSettingsPop = useColSettingsPopover({
-  open: ocPickingQuotaPackageCols.settingsOpen,
-  anchorRef: ocPickingQuotaPackageColSettingsAnchorRef,
-  popRef: ocPickingQuotaPackageColSettingsPopRef
-})
-
 /* ===== 统一列表：列宽拖拽 + 列设置 + localStorage 持久化 =====
    ---------------------------------------------------------------------
    与其它统一列表页共用同一套列宽机制（useListColumns）：
@@ -1906,19 +2027,8 @@ const ocPickingUniqueCodeCols = useListColumns({
 })
 
 const ocPickingUniqueCodeTableRef = ocPickingUniqueCodeCols.tableRef
-const fillHeightOcPickingUniqueCode = useFillHeightTable({ tableRef: ocPickingUniqueCodeTableRef })
 const isOcPickingUniqueCodeColVisible = (key: string) => ocPickingUniqueCodeCols.isColumnVisible(key)
 const ocPickingUniqueCodeColBinding = (key: string) => ocPickingUniqueCodeCols.columnBinding(key)
-
-/** 「列设置」浮层的视口定位（右侧空间不足时自动改为右对齐） */
-const ocPickingUniqueCodeColSettingsAnchorRef = ref<HTMLElement | null>(null)
-const ocPickingUniqueCodeColSettingsPopRef = ref<HTMLElement | null>(null)
-const ocPickingUniqueCodeColSettingsPop = useColSettingsPopover({
-  open: ocPickingUniqueCodeCols.settingsOpen,
-  anchorRef: ocPickingUniqueCodeColSettingsAnchorRef,
-  popRef: ocPickingUniqueCodeColSettingsPopRef
-})
-
 /* ===== 统一列表：列宽拖拽 + 列设置 + localStorage 持久化 =====
    ---------------------------------------------------------------------
    与其它统一列表页共用同一套列宽机制（useListColumns）：
@@ -2070,9 +2180,13 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
 </script>
 
 <template><section class="purchase-page closure-page spd-unified-list" :class="{ 'consumption-saas-page': type === 'consumption', 'delivery-acceptance-page': type === 'delivery', 'shortage-task-page': type === 'shortage', 'pda-offline-page': type === 'pda', 'recall-isolation-page': isRecallPage, 'finance-settlement-page': type === 'settlement' || type === 'red-flush', 'high-value-operation-page': type === 'high-value' }">
-    <h2 v-if="type === 'shortage'" class="replenishment-page-title">
-      {{ pageCode === 'replenishment-task' ? '补货任务' : title }}
-    </h2>
+    <MdPageHeader
+      v-if="type === 'shortage'"
+      crumb="供应链业务"
+      :title="pageCode === 'replenishment-task' ? '补货任务' : title"
+      :loading="loading"
+      @refresh="loadData"
+    />
 
     <MdPageHeader
       v-else-if="type === 'delivery'"
@@ -2082,31 +2196,21 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
       @refresh="refreshDeliveryTab"
     />
 
-    <header v-else-if="type === 'consumption'" class="consumption-page-heading">
-      <h2>科室消耗</h2>
-      <span class="md-chip primary" role="status">共 {{ totalItems }} 条</span>
-      <span class="consumption-live-badge"><span aria-hidden="true"></span>实时库存校验</span>
-      <SpdButton v-if="hasActionButtons" label="登记消耗" tone="primary" @click="runAction('consumption')">
-        <template #icon><PackageCheck :size="18" aria-hidden="true" /></template>
-      </SpdButton>
-    </header>
+    <MdPageHeader
+      v-else-if="type === 'consumption'"
+      crumb="供应链业务"
+      :title="title"
+      :loading="loading"
+      @refresh="loadData"
+    />
 
     <template v-else-if="type === 'pda' || isRecallPage">
       <MdPageHeader
         crumb="供应链业务"
         :title="title"
-        :loading="loading"
-        @refresh="loadData"
+        :loading="isRecallPage && recallTab === 'inventory' ? recallBatchesLoading : loading"
+        @refresh="isRecallPage && recallTab === 'inventory' ? loadRecallInventory() : loadData()"
       >
-        <template #actions>
-          <span class="md-chip primary">共 {{ totalItems }} 条</span>
-          <SpdButton label="离线补传" tone="primary" v-if="type === 'pda'" @click="runAction('pda')">
-          <template #icon><Smartphone :size="16" /></template>
-        </SpdButton>
-          <SpdButton label="召回隔离" tone="primary" v-else-if="auth.hasPermission('recall-isolation:write')" @click="openRecallDialog">
-          <template #icon><RotateCcw :size="16" /></template>
-        </SpdButton>
-        </template>
       </MdPageHeader>
     </template>
 
@@ -2138,59 +2242,80 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
          结算对账 / 红冲管理属于结算与财务类页面，无关业务统计卡也不展示；
          高值耗材计费操作同样不展示通用运营 KPI。 -->
 
-    <el-dialog v-model="redFlushDetailOpen" title="红冲明细" width="min(880px, 94vw)" append-to-body>
+    <BaseModal :open="redFlushDetailOpen" title="红冲明细" subtitle="库存回补与撤销结算记录" width="880px" @close="redFlushDetailOpen = false">
+      <template #body>
       <StatusMessage :message="redFlushDetailError" tone="error" role="alert" />
       <EmptyState v-if="redFlushDetailLoading" message="正在加载红冲明细…" />
       <template v-else-if="redFlushDetail">
-        <p>红冲单 {{ redFlushDetail.record.flushNo }} · 原消耗单 {{ redFlushDetail.record.sourceNo }}</p>
-        <p>{{ redFlushDetail.record.deptName || '—' }} · {{ redFlushDetail.record.warehouseName || '—' }}</p>
-        <h4>库存回补明细</h4>
+        <div class="spd-modal-summary red-flush-detail-summary">
+          <div><span>红冲单号</span><strong>{{ redFlushDetail.record.flushNo || '—' }}</strong></div>
+          <div><span>原消耗单号</span><strong>{{ redFlushDetail.record.sourceNo || '—' }}</strong></div>
+          <div><span>科室</span><strong>{{ redFlushDetail.record.deptName || '—' }}</strong></div>
+          <div><span>库房</span><strong>{{ redFlushDetail.record.warehouseName || '—' }}</strong></div>
+        </div>
+        <h4 class="spd-modal-section-title">库存回补明细</h4>
         <div v-if="redFlushDetail.items.length" class="table-scroll">
-          <table class="master-table">
-            <thead><tr><th>商品编码</th><th>商品名称</th><th>系统批号</th><th>回补数量</th><th>单位</th></tr></thead>
+          <table class="spd-modal-table">
+            <thead><tr><th>商品编码</th><th>商品名称</th><th>系统批号</th><th class="is-num">回补数量</th><th>单位</th></tr></thead>
             <tbody>
               <tr v-for="item in redFlushDetail.items" :key="item.eventId">
                 <td>{{ item.productCode || '—' }}</td><td>{{ item.productName || '—' }}</td>
-                <td>{{ item.batchNo || '—' }}</td><td>{{ item.quantity }}</td><td>{{ item.unit || '—' }}</td>
+                <td>{{ item.batchNo || '—' }}</td><td class="is-num">{{ item.quantity }}</td><td>{{ item.unit || '—' }}</td>
               </tr>
             </tbody>
           </table>
         </div>
         <EmptyState v-else message="暂无关联库存回补记录" />
-        <h4>撤销的待确认结算明细</h4>
+        <h4 class="spd-modal-section-title">撤销的待确认结算明细</h4>
         <div v-if="redFlushDetail.settlements.length" class="table-scroll">
-          <table class="master-table">
-            <thead><tr><th>原结算单号</th><th>撤销金额（元）</th></tr></thead>
+          <table class="spd-modal-table">
+            <thead><tr><th>原结算单号</th><th class="is-num">撤销金额（元）</th></tr></thead>
             <tbody>
               <tr v-for="bill in redFlushDetail.settlements" :key="bill.settlementNo">
-                <td>{{ bill.settlementNo }}</td><td>{{ Number(bill.removedAmount).toFixed(4) }}</td>
+                <td>{{ bill.settlementNo }}</td><td class="is-num">{{ Number(bill.removedAmount).toFixed(4) }}</td>
               </tr>
             </tbody>
           </table>
         </div>
         <EmptyState v-else :message="redFlushDetail.record.settlementDetailsCaptured ? '本次红冲未撤销结算明细' : '历史红冲未保存结算影响明细'" />
       </template>
-    </el-dialog>
+      </template>
+      <template #footer>
+        <SpdButton label="关闭" tone="neutral" @click="redFlushDetailOpen = false"></SpdButton>
+      </template>
+    </BaseModal>
 
-    <el-dialog v-model="recallDialogOpen" title="登记召回 / 隔离" width="min(960px, 94vw)" append-to-body :close-on-click-modal="!recallSubmitting">
+    <BaseModal :open="recallDialogOpen" title="登记召回 / 隔离" width="860px" :close-on-overlay="!recallSubmitting" @close="recallDialogOpen = false">
+      <template #body>
       <form @submit.prevent="submitRecallDialog">
-        <div class="supplier-form-grid">
-          <label><span>业务类型</span><select v-model="recallBusinessType"><option value="recall">召回退库（待中心库签收）</option><option value="isolate">隔离（原库房隔离）</option></select></label>
-          <label><span>库存范围</span><select v-model="recallScope" @change="applyRecallScope"><option value="all">{{ recallBusinessType === 'recall' ? '全部非中心库' : '全部库房' }}</option><option v-if="recallBusinessType === 'isolate'" value="primary">一级库</option><option value="secondary">二级库</option><option value="tertiary">三级库</option></select></label>
-          <label><span>科室</span><select v-model="form.deptName" :disabled="!['secondary', 'tertiary'].includes(recallScope)" :required="['secondary', 'tertiary'].includes(recallScope)"><option value="">请选择科室</option><option v-for="item in options.departments" :key="item.deptCode" :value="item.deptName">{{ item.deptName }}</option></select></label>
-          <label><span>库房</span><select v-model="form.warehouseName" :disabled="recallScope === 'all'" :required="recallScope !== 'all'"><option value="">请选择库房</option><option v-for="item in warehouseChoices" :key="item.warehouseName" :value="item.warehouseName">{{ item.warehouseName }}</option></select></label>
-          <label class="wide"><span>商品</span><select v-model="form.productCode" required><option value="">请选择商品</option><option v-for="item in options.products" :key="item.productCode" :value="item.productCode">{{ item.productName }}（{{ item.productCode }}）</option></select></label>
-          <label><span>批号</span><input v-model.trim="recallBatchNo" required placeholder="系统批号或生产批号" /></label>
-          <label><span>原因</span><input v-model.trim="form.reason" required placeholder="填写召回或隔离原因" /></label>
+        <div class="supplier-form-grid recall-register-form">
+          <label><span>业务类型</span><el-select v-model="recallBusinessType" popper-class="spd-select-popper" placeholder="请选择业务类型"><el-option label="召回退库（待中心库签收）" value="recall" /><el-option label="隔离（原库房隔离）" value="isolate" /></el-select></label>
+          <label><span>库存范围</span><el-select v-model="recallScope" popper-class="spd-select-popper" placeholder="请选择库存范围" @change="applyRecallScope"><el-option :label="recallBusinessType === 'recall' ? '全部非中心库' : '全部库房'" value="all" /><el-option v-if="recallBusinessType === 'isolate'" label="一级库" value="primary" /><el-option label="二级库" value="secondary" /><el-option label="三级库" value="tertiary" /></el-select></label>
+          <label><span>科室<b v-if="['secondary', 'tertiary'].includes(recallScope)" class="req-mark">*</b></span><el-select v-model="form.deptName" popper-class="spd-select-popper" placeholder="请选择科室" :disabled="!['secondary', 'tertiary'].includes(recallScope)"><el-option label="请选择科室" value="" /><el-option v-for="item in options.departments" :key="item.deptCode" :label="item.deptName" :value="item.deptName" /></el-select></label>
+          <label><span>库房<b v-if="recallScope !== 'all'" class="req-mark">*</b></span><el-select v-model="form.warehouseName" popper-class="spd-select-popper" placeholder="请选择库房" :disabled="recallScope === 'all'"><el-option label="请选择库房" value="" /><el-option v-for="item in warehouseChoices" :key="item.warehouseName" :label="item.warehouseName" :value="item.warehouseName" /></el-select></label>
+          <label class="wide"><span>商品<b class="req-mark">*</b></span><el-select v-model="form.productCode" popper-class="spd-select-popper" placeholder="请选择商品"><el-option label="请选择商品" value="" /><el-option v-for="item in options.products" :key="item.productCode" :label="`${item.productName}（${item.productCode}）`" :value="item.productCode" /></el-select></label>
+          <label><span>批号<b class="req-mark">*</b></span><input v-model.trim="recallBatchNo" required placeholder="系统批号或生产批号" /></label>
+          <label><span>原因<b class="req-mark">*</b></span><input v-model.trim="form.reason" required placeholder="填写召回或隔离原因" /></label>
         </div>
-        <StatusMessage :message="recallDialogError" tone="error" role="alert" />
-        <div class="dialog-actions"><SpdButton label="取消" tone="neutral" :disabled="recallSubmitting" @click="recallDialogOpen = false"></SpdButton><SpdButton tone="primary" type="submit" :disabled="recallSubmitting">
-          {{ recallSubmitting ? '正在提交...' : '确认登记' }}
-        </SpdButton></div>
+        <p v-if="recallDialogError" class="recall-inline-error" role="alert">{{ recallDialogError }}</p>
       </form>
-    </el-dialog>
+      </template>
+      <template #footer>
+        <SpdButton label="取消" tone="neutral" :disabled="recallSubmitting" @click="recallDialogOpen = false"></SpdButton>
+        <SpdButton label="确认登记" tone="primary" :loading="recallSubmitting" :disabled="recallSubmitting" @click="submitRecallDialog">
+          <template #icon><ShieldCheck :size="16" /></template>
+        </SpdButton>
+      </template>
+    </BaseModal>
 
-    <section v-if="type !== 'settlement' && type !== 'red-flush' && type !== 'high-value' && !isRecallPage"
+    <div v-if="isRecallPage" class="subnav-tabs delivery-tabs recall-tabs" role="tablist" aria-label="召回与隔离业务">
+      <button v-for="tab in recallTabs" :id="'recall-tab-' + tab.key" :key="tab.key" type="button" role="tab"
+        :aria-selected="recallTab === tab.key" :aria-controls="'recall-panel-' + tab.key"
+        :class="{ active: recallTab === tab.key }" @click="changeRecallTab(tab.key)">{{ tab.label }}</button>
+    </div>
+
+    <section v-if="type !== 'settlement' && type !== 'red-flush' && type !== 'high-value' && (!isRecallPage || recallTab === 'inventory')"
+      :id="isRecallPage ? 'recall-panel-inventory' : undefined" :role="isRecallPage ? 'tabpanel' : undefined" :aria-labelledby="isRecallPage ? 'recall-tab-inventory' : undefined"
       class="hospital-catalog-panel" :class="{ 'consumption-entry-card': type === 'consumption', 'delivery-workspace-card': type === 'delivery', 'shortage-filter-panel': type === 'shortage' }">
       <div v-if="type === 'delivery'" class="subnav-tabs delivery-tabs" role="tablist" aria-label="拣配配送业务">
         <button v-for="tab in visibleDeliveryTabs"
@@ -2204,89 +2329,67 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
       <!-- 动作条：左侧「业务动作 / 消耗登记 / 拣配出库」分区标题，
            右侧本区的动作按钮（智能补货分析 / 提交申领 / 确认拣配出库 / 登记消耗 / 冷链异常）。
            两者同一行，flex space-between 左右分列（用户诉求：不要单独一行）。 -->
-      <div v-if="type !== 'shortage' && type !== 'consumption'" class="spd-action-bar">
+      <div v-if="type !== 'shortage' && type !== 'consumption' && type !== 'delivery' && !isRecallPage && type !== 'pda'" class="spd-action-bar">
         <div class="spd-action-bar__main">
-          <div class="section-title" :class="{ 'delivery-section-title': type === 'delivery' }">
-            <template v-if="type === 'delivery'">
-              <Truck :size="20" />
-              <div>
-                <h3>拣配出库</h3>
-              </div>
-            </template>
-            <template v-else>
-              <ClipboardCheck :size="20" />
-              <h3>{{ type === 'pda' ? '离线补传条件' : '业务动作' }}</h3>
-            </template>
+          <div class="section-title">
+            <ClipboardCheck :size="20" />
+            <h3>业务动作</h3>
           </div>
         </div>
         <!-- 右侧动作区：仅在确有按钮时渲染，避免出现空的有边框容器 -->
         <div v-if="hasActionButtons" class="spd-action-bar__aside">
-          <div v-if="type === 'delivery'" class="operation-counts picking-counts" aria-live="polite">
-            <span class="md-chip primary">定数包 {{ selectedPickingLabels.length }}</span>
-            <span class="md-chip primary">唯一码 {{ selectedPickingUniqueCodes.length }}</span>
-            <span class="md-chip primary">散货 {{ selectedLoosePickingTotal }}</span>
-            <span class="md-chip warning">待拣配 {{ selectedPendingQty || 0 }}</span>
-          </div>
           <SpdButton label="提交申领" tone="primary" v-if="type === 'requisition'" @click="runAction('requisition')">
             <template #icon><Save :size="18" /></template>
-          </SpdButton>
-          <SpdButton label="确认拣配出库" tone="primary" v-if="type === 'delivery'" :disabled="deliverySubmitting || loading || !selectedPickingItemId || Boolean(pickingLooseStatus)" @click="runAction('delivery')">
-            <template #icon><Truck :size="18" /></template>
           </SpdButton>
           <SpdButton label="冷链异常" tone="primary" v-if="type === 'risk' && !isRecallPage" @click="runAction('cold')">
             <template #icon><AlertTriangle :size="18" /></template>
           </SpdButton>
         </div>
       </div>
-      <div v-if="type === 'consumption'" class="consumption-card-heading">
-        <h3>消耗登记</h3>
-        <small>扫码定位耗材，实时校验科室库房库存</small>
-      </div>
-      <SpdFilterBar :role="type === 'delivery' || type === 'shortage' ? 'search' : undefined" :aria-label="type === 'delivery' ? '待拣配申领查询' : type === 'shortage' ? '补货任务查询' : undefined" :class="{ 'consumption-form-grid': type === 'consumption', 'oc-four-fields': type === 'delivery' || type === 'consumption', 'oc-three-fields': type === 'pda' || type === 'shortage' }" @submit="applyFilterBarFilters" @reset="resetFilterBarFilters">
+      <SpdFilterBar :role="(isRecallPage || type === 'delivery' || type === 'shortage' || type === 'pda') ? 'search' : undefined" :aria-label="isRecallPage ? '可召回库存查询' : type === 'delivery' ? '待拣配申领查询' : type === 'shortage' ? '补货任务查询' : type === 'pda' ? 'PDA 离线记录查询' : undefined" :fields-per-row="type === 'pda' ? (showPdaMoreFilters ? 5 : 3) : undefined" :collapsible="type === 'pda'" :expanded="showPdaMoreFilters" :class="{ 'consumption-form-grid': type === 'consumption', 'oc-four-fields': type === 'delivery' || type === 'consumption', 'oc-three-fields': type === 'shortage' }" @submit="applyFilterBarFilters" @reset="resetFilterBarFilters" @toggle="(v: boolean) => { showPdaMoreFilters = v }">
         <label v-if="isRecallPage">
           <span>召回范围</span>
-          <select v-model="recallScope" @change="applyRecallScope">
-            <option value="all">全部</option><option value="primary">一级库</option>
-            <option value="secondary">二级库</option><option value="tertiary">三级库</option>
-          </select>
+          <el-select v-model="recallScope" popper-class="spd-select-popper" placeholder="请选择召回范围" @change="applyRecallScope">
+            <el-option label="全部" value="all" /><el-option label="一级库" value="primary" />
+            <el-option label="二级库" value="secondary" /><el-option label="三级库" value="tertiary" />
+          </el-select>
         </label>
         <label v-if="!isRecallPage || ['secondary', 'tertiary'].includes(recallScope)">
           <span>科室</span>
-          <select v-if="type === 'delivery'" v-model="pickingFilters.deptCode">
-            <option value="">全部授权科室</option>
-            <option v-for="item in options.departments" :key="item.deptCode" :value="item.deptCode">{{ item.deptName }}</option>
-          </select>
-          <select v-else-if="type === 'consumption'" v-model="form.deptCode">
-            <option v-for="item in options.departments" :key="item.deptCode" :value="item.deptCode">{{ item.deptName }}（{{ item.deptCode }}）</option>
-          </select>
-          <select v-else v-model="form.deptName" aria-label="科室">
-            <option v-if="type === 'shortage'" value="">全院</option>
-            <option v-for="item in options.departments" :key="item.deptName" :value="item.deptName">{{ item.deptName }}</option>
-          </select>
+          <el-select v-if="type === 'delivery'" v-model="pickingFilters.deptCode" popper-class="spd-select-popper" placeholder="全部授权科室">
+            <el-option label="全部授权科室" value="" />
+            <el-option v-for="item in options.departments" :key="item.deptCode" :label="item.deptName" :value="item.deptCode" />
+          </el-select>
+          <el-select v-else-if="type === 'consumption'" v-model="form.deptCode" popper-class="spd-select-popper" placeholder="请选择科室">
+            <el-option v-for="item in options.departments" :key="item.deptCode" :label="`${item.deptName}（${item.deptCode}）`" :value="item.deptCode" />
+          </el-select>
+          <el-select v-else v-model="form.deptName" aria-label="科室" popper-class="spd-select-popper" :placeholder="type === 'shortage' ? '全部科室' : '请选择科室'" @change="type === 'shortage' && (form.warehouseName = '')">
+            <el-option v-if="type === 'shortage'" label="全院" value="" />
+            <el-option v-for="item in options.departments" :key="item.deptName" :label="item.deptName" :value="item.deptName" />
+          </el-select>
         </label>
         <label v-if="!isRecallPage || recallScope !== 'all'">
           <span>{{ type === 'shortage' ? '分析库房' : '库房' }}</span>
-          <select v-if="type === 'consumption'" v-model="form.warehouseId">
-            <option v-for="item in warehouseChoices" :key="item.warehouseId" :value="item.warehouseId">{{ item.warehouseName }}</option>
-          </select>
-          <select v-else v-model="form.warehouseName">
-            <option v-if="type === 'shortage' && !warehouseChoices.length" value="">{{ form.deptName ? '未关联库房' : '全部库房' }}</option>
-            <option v-for="item in warehouseChoices" :key="item.warehouseName" :value="item.warehouseName">{{ item.warehouseName }}</option>
-          </select>
+          <el-select v-if="type === 'consumption'" v-model="form.warehouseId" popper-class="spd-select-popper" placeholder="请选择库房">
+            <el-option v-for="item in warehouseChoices" :key="item.warehouseId" :label="item.warehouseName" :value="item.warehouseId" />
+          </el-select>
+          <el-select v-else v-model="form.warehouseName" popper-class="spd-select-popper" placeholder="请选择库房">
+            <el-option v-if="type === 'shortage'" :label="warehouseChoices.length ? '全部库房' : form.deptName ? '未关联库房' : '全部库房'" value="" />
+            <el-option v-for="item in warehouseChoices" :key="item.warehouseName" :label="item.warehouseName" :value="item.warehouseName" />
+          </el-select>
         </label>
-        <label v-if="!['shortage', 'delivery', 'consumption'].includes(type)">
+        <label v-show="!['shortage', 'delivery', 'consumption'].includes(type)">
           <span>商品</span>
-          <select v-model="form.productCode">
-            <option v-for="item in options.products" :key="item.productCode" :value="item.productCode">
-              {{ item.productCode }} / {{ item.productName }}
-            </option>
-          </select>
+          <el-select v-model="form.productCode" popper-class="spd-select-popper" placeholder="请选择商品">
+            <el-option v-for="item in options.products" :key="item.productCode" :label="`${item.productCode} / ${item.productName}`" :value="item.productCode" />
+          </el-select>
         </label>
         <template v-if="type === 'consumption'">
           <label class="consumption-scan-field">
             <span>扫码识别耗材</span>
             <div class="consumption-code-search">
               <input
+                ref="consumptionScanInputRef"
                 v-model.trim="consumptionQueryCode"
                 @input="consumptionResolved = null"
                 placeholder="扫码或输入定数包码、UDI、唯一码"
@@ -2304,65 +2407,67 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
           <label v-if="consumptionResolved" class="wide-field consumption-resolved-field">
             <span>已识别耗材</span>
             <div class="consumption-resolved">
-              <strong>{{ consumptionResolved.productCode }} / {{ consumptionResolved.productName }}</strong>
-              <small>{{ consumptionResolved.specModel || '-' }} · {{ consumptionResolved.unit || '-' }} · 来源：{{ consumptionResolved.sourceType === 'package' ? '定数包码' : 'UDI/唯一码' }}<template v-if="consumptionResolved.warehouseName"> · 库房 {{ consumptionResolved.warehouseName }}</template></small>
+              <div>
+                <strong>{{ consumptionResolved.productCode }} / {{ consumptionResolved.productName }}</strong>
+                <small>{{ consumptionResolved.specModel || '-' }} · {{ consumptionResolved.unit || '-' }} · 来源：{{ consumptionResolved.sourceType === 'package' ? '定数包码' : 'UDI/唯一码' }}<template v-if="consumptionResolved.warehouseName"> · 库房 {{ consumptionResolved.warehouseName }}</template></small>
+              </div>
+              <SpdButton variant="text" size="small" label="清除重扫" tone="neutral" @click="clearConsumptionEntry" />
             </div>
           </label>
         </template>
-        <label v-if="!['shortage', 'delivery'].includes(type) && !isRecallPage"><span>数量</span><input v-integer-quantity v-model.number="form.quantity" type="number" min="1" :readonly="type === 'consumption' && (consumptionResolved?.sourceType === 'package' || Number(consumptionResolved?.highValue) === 1)" /></label>
-        <label v-if="type === 'pda'"><span>设备号</span><input v-model="form.deviceNo" /></label>
-        <template v-if="type === 'risk'">
-          <label v-if="!isRecallPage"><span>温度（冷链）</span><input v-model="form.temperature" type="number" placeholder="冷链异常温度" /></label>
-          <label v-if="!isRecallPage">
+        <label v-show="!['shortage', 'delivery'].includes(type) && !isRecallPage" :class="{ 'pda-extra-filter': type === 'pda' }"><span>{{ type === 'consumption' ? '消耗数量' : '数量' }}</span><input ref="consumptionQtyInputRef" v-integer-quantity v-model.number="form.quantity" type="number" min="1" :readonly="type === 'consumption' && (consumptionResolved?.sourceType === 'package' || Number(consumptionResolved?.highValue) === 1)" /></label>
+        <label v-if="type === 'pda'" class="pda-extra-filter"><span>设备号</span><input v-model.trim="form.deviceNo" class="md-input" placeholder="输入设备号" /></label>
+        <template v-if="type === 'risk' && !isRecallPage">
+          <label><span>温度（冷链）</span><input v-model="form.temperature" type="number" placeholder="冷链异常温度" /></label>
+          <label>
             <span>召回批号</span>
-            <select v-model.number="recallBatchId" :disabled="recallBatchesLoading || !recallBatches.length">
-              <option :value="null" disabled>请先选择商品</option>
-              <option v-for="batch in recallBatches" :key="String(batch.batchId)" :value="Number(batch.batchId)">
-                {{ batch.systemBatchNo }}（可用 {{ batch.availableQty }}）
-              </option>
-            </select>
-          </label>
-          <label v-else>
-            <span>召回批号</span>
-            <input v-model.trim="recallBatchNo" placeholder="填写系统批号或生产批号" />
+            <el-select v-model="recallBatchId" popper-class="spd-select-popper" placeholder="请先选择商品" :disabled="recallBatchesLoading || !recallBatches.length">
+              <el-option :label="'请先选择商品'" :value="null" disabled />
+              <el-option v-for="batch in recallBatches" :key="String(batch.batchId)" :label="`${batch.systemBatchNo}（可用 ${batch.availableQty}）`" :value="Number(batch.batchId)" />
+            </el-select>
           </label>
           <label class="wide-field">
             <span>召回原因</span>
             <input v-model.trim="form.reason" placeholder="填写召回原因" />
           </label>
         </template>
-        <label v-if="['requisition', 'consumption'].includes(type)" :class="type === 'consumption' ? 'oc-unique-code' : 'wide-field'">
+        <label v-if="type === 'requisition'" class="wide-field">
           <span>高值唯一码</span>
           <input v-model.trim="form.uniqueCodes" placeholder="扫描或输入唯一码；多码用逗号分隔" />
         </label>
-        <div v-if="type === 'consumption'" class="consumption-filter-actions">
-          <SpdButton label="重置" tone="neutral" @click="resetFilterBarFilters" />
-          <SpdButton label="查询" tone="primary" :loading="loading" @click="applyFilterBarFilters" />
-        </div>
         <template v-if="type === 'delivery'">
-          <label><span>审批开始日期</span><input v-model="pickingFilters.dateFrom" class="md-input" type="date" :max="pickingFilters.dateTo || undefined" /></label>
-            <label><span>审批结束日期</span><input v-model="pickingFilters.dateTo" class="md-input" type="date" :min="pickingFilters.dateFrom || undefined" /></label>
+          <label><span>审批开始日期</span><el-date-picker v-model="pickingFilters.dateFrom" class="md-input" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" placeholder="请选择开始日期" clearable :disabled-date="(d: Date) => pickingFilters.dateTo ? d.getTime() > new Date(pickingFilters.dateTo).getTime() : false" popper-class="spd-select-popper" /></label>
+            <label><span>审批结束日期</span><el-date-picker v-model="pickingFilters.dateTo" class="md-input" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" placeholder="请选择结束日期" clearable :disabled-date="(d: Date) => pickingFilters.dateFrom ? d.getTime() < new Date(pickingFilters.dateFrom).getTime() : false" popper-class="spd-select-popper" /></label>
         </template>
         <template v-if="type === 'shortage'">
           <label>
             <span>补货周期</span>
-            <select v-model="form.replenishmentDays">
-              <option v-for="days in replenishmentDayOptions" :key="days" :value="days">{{ days }} 天</option>
-            </select>
+            <el-select v-model="form.replenishmentDays" popper-class="spd-select-popper" placeholder="请选择补货周期">
+              <el-option v-for="days in replenishmentDayOptions" :key="days" :label="`${days} 天`" :value="days" />
+            </el-select>
           </label>
         </template>
-        <template v-if="type === 'shortage' || type === 'delivery'" #actions>
-          <SpdButton label="重置" type="button" tone="neutral" @click="resetFilterBarFilters" />
-          <SpdButton label="查询" tone="primary" type="button" :loading="type === 'shortage' && loading" @click="applyFilterBarFilters" />
+        <template v-if="type === 'shortage' || type === 'delivery' || type === 'consumption'" #actions>
+          <template v-if="type === 'consumption'">
+            <SpdButton label="清空登记" type="button" tone="neutral" :disabled="consumptionSubmitting || consumptionResolving" @click="clearConsumptionEntry" />
+            <SpdButton label="登记消耗" type="button" tone="primary" :loading="consumptionSubmitting" :disabled="!canRegisterConsumption || consumptionSubmitting" @click="submitConsumption">
+              <template #icon><PackageCheck :size="16" aria-hidden="true" /></template>
+            </SpdButton>
+          </template>
+          <template v-else>
+            <SpdButton label="重置" type="button" tone="neutral" @click="resetFilterBarFilters" />
+            <SpdButton label="查询" tone="primary" type="button" :loading="type === 'shortage' && loading" @click="applyFilterBarFilters" />
+          </template>
         </template>
       </SpdFilterBar>
 
             <MdDataTableCard v-if="isRecallPage">
         <template #toolbar>
+        <SpdButton v-if="auth.hasPermission('recall-isolation:write')" label="登记召回 / 隔离" tone="primary" @click="openRecallDialog">
+          <template #icon><RotateCcw :size="16" /></template>
+        </SpdButton>
         <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="ocRecallInventoryColSettingsAnchorRef"
-
-
+          <SpdButton label="列设置" tone="neutral" variant="ghost" ref="ocRecallInventoryColSettingsAnchorRef"
             @click="ocRecallInventoryCols.settingsOpen.value = !ocRecallInventoryCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
@@ -2389,6 +2494,7 @@ ref="ocRecallInventoryColSettingsPopRef"
             class="ulc-table is-sticky"
             :max-height="fillHeightOcRecallInventory.maxHeight"
             style="width: 100%"
+            v-loading="recallBatchesLoading"
             :empty-text="'当前范围暂无可召回库存'"
             @header-dragend="(width: number, oldWidth: number, column: any) => ocRecallInventoryCols.handleHeaderDragEnd(width, oldWidth, column)"
           >
@@ -2555,21 +2661,13 @@ ref="ocRecallInventoryColSettingsPopRef"
         </div>
       </MdDataTableCard>
 
-      <div v-if="type === 'delivery'" id="delivery-panel-picking" class="picking-workbench"
-        role="tabpanel" aria-labelledby="delivery-tab-picking">
+      <div v-if="type === 'delivery'" id="delivery-panel-picking" class="picking-workbench">
         <section class="picking-panel picking-panel--requisition">
 
                     <MdDataTableCard>
             <template #toolbar>
-            <div class="picking-card-heading">
-              <h3>待拣配申领单</h3>
-              <span class="md-chip primary">共 {{ pickingTotal }} 条</span>
-              <small>按审批时间倒序 · 仅显示未完成拣配的申领单</small>
-            </div>
             <div class="ulc-col-settings">
-              <SpdButton label="列设置" tone="neutral" ref="ocPickingRequisitionColSettingsAnchorRef"
-
-
+              <SpdButton label="列设置" tone="neutral" variant="ghost" ref="ocPickingRequisitionColSettingsAnchorRef"
                 @click="ocPickingRequisitionCols.settingsOpen.value = !ocPickingRequisitionCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
@@ -2590,6 +2688,7 @@ ref="ocPickingRequisitionColSettingsPopRef"
             <div class="ulc-table-wrap">
               <el-table
                 ref="ocPickingRequisitionTableRef"
+                v-loading="loading"
                 :data="paginatedPickingRequisitions"
                 border
                 stripe
@@ -2762,16 +2861,21 @@ ref="ocPickingRequisitionColSettingsPopRef"
                     <span class="ulc-th-text">操作</span>
                   </template>
                   <template #default="{ row }">
-                  <div class="ulc-actions">
-                    <button :aria-pressed="selectedPickingItemId === String(row.itemId)"
-                      @click="selectPickingRequisition(row)" class="ulc-action picking-select" type="button">
-                      <CheckCircle2 v-if="selectedPickingItemId === String(row.itemId)" :size="14" aria-hidden="true" />
-                      {{ selectedPickingItemId === String(row.itemId) ? '已选择' : '选择' }}</button>
-                  </div>
+          <div class="ulc-actions">
+            <button :disabled="isPickingCompleted(row)"
+              :aria-pressed="selectedPickingItemId === String(row.itemId) && !isPickingCompleted(row)"
+              @click="selectPickingRequisition(row)" class="ulc-action picking-select" type="button">
+              <CheckCircle2 v-if="isPickingCompleted(row)" :size="14" aria-hidden="true" />
+              <PackageCheck v-else :size="14" aria-hidden="true" />
+              {{ isPickingCompleted(row) ? '已完成' : '选择' }}</button>
+            <button v-if="selectedPickingItemId === String(row.itemId) && !isPickingCompleted(row)"
+              @click="openSelectedPickingDialog" class="ulc-action picking-select" type="button">
+              <PackageCheck :size="14" aria-hidden="true" />拣配明细</button>
+          </div>
                   <!-- 已选中的散货明细行旁显示查询状态：
                        加载中 / 查询失败 / 无可用散货，让用户知道为什么不能提交出库。 -->
                   <span
-                    v-if="selectedPickingItemId === String(row.itemId) && pickingLooseStatus"
+                    v-if="selectedPickingItemId === String(row.itemId) && !isPickingCompleted(row) && pickingLooseStatus"
                     class="muted-cell"
                     :role="pickingLooseError ? 'alert' : 'status'">{{ pickingLooseStatus }}</span>
                   </template>
@@ -2795,43 +2899,29 @@ ref="ocPickingRequisitionColSettingsPopRef"
           </MdDataTableCard>
         </section>
 
-        <!-- 唯一码/UDI 类型：展示申请单绑定的唯一码 -->
-        <section v-if="selectedPickingItemType === 'unique_code'" class="picking-panel">
-          <div class="section-title compact">
-            <h3>可用唯一码 / UDI</h3>
-            <span class="muted-hint">已选 {{ selectedPickingUniqueCodes.length }} / 待拣配 {{ selectedPendingQty }}</span>
-          </div>
+        <BaseModal v-if="pickingDialogOpen" :open="pickingDialogOpen" title="拣配明细" subtitle="选择货源并完成拣配出库" width="min(1600px, calc(100vw - 40px))" body-max-height="calc(100vh - 180px)" body-flex :close-on-overlay="!deliverySubmitting" @close="closePickingDialog">
+          <template #body>
+            <div class="picking-dialog__body">
+              <div v-if="selectedPickingRequisition" class="picking-dialog__meta">
+                <label><span>申领单号</span><strong>{{ selectedPickingRequisition.requisitionNo }}</strong></label>
+                <label><span>科室</span><strong>{{ selectedPickingRequisition.deptName }}</strong></label>
+                <label><span>商品</span><strong>{{ selectedPickingRequisition.productName || selectedPickingRequisition.productCode }}</strong></label>
+                <label><span>商品编码</span><strong>{{ selectedPickingRequisition.productCode }}</strong></label>
+                <label><span>明细类型</span><strong>{{ itemTypeLabel(selectedPickingRequisition.itemType) }}</strong></label>
+                <label><span>中心库</span><strong>{{ form.warehouseName || selectedPickingRequisition.sourceWarehouseName }}</strong></label>
+                <label><span>待拣配数量</span><strong>{{ selectedPickingRequisition.remainingPackageCount ?? selectedPickingRequisition.remainingQty }}</strong></label>
+                <label><span>已选数量</span><strong>{{ selectedPickingTotal }}</strong></label>
+              </div>
+
+              <section v-if="selectedPickingItemType === 'unique_code'" class="picking-dialog__card picking-panel">
                     <MdDataTableCard>
-            <template #toolbar>
-            <div class="ulc-col-settings">
-              <SpdButton label="列设置" tone="neutral" ref="ocPickingUniqueCodeColSettingsAnchorRef"
-
-
-                @click="ocPickingUniqueCodeCols.settingsOpen.value = !ocPickingUniqueCodeCols.settingsOpen.value">
-          <template #icon><Columns3 :size="16" /></template>
-        </SpdButton>
-              <SpdColumnSettings
-v-if="ocPickingUniqueCodeCols.settingsOpen.value"
-ref="ocPickingUniqueCodeColSettingsPopRef"
-:class="{ 'is-align-right': ocPickingUniqueCodeColSettingsPop.align.value === 'right', 'is-align-up': ocPickingUniqueCodeColSettingsPop.vertical.value === 'up' }"
-:style="ocPickingUniqueCodeColSettingsPop.popStyle.value"
-:columns="ocPickingUniqueCodeCols.columns.value"
-:visible-column-count="ocPickingUniqueCodeCols.visibleColumnCount.value"
-@toggle="ocPickingUniqueCodeCols.setColumnVisible"
-@move="ocPickingUniqueCodeCols.moveColumn"
-@reset="ocPickingUniqueCodeCols.resetColumns()"
-@confirm="ocPickingUniqueCodeCols.settingsOpen.value = false"
-          />
-            </div>
-            </template>
             <div class="ulc-table-wrap">
               <el-table
                 ref="ocPickingUniqueCodeTableRef"
                 :data="pagePickingDetails(pickingUniqueCodeRows)"
                 border
-                stripe
-                class="ulc-table is-sticky"
-                :max-height="fillHeightOcPickingUniqueCode.maxHeight"
+                class="ulc-table is-sticky spd-modal-el-table"
+                :max-height="PICKING_DIALOG_TABLE_MAX_HEIGHT"
                 style="width: 100%"
                 :empty-text="'该申请明细没有可拣配的唯一码/UDI'"
                 @header-dragend="(width: number, oldWidth: number, column: any) => ocPickingUniqueCodeCols.handleHeaderDragEnd(width, oldWidth, column)"
@@ -2910,27 +3000,10 @@ ref="ocPickingUniqueCodeColSettingsPopRef"
                 </template>
               </el-table>
             </div>
-            <template #pagination>
-              <MdPagination
-                aria-label="拣配库存明细分页"
-                :page="pickingDetailPage"
-                :total-pages="pickingDetailLastPage"
-                :total="pickingDetailTotal"
-                :size="pickingDetailSize"
-                :loading="loading || pickingLooseLoading"
-                @update:page="pickingDetailPage = $event"
-                @update:size="changePickingDetailSize"
-              />
-            </template>
           </MdDataTableCard>
-        </section>
+              </section>
 
-        <template v-else>
-        <section v-if="selectedPickingItemType === 'quota_package'" class="picking-panel">
-          <div class="section-title compact">
-            <h3>可用定数包</h3>
-            <span class="muted-hint">按申领模板版本和包装规格选择标签</span>
-          </div>
+              <section v-if="selectedPickingItemType === 'quota_package'" class="picking-dialog__card picking-panel">
           <div class="consumption-code-search picking-package-scan">
             <input v-model.trim="pickingPackageScanCode" placeholder="扫描或输入定数包码" @keyup.enter="scanPickingPackage" />
             <SpdButton label="扫码拣选" tone="primary" @click="scanPickingPackage">
@@ -2938,36 +3011,13 @@ ref="ocPickingUniqueCodeColSettingsPopRef"
         </SpdButton>
           </div>
                     <MdDataTableCard>
-            <template #toolbar>
-            <div class="ulc-col-settings">
-              <SpdButton label="列设置" tone="neutral" ref="ocPickingQuotaPackageColSettingsAnchorRef"
-
-
-                @click="ocPickingQuotaPackageCols.settingsOpen.value = !ocPickingQuotaPackageCols.settingsOpen.value">
-          <template #icon><Columns3 :size="16" /></template>
-        </SpdButton>
-              <SpdColumnSettings
-v-if="ocPickingQuotaPackageCols.settingsOpen.value"
-ref="ocPickingQuotaPackageColSettingsPopRef"
-:class="{ 'is-align-right': ocPickingQuotaPackageColSettingsPop.align.value === 'right', 'is-align-up': ocPickingQuotaPackageColSettingsPop.vertical.value === 'up' }"
-:style="ocPickingQuotaPackageColSettingsPop.popStyle.value"
-:columns="ocPickingQuotaPackageCols.columns.value"
-:visible-column-count="ocPickingQuotaPackageCols.visibleColumnCount.value"
-@toggle="ocPickingQuotaPackageCols.setColumnVisible"
-@move="ocPickingQuotaPackageCols.moveColumn"
-@reset="ocPickingQuotaPackageCols.resetColumns()"
-@confirm="ocPickingQuotaPackageCols.settingsOpen.value = false"
-          />
-            </div>
-            </template>
             <div class="ulc-table-wrap">
               <el-table
                 ref="ocPickingQuotaPackageTableRef"
                 :data="pagePickingDetails(pickingPackageRows)"
                 border
-                stripe
-                class="ulc-table is-sticky"
-                :max-height="fillHeightOcPickingQuotaPackage.maxHeight"
+                class="ulc-table is-sticky spd-modal-el-table"
+                :max-height="PICKING_DIALOG_TABLE_MAX_HEIGHT"
                 style="width: 100%"
                 :empty-text="'请选择申领单和库房后查看可用定数包'"
                 @header-dragend="(width: number, oldWidth: number, column: any) => ocPickingQuotaPackageCols.handleHeaderDragEnd(width, oldWidth, column)"
@@ -3090,44 +3140,17 @@ ref="ocPickingQuotaPackageColSettingsPopRef"
               />
             </template>
           </MdDataTableCard>
-        </section>
+              </section>
 
-        <section v-if="selectedPickingItemType === 'loose'" class="picking-panel picking-panel--loose">
+              <section v-if="selectedPickingItemType === 'loose'" class="picking-dialog__card picking-panel picking-panel--loose">
                     <MdDataTableCard>
-            <template #toolbar>
-            <div class="picking-card-heading">
-              <h3>散货拣配</h3>
-              <small>已选合计 <b>{{ selectedLoosePickingTotal }}</b> · 待拣配 <b>{{ selectedPendingQty }}</b>（基础单位）</small>
-            </div>
-            <div class="ulc-col-settings">
-              <SpdButton label="列设置" tone="neutral" ref="ocPickingLooseColSettingsAnchorRef"
-
-
-                @click="ocPickingLooseCols.settingsOpen.value = !ocPickingLooseCols.settingsOpen.value">
-          <template #icon><Columns3 :size="16" /></template>
-        </SpdButton>
-              <SpdColumnSettings
-v-if="ocPickingLooseCols.settingsOpen.value"
-ref="ocPickingLooseColSettingsPopRef"
-:class="{ 'is-align-right': ocPickingLooseColSettingsPop.align.value === 'right', 'is-align-up': ocPickingLooseColSettingsPop.vertical.value === 'up' }"
-:style="ocPickingLooseColSettingsPop.popStyle.value"
-:columns="ocPickingLooseCols.columns.value"
-:visible-column-count="ocPickingLooseCols.visibleColumnCount.value"
-@toggle="ocPickingLooseCols.setColumnVisible"
-@move="ocPickingLooseCols.moveColumn"
-@reset="ocPickingLooseCols.resetColumns()"
-@confirm="ocPickingLooseCols.settingsOpen.value = false"
-          />
-            </div>
-            </template>
             <div class="ulc-table-wrap">
               <el-table
                 ref="ocPickingLooseTableRef"
                 :data="pagePickingDetails(pickingLooseRows)"
                 border
-                stripe
-                class="ulc-table is-sticky"
-                :max-height="fillHeightOcPickingLoose.maxHeight"
+                class="ulc-table is-sticky spd-modal-el-table"
+                :max-height="PICKING_DIALOG_TABLE_MAX_HEIGHT"
                 style="width: 100%"
                 :empty-text="'暂无可拣配散货'"
                 @header-dragend="(width: number, oldWidth: number, column: any) => ocPickingLooseCols.handleHeaderDragEnd(width, oldWidth, column)"
@@ -3215,26 +3238,37 @@ ref="ocPickingLooseColSettingsPopRef"
               />
             </template>
           </MdDataTableCard>
-        </section>
-        </template>
+              </section>
+            </div>
+          </template>
+          <template #footer>
+            <SpdButton label="关闭" tone="neutral" :disabled="deliverySubmitting" @click="closePickingDialog" />
+            <SpdButton label="确认拣配出库" tone="primary" :loading="deliverySubmitting" :disabled="deliverySubmitting || loading || !selectedPickingItemId || Boolean(pickingLooseStatus)" @click="runAction('delivery')">
+              <template #icon><Truck :size="16" /></template>
+            </SpdButton>
+          </template>
+        </BaseModal>
       </div>
       </template>
 
     <section v-else-if="deliveryTab === 'returns' && auth.canWrite('picking-delivery')"
       id="delivery-panel-returns" class="delivery-confirmation-panel" role="tabpanel" aria-labelledby="delivery-tab-returns">
       <div class="department-return-filter">
-        <el-select v-model="departmentReturnStatus" aria-label="退库状态" @change="returnQueue.load(1)">
-          <el-option value="all" label="全部状态" />
-          <el-option v-for="(status, key) in departmentReturnStatuses" :key="key" :value="key" :label="status.label" />
-        </el-select>
+        <SpdFilterBar @submit="returnQueue.load(1)" @reset="departmentReturnStatus = 'all'; returnQueue.load(1)">
+          <label>
+            <span>退库状态</span>
+            <el-select v-model="departmentReturnStatus" aria-label="退库状态" popper-class="spd-select-popper" @change="returnQueue.load(1)">
+              <el-option value="all" label="全部状态" />
+              <el-option v-for="(status, key) in departmentReturnStatuses" :key="key" :value="key" :label="status.label" />
+            </el-select>
+          </label>
+        </SpdFilterBar>
       </div>
       <StatusMessage :message="returnQueue.error" tone="error" role="alert" />
             <MdDataTableCard>
         <template #toolbar>
         <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="ocReturnQueueColSettingsAnchorRef"
-
-
+          <SpdButton label="列设置" tone="neutral" variant="ghost" ref="ocReturnQueueColSettingsAnchorRef"
             @click="ocReturnQueueCols.settingsOpen.value = !ocReturnQueueCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
@@ -3255,6 +3289,7 @@ ref="ocReturnQueueColSettingsPopRef"
         <div class="ulc-table-wrap">
           <el-table
             ref="ocReturnQueueTableRef"
+            v-loading="returnQueue.loading"
             :data="returnQueue.result.rows"
             row-key="returnNo"
             border
@@ -3333,7 +3368,7 @@ ref="ocReturnQueueColSettingsPopRef"
             <el-table-column v-if="isOcReturnQueueColVisible('status')" column-key="status" label="状态"
               v-bind="ocReturnQueueColBinding('status')">
               <template #default="{ row }">
-                <span class="status-badge" :class="departmentReturnBadge(row.status).tone">{{ departmentReturnBadge(row.status).label }}</span>
+                <SpdStatusChip dot :tone="row.status === 'confirmed' ? 'success' : row.status === 'cancelled' ? 'neutral' : 'warning'" :label="departmentReturnBadge(row.status).label" />
               </template>
             </el-table-column>
             <el-table-column v-if="isOcReturnQueueColVisible('confirmTime')" column-key="confirmTime" label="确认时间"
@@ -3354,7 +3389,9 @@ ref="ocReturnQueueColSettingsPopRef"
               <template #default="{ row }">
               <div class="ulc-actions">
                 <button v-if="row.status === 'pending_confirm'" :disabled="returnQueue.loading || Boolean(confirmingWarehouseReturn)"
-                @click="confirmDepartmentReturn(row)" class="ulc-action md-btn md-btn-primary" type="button">确认退库</button>
+                @click="confirmDepartmentReturn(row)" class="ulc-action is-success" type="button">
+                  <CheckCircle2 :size="14" />确认退库
+                </button>
                 <span v-else>—</span>
               </div>
               </template>
@@ -3386,7 +3423,7 @@ ref="ocReturnQueueColSettingsPopRef"
         <div class="ulc-col-settings">
           <SpdButton
             ref="ocRecallQueueColSettingsAnchorRef"
-            label="列设置"
+            label="列设置" tone="neutral" variant="ghost"
             @click="ocRecallQueueCols.settingsOpen.value = !ocRecallQueueCols.settingsOpen.value">
             <template #icon><Columns3 :size="16" /></template>
           </SpdButton>
@@ -3407,6 +3444,7 @@ ref="ocRecallQueueColSettingsPopRef"
         <div class="ulc-table-wrap">
           <el-table
             ref="ocRecallQueueTableRef"
+            v-loading="recallQueue.loading"
             :data="recallQueue.result.rows"
             row-key="recallNo"
             border
@@ -3496,7 +3534,9 @@ ref="ocRecallQueueColSettingsPopRef"
               <template #default="{ row }">
               <div class="ulc-actions">
                 <button :disabled="recallQueue.loading || Boolean(receivingRecallNo)"
-                @click="confirmRecallReceipt(row)" class="ulc-action md-btn md-btn-primary" type="button">确认签收</button>
+                @click="confirmRecallReceipt(row)" class="ulc-action is-success" type="button">
+                  <CheckCircle2 :size="14" />确认签收
+                </button>
               </div>
               </template>
             </el-table-column>
@@ -3521,77 +3561,70 @@ ref="ocRecallQueueColSettingsPopRef"
 
     </section>
 
-    <section v-if="type !== 'high-value' && type !== 'delivery'" class="hospital-catalog-panel" :class="{ 'consumption-history-card': type === 'consumption', 'finance-detail-card': type === 'settlement', 'shortage-list-panel': type === 'shortage' }">
-      <div v-if="type !== 'settlement' && type !== 'shortage' && type !== 'consumption'" class="section-title">
+    <section v-if="type !== 'high-value' && type !== 'delivery' && (!isRecallPage || recallTab === 'history')"
+      :id="isRecallPage ? 'recall-panel-history' : undefined" :role="isRecallPage ? 'tabpanel' : undefined" :aria-labelledby="isRecallPage ? 'recall-tab-history' : undefined"
+      class="hospital-catalog-panel" :class="{ 'consumption-history-card': type === 'consumption', 'finance-detail-card': type === 'settlement', 'shortage-list-panel': type === 'shortage' }">
+      <div v-if="type !== 'settlement' && type !== 'red-flush' && type !== 'shortage' && type !== 'consumption' && type !== 'pda' && !isRecallPage" class="section-title">
           <History :size="20" />
-          <h3>{{ isRecallPage ? '召回与隔离记录' : type === 'pda' ? '离线单据' : '业务单据' }}</h3>
+          <h3>业务单据</h3>
       </div>
       <div v-if="type === 'settlement'" class="settlement-query">
-        <header class="settlement-page-heading">
-          <h2>结算对账</h2>
-          <p>按申领单关联查询结算明细，支持日期、科室、商品、货型与追溯码组合筛选。</p>
-        </header>
-        <section class="settlement-filter-panel" aria-label="查询条件">
-          <div class="settlement-filter-header">
-            <h3>查询条件</h3>
-            <div class="settlement-date-presets" aria-label="快捷日期">
-              <span>快捷日期</span>
-              <button v-for="preset in [{ key: 'today', label: '今日' }, { key: 'week', label: '近 7 天' }, { key: 'month', label: '本月' }] as const"
-                :key="preset.key" type="button" :aria-pressed="settlementDatePreset === preset.key" @click="applySettlementDatePreset(preset.key)">{{ preset.label }}</button>
-              <button type="button" @click="applySettlementDatePreset('')">清空</button>
-            </div>
-          </div>
-          <form aria-label="结算明细查询" @submit.prevent="applySettlementFiltersWithGuard">
-          <SpdFilterBar class="settlement-filter-form">
-          <label><span>申领开始日期</span><input v-model="settlementFilters.dateFrom" class="md-input" type="date" :max="settlementFilters.dateTo || undefined" @input="settlementDatePreset = ''" /></label>
-          <label><span>申领结束日期</span><input v-model="settlementFilters.dateTo" class="md-input" type="date" :min="settlementFilters.dateFrom || undefined" @input="settlementDatePreset = ''" /></label>
-          <label><span>追溯码</span><input v-model.trim="settlementFilters.traceCode" class="md-input" type="search" placeholder="UDI、唯一码或定数包码" /></label>
-          <label><span>科室</span><input v-model.trim="settlementFilters.deptName" class="md-input" type="search" placeholder="输入结算科室名称" /></label>
-          <label class="settlement-product-filter"><span>商品信息</span><input v-model.trim="settlementFilters.productKeyword" class="md-input" type="search" placeholder="编码、名称、规格、厂家或注册证" /></label>
-          <label>
-            <span>结算货型</span>
-            <select v-model="settlementFilters.goodsType" class="md-select" @change="applySettlementFiltersWithGuard">
-              <option value="">全部货型</option>
-              <option value="high_value">高值耗材</option>
-              <option value="quota_package">定数包</option>
-              <option value="loose">散货</option>
-              <option value="unknown">待核对货型</option>
-            </select>
+        <SpdFilterBar
+          class="settlement-filter-form"
+          role="search"
+          aria-label="结算对账查询"
+          :fields-per-row="showSettlementMoreFilters ? 7 : 4"
+          collapsible
+          :expanded="showSettlementMoreFilters"
+          :loading="loading"
+          @submit="applySettlementFiltersWithGuard"
+          @reset="resetSettlementQuery"
+          @toggle="(v: boolean) => { showSettlementMoreFilters = v }"
+        >
+          <label><span>快捷日期</span>
+            <el-select v-model="settlementDatePreset" placeholder="请选择快捷日期" clearable @change="applySettlementDatePreset((settlementDatePreset || '') as 'today' | 'week' | 'month' | '')">
+              <el-option label="今日" value="today" />
+              <el-option label="近 7 天" value="week" />
+              <el-option label="本月" value="month" />
+            </el-select>
           </label>
+          <label><span>申领开始日期</span><el-date-picker v-model="settlementFilters.dateFrom" class="md-input" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" placeholder="请选择开始日期" clearable :disabled-date="(d: Date) => settlementFilters.dateTo ? d.getTime() > new Date(settlementFilters.dateTo).getTime() : false" popper-class="spd-select-popper" @update:model-value="settlementDatePreset = ''" /></label>
+          <label><span>申领结束日期</span><el-date-picker v-model="settlementFilters.dateTo" class="md-input" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" placeholder="请选择结束日期" clearable :disabled-date="(d: Date) => settlementFilters.dateFrom ? d.getTime() < new Date(settlementFilters.dateFrom).getTime() : false" popper-class="spd-select-popper" @update:model-value="settlementDatePreset = ''" /></label>
+          <label><span>结算货型</span>
+            <el-select v-model="settlementFilters.goodsType" popper-class="spd-select-popper" placeholder="全部货型">
+              <el-option label="全部货型" value="" />
+              <el-option label="高值耗材" value="high_value" />
+              <el-option label="定数包" value="quota_package" />
+              <el-option label="散货" value="loose" />
+              <el-option label="待核对货型" value="unknown" />
+            </el-select>
+          </label>
+          <template v-if="showSettlementMoreFilters">
+            <label><span>追溯码</span><input v-model.trim="settlementFilters.traceCode" class="md-input" type="search" placeholder="UDI、唯一码或定数包码" /></label>
+            <label><span>科室</span><input v-model.trim="settlementFilters.deptName" class="md-input" type="search" placeholder="输入结算科室名称" /></label>
+            <label><span>商品信息</span><input v-model.trim="settlementFilters.productKeyword" class="md-input" type="search" placeholder="编码、名称、规格、厂家或注册证" /></label>
+          </template>
           <template #actions>
-            <p class="settlement-query-hint">申领日期仅匹配可关联申领单的明细。同一定数包仅在首条结算明细计 1 包。</p>
+            <SpdButton :label="showSettlementMoreFilters ? '收起' : '更多'" tone="neutral" @click="showSettlementMoreFilters = !showSettlementMoreFilters">
+              <template #icon><ChevronDown :size="16" :class="{ rotated: showSettlementMoreFilters }" /></template>
+            </SpdButton>
             <SpdButton label="重置" tone="neutral" @click="resetSettlementQuery">
               <template #icon><RefreshCw :size="16" /></template>
             </SpdButton>
-            <SpdButton label="查询" tone="primary" type="submit">
+            <SpdButton label="查询" tone="primary" type="submit" :loading="loading" @click="applySettlementFiltersWithGuard">
               <template #icon><Search :size="16" /></template>
             </SpdButton>
           </template>
-          </SpdFilterBar>
-          </form>
-          <StatusMessage :message="settlementFilterError" tone="error" role="alert" />
-        </section>
+        </SpdFilterBar>
+        <StatusMessage :message="settlementFilterError" tone="error" role="alert" />
       </div>
-            <MdDataTableCard v-if="type === 'settlement'">
+            <MdDataTableCard v-if="type === 'settlement'" :meta-count="`共 ${totalItems} 条`">
         <template #toolbar>
-          <div class="settlement-table-summary">
-            <strong>结算明细</strong>
-            <span class="md-chip primary">共 {{ totalItems }} 条</span>
-            <span class="md-chip">金额合计 <strong>¥ {{ Number(settlementSummary.totalAmount ?? 0).toFixed(2) }}</strong></span>
-            <span v-if="settlementSort" class="md-chip primary">
-              排序：{{ settlementSortLabel }} {{ settlementSort.order === 'ascending' ? '升序' : '降序' }}
-              <button type="button" aria-label="清除结算排序" @click="setSettlementSort({ order: null })" @keydown.esc.stop.prevent="setSettlementSort({ order: null })">×</button>
-            </span>
-            <small>{{ settlementRange }}</small>
-            <span class="settlement-sort-announcement" aria-live="polite">{{ settlementAnnouncement }}</span>
-          </div>
-        </template>
-        <template #meta-extra>
-        <SpdButton label="导出" tone="info" :loading="settlementExporting" :disabled="loading || !totalItems" @click="exportSettlementDetails" />
+        <SpdButton label="导出" tone="info" :loading="settlementExporting" :disabled="loading || !totalItems" @click="exportSettlementDetails">
+          <template #icon><Download :size="16" /></template>
+        </SpdButton>
         <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="ocSettlementColSettingsAnchorRef"
-
-
+          <SpdButton label="列设置" variant="ghost" ref="ocSettlementColSettingsAnchorRef"
             @click="ocSettlementCols.settingsOpen.value = !ocSettlementCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
@@ -3608,6 +3641,16 @@ ref="ocSettlementColSettingsPopRef"
 @confirm="ocSettlementCols.settingsOpen.value = false"
           />
         </div>
+        </template>
+        <template #meta-extra>
+          <div class="settlement-table-summary">
+            <span class="md-chip">金额合计 <strong>¥ {{ Number(settlementSummary.totalAmount ?? 0).toFixed(2) }}</strong></span>
+            <span v-if="settlementSort" class="md-chip primary">
+              排序：{{ settlementSortLabel }} {{ settlementSort.order === 'ascending' ? '升序' : '降序' }}
+              <button type="button" aria-label="清除结算排序" @click="setSettlementSort({ order: null })" @keydown.esc.stop.prevent="setSettlementSort({ order: null })">×</button>
+            </span>
+            <span class="settlement-sort-announcement" aria-live="polite">{{ settlementAnnouncement }}</span>
+          </div>
         </template>
         <div class="ulc-table-wrap">
           <el-table
@@ -3925,39 +3968,40 @@ ref="ocSettlementColSettingsPopRef"
             </template>
           </el-table>
         </div>
+        <template #pagination>
+          <MdPagination
+            :page="currentPage"
+            :total-pages="Math.max(1, Math.ceil(totalItems / Math.max(pageSize, 1)))"
+            :total="totalItems"
+            :size="pageSize"
+            :loading="loading"
+            @update:page="changePage"
+            @update:size="changePageSize"
+          />
+        </template>
       </MdDataTableCard>
       <div v-else-if="type === 'red-flush'" class="table-scroll">
         <div class="settlement-query">
-          <form class="settlement-filters" aria-label="红冲记录查询" @submit.prevent="applyRedFlushFilters">
+          <SpdFilterBar class="settlement-filter-form red-flush-filter-form" role="search" aria-label="红冲记录查询" :fields-per-row="2" @submit="applyRedFlushFilters" @reset="resetRedFlushFilters">
             <label><span>科室</span>
-              <select v-model="redFlushFilters.deptCode" class="md-select" @change="redFlushFilters.warehouseId = ''">
-                <option value="">全部授权科室</option>
-                <option v-for="dept in redFlushOptions.departments" :key="dept.deptCode" :value="dept.deptCode">{{ dept.deptName }}</option>
-              </select>
+              <el-select v-model="redFlushFilters.deptCode" popper-class="spd-select-popper" placeholder="全部授权科室" @change="redFlushFilters.warehouseId = ''">
+                <el-option label="全部授权科室" value="" />
+                <el-option v-for="dept in redFlushOptions.departments" :key="dept.deptCode" :label="dept.deptName" :value="dept.deptCode" />
+              </el-select>
             </label>
             <label><span>库房</span>
-              <select v-model="redFlushFilters.warehouseId" class="md-select" :disabled="!redFlushFilters.deptCode || !redFlushWarehouses.length">
-                <option value="">{{ !redFlushFilters.deptCode ? '请先选择科室' : redFlushWarehouses.length ? '该科室全部库房' : '该科室暂无关联库房' }}</option>
-                <option v-for="warehouse in redFlushWarehouses" :key="warehouse.warehouseId" :value="String(warehouse.warehouseId)">{{ warehouse.warehouseName }}</option>
-              </select>
+              <el-select v-model="redFlushFilters.warehouseId" popper-class="spd-select-popper" :disabled="!redFlushFilters.deptCode || !redFlushWarehouses.length" :placeholder="!redFlushFilters.deptCode ? '请先选择科室' : redFlushWarehouses.length ? '该科室全部库房' : '该科室暂无关联库房'">
+                <el-option :label="!redFlushFilters.deptCode ? '请先选择科室' : redFlushWarehouses.length ? '该科室全部库房' : '该科室暂无关联库房'" value="" />
+                <el-option v-for="warehouse in redFlushWarehouses" :key="warehouse.warehouseId" :label="warehouse.warehouseName" :value="String(warehouse.warehouseId)" />
+              </el-select>
             </label>
-            <div class="settlement-query-actions">
-              <SpdButton label="查询" tone="primary" type="submit">
-                <template #icon><Search :size="16" /></template>
-              </SpdButton>
-              <SpdButton label="重置" tone="neutral" @click="resetRedFlushFilters">
-                <template #icon><RefreshCw :size="16" /></template>
-              </SpdButton>
-            </div>
-          </form>
+          </SpdFilterBar>
           <StatusMessage :message="redFlushError" tone="error" role="alert" />
         </div>
-              <MdDataTableCard>
+              <MdDataTableCard :meta-count="`共 ${totalItems} 条`">
         <template #toolbar>
         <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="ocRedFlushColSettingsAnchorRef"
-
-
+          <SpdButton label="列设置" variant="ghost" ref="ocRedFlushColSettingsAnchorRef"
             @click="ocRedFlushCols.settingsOpen.value = !ocRedFlushCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
@@ -4095,7 +4139,9 @@ ref="ocRedFlushColSettingsPopRef"
             <el-table-column v-if="isOcRedFlushColVisible('actions')" column-key="actions" label="操作"
               v-bind="ocRedFlushColBinding('actions')">
               <template #default="{ row }">
-                <button class="ulc-action" type="button" @click="openRedFlushDetail(row)">查看明细</button>
+                <button class="ulc-action is-info" type="button" @click="openRedFlushDetail(row)">
+                  <Eye :size="14" />查看明细
+                </button>
               </template>
             </el-table-column>
             <template #empty>
@@ -4103,33 +4149,36 @@ ref="ocRedFlushColSettingsPopRef"
             </template>
           </el-table>
         </div>
+        <template #pagination>
+          <MdPagination
+            :page="currentPage"
+            :total-pages="Math.max(1, Math.ceil(totalItems / Math.max(pageSize, 1)))"
+            :total="totalItems"
+            :size="pageSize"
+            :loading="loading"
+            @update:page="changePage"
+            @update:size="changePageSize"
+          />
+        </template>
       </MdDataTableCard>
       </div>
       <template v-else-if="isRecallPage">
         <div class="settlement-query">
-          <form class="settlement-filters oc-recall-filters" aria-label="召回与隔离记录查询" @submit.prevent="applyRecallHistoryFilters">
-            <label><span>开始日期</span><input v-model="recallHistoryFilters.dateFrom" type="date" class="md-input" :max="recallHistoryFilters.dateTo || undefined" /></label>
-            <label><span>结束日期</span><input v-model="recallHistoryFilters.dateTo" type="date" class="md-input" :min="recallHistoryFilters.dateFrom || undefined" /></label>
-            <label><span>商品名称</span><input v-model.trim="recallHistoryFilters.productName" type="search" class="md-input" /></label>
-            <label><span>商品编码</span><input v-model.trim="recallHistoryFilters.productCode" type="search" class="md-input" /></label>
-            <label><span>来源科室</span><input v-model.trim="recallHistoryFilters.deptName" type="search" class="md-input" /></label>
-            <div class="settlement-query-actions">
-              <SpdButton label="重置" tone="neutral" @click="resetRecallHistoryFilters">
-                <template #icon><RefreshCw :size="16" /></template>
-              </SpdButton>
-              <SpdButton label="查询" tone="primary" type="submit">
-                <template #icon><Search :size="16" /></template>
-              </SpdButton>
-            </div>
-          </form>
-          <StatusMessage :message="recallHistoryError" tone="error" role="alert" />
+          <SpdFilterBar class="settlement-filter-form recall-history-filter" role="search" aria-label="召回与隔离记录查询" :fields-per-row="showRecallMoreFilters ? 5 : 3" collapsible :expanded="showRecallMoreFilters" :loading="loading" @submit="applyRecallHistoryFilters" @reset="resetRecallHistoryFilters" @toggle="(v: boolean) => { showRecallMoreFilters = v }">
+            <label><span>开始日期</span><el-date-picker v-model="recallHistoryFilters.dateFrom" type="date" class="md-input" value-format="YYYY-MM-DD" format="YYYY-MM-DD" placeholder="请选择开始日期" clearable :disabled-date="(d: Date) => recallHistoryFilters.dateTo ? d.getTime() > new Date(recallHistoryFilters.dateTo).getTime() : false" popper-class="spd-select-popper" /></label>
+            <label><span>结束日期</span><el-date-picker v-model="recallHistoryFilters.dateTo" type="date" class="md-input" value-format="YYYY-MM-DD" format="YYYY-MM-DD" placeholder="请选择结束日期" clearable :disabled-date="(d: Date) => recallHistoryFilters.dateFrom ? d.getTime() < new Date(recallHistoryFilters.dateFrom).getTime() : false" popper-class="spd-select-popper" /></label>
+            <label><span>商品名称</span><input v-model.trim="recallHistoryFilters.productName" type="search" class="md-input" placeholder="耗材名称" /></label>
+            <template v-if="showRecallMoreFilters">
+            <label><span>商品编码</span><input v-model.trim="recallHistoryFilters.productCode" type="search" class="md-input" placeholder="医院目录编码" /></label>
+            <label><span>来源科室</span><input v-model.trim="recallHistoryFilters.deptName" type="search" class="md-input" placeholder="来源科室名称" /></label>
+            </template>
+          </SpdFilterBar>
+          <p v-if="recallHistoryError" class="recall-inline-error" role="alert">{{ recallHistoryError }}</p>
         </div>
                 <MdDataTableCard>
           <template #toolbar>
           <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="neutral" ref="ocRecallHistoryColSettingsAnchorRef"
-
-
+            <SpdButton label="列设置" tone="neutral" variant="ghost" ref="ocRecallHistoryColSettingsAnchorRef"
               @click="ocRecallHistoryCols.settingsOpen.value = !ocRecallHistoryCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
@@ -4147,6 +4196,9 @@ ref="ocRecallHistoryColSettingsPopRef"
           />
           </div>
           </template>
+          <template #meta-extra>
+            <span v-for="item in recallPageSummary" :key="item.label" class="md-chip">{{ item.label }} <strong>{{ item.value }}</strong></span>
+          </template>
           <div class="ulc-table-wrap">
             <el-table
               ref="ocRecallHistoryTableRef"
@@ -4157,7 +4209,9 @@ ref="ocRecallHistoryColSettingsPopRef"
               class="ulc-table is-sticky"
               :max-height="fillHeightOcRecallHistory.maxHeight"
               style="width: 100%"
+              v-loading="loading"
               :empty-text="'暂无召回与隔离记录'"
+              @row-click="(row: Record<string, unknown>) => openRecallDetail(row)"
               @header-dragend="(width: number, oldWidth: number, column: any) => ocRecallHistoryCols.handleHeaderDragEnd(width, oldWidth, column)"
             >
               <el-table-column
@@ -4292,7 +4346,9 @@ ref="ocRecallHistoryColSettingsPopRef"
               </el-table-column>
               <el-table-column column-key="actions" label="操作" width="82">
                 <template #default="{ row }">
-                  <button class="ulc-action" type="button" @click="recallDetailRow = row; recallDetailOpen = true">明细</button>
+                  <button class="ulc-action is-info" type="button" @click.stop="openRecallDetail(row)">
+                    <Eye :size="14" />详情
+                  </button>
                 </template>
               </el-table-column>
               <template #empty>
@@ -4300,29 +4356,33 @@ ref="ocRecallHistoryColSettingsPopRef"
               </template>
             </el-table>
           </div>
+          <template #pagination>
+            <MdPagination
+              :page="currentPage"
+              :total-pages="Math.max(1, Math.ceil(totalItems / Math.max(pageSize, 1)))"
+              :total="totalItems"
+              :size="pageSize"
+              :loading="loading"
+              @update:page="changePage"
+              @update:size="changePageSize"
+            />
+          </template>
         </MdDataTableCard>
       </template>
       <div v-else>
         <MdDataTableCard>
           <template #toolbar>
-            <div v-if="type === 'consumption'" class="consumption-card-heading">
-              <h3>消耗记录</h3>
-              <small>按时间倒序展示登记、反消耗和红冲结果</small>
-            </div>
+            <SpdButton v-if="type === 'pda'" label="离线补传" tone="primary" @click="runAction('pda')">
+              <template #icon><Smartphone :size="16" /></template>
+            </SpdButton>
             <div v-if="type === 'shortage'" class="replenishment-list-meta">
-              <h3>任务列表</h3>
-              <span class="md-chip primary" role="status">{{ loading ? '查询中' : `共 ${totalItems} 条` }}</span>
-              <small class="replenishment-query-scope">
-                <span class="replenishment-scope-label">已应用范围</span>{{ appliedReplenishmentFilters.deptName || '全院' }} ·
-                {{ appliedReplenishmentFilters.periodDays ? `周期 ${appliedReplenishmentFilters.periodDays} 天` : '全部周期' }}
-              </small>
+              <SpdButton label="智能补货分析" tone="primary"
+                :disabled="analysisLoading || loading" @click="openSmartAnalysis">
+                <template #icon><Sparkles :size="16" /></template>
+              </SpdButton>
             </div>
             <div class="ulc-col-settings">
-              <SpdButton v-if="type === 'shortage'" class="replenishment-analysis-trigger" label="智能补货分析" tone="primary"
-                :disabled="analysisLoading || loading" @click="openSmartAnalysis" />
-              <SpdButton label="列设置" tone="neutral" ref="ocClosureDocColSettingsAnchorRef"
-
-
+              <SpdButton label="列设置" variant="ghost" ref="ocClosureDocColSettingsAnchorRef"
                 @click="ocClosureDocCols.settingsOpen.value = !ocClosureDocCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
@@ -4343,14 +4403,16 @@ ref="ocClosureDocColSettingsPopRef"
           <div class="ulc-table-wrap">
             <el-table
               ref="ocClosureDocTableRef"
+              v-loading="loading"
               :data="rows"
               row-key="bizNo"
               border
               stripe
               class="ulc-table is-sticky"
-              :max-height="type === 'consumption' ? 480 : fillHeightOcClosureDoc.maxHeight"
+              :height="type === 'consumption' ? fillHeightOcClosureDoc.maxHeight : undefined"
+              :max-height="type === 'consumption' ? undefined : fillHeightOcClosureDoc.maxHeight"
               style="width: 100%"
-              :empty-text="'暂无业务单据'"
+              :empty-text="type === 'consumption' ? '暂无消耗记录' : '暂无业务单据'"
               @header-dragend="(width: number, oldWidth: number, column: any) => ocClosureDocCols.handleHeaderDragEnd(width, oldWidth, column)"
             >
               <el-table-column
@@ -4464,7 +4526,9 @@ ref="ocClosureDocColSettingsPopRef"
                       ? (row.status === 'confirmed'
                           ? 'success'
                           : ['reversed', 'red_flushed'].includes(String(row.status)) ? 'neutral' : 'warning')
-                      : 'warning'"
+                      : type === 'shortage'
+                        ? (['completed', 'done', 'finished', 'replenished'].includes(String(row.status)) ? 'success' : ['cancelled', 'canceled', 'closed'].includes(String(row.status)) ? 'neutral' : 'warning')
+                        : 'warning'"
                     :label="formatStatusText(row.status)" :dot="type === 'consumption' || type === 'shortage'"
                     :title="type === 'shortage' && formatStatusText(row.status) === '未知状态' ? (row.status ? `原始状态：${row.status}` : '单据未返回状态') : undefined"
                   />
@@ -4502,34 +4566,28 @@ ref="ocClosureDocColSettingsPopRef"
                       <RotateCcw :size="15" />
                       反消耗
                     </button>
-                    <button v-if="type === 'requisition' && row.status === 'pending_approval'" class="ulc-action" type="button" @click="runAction('approveRequisition', row)">
+                    <button v-if="type === 'requisition' && row.status === 'pending_approval'" class="ulc-action is-success" type="button" @click="runAction('approveRequisition', row)">
                       <CheckCircle2 :size="15" />审批
                     </button>
-                    <button v-if="type === 'requisition' && row.status === 'pending_approval'" class="ulc-action" type="button" @click="runAction('rejectRequisition', row)">
-                      驳回
+                    <button v-if="type === 'requisition' && row.status === 'pending_approval'" class="ulc-action is-danger" type="button" @click="runAction('rejectRequisition', row)">
+                      <Ban :size="15" />驳回
                     </button>
-                    <button v-if="type === 'shortage'" class="replenishment-detail-link" type="button" @click="replenishmentDetail = row">查看联动</button>
+                    <button v-if="type === 'shortage'" class="ulc-action is-info" type="button" @click="replenishmentDetail = row"><Eye :size="14" />查看联动</button>
                     <span v-else-if="type !== 'consumption'">已联动</span>
                   </div>
                 </template>
               </el-table-column>
               <template #empty>
-                <div v-if="type === 'pda' && !loading" class="oc-pda-empty">
-                  <Smartphone :size="34" aria-hidden="true" />
-                  <strong>暂无离线记录</strong>
-                  <small>PDA 暂存的业务单据补传后，可在这里核对。</small>
-                  <SpdButton label="开始离线补传" tone="neutral" @click="runAction('pda')" />
-                </div>
-                <div v-else-if="type === 'shortage'" class="replenishment-task-empty">
+                <div v-if="type === 'shortage'" class="replenishment-task-empty">
                   <span>{{ loading ? '正在查询补货任务…' : '暂无符合条件的补货任务' }}</span>
-                  <SpdButton v-if="!loading && appliedReplenishmentFilters.periodDays"
+                  <SpdButton v-if="!loading && (appliedReplenishmentFilters.deptName || appliedReplenishmentFilters.warehouseName || appliedReplenishmentFilters.periodDays)"
                     label="清除筛选" tone="neutral" @click="resetFilterBarFilters" />
                 </div>
                 <MdEmptyState v-else text="暂无业务单据" />
               </template>
             </el-table>
           </div>
-          <template v-if="type === 'shortage' || type === 'consumption'" #pagination>
+          <template v-if="type === 'shortage' || type === 'consumption' || type === 'pda'" #pagination>
             <MdPagination
               :page="currentPage"
               :total-pages="Math.max(1, Math.ceil(totalItems / Math.max(pageSize, 1)))"
@@ -4542,9 +4600,8 @@ ref="ocClosureDocColSettingsPopRef"
           </template>
         </MdDataTableCard>
       </div>
-      <div v-if="type !== 'shortage' && type !== 'consumption'" class="oc-closure-pagination">
+      <div v-if="(type !== 'shortage' && type !== 'consumption' && type !== 'pda' && type !== 'settlement' && type !== 'red-flush') && !isRecallPage" class="oc-closure-pagination">
         <MdPagination
-          v-if="type !== 'pda' || totalItems > 0"
           :page="currentPage"
           :total-pages="Math.max(1, Math.ceil(totalItems / Math.max(pageSize, 1)))"
           :total="totalItems"
@@ -4556,26 +4613,42 @@ ref="ocClosureDocColSettingsPopRef"
       </div>
     </section>
 
-    <ElDialog v-model="recallDetailOpen" title="召回与隔离明细" append-to-body width="min(620px, 94vw)">
-      <dl v-if="recallDetailRow" class="recall-detail-grid">
-        <div><dt>单据号</dt><dd>{{ recallDetailRow.bizNo || '—' }}</dd></div>
-        <div><dt>商品编码</dt><dd>{{ recallDetailRow.productCode || '—' }}</dd></div>
-        <div><dt>商品名称</dt><dd>{{ recallDetailRow.productName || '—' }}</dd></div>
-        <div><dt>来源科室</dt><dd>{{ recallDetailRow.sourceDepartments || '—' }}</dd></div>
-        <div><dt>记录库房</dt><dd>{{ recallDetailRow.warehouseName || '—' }}</dd></div>
-        <div><dt>数量</dt><dd>{{ recallDetailRow.quantity ?? '—' }}</dd></div>
-        <div><dt>状态</dt><dd>{{ formatStatusText(recallDetailRow.status) }}</dd></div>
-        <div><dt>签收时间</dt><dd>{{ recallDetailRow.receivedTime ? formatDateTime(recallDetailRow.receivedTime) : '—' }}</dd></div>
-      </dl>
-      <template #footer><SpdButton label="关闭" tone="neutral" @click="recallDetailOpen = false" /></template>
-    </ElDialog>
+    <BaseModal :open="recallDetailOpen" title="召回与隔离明细" width="860px" @close="recallDetailOpen = false">
+      <template #body>
+        <div v-if="recallDetailRow" class="recall-detail-sections">
+          <section class="recall-detail-section">
+            <h4 class="recall-detail-section-title">单据信息</h4>
+            <dl class="recall-detail-grid recall-detail-cards">
+              <div><dt>单据号</dt><dd class="recall-mono">{{ recallDetailRow.bizNo || '—' }}</dd></div>
+              <div><dt>类型</dt><dd><SpdStatusChip size="sm" :tone="recallDetailRow.businessType === 'isolate' ? 'warning' : 'danger'" :label="recallDetailRow.businessType === 'isolate' ? '库存隔离' : '产品召回'" /></dd></div>
+              <div><dt>状态</dt><dd><SpdStatusChip size="sm" dot :tone="recallDetailRow.status === 'isolated' ? 'warning' : 'neutral'" :label="formatStatusText(recallDetailRow.status)" /></dd></div>
+              <div><dt>登记时间</dt><dd>{{ recallDetailRow.createTime ? formatDateTime(recallDetailRow.createTime) : '—' }}</dd></div>
+              <div><dt>签收时间</dt><dd>{{ recallDetailRow.receivedTime ? formatDateTime(recallDetailRow.receivedTime) : '—' }}</dd></div>
+            </dl>
+          </section>
+          <section class="recall-detail-section">
+            <h4 class="recall-detail-section-title">商品与来源</h4>
+            <dl class="recall-detail-grid recall-detail-cards">
+              <div><dt>商品</dt><dd>{{ recallDetailRow.productName || '—' }}<small>{{ recallDetailRow.productCode || '—' }}</small></dd></div>
+              <div><dt>数量</dt><dd class="recall-strong">{{ recallDetailRow.quantity ?? '—' }}</dd></div>
+              <div><dt>来源科室</dt><dd>{{ recallDetailRow.sourceDepartments || '—' }}</dd></div>
+              <div><dt>记录库房</dt><dd>{{ recallDetailRow.warehouseName || '—' }}</dd></div>
+              <div class="recall-detail-wide"><dt>原因</dt><dd>{{ recallDetailRow.reason || '—' }}</dd></div>
+            </dl>
+          </section>
+        </div>
+        <MdEmptyState v-else text="暂无明细" />
+      </template>
+      <template #footer><SpdButton label="关闭" tone="primary" @click="recallDetailOpen = false" /></template>
+    </BaseModal>
     <HighValueOperationsPanel v-if="type === 'high-value'" />
 
-    <ElDialog :model-value="Boolean(replenishmentDetail)" title="补货任务联动" append-to-body width="min(620px, 94vw)"
-      @update:model-value="value => { if (!value) replenishmentDetail = null }">
+    <BaseModal :open="Boolean(replenishmentDetail)" title="补货任务联动" width="620px" @close="replenishmentDetail = null">
+      <template #body>
       <dl v-if="replenishmentDetail" class="recall-detail-grid replenishment-detail-grid">
         <div><dt>任务单号</dt><dd>{{ replenishmentDetail.bizNo || '—' }}</dd></div>
         <div><dt>科室</dt><dd>{{ replenishmentDetail.deptName || '—' }}</dd></div>
+        <div><dt>库房</dt><dd>{{ replenishmentDetail.warehouseName || '—' }}</dd></div>
         <div class="replenishment-detail-wide"><dt>商品</dt><dd>{{ replenishmentDetail.productName || '—' }}（{{ replenishmentDetail.productCode || '—' }}）</dd></div>
         <div><dt>补货周期</dt><dd>{{ replenishmentDetail.periodDays == null ? '—' : `${replenishmentDetail.periodDays} 天` }}</dd></div>
         <div><dt>状态</dt><dd><SpdStatusChip tone="warning" dot :label="formatStatusText(replenishmentDetail.status)" /></dd></div>
@@ -4583,21 +4656,15 @@ ref="ocClosureDocColSettingsPopRef"
         <div><dt>分析时库存</dt><dd>{{ replenishmentDetail.currentQty ?? '—' }}</dd></div>
         <div><dt>建议补货</dt><dd>{{ replenishmentDetail.formulaReplenishQty ?? '—' }}</dd></div>
         <div class="replenishment-detail-quantity"><dt>任务数量</dt><dd>{{ replenishmentDetail.quantity ?? '—' }}</dd></div>
+        <div><dt>创建时间</dt><dd>{{ replenishmentDetail.createTime || '—' }}</dd></div>
         <div class="replenishment-detail-wide"><dt>计算方式</dt><dd>{{ replenishmentDetail.formulaText || '—' }}</dd></div>
       </dl>
-      <template #footer><SpdButton label="关闭" tone="neutral" @click="replenishmentDetail = null" /></template>
-    </ElDialog>
-
-    <ElDialog v-model="analysisDialogOpen" class="replenishment-analysis-dialog" title="智能补货分析"
-      width="min(1180px, calc(100vw - 32px))" align-center append-to-body destroy-on-close>
-      <template #header="{ titleId }">
-        <div class="replenishment-analysis-heading">
-          <div>
-            <p>{{ analysisMeta?.deptName || form.deptName || '全院' }} / {{ analysisMeta?.warehouseName || form.warehouseName || '全部库房' }}</p>
-            <h3 :id="titleId">智能补货分析</h3>
-          </div>
-        </div>
       </template>
+      <template #footer><SpdButton label="关闭" tone="neutral" @click="replenishmentDetail = null" /></template>
+    </BaseModal>
+
+    <BaseModal :open="analysisDialogOpen" title="智能补货分析" width="1180px" body-flex @close="analysisDialogOpen = false">
+      <template #body>
         <dl class="analysis-summary replenishment-analysis-meta">
           <div><dt>分析周期</dt><dd>{{ analysisMeta?.selectedPeriodDays || effectiveReplenishmentDays }} 天</dd></div>
           <div><dt>计算公式</dt><dd>周期内科室出库数量 − 当前库房库存</dd></div>
@@ -4611,40 +4678,16 @@ ref="ocClosureDocColSettingsPopRef"
           </SpdButton>
         </div>
 
-                <MdDataTableCard>
-          <template #toolbar>
-          <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="neutral" ref="ocReplenishmentAnalysisColSettingsAnchorRef"
-
-
-              @click="ocReplenishmentAnalysisCols.settingsOpen.value = !ocReplenishmentAnalysisCols.settingsOpen.value">
-          <template #icon><Columns3 :size="16" /></template>
-        </SpdButton>
-            <SpdColumnSettings
-v-if="ocReplenishmentAnalysisCols.settingsOpen.value"
-ref="ocReplenishmentAnalysisColSettingsPopRef"
-:class="{ 'is-align-right': ocReplenishmentAnalysisColSettingsPop.align.value === 'right', 'is-align-up': ocReplenishmentAnalysisColSettingsPop.vertical.value === 'up' }"
-:style="ocReplenishmentAnalysisColSettingsPop.popStyle.value"
-:columns="ocReplenishmentAnalysisCols.columns.value"
-:visible-column-count="ocReplenishmentAnalysisCols.visibleColumnCount.value"
-@toggle="ocReplenishmentAnalysisCols.setColumnVisible"
-@move="ocReplenishmentAnalysisCols.moveColumn"
-@reset="ocReplenishmentAnalysisCols.resetColumns()"
-@confirm="ocReplenishmentAnalysisCols.settingsOpen.value = false"
-          />
-          </div>
-          </template>
-          <div class="ulc-table-wrap">
+          <div class="ulc-table-wrap replenishment-analysis-table-wrap">
             <el-table
               ref="ocReplenishmentAnalysisTableRef"
+              v-loading="analysisLoading"
               :data="analysisRows"
               border
-              stripe
-              class="ulc-table is-sticky"
-              :max-height="fillHeightOcReplenishmentAnalysis.maxHeight"
+              class="ulc-table is-sticky spd-modal-el-table"
+              max-height="420"
               style="width: 100%"
               :empty-text="'暂无补货分析数据'"
-              @header-dragend="(width: number, oldWidth: number, column: any) => ocReplenishmentAnalysisCols.handleHeaderDragEnd(width, oldWidth, column)"
             >
               <el-table-column
                 column-key="product"
@@ -4753,14 +4796,18 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
                   <span class="ulc-th-text">建议补货</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-wrap-text"><input
-                    class="analysis-qty-input"
-                    type="number"
-                    min="0"
-                    :value="row.recommendedQty ?? 0"
-                    @input="updateAnalysisQty(row, $event)"
-                  />
-                  <span class="muted-cell">{{ row.formulaText }}</span></span>
+                  <span class="ulc-cell-stack replenishment-analysis-qty">
+                    <el-input-number
+                      class="replenishment-qty-input"
+                      :model-value="Number(row.recommendedQty ?? 0)"
+                      :min="0"
+                      :step="1"
+                      :controls="false"
+                      :aria-label="`调整 ${row.productName || '商品'} 的建议补货数量`"
+                      @update:model-value="(value: number | undefined) => updateAnalysisQty(row, value)"
+                    />
+                    <span class="muted-cell">{{ row.formulaText }}</span>
+                  </span>
                 </template>
               </el-table-column>
               <el-table-column
@@ -4775,10 +4822,9 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
                   <span class="ulc-th-text">操作</span>
                 </template>
                 <template #default="{ row }">
-                <div class="ulc-actions">
-                  <button @click="createTaskFromAnalysis(row)" class="ulc-action btn-primary" type="button"><Save :size="15" />
-                    生成任务</button>
-                </div>
+                  <SpdButton label="生成任务" tone="success" @click="createTaskFromAnalysis(row)">
+                    <template #icon><Save :size="15" /></template>
+                  </SpdButton>
                 </template>
               </el-table-column>
               <template #empty>
@@ -4790,30 +4836,18 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
               </template>
             </el-table>
           </div>
-        </MdDataTableCard>
-      <template #footer>
-        <div class="replenishment-analysis-footer">
-          <small>仅显示周期出库量大于当前库存的商品。</small>
-          <SpdButton label="关闭" tone="neutral" @click="analysisDialogOpen = false" />
-          <SpdButton label="重新分析" tone="primary" :loading="analysisLoading" @click="openSmartAnalysis">
-            <template #icon><RefreshCw :size="16" aria-hidden="true" /></template>
-          </SpdButton>
-        </div>
       </template>
-    </ElDialog>
-
-    <ElDialog v-model="packageDetailOpen" title="定数包明细" width="min(960px, 94vw)"
-      :show-close="false" destroy-on-close append-to-body>
-      <section class="package-detail-content">
-        <header>
-          <div>
-            <p>定数包明细</p>
-            <h3>{{ packageDetail?.labelNo || '加载中...' }}</h3>
-          </div>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" @click="closePackageDetail">
-          <template #icon><X :size="18" /></template>
+      <template #footer>
+        <SpdButton label="关闭" tone="neutral" @click="analysisDialogOpen = false" />
+        <SpdButton label="重新分析" tone="primary" :loading="analysisLoading" @click="openSmartAnalysis">
+          <template #icon><RefreshCw :size="16" aria-hidden="true" /></template>
         </SpdButton>
-        </header>
+      </template>
+    </BaseModal>
+
+    <BaseModal :open="packageDetailOpen" :title="`定数包明细 ${packageDetail?.labelNo ?? ''}`" width="960px" @close="closePackageDetail">
+      <template #body>
+      <section class="package-detail-content">
         <EmptyState v-if="packageDetailLoading" message="正在加载定数包明细..." />
         <template v-else-if="packageDetail">
           <div class="package-detail-info">
@@ -4906,7 +4940,12 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
           </div>
         </template>
       </section>
-    </ElDialog>
+      </template>
+      <template #footer>
+        <SpdButton label="关闭" tone="neutral" @click="closePackageDetail" />
+      </template>
+    </BaseModal>
+    <SpdConfirmHost />
   </section>
 </template>
 
@@ -4916,61 +4955,97 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
 .oc-numeric { font-variant-numeric:tabular-nums; }
 .closure-page .oc-four-fields :deep(.spd-filter-bar__fields) { grid-template-columns:repeat(4,minmax(0,1fr)); }
 .closure-page .oc-three-fields :deep(.spd-filter-bar__fields) { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.pda-offline-page .spd-filter-bar { flex-wrap: nowrap !important; }
+.pda-offline-page .spd-filter-bar__fields { flex: 1 1 auto; min-width: 0; }
+.pda-offline-page .spd-filter-bar__actions { flex: 0 0 auto; white-space: nowrap; }
+.pda-offline-page .spd-filter-bar:not(.is-expanded) .pda-extra-filter { display: none; }
 .oc-unique-code { grid-column:span 2; }
-.oc-recall-filters {
-  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px 16px;
-  padding:12px 16px; border:1px solid var(--spd-p-border); border-radius:8px;
-  background:var(--spd-p-bg); align-items:end;
-}
-.oc-recall-filters label { display:grid; gap:5px; }
-.oc-recall-filters .settlement-query-actions { justify-content:flex-end; }
 .oc-pda-empty { display:grid; justify-items:center; gap:8px; padding:24px; }
+.recall-register-form .req-mark { color: var(--spd-p-danger-strong, #d03050) !important; font-weight: 700; margin-left: 2px; }
+.recall-history-filter.spd-filter-bar {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  align-items: flex-end !important;
+  gap: 12px !important;
+  padding: 16px 18px !important;
+  border: 1px solid var(--spd-p-border) !important;
+  border-radius: 12px !important;
+  background: var(--spd-p-bg) !important;
+  box-shadow: none !important;
+}
+.recall-history-filter :deep(.spd-filter-bar__fields) {
+  display: flex !important;
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  flex-wrap: nowrap !important;
+  align-items: flex-end !important;
+  gap: 12px !important;
+  grid-template-columns: none !important;
+}
+.recall-history-filter :deep(.spd-filter-bar__fields > label) {
+  flex: 1 1 0 !important;
+  min-width: 120px !important;
+}
+.recall-history-filter :deep(.spd-filter-bar__actions) {
+  display: flex !important;
+  flex: 0 0 auto !important;
+  width: auto !important;
+  flex-wrap: nowrap !important;
+  align-items: flex-end !important;
+  justify-content: flex-end !important;
+  margin-left: auto !important;
+  padding-top: 0 !important;
+  border-top: 0 !important;
+  gap: 8px !important;
+  align-self: end !important;
+}
+.recall-history-filter :deep(.spd-filter-bar__actions .spd-button) {
+  flex: 0 0 auto !important;
+  margin: 0 !important;
+}
 .recall-detail-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:0; }
 .recall-detail-grid dt { color:var(--spd-p-text-muted); }
 .recall-detail-grid dd { margin:4px 0 0; overflow-wrap:anywhere; }
 @media(max-width:760px) {
-  .oc-recall-filters,
   .closure-page .oc-four-fields :deep(.spd-filter-bar__fields),
   .closure-page .oc-three-fields :deep(.spd-filter-bar__fields) { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
 
-.settlement-page-heading { padding: 0 0 12px; }
-.settlement-page-heading h2, .settlement-filter-header h3 { margin: 0; }
-.settlement-page-heading p { margin: 4px 0 0; color: var(--spd-p-text-secondary); }
-.settlement-filter-panel {
-  padding: 12px 16px;
-  border: 1px solid var(--spd-p-border);
-  border-radius: var(--spd-radius-md, 10px);
-  background: var(--spd-p-bg);
-}
-.settlement-filter-header, .settlement-date-presets, .settlement-table-summary {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-}
-.settlement-filter-header { justify-content: space-between; margin-bottom: 10px; }
-.settlement-date-presets, .settlement-table-summary small { color: var(--spd-p-text-secondary); font-size: var(--spd-font-size-sm); }
-.settlement-date-presets button, .settlement-table-summary button {
-  border: 1px solid var(--spd-p-border); border-radius: 999px; padding: 3px 10px;
-  background: var(--spd-p-bg); color: inherit; font: inherit; cursor: pointer;
-}
-.settlement-date-presets button[aria-pressed='true'] {
-  border-color: var(--spd-p-primary); background: var(--spd-p-primary-bg); color: var(--spd-p-primary-strong);
-}
-.settlement-table-summary button { padding: 0 4px; border: 0; background: transparent; }
 .settlement-filter-form {
-  display: flex !important; flex-direction: column; align-items: stretch !important;
-  padding: 0 !important; gap: 10px; border: 0 !important; box-shadow: none !important;
+  padding: 16px 18px !important;
 }
-.settlement-filter-form :deep(.spd-filter-bar__fields) {
-  display: grid !important; grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
-  gap: 10px 16px;
+.red-flush-filter-form :deep(.spd-filter-bar__fields) {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
 }
-.settlement-product-filter { grid-column: span 3; }
 .settlement-filter-form :deep(.spd-filter-bar__actions) {
-  display: flex; flex-wrap: wrap; align-items: center !important; width: 100%;
-  padding-top: 10px; border-top: 1px dashed var(--spd-p-border-subtle);
+  flex-wrap: nowrap !important;
 }
-.settlement-filter-form .settlement-query-hint { margin: 0 auto 0 0; }
-.settlement-sortable-table :deep(th.is-sortable > .cell) { position: relative; padding-inline: 17px; }
+.settlement-filter-form :deep(.el-select__wrapper) {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border) inset !important;
+}
+.settlement-filter-form :deep(.el-select__wrapper:hover) {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border-hover) inset !important;
+}
+.settlement-filter-form :deep(.el-select__wrapper.is-focused) {
+  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-focus-border) inset,
+    0 0 0 var(--spd-p-focus-width) var(--spd-p-field-focus-ring) !important;
+}
+.settlement-table-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.settlement-table-summary small {
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+.settlement-table-summary button {
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+}
 .settlement-sortable-table :deep(th.is-sortable:hover) { box-shadow: inset 0 0 0 100vmax rgb(255 255 255 / 7%); }
 .settlement-sortable-table :deep(th.is-sortable:is([aria-sort='ascending'], [aria-sort='descending'])) {
   box-shadow: inset 0 0 0 100vmax rgb(255 255 255 / 12%);
@@ -4993,7 +5068,6 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
 .settlement-sort-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (max-width: 1100px) {
   .settlement-filter-form :deep(.spd-filter-bar__fields) { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
-  .settlement-product-filter { grid-column: auto; }
 }
 @media (max-width: 760px) {
   .settlement-filter-form :deep(.spd-filter-bar__fields) { grid-template-columns: minmax(0, 1fr) !important; }
@@ -5003,9 +5077,6 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   gap: 5px;
   min-width: 0;
 }
-.settlement-filters span,
-.settlement-query-hint { color: var(--md-text-secondary, var(--spd-p-text-secondary)); font-size: var(--spd-font-size-sm); }
-.settlement-query-hint { margin: 8px 0 0; }
 
 .delivery-acceptance-page .picking-panel .muted-hint {
   color: var(--md-text-muted, var(--spd-text-tertiary));
@@ -5097,16 +5168,6 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
 /* 【T7】结算筛选已迁移到 SpdFilterBar：字段栅格与右侧操作区
    （重置 → 查询）统一由共享样式表 styles/components/spd-filter-bar.css 接管，
    这里不再重复定义栅格，避免两套规则互相覆盖。 */
-.settlement-filters {
-  min-width: 0;
-}
-.settlement-query-actions {
-  display: flex;
-  align-items: flex-end;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.settlement-filters span { color: var(--md-text-secondary, var(--spd-p-text-secondary)); font-size: var(--spd-font-size-sm); }
 
 /* 【T1】Element Plus 日期选择器：撑满筛选字段宽度，
    高度由 styles/components/spd-input.css 的共享规则锁死（34px）。 */
@@ -5129,6 +5190,8 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
    ===================================================================== */
 
 .delivery-acceptance-page {
+  background: var(--spd-p-bg, #fff) !important;
+  background-image: none !important;
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
@@ -5248,10 +5311,31 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
    页面只保留一张列表（待拣配申领单），占满页面剩余高度；
    货源明细（散货 / 定数包 / 唯一码）连同分页与「确认拣配出库」
    全部移入标准弹窗，不再同屏堆叠三张列表。 */
+/* 科室退货确认 / 召回确认：筛选区拍平，只留 SpdFilterBar 与列表卡片各自一圈边框 */
+.delivery-acceptance-page .delivery-confirmation-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+}
+.delivery-acceptance-page .delivery-confirmation-panel .department-return-filter {
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+.delivery-acceptance-page .delivery-confirmation-panel .md-table-card {
+  flex: 0 0 auto !important;
+}
+.delivery-acceptance-page .delivery-confirmation-panel .ulc-table-wrap {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
 .delivery-acceptance-page .picking-workbench {
   display: flex;
   flex-direction: column;
-  grid-template-columns: none;
   gap: 12px;
   margin-top: 0;
   /* 唯一的列表吃掉页面剩余高度，表格体成为独立滚动区。 */
@@ -5393,9 +5477,100 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
 
 .picking-dialog__body {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   min-height: 0;
+}
+
+.base-modal .picking-dialog__body {
+  padding: 0;
+}
+
+.base-modal:has(.picking-dialog__body) {
+  width: min(1600px, calc(100vw - 40px)) !important;
+  max-height: calc(100vh - 48px);
+}
+
+.base-modal:has(.picking-dialog__body) .base-modal__body {
+  padding: 16px 22px 12px;
+  overflow: hidden;
+}
+
+.base-modal:has(.picking-dialog__body) .base-modal__head {
+  padding: 12px 22px;
+}
+
+.base-modal:has(.picking-dialog__body) .base-modal__foot {
+  padding: 10px 22px;
+}
+
+.base-modal:has(.picking-dialog__body) .base-modal__kicker {
+  margin: 0 0 2px;
+  padding-left: 13px;
+  color: var(--spd-p-text-tertiary);
+  font-size: var(--spd-font-size-xs);
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: 0;
+}
+
+.base-modal:has(.picking-dialog__body) .base-modal__title {
+  padding-left: 0;
+  margin: 0;
+  color: var(--spd-p-text-strong);
+  font-size: var(--spd-font-size-lg);
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: 0;
+}
+
+.base-modal:has(.picking-dialog__body) .base-modal__head-text {
+  gap: 0;
+}
+
+/* 拣配弹窗统一沿用标准弹窗表头：浅灰底 + 深色文字。
+   原「最后一列绿色高亮」只适用于页面上的操作列，弹窗内的数据列
+   不应该看起来像操作按钮，否则和标准弹窗表格的视觉语言不一致。 */
+.base-modal:has(.picking-dialog__body) .picking-panel--requisition :deep(.el-table__header th.el-table__cell:last-child),
+.base-modal:has(.picking-dialog__body) .picking-panel--loose :deep(.el-table__header th.el-table__cell:last-child) {
+  background: var(--spd-p-bg-subtle, var(--spd-p-bg)) !important;
+  color: var(--spd-p-text-strong) !important;
+}
+
+.picking-dialog__meta {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  flex: 0 0 auto;
+  border: 1px solid var(--spd-p-border-subtle);
+  border-radius: 6px;
+  background: var(--spd-p-border-subtle);
+  overflow: hidden;
+}
+.picking-dialog__meta label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 12px;
+  background: var(--spd-p-bg);
+}
+.picking-dialog__meta span {
+  flex: 0 0 auto;
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+.picking-dialog__meta strong {
+  flex: 1 1 auto;
+  overflow: hidden;
+  color: var(--spd-p-text-strong);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---------------------------------------------------------------------
@@ -5481,23 +5656,40 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
  * ------------------------------------------------------------------- */
 .base-modal .picking-dialog__card {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
-  flex: 0 0 auto;
   min-height: 0;
 }
 
 .base-modal .picking-dialog__card :deep(.md-table-wrap) {
-  flex: 0 0 auto;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
   min-height: 0;
 }
 
 .base-modal .picking-dialog__card :deep(.ulc-table-wrap) {
-  flex: 0 0 auto;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
   min-height: 0;
   max-height: none;
 }
 
-/* 表体超出上限时由 el-table 自己滚动（表头保持可见） */
+/* 明细数量可控时完整展开；超过可视区时只让表体内部滚动，
+   弹窗外壳、标题、摘要和底部按钮都保持固定。 */
+.base-modal .picking-dialog__card :deep(.el-table) {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.base-modal .picking-dialog__card :deep(.spd-modal-el-table.el-table .el-table__header th.el-table__cell),
+.base-modal:has(.picking-dialog__body) .picking-panel--requisition :deep(.el-table__header th.el-table__cell:last-child),
+.base-modal:has(.picking-dialog__body) .picking-panel--loose :deep(.el-table__header th.el-table__cell:last-child) {
+  background: var(--spd-p-table-head-bg, #f5f7fa) !important;
+  color: var(--spd-p-text-strong) !important;
+}
+
 .base-modal .picking-dialog__card :deep(.el-table__body-wrapper) {
   overflow-y: auto;
 }
@@ -5835,7 +6027,7 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   padding: 20px 24px;
   border: 1px solid var(--consumption-border);
   border-radius: 12px;
-  background: linear-gradient(115deg, var(--spd-p-bg) 0%, var(--spd-p-bg) 72%, var(--spd-p-info-bg) 100%);
+  background: var(--spd-p-bg);
   box-shadow: var(--spd-p-shadow-1);
 }
 
@@ -6136,7 +6328,7 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
    现在统一交给 auto-fit 栅格按 160px 下限自动换行，
    全部字段宽度一致，不再出现 32px / 48px 的窄条。 */
 .consumption-saas-page .consumption-form-grid input,
-.consumption-saas-page .consumption-form-grid select {
+.consumption-saas-page .consumption-form-grid .el-select {
   width: 100%;
   border-color: var(--spd-p-field-border);
   /* 文字必须是**深色**令牌：此前写的是 --spd-p-field-disabled-border
@@ -6148,7 +6340,7 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
 }
 
 .consumption-saas-page .consumption-form-grid input:focus,
-.consumption-saas-page .consumption-form-grid select:focus {
+.consumption-saas-page .consumption-form-grid .el-select:focus {
   border-color: var(--spd-p-field-focus-border);
   outline: 0;
   box-shadow: 0 0 0 var(--spd-p-focus-width) var(--spd-p-field-focus-ring);
@@ -6339,6 +6531,8 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   max-width: none;
   gap: 14px !important;
   padding: 16px 20px 24px;
+  background: var(--spd-p-bg) !important;
+  background-image: none !important;
 }
 
 .finance-settlement-page > .md-header {
@@ -6371,7 +6565,7 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
 }
 
 .finance-settlement-page .settlement-kpi-item.is-amount {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--spd-p-primary-strong) 4%, transparent) 0%, color-mix(in srgb, var(--spd-p-primary-strong) 0%, transparent) 100%);
+  background: color-mix(in srgb, var(--spd-p-primary-strong) 4%, transparent);
 }
 
 .finance-settlement-page .settlement-kpi-item.is-amount .settlement-kpi-value {
@@ -6779,6 +6973,39 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   background: transparent !important;
 }
 
+/* 红冲管理的列表面板沿用列表卡片自身圆角边框，不再叠加通用面板外框。 */
+.finance-settlement-page > .hospital-catalog-panel:has(> .md-table-card) {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  gap: 0;
+}
+
+.red-flush-detail-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--spd-p-border);
+  border-radius: 10px;
+  background: var(--spd-p-bg-subtle, var(--spd-p-bg));
+}
+.red-flush-detail-summary > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.red-flush-detail-summary span {
+  color: var(--spd-p-text-muted);
+  font-size: var(--spd-font-size-sm);
+}
+.red-flush-detail-summary strong {
+  overflow-wrap: anywhere;
+}
+
 /* ---------------------------------------------------------------------
  * 【红冲消耗弹窗】表单排版
  *
@@ -6833,6 +7060,8 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
 .shortage-task-page {
   gap: 16px !important;
   padding: 16px 20px 24px;
+  background: var(--spd-p-bg, #fff) !important;
+  background-image: none !important;
   justify-content: flex-start;
   align-content: start;
 }
@@ -7063,7 +7292,7 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   letter-spacing: 0.2px;
   white-space: nowrap;
   color: var(--md-text-heading) !important;
-  background: linear-gradient(180deg, var(--spd-p-bg-subtle) 0%, var(--spd-p-success-bg) 100%) !important;
+  background: var(--spd-p-bg-subtle) !important;
   border-bottom: 1px solid var(--md-border, var(--spd-border-default)) !important;
 }
 
@@ -7207,27 +7436,29 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   background: var(--md-bg-muted) !important;
 }
 
-.replenishment-list-meta,
+/* 补货任务工具条：智能补货分析与列设置同靠左侧并排（用户要求列设置也放左边） */
+.replenishment-list-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .shortage-task-page .ulc-col-settings,
-.replenishment-analysis-footer,
 .replenishment-analysis-error {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
-.shortage-list-panel :deep(.md-table-toolbar-main), .replenishment-analysis-dialog :deep(.md-table-toolbar-main) { flex: 1; justify-content: space-between; }
-.replenishment-list-meta h3 { margin: 0; font-size: inherit; }
-.replenishment-list-meta small,
-.replenishment-analysis-footer small { color: var(--spd-p-text-secondary); }
-.replenishment-query-scope { overflow-wrap: anywhere; }
-.replenishment-scope-label { margin-inline-end: 8px; }
-.replenishment-document-no { font-weight: 700; font-variant-numeric: tabular-nums; }
-.replenishment-analysis-trigger.spd-btn {
-  color: var(--spd-p-primary);
-  border-color: var(--spd-p-primary-border);
-  background: var(--spd-p-primary-bg);
+.shortage-list-panel :deep(.md-table-toolbar-main) { flex: 1; }
+.replenishment-analysis-table-wrap {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
 }
+.replenishment-analysis-qty { gap: 4px; }
+.replenishment-qty-input { width: 110px; }
+.replenishment-qty-input :deep(.el-input__wrapper) { border-radius: 6px; }
+.replenishment-document-no { font-weight: 700; font-variant-numeric: tabular-nums; }
 .replenishment-task-empty {
   display: grid;
   justify-items: center;
@@ -7256,37 +7487,8 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   color: var(--spd-p-text-secondary);
   font-size: var(--spd-font-size-xs);
 }
-.replenishment-detail-link {
-  border: 0;
-  background: transparent;
-  color: var(--spd-p-primary);
-  cursor: pointer;
-  font: inherit;
-  font-weight: 600;
-  min-height: 32px;
-}
-.replenishment-detail-link:hover { text-decoration: underline; }
-.replenishment-detail-link:focus-visible { outline: 2px solid var(--spd-p-primary); outline-offset: 2px; }
 .shortage-task-page .shortage-list-panel :deep(.el-table__body td.el-table__cell) {
-  height: 64px !important;
-  padding-block: 6px !important;
-}
-:global(.el-dialog.replenishment-analysis-dialog) {
-  --el-dialog-padding-primary: 0px;
-  display: flex;
-  flex-direction: column;
-  max-height: 92dvh;
-  min-width: 0;
-}
-:global(.replenishment-analysis-dialog > .el-dialog__header) {
-  padding: 14px 16px;
-  padding-inline-end: 52px;
-  border-bottom: 1px solid var(--spd-p-border-subtle);
-}
-:global(.replenishment-analysis-dialog > .el-dialog__body) {
-  min-height: 0;
-  overflow: auto;
-  padding: 12px 16px;
+  padding-block: 8px !important;
 }
 .replenishment-analysis-heading p,
 .replenishment-analysis-heading h3 { margin: 0; }
@@ -7321,8 +7523,7 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   background: var(--spd-p-danger-bg);
   color: var(--spd-p-danger-strong);
 }
-.replenishment-analysis-error span, .replenishment-analysis-footer small { flex: 1; }
-.replenishment-analysis-dialog .ulc-col-settings { margin-inline-start: auto; }
+.replenishment-analysis-error span { flex: 1; }
 .replenishment-analysis-empty {
   display: grid;
   justify-items: center;
@@ -7331,11 +7532,6 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   color: var(--spd-p-text-secondary);
 }
 .replenishment-analysis-empty strong { color: var(--spd-p-text); }
-.replenishment-analysis-footer {
-  justify-content: flex-end;
-  padding: 12px 16px;
-  border-top: 1px solid var(--spd-p-border-subtle);
-}
 @media (max-width: 600px) {
   .replenishment-analysis-meta { grid-template-columns: 1fr; }
   .replenishment-analysis-meta div + div { border-inline-start: 0; border-top: 1px solid var(--spd-p-border-subtle); }
@@ -7362,7 +7558,7 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   color: inherit !important;
 }
 .picking-panel--requisition :deep(.el-table__body td.el-table__cell),
-.picking-panel--loose :deep(.el-table__body td.el-table__cell) { height: 64px !important; padding-block: 5px !important; }
+.picking-panel--loose :deep(.el-table__body td.el-table__cell) { padding-block: 8px !important; }
 .picking-panel--requisition .ulc-cell-stack,
 .picking-panel--loose .ulc-cell-stack { gap: 3px; line-height: 1.35; }
 .picking-panel--requisition :deep(.el-table__body td .cell .picking-single-line) {
@@ -7379,7 +7575,13 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
 .picking-panel--requisition :deep(.el-table__body td .cell .muted-cell) { font-size: var(--spd-font-size-sm); }
 .picking-panel--loose .stocktaking-qty-input { text-align: right; font-variant-numeric: tabular-nums; }
 .picking-select { display: inline-flex; align-items: center; gap: 4px; min-height: 26px; padding: 2px 8px; border: 1px solid var(--spd-p-primary-border); border-radius: 4px; }
-.picking-select[aria-pressed='true'] { background: var(--spd-p-primary); color: var(--spd-p-text-on-primary); }
+.picking-select:disabled {
+  opacity: 0.55;
+  border-color: var(--spd-p-border);
+  background: var(--spd-p-bg-muted);
+  color: var(--spd-p-text-secondary);
+  cursor: not-allowed;
+}
 
 .consumption-saas-page { justify-content: flex-start; }
 .consumption-page-heading,
@@ -7398,10 +7600,21 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
 .consumption-card-heading h3 { font-size: var(--spd-font-size-base); }
 .consumption-card-heading small { color: var(--spd-p-text-secondary); }
 
-.consumption-saas-page > .hospital-catalog-panel:is(.consumption-entry-card, .consumption-history-card),
-.consumption-history-card :deep(.md-table-card),
-.consumption-history-card :deep(.md-table-wrap) {
+/* 科室消耗：登记区保持内容高度；消耗记录列表吃掉剩余高度，
+   让列表一直铺到内容区底部（不再停在内容高度、下方留白）。 */
+.consumption-saas-page {
+  display: flex !important;
+  flex-direction: column !important;
+  min-height: 0;
+}
+.consumption-saas-page > .hospital-catalog-panel.consumption-entry-card {
   flex: 0 0 auto !important;
+}
+.consumption-saas-page > .hospital-catalog-panel.consumption-history-card,
+.consumption-history-card :deep(.md-table-card),
+.consumption-history-card :deep(.md-table-wrap),
+.consumption-history-card :deep(.ulc-table-wrap) {
+  flex: 1 1 0 !important;
   min-height: 0 !important;
 }
 .consumption-saas-page > .hospital-catalog-panel.consumption-entry-card {
@@ -7439,6 +7652,27 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   height: 52px !important;
   padding-block: 4px !important;
 }
+/* 科室消耗：列表占满剩余高度，操作列保持与行一致的底色（不出现灰色块）。
+   斑马纹由 el-table 的 stripe 写在 --el-fill-color-lighter 上，
+   固定列又会 background: inherit 继承这份灰底，因此这里把操作列
+   与斑马纹行统一回白底，只保留边框和 hover 高亮。 */
+.consumption-history-card :deep(.el-table__body tr.el-table__row--striped td.el-table__cell) {
+  background: var(--spd-p-bg) !important;
+}
+.consumption-history-card :deep(.el-table__body td.el-table-fixed-column--right) {
+  background: var(--spd-p-bg) !important;
+}
+/* 操作列左缘的灰色来自 Element Plus 固定列的 10px 内阴影
+   （td.is-first-column::before 的 inset box-shadow），
+   不是单元格底色。这里去掉阴影，只保留列边框。 */
+.consumption-history-card :deep(.el-table td.el-table-fixed-column--right.is-first-column::before),
+.consumption-history-card :deep(.el-table th.el-table-fixed-column--right.is-first-column::before) {
+  box-shadow: none !important;
+}
+.consumption-history-card :deep(.el-table__body tr:hover > td.el-table__cell),
+.consumption-history-card :deep(.el-table__body tr:hover > td.el-table-fixed-column--right) {
+  background: var(--ulc-row-hover, var(--spd-p-primary-bg)) !important;
+}
 @media (max-width: 520px) {
   .consumption-saas-page .consumption-form-grid :deep(.spd-filter-bar__fields) {
     grid-template-columns: minmax(0, 1fr);
@@ -7446,4 +7680,55 @@ ref="ocReplenishmentAnalysisColSettingsPopRef"
   .consumption-form-grid :is(.oc-unique-code, .consumption-filter-actions) { grid-column: 1 / -1; }
 }
 
+
+/* ===== 科室消耗标准化（追加覆盖）：白底单边框、登记区与记录区拆清 ===== */
+.consumption-saas-page .consumption-form-grid {
+  background: var(--spd-p-bg, #fff) !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 12px 16px !important;
+}
+.consumption-saas-page .consumption-form-grid :deep(.spd-filter-bar__actions) { display: flex !important; }
+.consumption-saas-page .consumption-form-grid .el-select {
+  border: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding: 0 !important;
+}
+.consumption-saas-page .consumption-form-grid .el-select__wrapper {
+  background: var(--spd-p-bg, #fff) !important;
+}
+.consumption-saas-page .consumption-form-grid input {
+  background: var(--spd-p-bg, #fff) !important;
+}
+.consumption-saas-page .consumption-resolved {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--spd-p-bg, #fff) !important;
+}
+.consumption-saas-page .consumption-entry-card > .consumption-card-heading {
+  border-bottom: 0 !important;
+  padding: 12px 16px 0 !important;
+}
+.consumption-filter-actions { display: none !important; }
+
+/* ===== 召回与隔离标准化（仅召回页/弹窗） ===== */
+.recall-isolation-page .settlement-query { padding: 0 !important; background: transparent !important; }
+.recall-isolation-page :deep(.el-table__body tr) { cursor: pointer; }
+.recall-inline-error { margin: 12px 0 0; padding: 10px 12px; border: 1px solid var(--spd-p-danger-border); border-radius: 6px; background: var(--spd-p-danger-bg); color: var(--spd-p-danger-strong); font-size: var(--spd-font-size-sm); }
+.recall-detail-sections { display: grid; }
+.recall-detail-section { padding: 16px 18px; background: var(--spd-p-bg-subtle, #f5f7fa); }
+.recall-detail-section + .recall-detail-section { border-top: 1px solid var(--spd-p-border, #dcdfe6); }
+.recall-detail-section-title { margin: 0 0 12px; font-size: var(--spd-font-size-base); font-weight: 700; color: var(--spd-p-text-heading); }
+.recall-detail-cards { gap: 12px 16px; }
+.recall-detail-cards > div { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--spd-p-border-subtle); border-radius: 6px; background: var(--spd-p-bg, #fff); }
+.recall-detail-cards dt { color: var(--spd-p-text-secondary); font-size: var(--spd-font-size-sm); font-weight: 600; }
+.recall-detail-cards dd { margin: 0; overflow-wrap: anywhere; }
+.recall-detail-cards dd small { display: block; color: var(--spd-p-text-muted); font-size: var(--spd-font-size-sm); margin-top: 2px; }
+.recall-detail-wide { grid-column: 1 / -1; }
+.recall-mono { font-family: var(--spd-font-family-mono); }
+.recall-strong { font-weight: 700; font-variant-numeric: tabular-nums; }
+@media (max-width: 700px) { .recall-detail-cards { grid-template-columns: 1fr; } }
 </style>

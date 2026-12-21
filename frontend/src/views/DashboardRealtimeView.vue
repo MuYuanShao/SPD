@@ -15,12 +15,15 @@ import { computed, onActivated, onDeactivated, onBeforeUnmount, onMounted, ref, 
 import {
   AlertCircle, ArrowRight, BarChart3, Bell, Box, ChevronLeft, ChevronRight, ClipboardCheck,
   ClipboardList, Database, FileCheck2, Grid2X2, Layers, ListChecks, PackageCheck, Pause, Play,
-  QrCode, RefreshCw, ScanLine, ShieldAlert, ShoppingCart, Truck, UserRound, WalletCards
+  QrCode, ScanLine, ShieldAlert, ShoppingCart, Truck, UserRound, WalletCards
 } from '@lucide/vue'
+import { useRouter } from 'vue-router'
 import { fetchDashboard, type DashboardData } from '../api/dashboard'
 import { publishSystemNotice } from '../api/systemNotices'
 import { useAuthStore } from '../stores/auth'
 import { formatBusinessText, formatStatusText } from '../utils/chineseDisplay'
+import BaseModal from '../components/common/BaseModal.vue'
+import SpdButton from '../components/common/SpdButton.vue'
 import StatusMessage from '../components/common/StatusMessage.vue'
 import type { TodoItem } from '../components/business/TodoList.vue'
 import TrendChart from '../components/business/TrendChart.vue'
@@ -33,6 +36,7 @@ import { featureRouteTarget } from '../config/featureCatalog'
  * 数据：两个接口一次刷新、一个时间戳
  * ========================================================= */
 const authStore = useAuthStore()
+const router = useRouter()
 const { auth, groups } = useLayoutNavigation()
 const {
   error: homeError, refresh: refreshHome,
@@ -182,6 +186,8 @@ const visibleProcessRows = computed(() => processRows
   .map(row => ({ ...row, steps: row.steps.filter(step => authStore.canAccessMenu(step.to.split('/').pop() ?? '')) }))
   .filter(row => row.steps.length > 0))
 
+const processOpen = ref(false)
+
 /* =========================================================
  * 常用功能（保持原有本地偏好逻辑）
  * ========================================================= */
@@ -294,6 +300,18 @@ const deptTop = computed(() => (data.value.departments ?? []).slice(0, 5))
 const deptMax = computed(() => Math.max(1, ...deptTop.value.map(item => Number(item.amount) || 0)))
 const deptTotal = computed(() => deptTop.value.reduce((sum, item) => sum + (Number(item.amount) || 0), 0))
 
+function openTodoList() {
+  const routes = ['purchase-management', 'receiving-acceptance', 'department-requisition']
+    .map(code => featureRouteTarget(code))
+    .filter(path => authStore.canAccessMenu(path.split('/').pop() ?? ''))
+  const target = routes[0] ?? featureRouteTarget('purchase-management')
+  void router.push({ path: target, query: { todo: 'all' } })
+}
+
+function openDepartments() {
+  void router.push({ path: featureRouteTarget('department-consumption'), query: { scope: 'all' } })
+}
+
 /* =========================================================
  * 图表高度跟随视口：canvas 无法用 CSS clamp，只能按窗口宽度换算
  * ========================================================= */
@@ -312,12 +330,11 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
     <!-- 头部：标题 + 单一时间 + 单一刷新 -->
     <header class="wb-head">
       <div class="wb-head-main">
-        <h1>工作台</h1>
-        <p class="wb-meta">
-          <span class="live-dot" aria-hidden="true"></span>
+        <div class="wb-head-copy">
+          <strong class="wb-head-label">工作台</strong>
           <span>数据截至 <b class="wb-num">{{ updatedAt || '—' }}</b> · 口径：低库存按「定数安全量」，耗用按「已确认结算」</span>
           <span v-if="loading" class="wb-loading">正在刷新…</span>
-        </p>
+        </div>
       </div>
       <div class="wb-head-actions">
         <div class="wb-notice-ticker" aria-label="系统公告轮播">
@@ -335,9 +352,6 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
             </button>
           </template>
         </div>
-        <SpdButton label="刷新数据" tone="primary" :loading="loading" @click="refreshAll">
-          <template #icon><RefreshCw :size="14" :class="{ 'wb-spin': loading }" /></template>
-        </SpdButton>
       </div>
     </header>
 
@@ -349,7 +363,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
         <section class="wb-card">
           <div class="wb-card-body wb-profile">
             <span class="wb-avatar"><UserRound :size="18" /></span>
-            <div>
+            <div class="wb-profile-copy">
               <strong>{{ auth.currentUser?.realName || auth.username }}</strong>
               <span>医用耗材精益管理平台</span>
             </div>
@@ -376,7 +390,6 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
               <span class="wb-pill"><ListChecks :size="13" /></span>
               <h2>待办事项</h2><p>{{ todoTotal }} 项</p>
             </div>
-            <span class="wb-link">全部</span>
           </header>
           <div class="wb-card-body">
             <ul v-if="todos.length" class="wb-rail-todos">
@@ -390,7 +403,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
             <p v-else class="wb-empty">暂无待办事项</p>
             <div class="wb-rail-foot">
               <span>共 {{ todoTotal }} 项待处理</span>
-              <span class="wb-link">查看全部 →</span>
+              <button class="wb-link" type="button" @click="openTodoList">查看全部 →</button>
             </div>
           </div>
         </section>
@@ -431,7 +444,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
               <h2>核心业务链路</h2>
               <p>{{ visibleProcessRows.length }} 条链路 · {{ visibleProcessRows.reduce((s, r) => s + r.steps.length, 0) }} 个节点</p>
             </div>
-            <span class="wb-link">查看全部流程</span>
+            <button class="wb-link" type="button" @click="processOpen = true">查看全部流程</button>
           </header>
           <div class="wb-card-body wb-card-body--flush">
             <div v-if="visibleProcessRows.length" class="wb-ribbon">
@@ -536,7 +549,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
                 <span class="wb-pill" data-tone="info">科</span>
                 <h2>科室耗材成本 TOP 5</h2><p>本月 · 万元</p>
               </div>
-              <span class="wb-link">全部科室</span>
+              <button class="wb-link" type="button" @click="openDepartments">全部科室</button>
             </header>
             <div class="wb-card-body">
               <ul v-if="deptTop.length" class="wb-dept-list">
@@ -550,7 +563,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
               <p v-else class="wb-empty">暂无科室消耗数据</p>
               <div v-if="deptTop.length" class="wb-dept-foot">
                 <span>合计 <b class="wb-num">{{ formatMoney(deptTotal) }}</b> 元</span>
-                <span class="wb-link">查看全部科室 →</span>
+                <button class="wb-link" type="button" @click="openDepartments">查看全部科室 →</button>
               </div>
             </div>
           </section>
@@ -558,20 +571,36 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
       </div>
     </div>
 
-    <!-- 详情 -->
-    <el-dialog :model-value="Boolean(detail)" :title="detail?.title" class="tight" width="min(560px, 92vw)" @close="detail = undefined">
-      <p style="white-space: pre-wrap; overflow-wrap: anywhere">{{ detail?.content }}</p>
-      <template #footer><SpdButton label="知道了" tone="primary" @click="detail = undefined" /></template>
-    </el-dialog>
+    <BaseModal
+      :open="Boolean(detail)"
+      :title="detail?.title || '待办详情'"
+      width="560px"
+      @close="detail = undefined"
+    >
+      <template #body>
+        <p class="wb-modal-text">{{ detail?.content }}</p>
+      </template>
+      <template #footer>
+        <SpdButton label="知道了" tone="primary" @click="detail = undefined" />
+      </template>
+    </BaseModal>
 
-    <el-dialog v-model="noticeOpen" title="系统公告" width="min(560px, 92vw)">
-      <StatusMessage :message="noticeFeedback" tone="success" role="status" />
-      <article v-if="currentNotice">
-        <h2 class="wb-notice-heading">{{ currentNotice.title }}</h2>
-        <p class="wb-notice-date">{{ currentNotice.date }}</p>
-        <p class="wb-notice-content">{{ currentNotice.content }}</p>
-      </article>
-      <el-empty v-else description="暂无公告" :image-size="48" />
+    <BaseModal
+      :open="noticeOpen"
+      title="系统公告"
+      subtitle="院内通知"
+      width="560px"
+      @close="noticeOpen = false"
+    >
+      <template #body>
+        <StatusMessage :message="noticeFeedback" tone="success" role="status" />
+        <article v-if="currentNotice" class="wb-notice-article">
+          <h2 class="wb-notice-heading">{{ currentNotice.title }}</h2>
+          <p class="wb-notice-date">{{ currentNotice.date }}</p>
+          <p class="wb-notice-content">{{ currentNotice.content }}</p>
+        </article>
+        <p v-else class="wb-modal-empty">暂无公告</p>
+      </template>
       <template #footer>
         <div class="wb-notice-footer">
           <div v-if="notices.length > 1" class="wb-notice-navigation">
@@ -585,100 +614,126 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
           </div>
         </div>
       </template>
-    </el-dialog>
+    </BaseModal>
 
-    <!-- 公告编辑 -->
-    <el-dialog
-      v-model="noticeEditorOpen" title="新增系统公告" width="min(560px, 92vw)"
-      :show-close="!noticeSaving" :close-on-press-escape="!noticeSaving" :close-on-click-modal="!noticeSaving"
+    <BaseModal
+      :open="noticeEditorOpen"
+      title="新增系统公告"
+      subtitle="院内通知"
+      width="560px"
+      :show-close="!noticeSaving"
+      :close-on-overlay="!noticeSaving"
+      @close="noticeEditorOpen = false"
     >
-      <form @submit.prevent="submitNotice">
-        <label for="system-notice-title">公告标题</label>
-        <el-input id="system-notice-title" v-model="noticeTitle" maxlength="120" show-word-limit :disabled="noticeSaving" />
-        <label for="system-notice-content">公告正文</label>
-        <el-input
-          id="system-notice-content" v-model="noticeContent" type="textarea" :rows="6"
-          maxlength="5000" show-word-limit :disabled="noticeSaving"
-        />
-        <StatusMessage :message="noticeError" tone="error" role="alert" />
-      </form>
+      <template #body>
+        <form class="wb-modal-form" @submit.prevent="submitNotice">
+          <label for="system-notice-title">公告标题</label>
+          <el-input id="system-notice-title" v-model="noticeTitle" maxlength="120" show-word-limit :disabled="noticeSaving" />
+          <label for="system-notice-content">公告正文</label>
+          <el-input
+            id="system-notice-content" v-model="noticeContent" type="textarea" :rows="6"
+            maxlength="5000" show-word-limit :disabled="noticeSaving"
+          />
+          <StatusMessage :message="noticeError" tone="error" role="alert" />
+        </form>
+      </template>
       <template #footer>
         <SpdButton label="取消" tone="neutral" :disabled="noticeSaving" @click="noticeEditorOpen = false" />
         <SpdButton label="发布公告" tone="primary" :loading="noticeSaving" @click="submitNotice" />
       </template>
-    </el-dialog>
+    </BaseModal>
 
-    <!-- 常用功能设置 -->
-    <el-dialog v-model="configuring" title="选择常用功能" class="large" width="min(1280px, 96vw)">
-      <div class="wb-shortcut-options">
-        <label v-for="item in availablePages" :key="item.code" class="wb-shortcut-option">
-          <input v-model="selectedCodes" type="checkbox" :value="item.code" />
-          <span>{{ item.title }}</span>
-        </label>
-      </div>
+    <BaseModal
+      :open="configuring"
+      title="选择常用功能"
+      subtitle="按角色推荐"
+      width="1280px"
+      body-max-height="min(72vh, calc(100vh - 240px))"
+      @close="configuring = false"
+    >
+      <template #body>
+        <div class="wb-shortcut-options">
+          <label v-for="item in availablePages" :key="item.code" class="wb-shortcut-option">
+            <input v-model="selectedCodes" type="checkbox" :value="item.code" />
+            <span>{{ item.title }}</span>
+          </label>
+        </div>
+      </template>
       <template #footer>
         <SpdButton label="取消" tone="neutral" @click="configuring = false" />
         <SpdButton label="完成" @click="configuring = false" />
       </template>
-    </el-dialog>
+    </BaseModal>
+
+    <BaseModal
+      :open="processOpen"
+      title="核心业务链路"
+      subtitle="全链路节点"
+      width="1080px"
+      @close="processOpen = false"
+    >
+      <template #body>
+        <div v-if="visibleProcessRows.length" class="wb-process-list">
+          <section v-for="row in visibleProcessRows" :key="row.key" class="wb-process-row">
+            <h3>{{ row.label }}</h3>
+            <div class="wb-process-steps">
+              <template v-for="(step, i) in row.steps" :key="step.label">
+                <RouterLink :to="step.to">{{ step.label }}</RouterLink>
+                <span v-if="i < row.steps.length - 1" aria-hidden="true">›</span>
+              </template>
+            </div>
+          </section>
+        </div>
+        <p v-else class="wb-modal-empty">当前账号暂无可见的业务链路</p>
+      </template>
+      <template #footer>
+        <SpdButton label="关闭" tone="primary" @click="processOpen = false" />
+      </template>
+    </BaseModal>
   </div>
 </template>
 
 
 <style scoped>
-/* =========================================================
- * 工作台 · 左侧栏控制台
- *   左：入口与上下文（身份 / 常用功能 / 待关注 / 公告），sticky
- *   右：决策数据（指标 / 链路 / 趋势 / 队列 / 科室）
- * 约束：限宽 1840 居中；间距 8/10/12 三档；卡片统一 44px 头部
- * ========================================================= */
+/* 样式优化：保持原布局与信息顺序，只统一视觉语言。 */
 .wb {
   /* 流式：左右留白随视口在 12–34px 间变化，内容始终占 96% 以上 */
   --wb-gut: clamp(12px, 1.6vw, 34px);
   width: calc(100% - var(--wb-gut) * 2);
   max-width: 2320px;
   margin-inline: auto;
-  padding: 14px 0 24px;
+  padding: 10px 0 18px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
 /* ---------- 头部 ---------- */
 .wb-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 14px;
+  min-height: 34px;
   padding: 2px 2px 0;
 }
-.wb-head h1 {
-  margin: 0;
-  font-size: clamp(19px, 0.55vw + 10px, 23px);
-  font-weight: 700;
-  letter-spacing: -0.2px;
-  line-height: 1.3;
-  color: var(--spd-p-text-strong);
-}
-.wb-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 6px 0 0;
-  font-size: 12px;
-  line-height: 1.6;
+.wb-head-main { display: flex; align-items: center; min-width: 0; }
+.wb-head-copy {
+  display: inline-flex; align-items: center; gap: 8px;
+  min-height: 30px; padding: 0 11px; border-radius: 7px;
+  border: 1px solid var(--spd-p-border-subtle);
+  background: var(--spd-p-bg-subtle);
   color: var(--spd-p-text-muted);
+  font-size: 11.5px; line-height: 1.4;
+}
+.wb-head-label {
+  flex: 0 0 auto; padding-right: 8px;
+  border-right: 1px solid var(--spd-p-border);
+  font-size: 13px; font-weight: 700; color: var(--spd-p-text-strong);
 }
 .wb-meta b { color: var(--spd-p-text-secondary); font-weight: 600; }
 .wb-num { font-variant-numeric: tabular-nums; }
-.live-dot {
-  width: 6px; height: 6px; border-radius: 50%;
-  background: var(--spd-p-success);
-  box-shadow: 0 0 0 3px var(--spd-p-success-bg);
-  flex: 0 0 auto;
-}
 .wb-loading { color: var(--spd-p-primary-text); }
 .wb-head-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; padding-top: 2px; }
 .wb-notice-ticker, .wb-notice-entry, .wb-notice-navigation, .wb-notice-dialog-actions {
@@ -711,15 +766,26 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
 .wb-notice-title {
   flex-shrink: 1;
   padding-left: 8px;
-  border-left: 1px solid var(--spd-border-subtle);
   max-width: 14em;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .wb-notice-index { white-space: nowrap; }
+.wb-notice-article { margin: 0; }
 .wb-notice-heading { margin: 0 0 4px; font-size: var(--spd-font-size-lg); }
 .wb-notice-date { color: var(--spd-text-secondary); }
 .wb-notice-content { white-space: pre-wrap; overflow-wrap: anywhere; }
+.wb-modal-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wb-modal-empty { margin: 0; padding: 24px 0; text-align: center; color: var(--spd-p-text-muted); font-size: 12.5px; }
+.wb-modal-form { display: flex; flex-direction: column; gap: 8px; }
+.wb-modal-form label { font-size: 12px; color: var(--spd-p-text-secondary); }
+.wb-process-list { display: flex; flex-direction: column; gap: 12px; }
+.wb-process-row { padding: 10px 12px; border: 1px solid var(--spd-p-border-subtle); border-radius: 8px; background: var(--spd-p-bg-subtle); }
+.wb-process-row h3 { margin: 0 0 8px; font-size: 13px; color: var(--spd-p-text-strong); }
+.wb-process-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; font-size: 12px; }
+.wb-process-steps a { color: var(--spd-p-primary-text); text-decoration: none; }
+.wb-process-steps a:hover { text-decoration: underline; }
+.wb-process-steps span { color: var(--spd-p-border-strong); }
 .wb-notice-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
 .wb-notice-dialog-actions { margin-left: auto; }
 @media (max-width: 900px) {
@@ -738,9 +804,6 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
 }
 .wb-btn:hover { border-color: var(--spd-p-primary); color: var(--spd-p-primary-text); }
 .wb-btn:focus-visible { outline: 2px solid var(--spd-p-primary); outline-offset: 2px; }
-
-.wb-spin { animation: wb-spin 0.9s linear infinite; }
-@keyframes wb-spin { to { transform: rotate(360deg); } }
 
 .wb-banner-error {
   margin: 0; padding: 8px 12px; border-radius: 8px; font-size: 12.5px;
@@ -771,12 +834,13 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
   display: flex; flex-direction: column; min-width: 0;
   background: var(--spd-p-bg);
   border: 1px solid var(--spd-p-border-subtle);
-  border-radius: 10px;
-  box-shadow: var(--spd-p-shadow-1, 0 1px 2px rgba(16, 24, 32, 0.05));
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgba(16, 24, 32, 0.04);
 }
 .wb-card-head {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  min-height: 44px; padding: 0 14px;
+  min-height: 40px; padding: 0 12px;
+  background: var(--spd-p-bg-subtle);
   border-bottom: 1px solid var(--spd-p-border-subtle);
   flex: 0 0 auto;
 }
@@ -790,16 +854,17 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
 }
 .wb-pill {
   display: inline-flex; align-items: center; justify-content: center;
-  min-width: 22px; height: 22px; padding: 0 6px; border-radius: 6px;
+  min-width: 22px; height: 22px; padding: 0 6px; border-radius: 5px;
   font-size: 11px; font-weight: 700; line-height: 1;
   color: var(--spd-p-primary-text); background: var(--spd-p-primary-bg);
+  border: 1px solid transparent;
   flex: 0 0 auto;
 }
-.wb-pill[data-tone='success'] { color: var(--spd-p-success-text); background: var(--spd-p-success-bg); }
-.wb-pill[data-tone='warn'] { color: var(--spd-p-warning-text); background: var(--spd-p-warning-bg); }
-.wb-pill[data-tone='info'] { color: var(--spd-p-info-text); background: var(--spd-p-info-bg); }
-.wb-card-body { flex: 1; min-width: 0; padding: clamp(10px, 0.8vw, 16px) clamp(12px, 0.9vw, 18px); display: flex; flex-direction: column; }
-.wb-card-body--flush { padding: 10px 14px 12px; }
+.wb-pill[data-tone='success'] { color: var(--spd-p-success-text); background: var(--spd-p-success-bg); border-color: var(--spd-p-success-border); }
+.wb-pill[data-tone='warn'] { color: var(--spd-p-warning-text); background: var(--spd-p-warning-bg); border-color: var(--spd-p-warning-border); }
+.wb-pill[data-tone='info'] { color: var(--spd-p-info-text); background: var(--spd-p-info-bg); border-color: var(--spd-p-info-border); }
+.wb-card-body { flex: 1; min-width: 0; padding: 10px 12px; display: flex; flex-direction: column; }
+.wb-card-body--flush { padding: 9px 12px 10px; }
 
 .wb-link {
   padding: 0; border: none; background: none; font-size: 12px; font-family: inherit;
@@ -808,15 +873,29 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
 .wb-link:hover { text-decoration: underline; }
 
 /* ---------- 左栏：身份 / 常用功能 ---------- */
-.wb-profile { display: flex; align-items: center; gap: 10px; padding: 14px 14px 12px; }
+.wb-profile {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+}
 .wb-avatar {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 34px; height: 34px; border-radius: 50%;
+  position: relative;
+  display: block;
+  width: 34px; height: 34px; border-radius: 9px;
   color: var(--spd-p-primary-text); background: var(--spd-p-primary-bg);
   flex: 0 0 auto;
 }
-.wb-profile strong { display: block; font-size: 13px; line-height: 1.4; color: var(--spd-p-text-strong); }
-.wb-profile span { display: block; font-size: 11px; line-height: 1.4; color: var(--spd-p-text-muted); }
+.wb-avatar > svg {
+  position: absolute;
+  top: 50%; left: 50%;
+  display: block;
+  transform: translate(-50%, -50%);
+}
+.wb-profile-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.wb-profile strong { display: block; font-size: 12.5px; line-height: 1.3; color: var(--spd-p-text-strong); }
+.wb-profile span { display: block; font-size: 10.5px; line-height: 1.3; color: var(--spd-p-text-muted); }
 .wb-shortcut-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .wb-shortcut-list a {
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
@@ -838,7 +917,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
 .wb-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .wb-chip {
   display: inline-flex; align-items: center; gap: 6px;
-  height: 24px; padding: 0 9px; border-radius: 999px;
+  height: 24px; padding: 0 8px; border-radius: 5px;
   font-size: 11.5px; line-height: 1; white-space: nowrap;
   color: var(--spd-p-text-secondary);
   background: var(--spd-p-bg-subtle);
@@ -856,44 +935,39 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
 /* ---------- 指标条 ---------- */
 .wb-metrics {
   display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
-  background: var(--spd-p-bg);
+  background: var(--spd-p-bg-subtle);
   border: 1px solid var(--spd-p-border-subtle);
-  border-radius: 10px;
-  box-shadow: var(--spd-p-shadow-1, 0 1px 2px rgba(16, 24, 32, 0.05));
+  border-radius: 8px;
   overflow: hidden;
 }
 .wb-metric {
   position: relative; display: flex; flex-direction: column; justify-content: center; gap: 3px;
-  min-height: 84px; padding: 12px clamp(14px, 1vw, 20px);
+  min-height: 78px; padding: 9px clamp(12px, 0.8vw, 18px);
   border-left: 1px solid var(--spd-p-border-subtle);
 }
 .wb-metric:first-child { border-left: none; }
-.wb-metric-label { font-size: 12px; line-height: 1.4; color: var(--spd-p-text-muted); }
+.wb-metric-label { font-size: 11.5px; line-height: 1.3; color: var(--spd-p-text-muted); }
 .wb-metric-value {
   display: flex; align-items: baseline; gap: 4px;
-  font-size: clamp(22px, 1.5vw, 34px);
-  font-weight: 700; line-height: 1.15; letter-spacing: -0.6px;
+  font-size: clamp(20px, 1.25vw, 28px);
+  font-weight: 700; line-height: 1.15; letter-spacing: -0.3px;
   font-variant-numeric: tabular-nums;
   color: var(--spd-p-text-strong);
 }
 .wb-metric-value em { font-size: 11px; font-style: normal; font-weight: 500; color: var(--spd-p-text-muted); }
-.wb-metric-sub { font-size: 11px; line-height: 1.4; color: var(--spd-p-text-muted); }
+.wb-metric-sub { font-size: 10.5px; line-height: 1.3; color: var(--spd-p-text-muted); }
 .wb-metric.is-warn { background: var(--spd-p-warning-bg); }
-.wb-metric.is-warn::before {
-  content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
-  background: var(--spd-p-warning);
-}
 .wb-metric.is-warn .wb-metric-value,
 .wb-metric.is-warn .wb-metric-sub { color: var(--spd-p-warning-text); }
 
 /* ---------- 链路 ribbon ---------- */
-.wb-ribbon { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 12px 16px; }
-.wb-ribbon-item { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.wb-ribbon-item > b { flex: 0 0 auto; font-size: 12px; font-weight: 600; color: var(--spd-p-text-secondary); white-space: nowrap; }
-.wb-ribbon-nodes { display: flex; align-items: center; gap: 5px; overflow: hidden; min-width: 0; }
+.wb-ribbon { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 8px 12px; }
+.wb-ribbon-item { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.wb-ribbon-item > b { flex: 0 0 auto; font-size: 11.5px; font-weight: 600; color: var(--spd-p-text-secondary); white-space: nowrap; }
+.wb-ribbon-nodes { display: flex; align-items: center; gap: 4px; overflow: hidden; min-width: 0; }
 .wb-ribbon-nodes a {
-  font-size: 11.5px; color: var(--spd-p-text-muted); white-space: nowrap;
-  text-decoration: none; padding: 3px 6px; border-radius: 5px;
+  font-size: 11px; color: var(--spd-p-text-muted); white-space: nowrap;
+  text-decoration: none; padding: 2px 5px; border-radius: 4px;
   transition: color 0.15s ease, background 0.15s ease;
 }
 .wb-ribbon-nodes a:hover { color: var(--spd-p-primary-text); background: var(--spd-p-primary-bg); }
@@ -931,11 +1005,11 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
 .wb-empty-block p { margin: 0; max-width: 260px; font-size: 11.5px; line-height: 1.65; }
 
 /* ---------- 异常 ---------- */
-.wb-alert-list { flex: 1; display: flex; flex-direction: column; justify-content: space-between; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.wb-alert-list { flex: 1; display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 0; list-style: none; }
 .wb-alert-list li {
-  display: grid; grid-template-columns: 56px minmax(0, 1fr) auto auto;
-  align-items: center; gap: 10px; padding: 8px 11px;
-  border-radius: 8px;
+  display: grid; grid-template-columns: 52px minmax(0, 1fr) auto auto;
+  align-items: center; gap: 8px; padding: 6px 9px;
+  border-radius: 6px;
   background: var(--spd-p-warning-bg);
   border: 1px solid var(--spd-p-warning-border);
 }
@@ -948,19 +1022,19 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
 
 /* ---------- 科室 TOP5 ---------- */
 .wb-dept-list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
-.wb-dept-list li { display: flex; align-items: center; gap: 10px; padding: 5px 0; font-size: 12px; }
-.wb-dept-rank { flex: 0 0 20px; color: var(--spd-p-text-muted); font-variant-numeric: tabular-nums; }
+.wb-dept-list li { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: 11.5px; }
+.wb-dept-rank { flex: 0 0 18px; color: var(--spd-p-text-muted); font-variant-numeric: tabular-nums; }
 .wb-dept-name {
-  flex: 0 0 96px; color: var(--spd-p-text-secondary);
+  flex: 0 0 86px; color: var(--spd-p-text-secondary);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.wb-dept-track { flex: 1; height: 8px; border-radius: 4px; background: var(--spd-p-bg-subtle); overflow: hidden; }
+.wb-dept-track { flex: 1; height: 6px; border-radius: 3px; background: var(--spd-p-bg-subtle); overflow: hidden; }
 .wb-dept-track i {
-  display: block; height: 100%; border-radius: 4px;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--spd-p-primary) 45%, #fff), var(--spd-p-primary));
+  display: block; height: 100%; border-radius: 3px;
+  background: var(--spd-p-primary);
   transition: width 0.6s ease;
 }
-.wb-dept-amount { flex: 0 0 88px; text-align: right; font-weight: 600; color: var(--spd-p-text); font-variant-numeric: tabular-nums; }
+.wb-dept-amount { flex: 0 0 78px; text-align: right; font-size: 11.5px; font-weight: 600; color: var(--spd-p-text); font-variant-numeric: tabular-nums; }
 
 /* ---------- 待办：对齐全局 .fli-todo ---------- */
 .wb-card :deep(.fli-todos) { display: flex; flex-direction: column; gap: 6px; }
@@ -1003,8 +1077,8 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
   color: var(--spd-p-info-text); background: var(--spd-p-info-bg);
   border: 1px solid var(--spd-p-info-border);
 }
-.wb-rail-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; font-size: 11px; color: var(--spd-p-text-muted); }
-.wb-dept-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--spd-p-border-subtle); font-size: 11.5px; color: var(--spd-p-text-muted); }
+.wb-rail-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; font-size: 10.5px; color: var(--spd-p-text-muted); }
+.wb-dept-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--spd-p-border-subtle); font-size: 11px; color: var(--spd-p-text-muted); }
 .wb-dept-foot b { color: var(--spd-p-text-strong); font-weight: 600; }
 
 /* ---------- 响应式 ---------- */
@@ -1023,7 +1097,6 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .wb-spin { animation: none; }
   .wb-shortcut-list a, .wb-btn, .wb-dept-track i { transition: none; }
 }
 </style>

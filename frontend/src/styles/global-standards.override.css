@@ -531,7 +531,6 @@
  *   + 各业务模块自绘头（见下方追加段落）
  * ============================================================================= */
 .modal-heading,
-.approval-create-head,
 .foundation-modal-head,
 .warehouse-modal-head,
 .manufacturer-modal-head,
@@ -546,9 +545,18 @@
   box-shadow: none !important;
 }
 
+/* 待审批目录弹窗头：统一白色扁平背景，不使用渐变 / 主色竖条装饰。
+   该类目前只由待审批目录相关弹窗使用（现已迁移到 BaseModal）。 */
+.approval-create-head {
+  position: relative;
+  background: var(--spd-p-bg, #fff) !important;
+  color: var(--spd-p-text-strong, #101820) !important;
+  border-bottom: 1px solid var(--spd-p-border, #d5e0e5) !important;
+  box-shadow: none !important;
+}
+
 /* 左侧 3px 主色竖条 */
 .modal-heading::after,
-.approval-create-head::after,
 .foundation-modal-head::after,
 .warehouse-modal-head::after,
 .manufacturer-modal-head::after,

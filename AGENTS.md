@@ -119,6 +119,8 @@ This is an operational hospital system. Prefer dense, scannable, work-focused UI
 
 Do not add large top overview/stat cards to business pages unless the user explicitly asks for them. Existing product direction is to remove top overview sections.
 
+Form controls: date pickers must use Element Plus `el-date-picker` (Chinese locale, `value-format` matching the API contract) and dropdowns must use `el-select` + `el-option`. Native `<input type="date|datetime-local|month|time">`, native `<select>`/`<option>`, third-party picker libraries, and hand-rolled dropdowns are forbidden for these controls. Master data is the reference module; other modules still contain native controls and should be migrated when touched.
+
 ## Appearance Switching
 
 Visual appearance is switched globally from the top-bar theme switcher, never by URL or by a separate page file.

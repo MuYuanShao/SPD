@@ -558,9 +558,10 @@ a.el-link {
   background: var(--spd-bg-hover) !important;
 }
 
-/* 内容区：设计稿指定的整体渐变背景 */
+/* 内容区：统一白色背景（与标准页一致，不使用渐变） */
 .spd-content {
-  background: var(--spd-bg-page-gradient) !important;
+  background: var(--spd-p-bg) !important;
+  background-image: none !important;
 }
 
 .spd-content-inner {

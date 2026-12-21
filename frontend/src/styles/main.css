@@ -135,6 +135,8 @@
    必须排在 global-standards.override.css 之后，才能覆盖它对
    .ulc-actions 的 `flex-wrap: nowrap` 通用规则（供应链操作列必须允许换行）。 */
 @import "./supply-chain/supply-chain.standard.css";
+/* 列表行内操作按钮 padding 统一：必须在所有页面/主题规则之后导入。 */
+@import "./components/list-row-actions.css";
 @import "./theme/night-black.css";
 @import "./theme/calm-paper.css";
 

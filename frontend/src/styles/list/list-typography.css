@@ -1,0 +1,292 @@
+/* =====================================================================
+ * 列表文字统一标准（List Typography Standard · 唯一出处）
+ * ---------------------------------------------------------------------
+ * 产品要求：
+ *   「列表里的大小和加粗都要一致，使观感统一。」
+ *
+ * 适用范围（列表类文字）：
+ *   1. el-table 表头 / 数据单元格（含单元格内文本）
+ *   2. 原生 <table> 列表（master-table / spd-modal-table / 各类业务表）
+ *   3. 自定义列表行、卡片内条目（审批队列、已选清单、工作台列表等）
+ *   4. 空状态、状态标签 / 徽标、序号、分页、表格辅助文字
+ *   5. 行内操作按钮文字（表格操作列里的查看 / 编辑 / 删除等）
+ *
+ * 统一标准：
+ *   - 字号：--spd-font-size-base（小 14 / 中 16 / 大 18px）
+ *   - 字重：--spd-font-weight-normal（400，复用现有常规字重令牌）
+ *
+ * 不适用范围（保持原样）：
+ *   页面标题、区块标题、弹窗标题、表单标签、独立按钮、导航、
+ *   登录页、运营驾驶舱大屏展示文字。
+ *
+ * 为什么用 !important：
+ *   列表文字分散在 50+ 个样式文件与 30+ 个页面的 scoped style 里，
+ *   大量规则带 !important（如表头 700 / 主字段 800）。
+ *   本文件在 main.css 中最后引入，用同值的 !important + 更高特指度收口，
+ *   保证实际计算样式真正生效，而不是「写了但被盖掉」。
+ *
+ * 只改字号与字重：颜色、背景、边框、间距、行高、业务行为一概不动。
+ * ===================================================================== */
+
+/* =====================================================================
+ * 1. 列表排版令牌
+ * ---------------------------------------------------------------------
+ * 字号直接复用全局基准令牌；字重复用 spd-theme.css 已有的
+ * --spd-font-weight-normal（400），不新增固定 px 值。
+ * ===================================================================== */
+:root {
+  --spd-list-font-size: var(--spd-font-size-base, 16px);
+  --spd-list-font-weight: var(--spd-font-weight-normal, 400);
+}
+
+/* =====================================================================
+ * 2. Element Plus 表格（el-table）
+ * ---------------------------------------------------------------------
+ * 表头与数据同档同重：不再用「表头 700、主字段 600/700」区分层级，
+ * 层级改由表头底色、字距、边框等既有视觉手段承担。
+ * 覆盖 th / td 本身、.cell 容器以及 .cell 内的文本元素。
+ * 排除 svg / .el-icon：图标尺寸不属于文字字重，不随本规则变化。
+ * ===================================================================== */
+.el-table th.el-table__cell,
+.el-table td.el-table__cell,
+.el-table th.el-table__cell .cell,
+.el-table td.el-table__cell .cell,
+.el-table th.el-table__cell .cell :is(span, strong, b, em, small, a, button, p, label, code, div),
+.el-table td.el-table__cell .cell :is(span, strong, b, em, small, a, button, p, label, code, div),
+.el-table__empty-text,
+.el-table__footer-wrapper :is(th, td),
+.el-table__footer-wrapper :is(th, td) :is(span, strong, b, em, small, div) {
+  font-size: var(--spd-list-font-size) !important;
+  font-weight: var(--spd-list-font-weight) !important;
+}
+
+/* =====================================================================
+ * 3. 原生 <table> 列表
+ * ---------------------------------------------------------------------
+ * 3a. 页面内容区里的所有表格（业务列表基本都是原生 table）；
+ * 3b. 弹窗 / 浮层里的表格（BaseModal 与 el-dialog 都会 Teleport 到 body，
+ *     不在 .spd-content-inner 内，因此按类名单独覆盖）；
+ * 3c. 已登记的列表表格类名（防止被更高特指度的页面规则盖掉）。
+ * ===================================================================== */
+.spd-content-inner table :is(th, td),
+.spd-content-inner table :is(th, td) :is(span, strong, b, em, small, a, button, p, label, code, div),
+.base-modal table :is(th, td),
+.base-modal table :is(th, td) :is(span, strong, b, em, small, a, button, p, label, code, div),
+.spd-modal-table :is(th, td),
+.spd-modal-table :is(th, td) :is(span, strong, b, em, small, a, button, p, label, code, div),
+.master-table :is(th, td),
+.master-table :is(th, td) :is(span, strong, b, em, small, a, button, p, label, code, div),
+.hospital-product-table :is(th, td),
+.hospital-product-table :is(th, td) :is(span, strong, b, em, small, a, button, p, label, code, div),
+.settlement-detail-table :is(th, td),
+.settlement-detail-table :is(th, td) :is(span, strong, b, em, small, a, button, p, label, code, div),
+.approval-wide-table :is(th, td),
+.approval-wide-table :is(th, td) :is(span, strong, b, em, small, a, button, p, label, code, div),
+.purchase-table :is(th, td),
+.purchase-table :is(th, td) :is(span, strong, b, em, small, a, button, p, label, code, div),
+.receiving-table :is(th, td),
+.receiving-table :is(th, td) :is(span, strong, b, em, small, a, button, p, label, code, div),
+.compact-table :is(th, td),
+.compact-table :is(th, td) :is(span, strong, b, em, small, a, button, p, label, code, div),
+.stocktaking-detail-table :is(th, td),
+.stocktaking-detail-table :is(th, td) :is(span, strong, b, em, small, a, button, p, label, code, div),
+.sys-table :is(th, td),
+.sys-table :is(th, td) :is(span, strong, b, em, small, a, button, p, label, code, div),
+.audit-diff-table :is(th, td),
+.audit-diff-table :is(th, td) :is(span, strong, b, em, small, a, button, p, label, code, div),
+.product-attachment-table :is(th, td),
+.product-attachment-table :is(th, td) :is(span, strong, b, em, small, a, button, p, label, code, div),
+.batch-approval-table :is(th, td),
+.batch-approval-table :is(th, td) :is(span, strong, b, em, small, a, button, p, label, code, div),
+.change-diff-table :is(th, td),
+.change-diff-table :is(th, td) :is(span, strong, b, em, small, a, button, p, label, code, div),
+.purchase-create-table :is(th, td),
+.purchase-create-table :is(th, td) :is(span, strong, b, em, small, a, button, p, label, code, div),
+.warehouse-product-table :is(th, td),
+.warehouse-product-table :is(th, td) :is(span, strong, b, em, small, a, button, p, label, code, div),
+.warehouse-location-table :is(th, td),
+.warehouse-location-table :is(th, td) :is(span, strong, b, em, small, a, button, p, label, code, div) {
+  font-size: var(--spd-list-font-size) !important;
+  font-weight: var(--spd-list-font-weight) !important;
+}
+
+/* =====================================================================
+ * 4. 统一列表（.spd-unified-list）内的自定义单元格
+ * ---------------------------------------------------------------------
+ * 这些类名承载列表里的主字段 / 次说明 / 编码 / 时间 / 数值 / 拼接文本，
+ * 历史上分别写成 700 / 500 / 400，现统一为 400 + 基准字号。
+ * ===================================================================== */
+.spd-unified-list :is(
+  .ulc-strong,
+  .ulc-sub,
+  .ulc-tag,
+  .ulc-time,
+  .ulc-number,
+  .ulc-mono,
+  .ulc-wrap-text,
+  .ulc-joined,
+  .ulc-th-text,
+  .ulc-cell-stack,
+  .ulc-cell-stack > *,
+  .ulc-inline-tags > *,
+  .ulc-actions .ulc-action,
+  .ulc-actions :is(button, a, .spd-btn, .el-button)
+) {
+  font-size: var(--spd-list-font-size) !important;
+  font-weight: var(--spd-list-font-weight) !important;
+}
+
+/* =====================================================================
+ * 5. 状态标签 / 徽标
+ * ---------------------------------------------------------------------
+ * 通用状态条 SpdStatusChip 及其兼容别名、表格里的计数徽标、
+ * 定数包模块自绘状态徽标。只改文字，几何与配色不动。
+ * ===================================================================== */
+:is(
+  .spd-status-chip,
+  .spd-status-chip__label,
+  .ulc-chip,
+  .ulc-tag,
+  .md-status,
+  .md-chip,
+  .status-pill,
+  .status-badge,
+  .tpl-status,
+  .lbl-status,
+  .saf-status,
+  .pt-badge,
+  .evt-flow-node,
+  .evt-qty,
+  .approval-task-item strong,
+  .approval-sub-list em,
+  .approval-batch-bar > span
+) {
+  font-size: var(--spd-list-font-size) !important;
+  font-weight: var(--spd-list-font-weight) !important;
+}
+
+/* =====================================================================
+ * 6. 空状态
+ * ---------------------------------------------------------------------
+ * el-table 空态、DataTable 空态、md-* 空态、标准页空态、审批空态。
+ * ===================================================================== */
+:is(
+  .el-table__empty-text,
+  .el-table__empty-block,
+  .spd-data-table__empty,
+  .spd-data-table__empty-text,
+  .standard-empty-state,
+  .spd-empty-text,
+  .md-empty,
+  .empty-state,
+  .approval-empty-state
+),
+:is(
+  .spd-data-table__empty,
+  .standard-empty-state,
+  .spd-empty-text,
+  .md-empty,
+  .empty-state,
+  .approval-empty-state
+) :is(span, strong, b, em, small, p, div) {
+  font-size: var(--spd-list-font-size) !important;
+  font-weight: var(--spd-list-font-weight) !important;
+}
+
+/* =====================================================================
+ * 7. 分页
+ * ---------------------------------------------------------------------
+ * 统一列表分页（.hospital-pagination）、md-* 分页、Element Plus 原生分页。
+ * 汇总文案 / 页码 / 每页条数 / 跳页输入框全部同档同重。
+ * ===================================================================== */
+:is(.hospital-pagination, .md-pagination, .el-pagination),
+:is(.hospital-pagination, .md-pagination, .el-pagination)
+  :is(span, strong, b, em, small, a, button, li, input, select, label, div) {
+  font-size: var(--spd-list-font-size) !important;
+  font-weight: var(--spd-list-font-weight) !important;
+}
+
+/* 分页里的“当前页”不再单独加粗，与其它页码一致 */
+.hospital-pagination .btn,
+.hospital-page-indicator,
+.md-pagination-info,
+.md-pagination-info strong,
+.md-pagination-info-text,
+.md-pagination-info-size,
+.approval-pagination-info {
+  font-size: var(--spd-list-font-size) !important;
+  font-weight: var(--spd-list-font-weight) !important;
+}
+
+/* =====================================================================
+ * 8. 表格辅助文字 / 汇总条
+ * ---------------------------------------------------------------------
+ * 结算汇总、表格提示、列设置计数等列表附属信息。
+ * ===================================================================== */
+:is(
+  .settlement-table-summary,
+  .settlement-table-hint,
+  .table-summary,
+  .table-hint,
+  .column-nav-head span,
+  .approval-pagination-info
+),
+:is(
+  .settlement-table-summary,
+  .settlement-table-hint,
+  .table-summary,
+  .table-hint
+) :is(span, strong, b, em, small, div) {
+  font-size: var(--spd-list-font-size) !important;
+  font-weight: var(--spd-list-font-weight) !important;
+}
+
+/* =====================================================================
+ * 9. 行内操作按钮文字
+ * ---------------------------------------------------------------------
+ * 只处理「列表 / 表格 / 操作列」里的按钮，页面上的独立按钮不受影响。
+ * 覆盖 Element Plus 文字按钮、统一列表 .ulc-action、DataTable 操作列。
+ * ===================================================================== */
+.el-table :is(td, th) :is(.el-button, .el-link, button, a),
+.ulc-actions :is(.ulc-action, .el-button, button, a),
+.row-actions :is(.ulc-action, .el-button, button, a),
+.action-cell :is(.ulc-action, .el-button, button, a),
+[class*='-action-cell'] :is(.ulc-action, .el-button, button, a),
+.spd-data-table__action-cell :is(.ulc-action, .el-button, button, a),
+:is(.md-table-card, .master-table-card) .el-table :is(td) :is(.el-button, .el-link, button, a) {
+  font-size: var(--spd-list-font-size) !important;
+  font-weight: var(--spd-list-font-weight) !important;
+}
+
+/* =====================================================================
+ * 10. 自定义列表行 / 卡片内条目
+ * ---------------------------------------------------------------------
+ * 审批队列与子列表、已选清单、系统流程列表、明细列表、时间线、
+ * 附件列表、工作台（DashboardRealtime）列表、fli 待办条目。
+ * 只作用于条目内的文本元素，不改容器几何。
+ * ===================================================================== */
+:is(
+  .approval-task-list,
+  .approval-sub-list,
+  .approval-task-item,
+  .dept-req-selected-list,
+  .sys-flow-list,
+  .sys-flow-steps,
+  .sys-rule-list,
+  .label-detail-list,
+  .timeline,
+  .detail-list,
+  .lf-file-list,
+  .la-attachment-items,
+  .wb-shortcut-list,
+  .wb-rail-todos,
+  .wb-chips,
+  .wb-alert-list,
+  .wb-dept-list,
+  .wb-process-list,
+  .fli-todo,
+  .fli-notices
+) :is(li, dt, dd, span, strong, b, em, small, a, button, p, label, code, div) {
+  font-size: var(--spd-list-font-size) !important;
+  font-weight: var(--spd-list-font-weight) !important;
+}

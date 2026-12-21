@@ -1,0 +1,26 @@
+/* =====================================================================
+ * 列表行内操作按钮统一规格
+ * ---------------------------------------------------------------------
+ * 适用范围：各业务列表「操作」列的行内按钮（查看、编辑、审批、删除等），
+ * 包括当前使用 .ulc-action / .btn-text / .md-btn-text 以及
+ * DataTable 的 #row-action 插槽按钮的页面。
+ *
+ * 统一项：左右内边距均为 10px；高度、字号、颜色与语义色调不变。
+ *
+ * 为什么用全局收口：行内按钮分散在几十个页面模板里，
+ * 且供应链 / 基础数据 / 系统管理 / 主题样式各自有 padding 覆盖，
+ * 单改一两处公共类会被后置规则重新压掉。本文件在 main.css 末尾导入，
+ * 因此用统一令牌一次性收口所有列表行内操作按钮。
+ * ===================================================================== */
+
+:where(spd-button) {
+  --spd-list-row-action-padding-x: 10px;
+}
+
+/* 标准行内操作按钮。全局 .ulc-action 默认左右 12px，历史页面另有
+   5px / 6px / 7px / 8px / 14px 等散落写法；这里统一收口到 10px。 */
+:is(.ulc-action, .btn-text, .md-btn-text, .spd-row-action),
+:is(.ulc-actions, .row-actions, .action-cell, [class*='-action-cell'], .spd-data-table__action-cell)
+  :is(button, a, .spd-btn, .el-button) {
+  padding-inline: var(--spd-list-row-action-padding-x, 10px) !important;
+}

@@ -58,7 +58,7 @@ export interface UserPayload {
   gender: number
   deptId?: number
   status: number
-  roleIds: number[]
+  roleIds?: number[]
 }
 
 export interface RolePayload {
@@ -132,6 +132,12 @@ export async function resetUserPasswords(userIds: number[]) {
 export async function assignUserRoles(userId: number, roleIds: number[]) {
   const { data } = await http.put<ApiResponse<{ assigned: boolean }>>('/users/roles', { userId, roleIds })
   return data.data
+}
+
+export type AssignmentRole = Pick<RoleRow, 'roleId' | 'roleCode' | 'roleName'>
+
+export async function fetchAssignmentOptions() {
+  return getData<AssignmentRole[]>('/users/assignment-options')
 }
 
 /**

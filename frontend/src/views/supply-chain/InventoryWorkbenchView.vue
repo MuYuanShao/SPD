@@ -1,13 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
-import { Teleport } from 'vue'
-import { ElDialog } from 'element-plus/es/components/dialog/index.mjs'
-import 'element-plus/theme-chalk/el-dialog.css'
 import { useRoute } from 'vue-router'
-import { CheckCircle2, ClipboardCheck, Eye, PackageSearch, Plus, RefreshCw, Save, Search, X } from '@lucide/vue'
+import { Eye, Plus, CheckCircle2, Save } from '@lucide/vue'
 import InventoryEventLedger from '../../components/inventory/InventoryEventLedger.vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
-import PageHeader from '../../components/common/PageHeader.vue'
+import BaseModal from '../../components/common/BaseModal.vue'
 import type { SpdStatusChipTone } from '../../components/common/SpdStatusChip.vue'
 import {
   approveBatchPriceAdjustment,
@@ -41,8 +38,7 @@ import MdEmptyState from '../../components/master-data/MdEmptyState.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
 
 import {
-  Columns3,
-  ChevronDown
+  Columns3
 } from '@lucide/vue'
 import { formatRemarkText, formatStatusText } from '../../utils/chineseDisplay'
 import { useFillHeightTable } from '../../composables/useFillHeightTable'
@@ -704,7 +700,7 @@ const INVPRICEADJUST_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'status', label: '状态', width: 90, visible: true, weight: 2, minWidth: 70, maxWidth: 130 },
   { key: 'reason', label: '原因', width: 190, visible: true, weight: 5, minWidth: 130, maxWidth: 320 },
   { key: 'createTime', label: '创建时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
-  { key: 'actions', label: '操作', width: 170, visible: true, fill: true, minWidth: 140, maxWidth: 300 }
+  { key: 'actions', label: '操作', width: 150, visible: true, fill: true, minWidth: 110, maxWidth: 260 }
 ]
 
 const invPriceAdjustCols = useListColumns({
@@ -2038,20 +2034,12 @@ ref="invLooseStockColSettingsPopRef"
       </template>
     </section>
 
-    <section v-if="mode === 'stocktaking'" class="hospital-catalog-panel stocktaking-workspace">
-      <div class="section-title stocktaking-title">
-        <ClipboardCheck :size="20" />
-        <h3>盘点管理</h3>
-        <span class="md-chip primary">共 {{ inventoryPagination.stocktaking.total }} 条</span>
-        <SpdButton label="新增盘点表" tone="primary" class="stocktaking-create-btn" @click="openStocktakingSheet">
-          <template #icon><Plus :size="16" /></template>
-        </SpdButton>
-      </div>
-
-      
-              <MdDataTableCard>
+    <section v-if="mode === 'stocktaking'" class="hospital-catalog-panel stocktaking-workspace stocktaking-workspace-flat">
+      <MdDataTableCard>
         <template #toolbar>
-          <small class="stocktake-list-note">复核后生成盘盈或盘亏记录</small>
+          <SpdButton label="新增盘点表" tone="primary" class="stocktaking-create-btn" @click="openStocktakingSheet">
+            <template #icon><Plus :size="16" /></template>
+          </SpdButton>
         <div class="ulc-col-settings">
           <SpdButton label="列设置" tone="neutral" ref="invStocktakingColSettingsAnchorRef"
            
@@ -2229,11 +2217,7 @@ ref="invStocktakingColSettingsPopRef"
       </MdDataTableCard>
     </section>
 
-    <section v-if="mode === 'price'" class="hospital-catalog-panel">
-      <div class="section-title">
-        <PackageSearch :size="20" />
-        <h3>批次调价</h3>
-      </div>
+    <section v-if="mode === 'price'" class="hospital-catalog-panel price-adjust-panel">
       <SpdFilterBar>
         <label><span>系统批次</span><input v-model="priceForm.systemBatchNo" /></label>
         <label><span>新批次单价</span><input v-model.number="priceForm.newUnitPrice" type="number" step="0.01" /></label>
@@ -2398,7 +2382,7 @@ ref="invPriceAdjustColSettingsPopRef"
               </template>
               <template #default="{ row }">
               <div class="ulc-actions">
-                <button v-if="row.status === 'draft'" @click="approvePriceRow(String(row.adjustmentNo))" class="ulc-action btn-primary btn-sm" type="button"><CheckCircle2 :size="16" /> 审批</button>
+                <button v-if="row.status === 'draft'" @click="approvePriceRow(String(row.adjustmentNo))" class="ulc-action is-success" type="button"><CheckCircle2 :size="14" /> 审批</button>
               </div>
               </template>
             </el-table-column>
@@ -2421,18 +2405,9 @@ ref="invPriceAdjustColSettingsPopRef"
       </MdDataTableCard>
     </section>
 
-    <Teleport to="body">
-    <div v-if="stocktakingSheetOpen" class="attachment-preview-mask" @click.self="!creatingSheet && (stocktakingSheetOpen = false)">
-      <section class="supplier-dialog product-dialog stocktaking-sheet-dialog" role="dialog" aria-modal="true">
-        <header>
-          <div>
-            <p>盘点管理</p>
-            <h3>新增盘点表</h3>
-          </div>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" :disabled="creatingSheet" @click="stocktakingSheetOpen = false">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-        </header>
+    <BaseModal :open="stocktakingSheetOpen" title="新增盘点表" width="1380px" hide-footer
+      :loading="creatingSheet" :close-on-overlay="!creatingSheet" @close="!creatingSheet && (stocktakingSheetOpen = false)">
+      <template #body>
         <details ref="lossPanel">
           <summary>按下方盘点库房单独确认实例盘亏</summary>
           <form class="supplier-form-grid compact" @submit.prevent="confirmLoss">
@@ -2513,34 +2488,25 @@ ref="invPriceAdjustColSettingsPopRef"
         </SpdButton>
           </div>
         </form>
-      </section>
-    </div>
-    </Teleport>
-    <ElDialog v-model="quotaCodesOpen" title="定数包唯一码" width="min(560px, calc(100vw - 32px))"
-      class="quota-stock-codes-dialog" align-center append-to-body destroy-on-close>
+      </template>
+    </BaseModal>
+    <BaseModal :open="quotaCodesOpen" title="定数包唯一码" width="560px" @close="quotaCodesOpen = false">
+      <template #body>
       <div class="quota-stock-code-list" role="region" aria-label="定数包唯一码列表" tabindex="0">
         <ul>
           <li v-for="code in selectedQuotaCodes" :key="code"><code>{{ code }}</code></li>
         </ul>
       </div>
+      </template>
       <template #footer>
         <SpdButton label="关闭" tone="neutral" @click="quotaCodesOpen = false"></SpdButton>
       </template>
-    </ElDialog>
-
-    <Teleport to="body">
-    <div v-if="stocktakingDetailOpen" class="attachment-preview-mask" @click.self="closeDetail()">
-      <section class="supplier-dialog stocktaking-detail-dialog" role="dialog" aria-modal="true">
-        <header>
-          <div>
+    </BaseModal>
+    <BaseModal :open="stocktakingDetailOpen" title="盘点明细" :subtitle="stocktakingDetailNo" width="1280px"
+      :close-on-overlay="!detailBusy" @close="closeDetail()">
+      <template #body>
             <p>盘点明细 · {{ sheetStatus ? sheetLabel(sheetStatus) : '加载中' }}</p>
             <p v-if="sheet?.rejectionReason">驳回原因：{{ sheet.rejectionReason }}</p>
-            <h3>{{ stocktakingDetailNo }}</h3>
-          </div>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" @click="closeDetail()">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-        </header>
         <div v-if="sheetStatus !== 'approved' && (hasLegacyCounts || needsNewSheet)" role="alert">
           <span v-if="hasLegacyCounts">历史实盘值仅供参考，请重新扫码。待复核单请先驳回。</span>
           <span v-if="needsNewSheet">缺少盘点时的库存基准，需重新建单。</span>
@@ -2632,7 +2598,8 @@ ref="invPriceAdjustColSettingsPopRef"
             </tbody>
           </table>
         </div>
-        <div class="dialog-actions" style="flex-wrap: wrap">
+      </template>
+      <template #footer>
           <span v-if="sheet" style="margin-right: auto">{{ differenceSummary }}</span>
           <SpdButton label="关闭" tone="neutral" :disabled="detailBusy" @click="closeDetail()" />
           <template v-if="sheetStatus === 'draft'">
@@ -2643,10 +2610,8 @@ ref="invPriceAdjustColSettingsPopRef"
             <SpdButton label="驳回" tone="neutral" :disabled="detailBusy" @click="processSheet('reject')" />
             <SpdButton label="复核通过" tone="primary" :disabled="detailBusy || needsNewSheet" @click="processSheet('approve')" />
           </template>
-        </div>
-      </section>
-    </div>
-    </Teleport>
+      </template>
+    </BaseModal>
   </section>
 </template>
 
@@ -2682,93 +2647,53 @@ ref="invPriceAdjustColSettingsPopRef"
   opacity: 1;
 }
 
-.stocktake-list-note { margin-inline-end:auto; color:var(--spd-p-text-muted); }
 .stocktaking-workspace :deep(.el-table__row) { height:56px; }
 .stocktaking-workspace :deep(.ulc-actions) { flex-wrap:nowrap !important; gap:5px; }
 .stocktaking-workspace :deep(.ulc-action) { white-space:nowrap; min-height:26px; }
 
-.stocktaking-sheet-dialog {
-  width: min(1380px, 98vw) !important;
-  max-width: 1380px;
-  max-height: min(94vh, 1080px);
-  display: flex !important;
-  flex-direction: column;
-  border-radius: 12px;
-  background: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-dialog);
-  overflow: hidden;
+/* 盘点管理操作列：允许换行（窄列时按钮自动到下一行，不被截断/挤压）；弹窗表格宿主去双边框 */
+.stocktaking-workspace :deep(.ulc-actions.stocktaking-row-actions) { flex-wrap: wrap !important; justify-content: center; }
+.stocktaking-workspace :deep(.ulc-actions.stocktaking-row-actions .ulc-action) { white-space: nowrap; flex: 0 0 auto; }
+.stocktaking-detail-scroll {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  min-height: 0 !important;
 }
-
-.stocktaking-sheet-dialog > header {
-  flex: 0 0 auto;
-  padding: 14px 20px;
-  border-bottom: 1px solid var(--spd-p-bg-muted);
-  background: linear-gradient(120deg, var(--spd-p-info-bg) 0%, var(--spd-p-bg) 65%, var(--spd-p-bg) 100%);
+.stocktaking-scope-picker {
+  border: 0 !important;
+  background: transparent !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
 }
-
-.stocktaking-sheet-dialog > header p {
-  margin: 0 0 2px;
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-  letter-spacing: 0.5px;
-  /* 辅助说明文字：中性次级文字（此前用信息语义蓝，发蓝且偏淡） */
-  color: var(--spd-p-text-secondary);
-  text-transform: none;
+.stocktaking-modal-table :deep(.stocktaking-qty-input) {
+  width: 100%;
+  max-width: 110px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--spd-p-field-border, var(--spd-p-border));
+  border-radius: 5px;
+  background: var(--spd-p-bg, #fff);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
-
-.stocktaking-sheet-dialog > header h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-xl);
-  font-weight: 600;
-  color: var(--spd-p-text);
+.stocktaking-modal-table :deep(.stocktaking-qty-input:focus) {
+  border-color: var(--spd-p-field-focus-border, var(--spd-p-primary));
+  outline: none;
 }
-
-.stocktaking-sheet-dialog form {
+/* 「新增盘点表」内容层：外壳由 BaseModal 统一提供，这里只补页面级排版。 */
+.stocktaking-sheet-form {
   display: flex;
   flex: 1 1 auto;
   min-height: 0;
   flex-direction: column;
   gap: 12px;
-  padding: 14px 20px 0;
   overflow: hidden;
 }
 
-.stocktaking-sheet-dialog .supplier-form-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 12px;
-  margin: 0;
-}
-
-.stocktaking-sheet-dialog .supplier-form-grid label {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0;
-}
-
-.stocktaking-sheet-dialog .supplier-form-grid label > span {
-  font-size: var(--spd-font-size-sm);
-  font-weight: 600;
-  color: var(--spd-p-text-secondary);
-}
-
-.stocktaking-sheet-dialog .supplier-form-grid select {
-  min-height: 34px;
-  padding: 0 10px;
-  border: 1px solid var(--spd-p-border-strong);
-  border-radius: 6px;
-  background: var(--spd-p-bg);
-  font-size: var(--spd-font-size-base);
-  /* 输入文字：深色（此前误用边框浅色作文字，几乎不可见） */
-  color: var(--spd-p-text);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.stocktaking-sheet-dialog .supplier-form-grid select:focus {
-  outline: 0;
-  border-color: var(--spd-p-info);
-  box-shadow: var(--spd-p-shadow-1);
+.stocktaking-sheet-form .spd-modal-form-grid--2 > label {
+  gap: 5px;
 }
 
 .stocktaking-scope-picker {
@@ -2779,7 +2704,7 @@ ref="invPriceAdjustColSettingsPopRef"
   padding: 12px 14px;
   border: 1px solid var(--spd-p-border);
   border-radius: 10px;
-  background: linear-gradient(180deg, var(--spd-p-info-bg) 0%, var(--spd-p-bg) 100%);
+  background: var(--spd-p-bg);
 }
 
 .stocktaking-scope-head {
@@ -2943,7 +2868,7 @@ ref="invPriceAdjustColSettingsPopRef"
   /* 表头文字：深色强调文字（深字浅底，保证可读）。
      此前误用 --spd-p-bg-muted（浅灰）配浅蓝底，导致表头文字几乎不可见。 */
   color: var(--spd-p-text-strong) !important;
-  background: linear-gradient(180deg, var(--spd-p-bg-subtle) 0%, var(--spd-p-primary-bg) 100%) !important;
+  background: var(--spd-p-bg-subtle) !important;
   border-bottom: 1px solid var(--spd-p-border) !important;
   text-align: left;
   white-space: nowrap;
@@ -2987,44 +2912,6 @@ ref="invPriceAdjustColSettingsPopRef"
   font-size: var(--spd-font-size-base);
 }
 
-.stocktaking-sheet-dialog .dialog-actions {
-  flex: 0 0 auto;
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 10px;
-  margin: 0 -20px;
-  padding: 12px 20px;
-  border-top: 1px solid var(--spd-p-bg-muted);
-  background: linear-gradient(180deg, var(--spd-p-bg) 0%, var(--spd-p-bg-muted) 100%);
-}
-
-.stocktaking-sheet-dialog .dialog-actions .btn {
-  min-width: 100px;
-  height: 34px;
-  padding: 0 16px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 500;
-  border-radius: 6px;
-}
-
-.stocktaking-sheet-dialog .dialog-actions .btn-primary {
-  background: linear-gradient(135deg, var(--spd-p-info) 0%, var(--spd-p-info) 100%);
-  border-color: var(--spd-p-info);
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-.stocktaking-sheet-dialog .dialog-actions .btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--spd-p-info-strong) 0%, var(--spd-p-info) 100%);
-  box-shadow: var(--spd-p-shadow-2);
-}
-
-@media (max-width: 1280px) {
-  .stocktaking-sheet-dialog {
-    width: min(96vw, 1280px) !important;
-  }
-}
-
 </style>
 
 <style scoped>
@@ -3033,10 +2920,6 @@ ref="invPriceAdjustColSettingsPopRef"
    数字使用等宽字体便于纵向比对。
    具体样式统一由 styles/list/unified-list.css 的 .ulc-number 提供，
    这里不再重复定义，避免各页面出现不同的对齐口径。 */
-
-:global(.el-dialog.quota-stock-codes-dialog) {
-  width: min(560px, calc(100vw - 32px)) !important;
-}
 
 /* =====================================================================
    「新增盘点表」弹窗（BaseModal + 标准内容层）
@@ -3295,18 +3178,22 @@ ref="invPriceAdjustColSettingsPopRef"
 /* ---------- 工作区卡片 ---------- */
 .inventory-page {
   padding: 20px 20px 24px;
+  background: var(--spd-p-bg) !important;
+  background-image: none !important;
 }
 
+/* 医院目录标准：不要最外层大边框，只保留内部 MdDataTableCard 一圈边框 */
 .inventory-page .inventory-workspace {
   display: flex !important;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
-  padding: 14px 20px 16px;
-  background: var(--md-bg-card, var(--spd-p-bg));
-  border: 1px solid var(--md-border, var(--spd-border-subtle)) !important;
-  border-radius: var(--md-radius-md, 10px) !important;
-  box-shadow: var(--spd-p-shadow-1);
+  padding: 0 !important;
+  background: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
 }
 
 /* ---------- 页签 ---------- */
@@ -3507,13 +3394,6 @@ ref="invPriceAdjustColSettingsPopRef"
   font-weight: 600;
 }
 
-/* 「新增盘点表」按钮：完全服从 SpdButton 统一几何，仅保留靠右布局。
-   ⚠️ 【T6】该按钮已移入列表工具条的第一位（与「列设置」同一行、靠左），
-      这里必须去掉 margin-left:auto，否则它会被推到工具条最右、
-      跑到「列设置」后面，与标准页顺序相反。 */
-.inventory-page .stocktaking-create-btn {
-  margin-left: auto;
-}
 
 /* 工具条里的「新增盘点表」：靠左，与其它主操作按钮一致 */
 .md-table-toolbar-main > .stocktaking-create-btn {
@@ -3595,10 +3475,6 @@ ref="invPriceAdjustColSettingsPopRef"
   height: 140px;
   color: var(--md-text-muted) !important;
   text-align: center;
-}
-
-.inventory-page .stocktaking-approve-btn {
-  color: var(--md-primary) !important;
 }
 
 :deep(.hospital-pagination) {

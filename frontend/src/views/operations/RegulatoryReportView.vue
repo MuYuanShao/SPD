@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElOption, ElSelect } from 'element-plus'
-import { ChevronDown, Columns3, Download, FileSpreadsheet, RefreshCw, Search } from '@lucide/vue'
+import { Columns3, Download, Printer } from '@lucide/vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import MdDataTableCard from '../../components/master-data/MdDataTableCard.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
@@ -10,7 +10,6 @@ import StatusMessage from '../../components/common/StatusMessage.vue'
 import type { SpdStatusChipTone } from '../../components/common/SpdStatusChip.vue'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
 import { notifyError } from '../../composables/useNotify'
-import { useActionColumnFix } from '../../composables/useActionColumnFix'
 import { useFillHeightTable } from '../../composables/useFillHeightTable'
 import { useColSettingsPopover } from '../../composables/useColSettingsPopover'
 import {
@@ -37,6 +36,7 @@ const monthAgo = new Date(today)
 monthAgo.setDate(today.getDate() - 29)
 
 const reportType = computed(() => (route.meta.reportType || 'supplier') as ReportType)
+const showMoreFilters = ref(false)
 const configs = {
   supplier: {
     code: 'supplier-delivery-ledger',
@@ -188,20 +188,6 @@ const regulatoryTableRef = ref<any>(null)
  */
 const fillHeightRegulatoryTable = useFillHeightTable({ tableRef: regulatoryTableRef })
 
-/**
- * 操作列固定规则：出现横向滚动条才固定右侧，没有则不固定。
- * 必须在 setup 顶层展平成 computed —— 模板不会自动解包普通对象里的 computed。
- */
-const regulatoryActionFix = useActionColumnFix()
-const regulatoryActionFixed = computed(() => regulatoryActionFix.actionFixedBinding.value)
-
-watch(
-  [regulatoryTableRef],
-  () => {
-    regulatoryActionFix.observe(regulatoryTableRef.value)
-  },
-  { flush: 'post' }
-)
 
 /** 「列设置」浮层的视口定位（右侧空间不足时自动改为右对齐） */
 const regulatoryColSettingsAnchorRef = ref<HTMLElement | null>(null)
@@ -390,115 +376,99 @@ onMounted(() => {
       @refresh="loadReport"
     />
 
-    <section class="report-toolbar">
-      <div class="report-filters">
-        <label><span>统计时间</span><div class="date-range">
-          <el-date-picker
-            v-model="query.dateFrom"
-            type="date"
-            format="YYYY-MM-DD"
-            value-format="YYYY-MM-DD"
-            placeholder="开始日期"
-            clearable
-            class="report-date-picker"
-            :disabled-date="disableAfterEnd"
-          />
-          <i>至</i>
-          <el-date-picker
-            v-model="query.dateTo"
-            type="date"
-            format="YYYY-MM-DD"
-            value-format="YYYY-MM-DD"
-            placeholder="结束日期"
-            clearable
-            class="report-date-picker"
-            :disabled-date="disableBeforeStart"
-          />
-        </div></label>
-        <template v-if="reportType === 'supplier'">
-          <label><span>供应商</span>
-            <ElSelect v-model="query.supplierId" aria-label="供应商" clearable filterable
-              popper-class="spd-report-select-popper"
-              :loading="supplierOptionsLoading" placeholder="全部供应商">
-              <ElOption v-for="supplier in supplierOptions" :key="supplier.id" :value="supplier.id"
-                :label="`${supplier.name} · ${supplier.code}`" />
-            </ElSelect>
-          </label>
-          <label><span>物资分类</span><input v-model.trim="query.category" type="search" placeholder="一级 / 二级 / 三级分类" @keyup.enter="applyQuery" /></label>
-          <label><span>科室</span>
-            <ElSelect v-model="query.supplierDepartment" aria-label="科室" clearable filterable allow-create default-first-option
-              popper-class="spd-report-select-popper"
-              :loading="supplierOptionsLoading" placeholder="请选择科室或输入库房名称">
-              <ElOption v-for="department in departmentOptions" :key="department.id" :value="department.id"
-                :label="`${department.name} · ${department.code}`" />
-            </ElSelect>
-          </label>
-          <label><span>集采中选状态</span><select v-model="query.centralizedStatus"><option value="ALL">全部</option><option value="SELECTED">中选</option><option value="NON_SELECTED">非中选</option></select></label>
+        <SpdFilterBar role="search" aria-label="报表中心查询" :fields-per-row="3" collapsible :expanded="showMoreFilters" @submit="applyQuery" @reset="resetQuery" @toggle="(value: boolean) => { showMoreFilters = value }">
+      <label><span>统计时间</span><div class="date-range">
+        <el-date-picker
+          v-model="query.dateFrom"
+          type="date"
+          format="YYYY-MM-DD"
+          value-format="YYYY-MM-DD"
+          placeholder="开始日期"
+          clearable
+          class="report-date-picker"
+          :disabled-date="disableAfterEnd"
+        />
+        <i>至</i>
+        <el-date-picker
+          v-model="query.dateTo"
+          type="date"
+          format="YYYY-MM-DD"
+          value-format="YYYY-MM-DD"
+          placeholder="结束日期"
+          clearable
+          class="report-date-picker"
+          :disabled-date="disableBeforeStart"
+        />
+      </div></label>
+      <template v-if="reportType === 'supplier'">
+        <label><span>供应商</span>
+          <ElSelect v-model="query.supplierId" aria-label="供应商" clearable filterable
+            popper-class="spd-report-select-popper"
+            :loading="supplierOptionsLoading" placeholder="全部供应商">
+            <ElOption v-for="supplier in supplierOptions" :key="supplier.id" :value="supplier.id"
+              :label="`${supplier.name} · ${supplier.code}`" />
+          </ElSelect>
+        </label>
+        <label><span>物资分类</span><input v-model.trim="query.category" class="md-input" type="search" placeholder="一级 / 二级 / 三级分类" @keyup.enter="applyQuery" /></label>
+        <template v-if="showMoreFilters">
+        <label><span>科室</span>
+          <ElSelect v-model="query.supplierDepartment" aria-label="科室" clearable filterable allow-create default-first-option
+            popper-class="spd-report-select-popper"
+            :loading="supplierOptionsLoading" placeholder="请选择科室或输入库房名称">
+            <ElOption v-for="department in departmentOptions" :key="department.id" :value="department.id"
+              :label="`${department.name} · ${department.code}`" />
+          </ElSelect>
+        </label>
+        <label><span>集采中选状态</span>
+          <ElSelect v-model="query.centralizedStatus" popper-class="spd-report-select-popper" placeholder="全部">
+            <ElOption label="全部" value="ALL" />
+            <ElOption label="中选" value="SELECTED" />
+            <ElOption label="非中选" value="NON_SELECTED" />
+          </ElSelect>
+        </label>
         </template>
-        <template v-else-if="reportType === 'centralized'">
-          <label><span>集采批次</span><input v-model.trim="query.batch" type="search" placeholder="批次名称 / 编码" @keyup.enter="applyQuery" /></label>
-          <label><span>物资分类</span><input v-model.trim="query.category" type="search" placeholder="全部分类" @keyup.enter="applyQuery" /></label>
-          <label><span>科室</span><input v-model.trim="query.department" type="search" placeholder="消耗科室" @keyup.enter="applyQuery" /></label>
+      </template>
+      <template v-else-if="reportType === 'centralized'">
+        <label><span>集采批次</span><input v-model.trim="query.batch" class="md-input" type="search" placeholder="批次名称 / 编码" @keyup.enter="applyQuery" /></label>
+        <label><span>物资分类</span><input v-model.trim="query.category" class="md-input" type="search" placeholder="全部分类" @keyup.enter="applyQuery" /></label>
+        <template v-if="showMoreFilters">
+        <label><span>科室</span><input v-model.trim="query.department" class="md-input" type="search" placeholder="消耗科室" @keyup.enter="applyQuery" /></label>
         </template>
-        <template v-else>
-          <label><span>库房</span><input v-model.trim="query.warehouse" type="search" placeholder="全部库房" @keyup.enter="applyQuery" /></label>
-          <label><span>物资分类</span><input v-model.trim="query.category" type="search" placeholder="全部分类" @keyup.enter="applyQuery" /></label>
-          <label><span>耗材类型</span><select v-model="query.materialType"><option value="ALL">全部</option><option value="HIGH">高值耗材</option><option value="LOW">低值耗材</option><option value="REAGENT">试剂</option></select></label>
+      </template>
+      <template v-else>
+        <label><span>库房</span><input v-model.trim="query.warehouse" class="md-input" type="search" placeholder="全部库房" @keyup.enter="applyQuery" /></label>
+        <label><span>物资分类</span><input v-model.trim="query.category" class="md-input" type="search" placeholder="全部分类" @keyup.enter="applyQuery" /></label>
+        <template v-if="showMoreFilters">
+        <label><span>耗材类型</span>
+          <ElSelect v-model="query.materialType" popper-class="spd-report-select-popper" placeholder="全部">
+            <ElOption label="全部" value="ALL" />
+            <ElOption label="高值耗材" value="HIGH" />
+            <ElOption label="低值耗材" value="LOW" />
+            <ElOption label="试剂" value="REAGENT" />
+          </ElSelect>
+        </label>
         </template>
-      </div>
-      <div class="report-actions">
-        <SpdButton label="查询" tone="primary" :disabled="loading" @click="applyQuery">
-          <template #icon><Search :size="16" /></template>
-        </SpdButton>
-        <SpdButton label="重置" tone="neutral" :disabled="loading" @click="resetQuery">
-          <template #icon><RefreshCw :size="16" /></template>
-        </SpdButton>
-        <SpdButton label="导出 Excel" tone="primary" :disabled="loading || exporting" @click="exportExcel">
-          <template #icon><FileSpreadsheet :size="16" /></template>
-        </SpdButton>
-        <SpdButton label="导出 PDF" tone="primary" :disabled="loading" @click="exportPdf">
-          <template #icon><Download :size="16" /></template>
-        </SpdButton>
-      </div>
-    </section>
+      </template>
+    </SpdFilterBar>
+
 
     <StatusMessage :message="error || (reportType === 'supplier' ? supplierOptionsError : '')" tone="error" role="alert" />
 
-    <section class="report-summary" aria-label="汇总指标">
-      <template v-if="reportType === 'supplier'">
-        <span>明细 <strong>{{ quantity(summary.totalCount) }}</strong> 条</span>
-        <span>供应商 <strong>{{ quantity(summary.supplierCount) }}</strong> 家</span>
-        <span>供货数量 <strong>{{ quantity(summary.supplyQuantity) }}</strong></span>
-        <span>供货金额 <strong class="primary-text">¥{{ amount(summary.supplyAmount) }}</strong></span>
-      </template>
-      <template v-else-if="reportType === 'centralized'">
-        <span>任务物资 <strong>{{ quantity(summary.taskCount) }}</strong> 项</span>
-        <span>年度任务量 <strong>{{ quantity(summary.annualTargetQuantity) }}</strong></span>
-        <span>累计采购量 <strong>{{ quantity(summary.cumulativePurchaseQuantity) }}</strong></span>
-        <span>综合完成率 <strong class="primary-text">{{ quantity(summary.completionRate) }}%</strong></span>
-        <span>未完成 <strong class="danger-text">{{ quantity(summary.incompleteCount) }}</strong> 项</span>
-      </template>
-      <template v-else>
-        <span>物资库房组合 <strong>{{ quantity(summary.itemCount) }}</strong> 项</span>
-        <span>期初金额 <strong>¥{{ amount(summary.openingAmount) }}</strong></span>
-        <span>入库金额 <strong class="primary-text">¥{{ amount(summary.inboundAmount) }}</strong></span>
-        <span>消耗金额 <strong>¥{{ amount(summary.consumptionAmount) }}</strong></span>
-        <span>期末金额 <strong class="primary-text">¥{{ amount(summary.closingAmount) }}</strong></span>
-      </template>
-    </section>
-
     <MdDataTableCard :loading="loading">
-      <template #toolbar>
-        <!-- 查询 / 重置 / 导出 按钮保留在页面上方工具区，
-             表格工具条只承载列设置，避免同一动作出现两处。 -->
-        <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="regulatoryColSettingsAnchorRef"
-           
-           
-            @click="activeCols.settingsOpen.value = !activeCols.settingsOpen.value">
-          <template #icon><Columns3 :size="16" /></template>
-        </SpdButton>
-          <SpdColumnSettings
+            <template #toolbar>
+        <div class="report-table-actions">
+          <SpdButton label="导出 Excel" tone="info" :disabled="loading || exporting" @click="exportExcel">
+            <template #icon><Download :size="16" /></template>
+          </SpdButton>
+          <SpdButton label="导出 PDF" tone="info" :disabled="loading" @click="exportPdf">
+            <template #icon><Printer :size="16" /></template>
+          </SpdButton>
+          <div class="ulc-col-settings">
+            <SpdButton label="列设置" tone="neutral" variant="ghost" ref="regulatoryColSettingsAnchorRef"
+              @click="activeCols.settingsOpen.value = !activeCols.settingsOpen.value">
+              <template #icon><Columns3 :size="16" /></template>
+            </SpdButton>
+            <SpdColumnSettings
 v-if="activeCols.settingsOpen.value"
 ref="regulatoryColSettingsPopRef"
 :class="{ 'is-align-right': regulatoryColSettingsPop.align.value === 'right', 'is-align-up': regulatoryColSettingsPop.vertical.value === 'up' }"
@@ -509,10 +479,11 @@ ref="regulatoryColSettingsPopRef"
 @move="activeCols.moveColumn"
 @reset="activeCols.resetColumns()"
 @confirm="activeCols.settingsOpen.value = false"
-          />
+            />
+          </div>
         </div>
       </template>
-      <template #meta-extra>
+<template #meta-extra>
         <span class="md-chip primary">共 {{ total.toLocaleString('zh-CN') }} 条</span>
       </template>
 
@@ -701,7 +672,6 @@ ref="regulatoryColSettingsPopRef"
             column-key="acceptanceTime"
             v-if="isReportColVisible('acceptanceTime')"
             prop="acceptanceTime"
-            :fixed="regulatoryActionFixed"
             v-bind="reportColBinding('acceptanceTime')"
           >
             <template #header>
@@ -855,7 +825,6 @@ ref="regulatoryColSettingsPopRef"
             column-key="incompleteReason"
             v-if="isReportColVisible('incompleteReason')"
             prop="incompleteReason"
-            :fixed="regulatoryActionFixed"
             v-bind="reportColBinding('incompleteReason')"
           >
             <template #header>
@@ -1043,7 +1012,6 @@ ref="regulatoryColSettingsPopRef"
             column-key="materialAttribute"
             v-if="isReportColVisible('materialAttribute')"
             prop="materialAttribute"
-            :fixed="regulatoryActionFixed"
             v-bind="reportColBinding('materialAttribute')"
           >
             <template #header>
@@ -1054,6 +1022,28 @@ ref="regulatoryColSettingsPopRef"
         </el-table>
       </div>
       <template #pagination>
+        <div v-if="!loading && Object.keys(summary).length" class="report-totals" role="group" aria-label="筛选结果汇总">
+          <template v-if="reportType === 'supplier'">
+            <span>明细 {{ quantity(summary.totalCount) }} 条</span>
+            <span>供应商 {{ quantity(summary.supplierCount) }} 家</span>
+            <span>供货数量 {{ quantity(summary.supplyQuantity) }}</span>
+            <span>供货金额 ¥{{ amount(summary.supplyAmount) }}</span>
+          </template>
+          <template v-else-if="reportType === 'centralized'">
+            <span>任务物资 {{ quantity(summary.taskCount) }} 项</span>
+            <span>年度任务量 {{ quantity(summary.annualTargetQuantity) }}</span>
+            <span>累计采购量 {{ quantity(summary.cumulativePurchaseQuantity) }}</span>
+            <span>综合完成率 {{ quantity(summary.completionRate) }}%</span>
+            <span>未完成 {{ quantity(summary.incompleteCount) }} 项</span>
+          </template>
+          <template v-else>
+            <span>物资库房组合 {{ quantity(summary.itemCount) }} 项</span>
+            <span>期初金额 ¥{{ amount(summary.openingAmount) }}</span>
+            <span>入库金额 ¥{{ amount(summary.inboundAmount) }}</span>
+            <span>消耗金额 ¥{{ amount(summary.consumptionAmount) }}</span>
+            <span>期末金额 ¥{{ amount(summary.closingAmount) }}</span>
+          </template>
+        </div>
         <MdPagination
           :page="query.page"
           :total-pages="Math.max(1, Math.ceil(total / query.size))"
@@ -1069,115 +1059,23 @@ ref="regulatoryColSettingsPopRef"
 </template>
 
 <style scoped>
-.report-toolbar {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 14px;
-  padding: 16px 18px;
-  background: var(--spd-p-bg);
-  border: 1px solid var(--spd-p-border);
-  border-radius: 12px;
-  box-shadow: var(--spd-p-shadow-1);
-}
-.report-filters {
-  display: grid;
-  grid-template-columns: minmax(280px, 1.2fr) repeat(4, minmax(140px, 1fr));
-  gap: 10px 14px;
-  align-items: end;
-}
-.report-filters label {
-  display: grid;
-  gap: 5px;
-  min-width: 0;
-  color: var(--spd-p-field-label);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 600;
-}
-.report-filters input,
-.report-filters select {
-  box-sizing: border-box;
-  width: 100%;
-  height: var(--spd-p-field-height);
-  min-height: var(--spd-p-field-height);
-  max-height: var(--spd-p-field-height);
-  border: var(--spd-p-field-border-width) solid var(--spd-p-field-border);
-  border-radius: var(--spd-p-field-radius);
-  background: var(--spd-p-field-bg);
-  color: var(--spd-p-field-text);
-  padding: 0 var(--spd-p-field-padding-x);
-  font: inherit;
-  font-size: var(--spd-font-size-base);
-  font-weight: 400;
-}
-.report-filters input:hover,
-.report-filters select:hover {
-  border-color: var(--spd-p-field-border-hover);
-}
-.report-filters input:focus,
-.report-filters select:focus {
-  outline: none;
-  border-color: var(--spd-p-field-focus-border);
-  box-shadow: 0 0 0 var(--spd-p-focus-width) var(--spd-p-field-focus-ring);
-}
-.report-filters .el-select {
-  width: 100%;
-}
-.report-filters .el-select__wrapper {
-  box-sizing: border-box;
-  height: var(--spd-p-field-height);
-  min-height: var(--spd-p-field-height);
-  max-height: var(--spd-p-field-height);
-  border-radius: var(--spd-p-field-radius);
-  background: var(--spd-p-field-bg);
-  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border) inset;
-}
-.report-filters .el-select__wrapper:hover {
-  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-border-hover) inset;
-}
-.report-filters .el-select__wrapper.is-focused {
-  box-shadow: 0 0 0 var(--spd-p-field-border-width) var(--spd-p-field-focus-border) inset,
-    0 0 0 var(--spd-p-focus-width) var(--spd-p-field-focus-ring);
-}
-.report-actions {
+.report-totals {
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
+  flex-shrink: 0;
+  gap: 4px 18px;
+  padding: 6px 12px;
+  color: var(--spd-p-text-strong);
+  font-size: var(--spd-font-size-sm);
+  font-variant-numeric: tabular-nums;
 }
-
-.report-summary {
+/* 报表工具条：导出与列设置同排靠左，沿用统一列表按钮组外观。 */
+.report-table-actions {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 12px 22px;
-  min-height: 44px;
-  padding: 8px 16px;
-  background: var(--spd-p-bg);
-  border: 1px solid var(--spd-line, var(--spd-p-border-subtle));
-  border-radius: 10px;
-  color: var(--spd-p-text-muted);
-  font-size: var(--spd-font-size-base);
+  gap: 8px;
+  min-width: 0;
 }
-.report-summary strong { color: var(--spd-p-text); font-size: var(--spd-font-size-lg); font-weight: 800; }
-.report-summary .primary-text { color: var(--spd-primary, var(--spd-p-primary)); }
-.report-summary .danger-text { color: var(--spd-p-danger-strong); }
-.report-summary .warning-text { color: var(--spd-p-warning-text); font-weight: 800; }
-
-@media (max-width: 1480px) {
-  .report-toolbar { grid-template-columns: 1fr; }
-  .report-actions { justify-content: flex-start; }
-  .report-filters { grid-template-columns: repeat(3, minmax(160px, 1fr)); }
-}
-@media (max-width: 1100px) {
-  .report-filters { grid-template-columns: repeat(2, minmax(160px, 1fr)); }
-}
-@media (max-width: 720px) {
-  .report-filters { grid-template-columns: 1fr; }
-  .report-actions { display: grid; grid-template-columns: repeat(2, 1fr); }
-  .report-actions .btn { width: 100%; }
-}
-
 </style>
 
 <style scoped>
@@ -1187,7 +1085,7 @@ ref="regulatoryColSettingsPopRef"
    标准化后本页只保留两块内容：
      1. 筛选区（SpdFilterBar，自带白底 + 单层外框）
      2. 列表卡片（MdDataTableCard）
-   不再自绘工具区 / 汇总条 / 额外外框，避免双层边框。
+   汇总信息放在分页上方，避免占用顶部操作区。
    ===================================================================== */
 .report-page {
   display: flex;

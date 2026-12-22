@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { ChevronDown, Columns3, RefreshCw, Search, X } from '@lucide/vue'
+import { Columns3, RefreshCw, RotateCcw, Search } from '@lucide/vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import MdDataTableCard from '../../components/master-data/MdDataTableCard.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
@@ -141,36 +141,39 @@ onBeforeUnmount(() => { ++sequence; request?.abort() })
       @refresh="refresh"
     />
 
-    <section class="report-toolbar">
-      <form class="report-filters" @submit.prevent="search">
-        <label class="search-keyword">
-          <span>关键词</span>
-          <input v-model="keyword" maxlength="100" placeholder="搜索产品、注册证、厂家、配送商、规格或库位" />
-        </label>
-      </form>
-      <div class="report-actions">
-        <SpdButton label="查询" tone="primary" :disabled="loading" @click="search">
-          <template #icon><Search :size="16" /></template>
-        </SpdButton>
-        <SpdButton label="重置" tone="neutral" :disabled="loading" @click="reset">
-          <template #icon><X :size="16" /></template>
-        </SpdButton>
+    <SpdFilterBar role="search" @submit="search" @reset="reset">
+      <label class="search-keyword">
+        <span>关键词</span>
+        <input
+          v-model="keyword"
+          class="md-input"
+          type="search"
+          maxlength="100"
+          placeholder="搜索产品、注册证、厂家、配送商、规格或库位"
+          @keyup.enter="search"
+        />
+      </label>
+      <template #actions>
         <SpdButton label="刷新" tone="neutral" :disabled="loading" @click="refresh">
           <template #icon><RefreshCw :size="16" /></template>
         </SpdButton>
-      </div>
-    </section>
+        <SpdButton label="重置" tone="neutral" :disabled="loading" @click="reset">
+          <template #icon><RotateCcw :size="16" /></template>
+        </SpdButton>
+        <SpdButton label="查询" tone="primary" :disabled="loading" @click="search">
+          <template #icon><Search :size="16" /></template>
+        </SpdButton>
+      </template>
+    </SpdFilterBar>
 
     <StatusMessage :message="error" tone="error" role="alert" />
 
     <MdDataTableCard :loading="loading">
       <template #toolbar>
-        <!-- 查询 / 重置 / 刷新 保留在「查询条件」面板内，
-             表格工具条只承载列设置，避免同一动作出现两处。 -->
+        <!-- 查询 / 重置 / 刷新 都在筛选栏里，
+             表格工具条只承载列设置（按钮组靠左、列设置排最后）。 -->
         <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="inventoryDetailColSettingsAnchorRef"
-           
-           
+          <SpdButton label="列设置" tone="neutral" variant="ghost" ref="inventoryDetailColSettingsAnchorRef"
             @click="inventoryDetailCols.settingsOpen.value = !inventoryDetailCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
@@ -187,9 +190,6 @@ ref="inventoryDetailColSettingsPopRef"
 @confirm="inventoryDetailCols.settingsOpen.value = false"
           />
         </div>
-      </template>
-      <template #meta-extra>
-        <span class="md-chip primary">共 {{ total.toLocaleString('zh-CN') }} 条</span>
       </template>
 
       <div class="ulc-table-wrap">
@@ -345,79 +345,28 @@ ref="inventoryDetailColSettingsPopRef"
 /* =====================================================================
    报表中心 / 进销存商品明细 InventoryProductDetailView
    ---------------------------------------------------------------------
-   与其他报表一致：MdPageHeader + 工具区 + 表格 + 分页器。
-   区别：只有一个搜索输入 + 三按钮，工具区只占一行。
+   标准结构：MdPageHeader + SpdFilterBar + MdDataTableCard（工具栏 / 表格 / 分页）。
+   筛选栏外观由 styles/components/spd-filter-bar.css 统一提供，
+   本页只保留页面壳的紧凑留白。
    ===================================================================== */
 .report-page {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   width: 100%;
   min-width: 0;
   padding: 16px 20px 24px;
   box-sizing: border-box;
-}
-.report-page > .md-header {
-  border-radius: var(--spd-radius-md, 10px);
-}
-.report-toolbar {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 14px;
-  padding: 14px 16px;
   background: var(--spd-p-bg);
-  border: 1px solid var(--spd-line, var(--spd-p-border-subtle));
-  border-radius: 10px;
-  box-shadow: var(--spd-p-shadow-1);
-}
-.report-filters {
-  display: grid;
-  grid-template-columns: minmax(280px, 1fr);
-  gap: 8px;
-  align-items: end;
-}
-.report-filters label {
-  display: grid;
-  gap: 5px;
-  min-width: 0;
-  color: var(--spd-p-text-secondary);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 700;
-}
-.report-filters input {
-  width: 100%;
-  min-height: 36px;
-  border: 1px solid var(--spd-line, var(--spd-p-border));
-  border-radius: 7px;
-  background: var(--spd-p-bg);
-  color: var(--spd-p-text);
-  padding: 0 10px;
-  font: inherit;
-  font-weight: 500;
-}
-.report-filters input:focus {
-  outline: none;
-  border-color: var(--spd-primary, var(--spd-p-primary));
-  box-shadow: var(--spd-p-shadow-1);
-}
-.report-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
 }
 
 /* 表格的外观（表头 / 斑马纹 / 拖拽热区 / 换行）统一由
    unified-list.css 的 .spd-unified-list .ulc-table 提供，
    本页不再重复定义表格样式。 */
 
-@media (max-width: 1100px) {
-  .report-toolbar { grid-template-columns: 1fr; }
-  .report-actions { justify-content: flex-start; }
-}
 @media (max-width: 720px) {
-  .report-actions { display: grid; grid-template-columns: repeat(2, 1fr); }
-  .report-actions .btn { width: 100%; }
+  .report-page {
+    padding: 12px;
+  }
 }
 </style>

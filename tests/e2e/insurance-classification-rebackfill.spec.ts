@@ -147,10 +147,14 @@ test('新增待审批目录按前15位回填、换码清旧值、未匹配提示
   await dialog.getByLabel(/商品名称/).fill('一次性使用无菌医用吻合器')
   await dialog.getByLabel(/规格型号/).fill('标准型')
   await dialog.getByLabel('基本单位', { exact: true }).fill('把')
-  await dialog.getByLabel('生产厂家', { exact: true }).selectOption({ label: '测试生产厂家' })
-  await dialog.getByLabel('供应商', { exact: true }).selectOption({ label: '测试供应商' })
+  for (const name of ['生产厂家', '供应商']) {
+    await dialog.locator('.el-select__wrapper').filter({ has: page.getByRole('combobox', { name, exact: true }) }).click()
+    await page.getByRole('option', { name: `测试${name}`, exact: true }).click()
+  }
   await dialog.getByLabel('注册证号', { exact: true }).fill('国械注准202612340001')
-  await dialog.getByLabel('注册证有效期', { exact: true }).fill('2030-12-31')
+  const expiry = dialog.getByLabel('注册证有效期', { exact: true })
+  await expiry.fill('2030-12-31')
+  await expiry.press('Enter')
 
   const input = dialog.getByLabel('商品医保编码', { exact: true })
   const status = dialog.locator('.insurance-picker [role="status"]')

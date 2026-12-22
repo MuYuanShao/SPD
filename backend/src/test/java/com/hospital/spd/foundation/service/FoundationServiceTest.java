@@ -7,6 +7,10 @@ import com.hospital.spd.foundation.UserIdsRequest;
 import com.hospital.spd.common.DataScopeService;
 import com.hospital.spd.common.service.AuditLogService;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.junit.jupiter.api.AfterEach;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.AuthorityUtils;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -41,6 +45,16 @@ class FoundationServiceTest {
     @BeforeEach
     void setUp() {
         foundationService = new FoundationService(jdbcTemplate);
+    }
+
+    private void authenticate(String... grants) {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("operator", null, AuthorityUtils.createAuthorityList(grants)));
+    }
+
+    @AfterEach
+    void clearAuthentication() {
+        SecurityContextHolder.clearContext();
     }
 
     // ========== users() ==========
@@ -110,11 +124,52 @@ class FoundationServiceTest {
         assertThat((List<?>) result.get("rows")).isEmpty();
     }
 
+    @Test
+    void profile_permissions_never_replace_roles_even_with_explicit_ids_or_empty_list() {
+        authenticate("PERM_user:create", "PERM_user:update", "PERM_role-permission");
+        var request = new UserRequest("profile", null, "资料编辑", null, null, 0, 1L, 1, List.of(1L));
+        when(jdbcTemplate.queryForObject(anyString(), eq(Long.class), eq("profile"))).thenReturn(20L);
+        foundationService.createUser(request);
+        foundationService.updateUser(20L, request);
+        foundationService.updateUser(20L, new UserRequest("profile", null, "资料编辑", null, null, 0, 1L, 1, List.of()));
+        verify(jdbcTemplate, never()).update(contains("sys_user_role"), any(Object[].class));
+    }
+
+    @Test
+    void assigner_preserves_omitted_roles_and_can_explicitly_clear_them() {
+        authenticate("PERM_user:assign-role");
+        foundationService.updateUser(20L, new UserRequest("profile", null, "资料编辑", null, null, 0, 1L, 1, null));
+        verify(jdbcTemplate, never()).update(contains("sys_user_role"), any(Object[].class));
+        foundationService.updateUser(20L, new UserRequest("profile", null, "资料编辑", null, null, 0, 1L, 1, List.of()));
+        verify(jdbcTemplate).update(startsWith("DELETE FROM sys_user_role"), eq(20L));
+    }
+
+    @Test
+    void administrator_can_assign_roles_when_editing() {
+        authenticate("ROLE_ADMIN");
+        foundationService.updateUser(20L, new UserRequest("profile", null, "资料编辑", null, null, 0, 1L, 1, List.of(3L)));
+        verify(jdbcTemplate).update(startsWith("INSERT IGNORE INTO sys_user_role"), eq(20L), eq(3L));
+    }
+
+    @Test
+    void assignment_options_select_only_active_role_identifiers_and_names() {
+        List<Map<String, Object>> options = List.of(Map.of("roleId", 3L, "roleCode", "buyer", "roleName", "采购员"));
+        when(jdbcTemplate.queryForList(anyString())).thenReturn(options);
+        assertThat(foundationService.assignmentOptions()).isEqualTo(options);
+        var sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbcTemplate).queryForList(sql.capture());
+        assertThat(sql.getValue()).isEqualToIgnoringWhitespace("""
+                SELECT role_id AS roleId, role_code AS roleCode, role_name AS roleName
+                FROM sys_role WHERE deleted = 0 AND status = 1 ORDER BY sort_order, role_id
+                """);
+    }
+
     // ========== createUser() ==========
 
     @Test
     @DisplayName("createUser()：成功创建用户")
     void should_create_user_when_createUser_given_valid_request() {
+        authenticate("PERM_user:assign-role");
         // Arrange
         UserRequest request = new UserRequest(
                 "newuser", "pass123", "张三",
@@ -130,8 +185,8 @@ class FoundationServiceTest {
 
         // Assert
         assertThat(result).containsEntry("userId", 100L);
-        // INSERT user (1) + DELETE roles + INSERT roles (2) + query userId (1) = 5 DB calls
-        verify(jdbcTemplate, atLeast(4)).update(anyString(), any(Object[].class));
+        verify(jdbcTemplate).update(startsWith("INSERT IGNORE INTO sys_user_role"), eq(100L), eq(10L));
+        verify(jdbcTemplate).update(startsWith("INSERT IGNORE INTO sys_user_role"), eq(100L), eq(20L));
     }
 
     @Test
@@ -364,6 +419,7 @@ class FoundationServiceTest {
     @Test
     @DisplayName("updateUser()：资料与角色修改写入审计")
     void should_audit_user_update() {
+        authenticate("PERM_user:assign-role");
         AuditLogService auditLog = mock(AuditLogService.class);
         FoundationService service = new FoundationService(jdbcTemplate, mock(PasswordEncoder.class),
                 mock(DataScopeService.class), auditLog);

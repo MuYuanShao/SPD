@@ -53,6 +53,11 @@ public class FoundationController {
         return ApiResponse.ok(foundationService.updateUserRoles(request));
     }
 
+    @GetMapping("/assignment-options")
+    public ApiResponse<List<Map<String, Object>>> assignmentOptions() {
+        return ApiResponse.ok(foundationService.assignmentOptions());
+    }
+
     @GetMapping("/roles")
     public ApiResponse<Map<String, Object>> roles(@RequestParam(required = false) String roleName,
                                                        @RequestParam(required = false) String roleCode,

@@ -721,10 +721,10 @@
   font-size: var(--spd-button-font-size, var(--spd-font-size-base));
   font-weight: 600;
   line-height: 1;
-  /* 按钮文字整体保持一行；宽度实在不足时允许在断点处折行，
-     避免按钮横向溢出、侵占相邻列。 */
-  white-space: normal;
-  overflow-wrap: anywhere;
+  /* 按钮文字必须保持一行：列宽不足时由 .ulc-actions 的 flex-wrap
+     让按钮整体换行到下一行，按钮文字本身禁止换行/断词。 */
+  white-space: nowrap;
+  overflow-wrap: normal;
   /* 操作按钮不被压缩，始终完整显示 */
   flex-shrink: 0;
   cursor: pointer;

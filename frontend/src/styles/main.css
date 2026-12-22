@@ -135,6 +135,15 @@
    必须排在 global-standards.override.css 之后，才能覆盖它对
    .ulc-actions 的 `flex-wrap: nowrap` 通用规则（供应链操作列必须允许换行）。 */
 @import "./supply-chain/supply-chain.standard.css";
+/* 列表行内操作按钮 padding 统一：必须在所有页面/主题规则之后导入。 */
+@import "./components/list-row-actions.css";
+/* 列表文字统一标准（唯一出处）
+   列表内所有文字：字号 --spd-font-size-base（14/16/18px）、字重 400。
+   必须排在所有页面 / 主题 / 按钮规则之后，并用 !important 收口：
+   表头、主字段、状态条、分页、行内操作分散在几十个文件里各自写过
+   600/700/800，只有最后的同值规则才能保证实际计算样式一致。
+   只改字号与字重，颜色 / 背景 / 边框 / 间距 / 行高 / 业务行为不动。 */
+@import "./list/list-typography.css";
 @import "./theme/night-black.css";
 @import "./theme/calm-paper.css";
 

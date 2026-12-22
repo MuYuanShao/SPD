@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Check, Save, Search, X } from '@lucide/vue'
+import { Check, Search } from '@lucide/vue'
 import { formatStatusText } from '../../utils/chineseDisplay'
+import BaseModal from '../common/BaseModal.vue'
 import PaginationControls from '../common/PaginationControls.vue'
+import { notifyWarning } from '../../composables/useNotify'
 import type { QuotaTemplateRow } from '../../api/quotaPackages'
 
 const props = defineProps<{
@@ -29,6 +31,7 @@ const props = defineProps<{
   page: number
   size: number
   loading: boolean
+  submitting?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -66,27 +69,54 @@ const filteredWarehouses = computed(() => {
   )
 })
 
+function selectTemplate(row: QuotaTemplateRow) {
+  emit('select-template', row)
+}
+
 function selectWarehouse(warehouse: { name: string; dept: string; deptCode: string }) {
   warehouseDropdownOpen.value = false
   warehouseKeyword.value = warehouse.name
   emit('select-warehouse', warehouse)
 }
+
+/**
+ * 唯一提交出口：由 BaseModal 底部标准操作条的「确定」触发。
+ * 校验不通过时只用消息弹层提示（不渲染页面内联错误块），且不发出 submit。
+ */
+function handleSubmit() {
+  if (props.submitting) return
+  const min = Number(props.safetyForm.minQty)
+  const max = Number(props.safetyForm.maxQty)
+  if (!props.safetyForm.templateCode || !props.safetyForm.productCode) {
+    notifyWarning('请先在右侧定数包目录中选择一条定数包', { duration: 4000, showClose: true })
+    return
+  }
+  if (!props.safetyForm.deptCode && !props.safetyForm.deptName) {
+    notifyWarning('请选择关联库房（需已关联科室的库房），科室不能为空', { duration: 4000, showClose: true })
+    return
+  }
+  if (!Number.isFinite(min) || !Number.isFinite(max) || min < 0 || max < 0) {
+    notifyWarning('安全下限和安全上限必须为非负数', { duration: 4000, showClose: true })
+    return
+  }
+  if (min > max) {
+    notifyWarning('安全下限不能大于安全上限', { duration: 4000, showClose: true })
+    return
+  }
+  emit('submit')
+}
 </script>
 
 <template>
-  <div class="attachment-preview-mask" @click.self="$emit('close')">
-    <section class="qs-dialog" role="dialog" aria-modal="true">
-      <header class="qs-dialog-header">
-        <div class="qs-dialog-title">
-          <p>定数安全量</p>
-          <h3>{{ mode === 'create' ? '新增科室安全量' : '编辑科室安全量' }}</h3>
-          <span v-if="mode !== 'create'" class="qs-dialog-tag">编辑模式</span>
-        </div>
-        <SpdButton label="" tone="primary" aria-label="关闭" @click="$emit('close')">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-      </header>
-
+  <BaseModal
+    :open="true"
+    width="1280px"
+    :title="mode === 'create' ? '新增科室安全量' : '编辑科室安全量'"
+    body-flex
+    :loading="submitting"
+    @close="$emit('close')"
+  >
+    <template #body>
       <div class="qs-dialog-body">
         <!-- 左侧表单 -->
         <div class="qs-form-section">
@@ -146,13 +176,6 @@ function selectWarehouse(warehouse: { name: string; dept: string; deptCode: stri
             </label>
           </div>
 
-          <div class="qs-form-actions">
-            <SpdButton label="取消" tone="neutral" @click="$emit('close')"></SpdButton>
-            <SpdButton tone="primary" @click="$emit('submit')">
-          <template #icon><Save :size="15" /></template>
-          {{ mode === 'create' ? '保存安全量' : '保存修改' }}
-        </SpdButton>
-          </div>
         </div>
 
         <!-- 右侧目录表 -->
@@ -171,27 +194,27 @@ function selectWarehouse(warehouse: { name: string; dept: string; deptCode: stri
           </div>
 
           <div class="qs-catalog-table-wrap">
-            <table class="qs-catalog-table">
+            <table class="spd-modal-table qs-catalog-table">
               <colgroup>
-                <col style="width: 170px" />
-                <col style="width: 170px" />
-                <col style="width: 190px" />
-                <col style="width: 220px" />
-                <col style="width: 120px" />
-                <col style="width: 100px" />
-                <col style="width: 90px" />
-                <col style="width: 120px" />
+                <col style="width: 15%" />
+                <col style="width: 18%" />
+                <col style="width: 15%" />
+                <col style="width: 20%" />
+                <col style="width: 12%" />
+                <col style="width: 9%" />
+                <col style="width: 8%" />
+                <col style="width: 11%" />
               </colgroup>
               <thead>
                 <tr>
-                  <th>模板编码</th>
-                  <th>模板名称</th>
-                  <th>商品编码</th>
-                  <th>商品名称</th>
-                  <th>规格</th>
-                  <th>包内数量</th>
-                  <th>状态</th>
-                  <th class="col-action">操作</th>
+                  <th scope="col">模板编码</th>
+                  <th scope="col">模板名称</th>
+                  <th scope="col">商品编码</th>
+                  <th scope="col">商品名称</th>
+                  <th scope="col">规格</th>
+                  <th scope="col" class="is-num">包内数量</th>
+                  <th scope="col">状态</th>
+                  <th scope="col" class="col-action">操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -200,14 +223,14 @@ function selectWarehouse(warehouse: { name: string; dept: string; deptCode: stri
                   :key="`${row.templateId}:${row.productCode}`"
                   class="qs-catalog-row"
                   :class="{ selected: isSelectedTemplate(row) }"
-                  @dblclick="$emit('select-template', row)"
+                  @dblclick="selectTemplate(row)"
                 >
                   <td :title="row.templateCode"><span class="cell-code">{{ row.templateCode }}</span></td>
                   <td :title="row.templateName"><strong>{{ row.templateName }}</strong></td>
                   <td :title="row.productCode">{{ row.productCode }}</td>
                   <td :title="row.productName">{{ row.productName }}</td>
                   <td :title="row.specModel">{{ row.specModel || '-' }}</td>
-                  <td><span class="cell-qty">{{ row.quantity }} {{ row.unit }}</span></td>
+                  <td class="is-num"><span class="cell-qty">{{ row.quantity }} {{ row.unit }}</span></td>
                   <td>
                     <SpdStatusChip
                       :tone="row.status === '禁用' || row.status === 'disabled' ? 'neutral' : 'success'"
@@ -215,13 +238,13 @@ function selectWarehouse(warehouse: { name: string; dept: string; deptCode: stri
                     />
                   </td>
                   <td class="col-action">
-                    <SpdButton label="选择" @click="$emit('select-template', row)">
+                    <SpdButton label="选择" tone="primary" @click="selectTemplate(row)">
           <template #icon><Check :size="12" /></template>
         </SpdButton>
                   </td>
                 </tr>
                 <tr v-if="!filteredCount">
-                  <td colspan="8" class="qs-empty">没有找到匹配的定数包目录</td>
+                  <td colspan="8" class="is-empty">没有找到匹配的定数包目录</td>
                 </tr>
               </tbody>
             </table>
@@ -240,62 +263,37 @@ function selectWarehouse(warehouse: { name: string; dept: string; deptCode: stri
           </div>
         </div>
       </div>
-    </section>
-  </div>
+    </template>
+
+    <template #footer>
+      <SpdButton label="取消" tone="neutral" :disabled="submitting" @click="$emit('close')" />
+      <SpdButton tone="primary" :loading="submitting" @click="handleSubmit">
+        <template #icon><Check :size="15" /></template>
+        {{ mode === 'create' ? '保存安全量' : '保存修改' }}
+      </SpdButton>
+    </template>
+  </BaseModal>
 </template>
 
 <style scoped>
-.qs-dialog {
-  width: min(1280px, calc(100vw - 32px)) !important;
-  max-height: 92vh !important;
-  display: flex !important;
-  flex-direction: column;
-  background: var(--spd-p-bg);
-  border: 0 !important;
-  border-radius: 16px !important;
-  box-shadow: var(--spd-p-shadow-dialog);
-  overflow: hidden;
-}
-
-.qs-dialog-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 18px 24px;
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-strong));
-  color: var(--spd-p-bg);
-  flex-shrink: 0;
-}
-
-.qs-dialog-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.qs-dialog-title p {
-  width: 100%;
-  margin: 0 0 4px;
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-  letter-spacing: 0.5px;
-  opacity: 0.85;
-}
-
-.qs-dialog-title h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-xl);
-  font-weight: 600;
-  color: var(--spd-p-bg);
-}
+/* ============================================================
+   科室安全量弹窗 · 内容层
+   ------------------------------------------------------------
+   弹窗外壳（遮罩 / 头部 / 底部操作条 / 滚动区）由
+   components/common/BaseModal.vue 统一提供；
+   表单控件规格来自全局 spd-modal-template.css。
+   本文件只描述本弹窗特有的两栏布局与目录表。
+   ============================================================ */
 .qs-dialog-body {
   display: grid;
-  grid-template-columns: 320px 1fr;
+  grid-template-columns: 340px 1fr;
   flex: 1;
   min-height: 0;
   overflow: hidden;
+  gap: 16px;
+  padding: 16px;
+  background: var(--spd-p-bg-subtle, #f6f8f9);
+  box-sizing: border-box;
 }
 
 @media (max-width: 900px) {
@@ -307,68 +305,85 @@ function selectWarehouse(warehouse: { name: string; dept: string; deptCode: stri
 .qs-form-section {
   display: flex;
   flex-direction: column;
-  border-right: 1px solid var(--spd-p-border);
-  background: var(--spd-p-bg-muted);
+  border: 1px solid var(--spd-p-border-subtle, #e5ecec);
+  border-radius: 12px;
+  background: #fff;
   overflow: hidden;
+  box-shadow: 0 1px 4px rgba(31,111,109,.06);
 }
-
+.qs-catalog-section {
+  border: 1px solid var(--spd-p-border-subtle, #e5ecec);
+  border-radius: 12px;
+  background: #fff;
+  overflow: hidden;
+  box-shadow: 0 1px 4px rgba(31,111,109,.06);
+}
 .qs-form-header {
-  padding: 12px 18px;
-  border-bottom: 1px solid var(--spd-p-border);
-  background: linear-gradient(135deg, var(--spd-p-bg-muted), var(--spd-p-bg-muted));
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--spd-p-border-subtle, #e5ecec);
+  background: #fff;
   flex-shrink: 0;
+  border-top: 3px solid var(--spd-p-primary, #1f6f6d);
+  border-radius: 12px 12px 0 0;
 }
-
 .qs-form-header strong {
-  font-size: var(--spd-font-size-sm);
-  font-weight: 600;
-  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-lg);
+  font-weight: 700;
+  color: var(--spd-p-text, #1f2d3d);
+  letter-spacing: .02em;
 }
 
 .qs-form-fields {
   display: grid;
-  grid-template-columns: 1fr;
-  gap: 12px;
-  padding: 16px 18px;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px 12px;
+  padding: 18px;
   flex: 1;
   overflow-y: auto;
+  overflow-x: visible;
   align-content: start;
 }
+.qs-warehouse-field { overflow: visible; z-index: 40; }
+.qs-form-section { overflow: visible; }
+.qs-form-fields > :not(.qs-field-wide) { min-width: 0; }
 
 .qs-field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: var(--spd-font-size-sm);
-  color: var(--spd-p-text-muted);
-  font-weight: 500;
+  gap: 6px;
+  font-size: var(--spd-font-size-base);
+  color: var(--spd-p-text-muted, #5b6b7a);
+  font-weight: 600;
 }
+.qs-field > span { line-height: 1.4; }
 
 .qs-field-wide {
   grid-column: 1 / -1;
 }
 
 .qs-field input {
-  min-height: 32px;
-  padding: 5px 10px;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 6px;
-  background: var(--spd-p-bg);
-  color: var(--spd-p-text);
+  min-height: 42px;
+  height: 42px;
+  padding: 0 12px;
+  border: 1px solid var(--spd-p-border, #d7e0e3);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--spd-p-text, #1f2d3d);
   font-size: var(--spd-font-size-base);
   transition: border-color 0.18s, box-shadow 0.18s;
+  box-sizing: border-box;
+  width: 100%;
 }
-
 .qs-field input:focus {
   outline: none;
-  border-color: var(--spd-p-primary);
-  box-shadow: var(--spd-p-shadow-1);
+  border-color: var(--spd-p-primary, #1f6f6d);
+  box-shadow: 0 0 0 3px rgba(31,111,109,.14);
 }
-
 .qs-input-readonly {
-  background: var(--spd-p-bg-muted);
-  color: var(--spd-p-text-secondary);
-  cursor: not-allowed;
+  background: #f2f6f6 !important;
+  color: #33565a !important;
+  cursor: default;
+  font-weight: 600;
 }
 .qs-warehouse-field {
   position: relative;
@@ -387,7 +402,7 @@ function selectWarehouse(warehouse: { name: string; dept: string; deptCode: stri
 
 .qs-warehouse-results {
   position: absolute;
-  z-index: 30;
+  z-index: var(--spd-popper-z, 100200) !important;
   top: calc(100% - 2px);
   left: 0;
   right: 0;
@@ -432,15 +447,6 @@ function selectWarehouse(warehouse: { name: string; dept: string; deptCode: stri
   padding: 8px 10px;
   font-size: var(--spd-font-size-sm);
 }
-.qs-form-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  padding: 14px 18px;
-  border-top: 1px solid var(--spd-p-border);
-  background: var(--spd-p-bg-subtle);
-  flex-shrink: 0;
-}
 .qs-catalog-section {
   display: flex;
   flex-direction: column;
@@ -460,10 +466,12 @@ function selectWarehouse(warehouse: { name: string; dept: string; deptCode: stri
 }
 
 .qs-catalog-toolbar input {
-  min-height: 34px;
-  padding: 4px 10px;
+  min-height: 38px;
+  padding: 0 12px;
   border: 1px solid var(--spd-p-border);
-  border-radius: 7px;
+  border-radius: 8px;
+  height: 38px;
+  box-sizing: border-box;
   background: var(--spd-p-bg);
   color: var(--spd-p-text);
   font-size: var(--spd-font-size-base);
@@ -479,51 +487,22 @@ function selectWarehouse(warehouse: { name: string; dept: string; deptCode: stri
 
 .qs-catalog-table-wrap {
   flex: 1;
-  min-height: 480px;
+  min-height: 0;
   overflow: auto;
+  border-top: 1px solid var(--spd-p-border-subtle);
+  background: var(--spd-p-bg);
 }
-
-.qs-catalog-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  padding: 9px 12px;
-  text-align: left;
-  font-size: var(--spd-font-size-table-head);
-  font-weight: 700;
-  letter-spacing: 0.3px;
-  color: var(--spd-p-bg);
-  background: linear-gradient(135deg, var(--spd-p-text-secondary), var(--spd-p-text-secondary));
-  white-space: nowrap;
+/* 本表只补列宽容器；表头/行底/hover 全部走全局 .spd-modal-table 标准
+   （浅灰表头 #F5F7FA + 深色加粗字、纯白行、无斑马纹、hover 高亮），
+   不再在此覆盖颜色，避免再次出现深色表头与标准弹窗不一致。 */
+.qs-catalog-table {
+  table-layout: fixed;
+  min-width: 760px;
 }
-
-.qs-catalog-table thead th.col-action {
-  text-align: center;
-  width: 120px;
-}
-
-.qs-catalog-table tbody td {
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--spd-p-bg-muted);
-  vertical-align: middle;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  overflow: hidden;
-}
-
-.qs-catalog-table tbody tr:nth-child(even) td {
-  background: var(--spd-p-bg-muted);
-}
-
-.qs-catalog-row:hover td {
-  background: var(--spd-p-primary-bg);
-}
-
 .qs-catalog-table tbody td.col-action {
-  text-align: center;
+  text-align: right;
   white-space: nowrap;
 }
-
 .qs-catalog-table tbody td.col-action .qs-btn {
   white-space: nowrap;
   flex-shrink: 0;
@@ -577,36 +556,36 @@ function selectWarehouse(warehouse: { name: string; dept: string; deptCode: stri
 }
 
 .qs-btn-primary {
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-strong));
+  background: var(--spd-p-primary);
   color: var(--spd-p-bg);
   box-shadow: var(--spd-p-shadow-2);
 }
 
 .qs-btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-strong));
+  background: var(--spd-p-primary-hover);
   box-shadow: var(--spd-p-shadow-2);
 }
 
 .qs-btn-secondary {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--spd-p-primary) 10%, transparent), color-mix(in srgb, var(--spd-p-success-text) 10%, transparent));
+  background: color-mix(in srgb, var(--spd-p-primary) 10%, transparent);
   color: var(--spd-p-primary-hover);
   border-color: color-mix(in srgb, var(--spd-p-primary) 20%, transparent);
 }
 
 .qs-btn-secondary:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-hover));
+  background: var(--spd-p-primary);
   color: var(--spd-p-bg);
   box-shadow: var(--spd-p-shadow-2);
 }
 
 .qs-btn-info {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--spd-p-success-text) 10%, transparent), color-mix(in srgb, var(--spd-p-info) 10%, transparent));
+  background: color-mix(in srgb, var(--spd-p-success-text) 10%, transparent);
   color: var(--spd-p-primary-hover);
   border-color: color-mix(in srgb, var(--spd-p-success-text) 20%, transparent);
 }
 
 .qs-btn-info:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-info));
+  background: var(--spd-p-primary);
   color: var(--spd-p-bg);
   box-shadow: var(--spd-p-shadow-2);
 }
@@ -632,15 +611,6 @@ function selectWarehouse(warehouse: { name: string; dept: string; deptCode: stri
    全局 styles/components/spd-modal-template.css。
    本文件只描述本弹窗**特有**的补充样式。
    ============================================================ */
-.qs-dialog-tag {
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--spd-p-success) 30%, transparent);
-  color: var(--spd-p-primary-bg);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 600;
-}
-
 /* ---------- 表单区补充 ---------- */
 /* el-input-number 撑满字段宽度（否则 Element 默认只有 150px） */
 .spd-modal-form-grid :deep(.el-input-number) {

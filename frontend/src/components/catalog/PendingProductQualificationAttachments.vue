@@ -559,7 +559,7 @@ onUnmounted(() => { listRequest++; releaseInlinePreviews() })
   font-size: var(--spd-font-size-xs);
   font-style: normal;
   font-weight: 600;
-  line-height: 18px;
+  line-height: var(--spd-lh-tight);
 }
 
 .qual-gallery-kind.image {

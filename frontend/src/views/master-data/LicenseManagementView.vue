@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { Teleport } from 'vue'
-import { Check, Columns3, ChevronDown, Eye, FileText, History, Plus, Search, Trash2, Upload, X, Pencil, Download } from '@lucide/vue'
+import { CalendarClock, Check, Columns3, Eye, FileText, History, Plus, Search, Trash2, Upload, X, Pencil, Download } from '@lucide/vue'
+import BaseModal from '../../components/common/BaseModal.vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import MdDataTableCard from '../../components/master-data/MdDataTableCard.vue'
 import MdEmptyState from '../../components/master-data/MdEmptyState.vue'
@@ -129,7 +129,7 @@ const previewContentType = ref('')
 const previewName = ref('')
 const activeAttachmentId = ref<number>()
 const attachmentImages = ref<Record<number, string | null>>({})
-const imageViewer = ref<HTMLDialogElement | null>(null)
+const imageViewerOpen = ref(false)
 const enlargedImage = ref<{ url: string; name: string } | null>(null)
 let attachmentRequest = 0
 const activeAttachment = computed(() => attachments.value.find(item => item.id === activeAttachmentId.value))
@@ -217,6 +217,11 @@ function onSearch() {
   page.value = 1
   loadList()
 }
+function onResetSearch() {
+  keyword.value = ''
+  page.value = 1
+  loadList()
+}
 
 function resetFormAttachments() {
   formAttachmentFiles.value = []
@@ -281,6 +286,12 @@ async function openEditModal(row: LicenseRow, renewal = false) {
   finally { formLoading.value = false }
 }
 
+function submitLicenseForm() {
+  const formEl = document.getElementById('license-form') as HTMLFormElement | null
+  if (formEl && !formEl.reportValidity()) return
+  void submitForm()
+}
+
 async function submitForm() {
   if (saving.value) return
   if (!form.value.licenseName.trim()) {
@@ -290,6 +301,10 @@ async function submitForm() {
   if (!form.value.ownerId) {
     ownerValidationRequested.value = true
     document.getElementById('license-owner-search')?.focus()
+    return
+  }
+  if (renewalMode.value && !form.value.expireDate) {
+    notify.warning('续证须填写新的有效期')
     return
   }
   saving.value = true
@@ -356,7 +371,7 @@ async function openAttachments(row: LicenseRow) {
 
 function clearAttachmentImages() {
   attachmentRequest += 1
-  imageViewer.value?.close()
+  imageViewerOpen.value = false
   enlargedImage.value = null
   Object.values(attachmentImages.value).forEach(url => { if (url) URL.revokeObjectURL(url) })
   attachmentImages.value = {}
@@ -374,9 +389,9 @@ function isImageAttachment(item: LicenseAttachment) {
 
 function enlargeAttachment(item: LicenseAttachment) {
   const url = attachmentImages.value[item.id]
-  if (!url || !imageViewer.value) return
+  if (!url) return
   enlargedImage.value = { url, name: item.fileName }
-  imageViewer.value.showModal()
+  imageViewerOpen.value = true
 }
 
 async function loadAttachments() {
@@ -580,34 +595,29 @@ onUnmounted(clearAttachmentImages)
       </button>
     </div>
 
-    <div class="license-toolbar md-table-toolbar">
-      <div class="license-search md-table-toolbar-main">
+    <SpdFilterBar @submit="onSearch" @reset="onResetSearch">
+      <label>
+        <span>关键字</span>
         <input
           v-model.trim="keyword"
+          class="md-input"
+          type="search"
           :placeholder="`搜索证照名称、编号、${activeTabInfo.ownerLabel}名称或编码`"
-          @keyup.enter="onSearch"
+          autocomplete="off"
         />
-        <SpdButton label="查询" tone="primary" @click="onSearch">
-          <template #icon><Search :size="16" /></template>
-        </SpdButton>
-      </div>
-      <div class="md-table-toolbar-main">
-        <SpdButton v-if="canWrite" tone="primary" @click="openCreateModal">
-          <template #icon><Plus :size="16" /></template>
-          新增{{ activeTabInfo.label }}
-        </SpdButton>
-      </div>
-    </div>
-
+      </label>
+    </SpdFilterBar>
     <!-- 请求失败统一由通用消息接口（Element Plus 消息弹层）抛出，
          不再在页面上方渲染内联错误条。 -->
 
     <MdDataTableCard>
       <template #toolbar>
+        <SpdButton v-if="canWrite" tone="primary" @click="openCreateModal">
+          <template #icon><Plus :size="16" /></template>
+          新增{{ activeTabInfo.label }}
+        </SpdButton>
         <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="licenseColSettingsAnchorRef"
-           
-           
+          <SpdButton label="列设置" tone="neutral" variant="ghost" ref="licenseColSettingsAnchorRef"
             @click="licenseCols.settingsOpen.value = !licenseCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
@@ -789,10 +799,10 @@ ref="licenseColSettingsPopRef"
                 :disabled="formLoading"
                 @click="openEditModal(row, true)"
               >
-                续证
+                <CalendarClock :size="14" /> 续证
               </button>
               <button type="button" class="ulc-action" @click="openHistory(row)">
-                历史
+                <History :size="14" /> 历史
               </button>
               <button type="button" class="ulc-action" @click="openAttachments(row)">
                 <FileText :size="14" /> 附件
@@ -827,164 +837,156 @@ ref="licenseColSettingsPopRef"
     </MdDataTableCard>
 
     <!-- 新增 / 编辑证照 -->
-    <Teleport to="body">
-    <div v-if="showFormModal" class="attachment-preview-mask" @click.self="closeFormModal">
-      <section class="license-form-dialog" role="dialog" aria-modal="true">
-        <header class="lf-dialog-header">
-          <div class="lf-dialog-title">
-            <p>{{ activeTabInfo.label }}</p>
-            <h3>{{ renewalMode ? '续证' : editId === null ? '新增' : '编辑' }}{{ activeTabInfo.label }}</h3>
-            <span v-if="renewalMode" class="lf-dialog-tag lf-dialog-tag-renew">续证模式</span>
-            <span v-else-if="editId !== null" class="lf-dialog-tag lf-dialog-tag-edit">编辑模式</span>
-          </div>
-          <SpdButton label="" tone="primary" aria-label="关闭" :disabled="saving" @click="closeFormModal">
-          <template #icon><X :size="18" /></template>
+    <BaseModal
+      :open="showFormModal"
+      width="1080px"
+      :title="`${renewalMode ? '续证' : editId === null ? '新增' : '编辑'}${activeTabInfo.label}`"
+      body-flex
+      @close="closeFormModal"
+    >
+      <template #status>
+        <span v-if="renewalMode" class="lf-dialog-tag lf-dialog-tag-renew">续证模式</span>
+        <span v-else-if="editId !== null" class="lf-dialog-tag lf-dialog-tag-edit">编辑模式</span>
+      </template>
+      <template #body>
+        <form id="license-form" class="lf-dialog-form" @submit.prevent="submitForm">
+          <div class="spd-modal-form lf-dialog-form-grid">
+            <label class="lf-field">
+              <span>证照名称 <i class="lf-required" aria-hidden="true">*</i></span>
+              <input v-model.trim="form.licenseName" required />
+            </label>
+            <label class="lf-field">
+              <span>{{ isContract ? '合同编号' : '证照编号' }}</span>
+              <input v-model.trim="form.licenseNo" />
+            </label>
+            <label v-if="isContract" class="lf-field">
+              <span>所属主体类型</span>
+              <el-select v-model="form.ownerType" :disabled="renewalMode && Boolean(form.ownerId)" popper-class="spd-select-popper" @change="resetOwner">
+                <el-option label="供应商" value="supplier" />
+                <el-option label="厂家" value="manufacturer" />
+                <el-option label="商品" value="product" />
+              </el-select>
+            </label>
+            <div class="lf-field wide lf-owner-picker">
+              <label for="license-owner-search"><span>所属主体 <i class="lf-required" aria-hidden="true">*</i></span></label>
+              <div class="lf-owner-search" :class="{ 'lf-invalid': ownerInvalid }">
+                <input id="license-owner-search" v-model="ownerKeyword" placeholder="搜索名称或编码后选择主体" :aria-invalid="ownerInvalid" :aria-describedby="ownerInvalid ? 'license-owner-feedback' : undefined" @input="onOwnerInput" :disabled="renewalMode && Boolean(form.ownerId)" @keydown.enter.prevent="searchOwners()" />
+                <SpdButton aria-label="搜索所属主体" type="button" variant="text" tone="primary" icon-only :disabled="ownerLoading || (renewalMode && Boolean(form.ownerId))" @click="searchOwners()">
+          <template #icon><Search :size="16" /></template>
         </SpdButton>
-        </header>
-        <form class="lf-dialog-form" @submit.prevent="submitForm">
-          <div class="lf-dialog-scroll">
-            <div class="spd-modal-form lf-dialog-form-grid">
-              <label class="lf-field">
-                <span>证照名称 <i class="lf-required" aria-hidden="true">*</i></span>
-                <input v-model.trim="form.licenseName" required />
-              </label>
-              <label class="lf-field">
-                <span>{{ isContract ? '合同编号' : '证照编号' }}</span>
-                <input v-model.trim="form.licenseNo" />
-              </label>
-              <label v-if="isContract" class="lf-field">
-                <span>所属主体类型</span>
-                <el-select v-model="form.ownerType" :disabled="renewalMode && Boolean(form.ownerId)" popper-class="spd-select-popper" @change="resetOwner">
-                  <el-option label="供应商" value="supplier" />
-                  <el-option label="厂家" value="manufacturer" />
-                  <el-option label="商品" value="product" />
-                </el-select>
-              </label>
-              <div class="lf-field wide lf-owner-picker">
-                <label for="license-owner-search"><span>所属主体 <i class="lf-required" aria-hidden="true">*</i></span></label>
-                <div class="lf-owner-search" :class="{ 'lf-invalid': ownerInvalid }">
-                  <input id="license-owner-search" v-model="ownerKeyword" placeholder="搜索名称或编码后选择主体" :aria-invalid="ownerInvalid" :aria-describedby="ownerInvalid ? 'license-owner-feedback' : undefined" @input="onOwnerInput" :disabled="renewalMode && Boolean(form.ownerId)" @keydown.enter.prevent="searchOwners()" />
-                  <SpdButton aria-label="搜索所属主体" type="button" variant="text" tone="primary" icon-only :disabled="ownerLoading || (renewalMode && Boolean(form.ownerId))" @click="searchOwners()">
-            <template #icon><Search :size="16" /></template>
-          </SpdButton>
-                </div>
-                <div v-if="ownerOptions.length" class="lf-owner-options">
-                  <button v-for="owner in ownerOptions" :key="owner.id" type="button" class="lf-owner-option-btn" @click="selectOwner(owner)">
-                    {{ owner.name }}（{{ owner.code }}）
-                  </button>
-                  <div class="lf-owner-pager">
-                    <SpdButton label="上一页" :disabled="ownerPage <= 1 || ownerLoading" @click="searchOwners(ownerPage - 1)"></SpdButton>
-                    <span>{{ ownerPage }} / {{ Math.ceil(ownerTotal / 10) || 1 }}</span>
-                    <SpdButton label="下一页" :disabled="ownerPage * 10 >= ownerTotal || ownerLoading" @click="searchOwners(ownerPage + 1)"></SpdButton>
-                  </div>
-                </div>
-                <p v-if="ownerSearched && !ownerLoading && ownerTotal === 0" class="lf-owner-empty">没有匹配的有效主体</p>
-                <p id="license-owner-feedback" v-if="ownerInvalid" class="lf-owner-error">
-                  未关联有效主体，请选择后保存
-                </p>
               </div>
-              <template v-if="!isContract">
-                <label class="lf-field">
-                  <span>主体编码</span>
-                  <input :value="form.ownerId ? form.ownerCode : ''" placeholder="选择主体后自动填入" readonly />
-                </label>
-              <label class="lf-field">
-                <span>状态</span>
-                <el-select v-model="form.status" popper-class="spd-select-popper">
-                  <el-option label="有效" :value="1" />
-                  <el-option label="失效" :value="0" />
-                </el-select>
-              </label>
-                <label class="lf-field">
-                  <span>签发日期</span>
-                  <input v-model="form.issueDate" type="date" />
-                </label>
-              </template>
-              <template v-else>
-                <label class="lf-field">
-                  <span>甲方</span>
-                  <input v-model.trim="form.partyA" placeholder="医院/甲方名称" />
-                </label>
-                <label class="lf-field">
-                  <span>乙方</span>
-                  <input v-model.trim="form.partyB" placeholder="供应商/乙方名称" />
-                </label>
-                <label class="lf-field">
-                  <span>合同金额</span>
-                  <input v-model.number="form.contractAmount" type="number" step="0.01" min="0" placeholder="可选" />
-                </label>
-                <label class="lf-field">
-                  <span>签订日期</span>
-                  <input v-model="form.issueDate" type="date" />
-                </label>
-              </template>
-              <label class="lf-field">
-                <span>有效期至</span>
-                <input v-model="form.expireDate" type="date" :required="renewalMode" />
-                <small v-if="renewalMode">原有效期：{{ previousExpiry || '未维护' }}；续证须填写新有效期</small>
-              </label>
-              <template v-if="isContract">
-              <label class="lf-field">
-                <span>状态</span>
-                <el-select v-model="form.status" popper-class="spd-select-popper">
-                  <el-option label="有效" :value="1" />
-                  <el-option label="失效" :value="0" />
-                </el-select>
-              </label>
-              </template>
-              <label class="lf-field wide lf-remark">
-                <span>备注</span>
-                <textarea v-model.trim="form.remark" rows="2" placeholder="可选，记录证照变更说明或续证进度" />
-              </label>
-            </div>
-            <div v-if="editId === null" class="lf-dialog-upload">
-              <div class="lf-upload-header">
-                <div class="lf-upload-copy"><strong>证照附件</strong><small>支持多选 PDF 与图片，保存后上传</small></div>
-                <label class="lf-btn lf-btn-secondary">
-                  <Upload :size="15" /> 选择附件
-                  <input type="file" hidden multiple aria-label="选择证照附件" accept=".pdf,.png,.jpg,.jpeg,.gif,.webp" @change="selectFormAttachments" />
-                </label>
+              <div v-if="ownerOptions.length" class="lf-owner-options">
+                <button v-for="owner in ownerOptions" :key="owner.id" type="button" class="lf-owner-option-btn" @click="selectOwner(owner)">
+                  {{ owner.name }}（{{ owner.code }}）
+                </button>
+                <div class="lf-owner-pager">
+                  <SpdButton label="上一页" :disabled="ownerPage <= 1 || ownerLoading" @click="searchOwners(ownerPage - 1)"></SpdButton>
+                  <span>{{ ownerPage }} / {{ Math.ceil(ownerTotal / 10) || 1 }}</span>
+                  <SpdButton label="下一页" :disabled="ownerPage * 10 >= ownerTotal || ownerLoading" @click="searchOwners(ownerPage + 1)"></SpdButton>
+                </div>
               </div>
-              <p v-if="uploadedFormAttachmentCount" class="lf-upload-success">
-                <Check :size="14" /> 已上传 {{ uploadedFormAttachmentCount }} 个附件
+              <p v-if="ownerSearched && !ownerLoading && ownerTotal === 0" class="lf-owner-empty">没有匹配的有效主体</p>
+              <p id="license-owner-feedback" v-if="ownerInvalid" class="lf-owner-error">
+                未关联有效主体，请选择后保存
               </p>
-              <ul v-if="formAttachmentFiles.length" class="lf-file-list">
-                <li v-for="(file, index) in formAttachmentFiles" :key="`${file.name}-${file.size}-${file.lastModified}`">
-                  <span class="lf-file-name" :title="file.name">{{ file.name }}</span>
-                  <span class="lf-file-size">{{ (file.size / 1024).toFixed(1) }} KB</span>
-                  <SpdButton label="移除" @click="formAttachmentFiles.splice(index, 1)">
-            <template #icon><X :size="14" /></template>
-          </SpdButton>
-                </li>
-              </ul>
             </div>
+            <template v-if="!isContract">
+              <label class="lf-field">
+                <span>主体编码</span>
+                <input :value="form.ownerId ? form.ownerCode : ''" placeholder="选择主体后自动填入" readonly />
+              </label>
+              <label class="lf-field">
+                <span>状态</span>
+                <el-select v-model="form.status" popper-class="spd-select-popper">
+                  <el-option label="有效" :value="1" />
+                  <el-option label="失效" :value="0" />
+                </el-select>
+              </label>
+              <label class="lf-field">
+                <span>签发日期</span>
+                <el-date-picker v-model="form.issueDate" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" placeholder="请选择签发日期" />
+              </label>
+            </template>
+            <template v-else>
+              <label class="lf-field">
+                <span>甲方</span>
+                <input v-model.trim="form.partyA" placeholder="医院/甲方名称" />
+              </label>
+              <label class="lf-field">
+                <span>乙方</span>
+                <input v-model.trim="form.partyB" placeholder="供应商/乙方名称" />
+              </label>
+              <label class="lf-field">
+                <span>合同金额</span>
+                <input v-model.number="form.contractAmount" type="number" step="0.01" min="0" placeholder="可选" />
+              </label>
+              <label class="lf-field">
+                <span>签订日期</span>
+                <el-date-picker v-model="form.issueDate" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" placeholder="请选择签订日期" />
+              </label>
+            </template>
+            <label class="lf-field">
+              <span>有效期至</span>
+              <el-date-picker v-model="form.expireDate" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" placeholder="请选择有效期" />
+              <small v-if="renewalMode">原有效期：{{ previousExpiry || '未维护' }}；续证须填写新有效期</small>
+            </label>
+            <template v-if="isContract">
+              <label class="lf-field">
+                <span>状态</span>
+                <el-select v-model="form.status" popper-class="spd-select-popper">
+                  <el-option label="有效" :value="1" />
+                  <el-option label="失效" :value="0" />
+                </el-select>
+              </label>
+            </template>
+            <label class="lf-field wide lf-remark">
+              <span>备注</span>
+              <textarea v-model.trim="form.remark" rows="2" placeholder="可选，记录证照变更说明或续证进度" />
+            </label>
           </div>
+          <div v-if="editId === null" class="lf-dialog-upload">
+            <div class="lf-upload-header">
+              <div class="lf-upload-copy"><strong>证照附件</strong><small>支持多选 PDF 与图片，保存后上传</small></div>
+              <label class="lf-btn lf-btn-secondary">
+                <Upload :size="15" /> 选择附件
+                <input type="file" hidden multiple aria-label="选择证照附件" accept=".pdf,.png,.jpg,.jpeg,.gif,.webp" @change="selectFormAttachments" />
+              </label>
+            </div>
+            <p v-if="uploadedFormAttachmentCount" class="lf-upload-success">
+              <Check :size="14" /> 已上传 {{ uploadedFormAttachmentCount }} 个附件
+            </p>
+            <ul v-if="formAttachmentFiles.length" class="lf-file-list">
+              <li v-for="(file, index) in formAttachmentFiles" :key="`${file.name}-${file.size}-${file.lastModified}`">
+                <span class="lf-file-name" :title="file.name">{{ file.name }}</span>
+                <span class="lf-file-size">{{ (file.size / 1024).toFixed(1) }} KB</span>
+                <SpdButton label="移除" @click="formAttachmentFiles.splice(index, 1)">
+          <template #icon><X :size="14" /></template>
+        </SpdButton>
+              </li>
+            </ul>
+          </div>
+        </form>
+      </template>
 
-          <div class="lf-dialog-actions">
-            <SpdButton label="取消" tone="neutral" :disabled="saving" @click="closeFormModal"></SpdButton>
-            <SpdButton class="lf-save" tone="primary" variant="solid" type="submit" :disabled="saving">
+      <template #footer>
+        <SpdButton label="取消" tone="neutral" :disabled="saving" @click="closeFormModal"></SpdButton>
+        <SpdButton tone="primary" :disabled="saving" @click="submitLicenseForm">
           <template #icon><Check :size="16" /></template>
           {{ saving ? '保存中...' : '保存' }}
         </SpdButton>
-          </div>
-        </form>
-      </section>
-    </div>
-    </Teleport>
+      </template>
+    </BaseModal>
 
     <!-- 证照历史 -->
-    <Teleport to="body">
-    <div v-if="historyOpen" class="attachment-preview-mask" @click.self="historyOpen = false">
-      <section class="lh-dialog" role="dialog" aria-modal="true">
-        <header class="lh-dialog-header">
-          <div class="lh-dialog-title">
-            <p>历史记录</p>
-            <h3>证照历史：{{ historyTitle }}</h3>
-          </div>
-          <SpdButton label="" tone="primary" aria-label="关闭" @click="historyOpen = false">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-        </header>
+    <BaseModal
+      :open="historyOpen"
+      size="lg"
+      :title="`证照历史：${historyTitle}`"
+      body-flex
+      hide-footer
+      @close="historyOpen = false"
+    >
+      <template #body>
         <div class="lh-dialog-body">
           <p v-if="historyLoading" class="approval-empty">正在加载历史...</p>
           <p v-else-if="historyError" class="approval-empty" role="alert">历史记录加载失败，请关闭后重试</p>
@@ -1041,8 +1043,7 @@ ref="licenseColSettingsPopRef"
                   <template v-if="revision.snapshot.attachments?.length">
                     <SpdButton tone="primary" size="small" v-for="file in revision.snapshot.attachments"
                       :key="file.id"
-                     
-                     
+                      class="lh-rev-file-btn"
                       @click="historyFileOpen = true; closePreview(); previewAttachment(file, revision.revisionNo)">
           <template #icon><Eye :size="13" /></template>
           {{ file.fileName }}
@@ -1054,60 +1055,52 @@ ref="licenseColSettingsPopRef"
             </div>
           </article>
         </div>
-      </section>
-    </div>
-    </Teleport>
+      </template>
+    </BaseModal>
 
     <!-- 历史附件阅览 -->
-    <Teleport to="body">
-    <div v-if="historyFileOpen" class="attachment-preview-mask" @click.self="historyFileOpen = false; closePreview()">
-      <section class="license-attachment-dialog" role="dialog" aria-modal="true">
-        <header class="la-dialog-header">
-          <div class="la-dialog-title">
-            <p>历史附件</p>
-            <h3>{{ previewName || '历史附件阅览' }}</h3>
-          </div>
-          <SpdButton label="" tone="primary" aria-label="关闭" @click="historyFileOpen = false; closePreview()">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-        </header>
-        <div class="la-dialog-body">
-          <div class="la-attachment-preview la-full-preview">
-            <p v-if="previewing" class="approval-empty">正在加载附件...</p>
-            <img
-              v-else-if="previewBlobUrl && previewContentType.startsWith('image/')"
-              :src="previewBlobUrl" :alt="previewName"
-            />
-            <iframe
-              v-else-if="previewBlobUrl && previewContentType.includes('pdf')"
-              :src="previewBlobUrl" :title="previewName"
-            />
-            <p v-else class="approval-empty">该格式请从历史记录中下载查看</p>
-          </div>
+    <BaseModal
+      :open="historyFileOpen"
+      size="lg"
+      :title="previewName || '历史附件阅览'"
+      body-flex
+      hide-footer
+      @close="historyFileOpen = false; closePreview()"
+    >
+      <template #body>
+        <div class="la-attachment-preview la-full-preview">
+          <p v-if="previewing" class="approval-empty">正在加载附件...</p>
+          <img
+            v-else-if="previewBlobUrl && previewContentType.startsWith('image/')"
+            :src="previewBlobUrl" :alt="previewName"
+          />
+          <iframe
+            v-else-if="previewBlobUrl && previewContentType.includes('pdf')"
+            :src="previewBlobUrl" :title="previewName"
+          />
+          <p v-else class="approval-empty">该格式请从历史记录中下载查看</p>
         </div>
-      </section>
-    </div>
-    </Teleport>
+      </template>
+    </BaseModal>
 
     <!-- 附件阅览 -->
-    <Teleport to="body">
-    <div v-if="showAttachmentModal" class="attachment-preview-mask" @click.self="closeAttachments">
-      <section class="license-attachment-dialog" role="dialog" aria-modal="true">
-        <header class="la-dialog-header">
-          <div class="la-dialog-title">
-            <p>附件预览</p>
-            <h3>{{ attachmentLicense?.licenseName }}</h3>
-          </div>
-            <div v-if="canWrite && attachmentLicense?.sourceSystem !== 'MCP-UI'" class="la-upload-row">
-              <label class="lf-btn lf-btn-secondary">
-                <Upload :size="15" /> 上传附件
-                <input type="file" hidden accept=".pdf,.png,.jpg,.jpeg,.gif,.webp" @change="handleUpload" />
-              </label>
-            </div>
-          <SpdButton label="" tone="primary" aria-label="关闭" @click="closeAttachments">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-        </header>
+    <BaseModal
+      :open="showAttachmentModal"
+      size="lg"
+      :title="attachmentLicense?.licenseName || '附件预览'"
+      body-flex
+      hide-footer
+      @close="closeAttachments"
+    >
+      <template #status>
+        <div v-if="canWrite && attachmentLicense?.sourceSystem !== 'MCP-UI'" class="la-upload-row">
+          <label class="lf-btn lf-btn-secondary">
+            <Upload :size="15" /> 上传附件
+            <input type="file" hidden accept=".pdf,.png,.jpg,.jpeg,.gif,.webp" @change="handleUpload" />
+          </label>
+        </div>
+      </template>
+      <template #body>
         <div class="la-dialog-body la-gallery-body" :class="{ 'la-with-document': activeAttachment }">
           <div class="la-attachment-list">
             <strong class="la-attachment-count">附件 {{ attachments.length }} 个</strong>
@@ -1151,196 +1144,31 @@ ref="licenseColSettingsPopRef"
             </template>
           </div>
         </div>
-        <dialog ref="imageViewer" class="la-image-viewer" aria-label="附件图片大图"
-          @click.self="imageViewer?.close()">
-          <div v-if="enlargedImage" class="la-image-viewer-content">
-            <SpdButton label="关闭大图" @click="imageViewer?.close()" />
-            <img :src="enlargedImage.url" :alt="enlargedImage.name" />
-          </div>
-        </dialog>
-      </section>
-    </div>
-    </Teleport>
+      </template>
+    </BaseModal>
+
+    <!-- 附件大图查看器 -->
+    <BaseModal
+      :open="imageViewerOpen"
+      size="xl"
+      :title="enlargedImage?.name || '附件图片大图'"
+      body-flex
+      @close="imageViewerOpen = false"
+    >
+      <template #body>
+        <div v-if="enlargedImage" class="la-viewer-body">
+          <img class="la-viewer-image" :src="enlargedImage.url" :alt="enlargedImage.name" />
+        </div>
+      </template>
+      <template #footer>
+        <SpdButton label="关闭" tone="neutral" @click="imageViewerOpen = false" />
+        <SpdButton v-if="activeAttachment" label="下载" tone="primary" @click="downloadAttachment(activeAttachment)" />
+      </template>
+    </BaseModal>
   </div>
 </template>
 
 <style scoped>
-.license-toolbar {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 0;
-  background: var(--spd-p-bg);
-  border: 1px solid var(--spd-p-border);
-  border-radius: 8px;
-  padding: 12px 16px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.license-search {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex: 1;
-  max-width: 520px;
-}
-.license-search input {
-  flex: 1;
-  min-width: 0;
-  /* 与标准列表页一致：控件总高 38px（box-sizing 统一后由 min-height 决定） */
-  box-sizing: border-box;
-  min-height: 38px;
-  padding: 0 12px;
-  /* 与标准列表页（科室库房目录）一致：边框走 --ulc-border 令牌 */
-  border: 1px solid var(--ulc-border, var(--spd-p-border));
-  border-radius: var(--ulc-radius, 4px);
-  background: var(--ulc-bg-container, var(--spd-p-bg));
-  color: var(--spd-text-primary);
-  font-size: var(--spd-font-size-base);
-  line-height: var(--spd-lh-base);
-}
-.license-search input:focus {
-  outline: none;
-  border-color: var(--ulc-primary, var(--spd-p-primary));
-  box-shadow: var(--spd-p-shadow-1);
-}
-.license-form-dialog {
-  width: min(1080px, calc(100vw - 32px)) !important;
-  max-height: 92vh !important;
-  display: flex !important;
-  flex-direction: column;
-  background: var(--spd-p-bg);
-  border: 0 !important;
-  border-radius: 16px !important;
-  box-shadow: var(--spd-p-shadow-dialog);
-  overflow: hidden;
-}
-
-.lf-dialog-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 18px 24px;
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-strong));
-  color: var(--spd-p-bg);
-}
-
-.lf-dialog-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.lf-dialog-title p {
-  width: 100%;
-  margin: 0 0 4px;
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-  letter-spacing: 0.5px;
-  opacity: 0.85;
-}
-
-.lf-dialog-title h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-xl);
-  font-weight: 600;
-  color: var(--spd-p-bg);
-}
-
-.lf-dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  padding: 14px 24px 18px;
-  background: var(--spd-p-bg-subtle);
-  border-top: 1px solid var(--spd-p-border);
-}
-.license-attachment-dialog {
-  width: min(920px, calc(100vw - 32px)) !important;
-  max-height: 92vh !important;
-  display: flex !important;
-  flex-direction: column;
-  background: var(--spd-p-bg);
-  border: 0 !important;
-  border-radius: 16px !important;
-  box-shadow: var(--spd-p-shadow-dialog);
-  overflow: hidden;
-}
-
-.la-dialog-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 18px 24px;
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-hover));
-  color: var(--spd-p-bg);
-}
-
-.la-dialog-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-.la-dialog-title p {
-  width: 100%;
-  margin: 0 0 4px;
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-  letter-spacing: 0.5px;
-  opacity: 0.85;
-}
-.la-dialog-title h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-xl);
-  font-weight: 600;
-  color: var(--spd-p-bg);
-}
-.lh-dialog {
-  width: min(760px, calc(100vw - 32px)) !important;
-  max-height: 92vh !important;
-  display: flex !important;
-  flex-direction: column;
-  background: var(--spd-p-bg);
-  border: 0 !important;
-  border-radius: 16px !important;
-  box-shadow: var(--spd-p-shadow-dialog);
-  overflow: hidden;
-}
-
-.lh-dialog-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 18px 24px;
-  background: linear-gradient(135deg, var(--spd-p-text-secondary), var(--spd-p-text-secondary));
-  color: var(--spd-p-bg);
-}
-
-.lh-dialog-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-.lh-dialog-title p {
-  width: 100%;
-  margin: 0 0 4px;
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-  letter-spacing: 0.5px;
-  opacity: 0.85;
-}
-.lh-dialog-title h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-xl);
-  font-weight: 600;
-  color: var(--spd-p-bg);
-}
 
 </style>
 
@@ -1368,24 +1196,6 @@ ref="licenseColSettingsPopRef"
 .lf-btn:active { transform: translateY(0); }
 .lf-btn:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
 
-.lf-btn-icon {
-  width: 32px; min-height: 32px; padding: 0; justify-content: center;
-}
-
-.lf-btn-sm {
-  min-height: 26px; padding: 2px 10px; font-size: var(--spd-font-size-sm); border-radius: 6px;
-}
-
-.lf-btn-primary {
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-strong));
-  color: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-2);
-}
-.lf-btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-strong));
-  box-shadow: var(--spd-p-shadow-2);
-}
-
 /* 「选择附件 / 上传附件」按钮：外层用 <label> 包着隐藏的 file input，
    不能换成 SpdButton 组件（那样点击不到 input），
    但配色必须与标准页弹窗里的次要按钮一致：
@@ -1403,31 +1213,6 @@ ref="licenseColSettingsPopRef"
   box-shadow: none;
   transform: none;
 }
-
-.lf-btn-info {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--spd-p-success-text) 10%, transparent), color-mix(in srgb, var(--spd-p-info) 10%, transparent));
-  color: var(--spd-p-primary-hover); border-color: color-mix(in srgb, var(--spd-p-success-text) 20%, transparent);
-}
-.lf-btn-info:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-info));
-  color: var(--spd-p-bg); box-shadow: var(--spd-p-shadow-2);
-}
-
-.lf-btn-danger {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--spd-p-danger) 10%, transparent), color-mix(in srgb, var(--spd-p-danger) 10%, transparent));
-  color: var(--spd-p-danger); border-color: color-mix(in srgb, var(--spd-p-danger) 20%, transparent);
-}
-.lf-btn-danger:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--spd-p-danger), var(--spd-p-danger));
-  color: var(--spd-p-bg); box-shadow: var(--spd-p-shadow-2);
-}
-
-.lf-btn-ghost {
-  width: 32px; min-height: 32px; padding: 0; justify-content: center;
-  background: color-mix(in srgb, var(--spd-p-bg) 18%, transparent);
-  color: var(--spd-p-bg); border-color: color-mix(in srgb, var(--spd-p-bg) 30%, transparent);
-}
-.lf-btn-ghost:hover { background: color-mix(in srgb, var(--spd-p-bg) 30%, transparent); }
 
 /* ============================================================
    Page layout
@@ -1776,25 +1561,6 @@ ref="licenseColSettingsPopRef"
   margin: 0;
 }
 
-.lf-owner-selected { }
-
-.lf-owner-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-size: var(--spd-font-size-sm);
-  font-weight: 600;
-  background: color-mix(in srgb, var(--spd-p-success) 12%, transparent);
-  color: var(--spd-p-success-text);
-}
-
-.lf-owner-tag-warn {
-  background: color-mix(in srgb, var(--spd-p-warning) 12%, transparent);
-  color: var(--spd-p-warning-text);
-}
-
 /* Upload section */
 .lf-dialog-upload {
   display: grid;
@@ -1879,16 +1645,6 @@ ref="licenseColSettingsPopRef"
   color: var(--spd-p-text-muted);
   white-space: nowrap;
   flex-shrink: 0;
-}
-
-.lf-upload-hint {
-  color: var(--spd-p-text-muted);
-  font-size: var(--spd-font-size-sm);
-}
-
-.lf-dialog-message {
-  padding: 0 24px;
-  margin: 0;
 }
 
 /* ============================================================
@@ -2006,62 +1762,12 @@ ref="licenseColSettingsPopRef"
   object-fit: contain;
 }
 
-/* 预览图片：可点击放大 */
-.la-preview-image {
-  cursor: zoom-in;
-  border-radius: 6px;
-  background: var(--spd-p-bg);
-}
-
-.la-preview-tip {
-  margin: 0;
-  flex-shrink: 0;
-  color: var(--spd-p-text-muted);
-  font-size: var(--spd-font-size-sm);
-}
-
-.la-preview-placeholder {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  color: var(--spd-p-text-secondary);
-}
-.la-preview-placeholder p {
-  font-size: var(--spd-font-size-base);
-  color: var(--spd-p-text-muted);
-}
-
 /* ============================================================
    附件大图查看器（内容层）
    ---------------------------------------------------------------------
-   参照标准页「待审批目录 → 资质阅览」的 .qual-viewer 结构：
-     内容区（大图区）
-   用户要求：放大查看界面**只保留下载相关的按钮**，其它按钮去掉，
-   因此这里没有左右翻看导航，只有「下载」与「关闭」。
-   外壳（遮罩 / 头部 / 底部条）由 BaseModal 统一提供。
+   外壳（遮罩 / 头部 / 底部条）由 BaseModal 统一提供，
+   底部操作条只放「关闭」与「下载」。
    ============================================================ */
-.la-viewer-head-text {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  margin-bottom: 8px;
-}
-
-.la-viewer-head-text strong {
-  overflow: hidden;
-  color: var(--spd-p-text-strong);
-  font-size: var(--spd-font-size-base);
-  font-weight: 700;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.la-viewer-head-text span {
-  color: var(--spd-p-text-secondary);
-  font-size: var(--spd-font-size-xs);
-}
-
 .la-viewer-body {
   position: relative;
   flex: 1 1 auto;
@@ -2078,19 +1784,6 @@ ref="licenseColSettingsPopRef"
   max-width: 100%;
   max-height: calc(100vh - 220px);
   object-fit: contain;
-}
-
-.la-viewer-pdf {
-  display: block;
-  width: 100%;
-  height: calc(100vh - 220px);
-  border: 0;
-}
-
-/* 底部：一条上边框 + 纯白底，右下角只放「下载」 */
-.la-viewer-foot-label {
-  color: var(--spd-p-text-secondary);
-  font-size: var(--spd-font-size-sm);
 }
 
 /* ============================================================
@@ -2227,25 +1920,19 @@ ref="licenseColSettingsPopRef"
    全站共享同一套高度 / 内边距 / 圆角 / 浅底深字配色。 */
 
 /* Legacy overrides */
-.license-owner-search { display: flex; gap: 8px; }
-.license-owner-search input { flex: 1; min-width: 0; }
-.license-owner-options { display: grid; gap: 6px; max-height: 230px; overflow: auto; border: 1px solid var(--spd-p-border); padding: 10px; }
-.license-owner-options > button { text-align: left; }
-.lf-dialog-scroll { flex: 1; min-height: 0; overflow-y: auto; }
-.lf-dialog-actions .lf-save { background: var(--spd-p-primary) !important; color: var(--spd-p-text-on-primary) !important; }
 .lf-required, .lf-owner-error { color: var(--spd-p-danger-strong); }
 .lf-owner-error { margin: 0; font-size: var(--spd-font-size-sm); }
 .lf-owner-search { position: relative; }
-body .license-form-dialog .lf-owner-search input { padding-inline-end: 48px !important; }
-body .license-form-dialog .lf-owner-search.lf-invalid input { border-color: var(--spd-p-danger-strong) !important; }
-body .license-form-dialog .lf-field input[readonly] { background: var(--spd-p-bg-muted) !important; color: var(--spd-p-text-muted) !important; }
+.lf-owner-search input { padding-inline-end: 48px !important; }
+.lf-owner-search.lf-invalid input { border-color: var(--spd-p-danger-strong) !important; }
+.lf-field input[readonly] { background: var(--spd-p-bg-muted) !important; color: var(--spd-p-text-muted) !important; }
 .lf-owner-search > .spd-btn { position: absolute; inset-inline-end: 2px; }
 .lf-owner-search input:focus-visible { outline: 2px solid var(--spd-p-primary); outline-offset: 1px; }
 .lf-upload-copy { display: grid; gap: 4px; }
 .lf-upload-copy small { color: var(--spd-p-text-secondary); }
 .lf-upload-header { justify-content: space-between; }
 .la-attachment-count { margin-bottom: 8px; }
-.la-dialog-header .la-upload-row { margin: 0 8px 0 auto; padding: 0; border: 0; background: transparent; }
+.la-upload-row { padding: 0; border: 0; background: transparent; }
 .la-attachment-item.la-active { border-color: var(--spd-p-primary); background: var(--spd-p-primary-bg); }
 .la-current-preview { justify-content: flex-start; }
 .la-preview-tools { display: flex; align-items: center; gap: 8px; width: 100%; flex-wrap: wrap; }
@@ -2278,21 +1965,6 @@ body .license-form-dialog .lf-field input[readonly] { background: var(--spd-p-bg
 .la-image-thumbnail { cursor: zoom-in; }
 .la-image-thumbnail img { width: 100%; height: 100%; object-fit: contain; }
 .la-image-status { display: grid; place-items: center; color: var(--spd-p-text-secondary); }
-.la-image-viewer {
-  max-width: 94vw;
-  max-height: 94vh;
-  padding: 12px;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 8px;
-  background: var(--spd-p-bg);
-}
-.la-image-viewer::backdrop { background: rgb(0 0 0 / 70%); }
-.la-image-viewer-content { display: grid; gap: 8px; justify-items: end; }
-.la-image-viewer-content img {
-  width: min(85vw, 1400px);
-  height: 78vh;
-  object-fit: contain;
-}
 .lh-empty { min-height: 220px; display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; }
 .lh-empty svg { width: 44px; height: 44px; padding: 10px; border-radius: 50%; background: var(--spd-p-primary-bg); color: var(--spd-p-primary); }
 .lh-empty p { max-width: 440px; margin: 0; color: var(--spd-p-text-secondary); }

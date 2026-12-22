@@ -6,7 +6,7 @@
  * 视觉沿用主数据模块（MdDataTableCard / MdFormDialog）
  * 的 md-* 设计语言，与其他菜单保持一致。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ArrowDown, ArrowUp, Plus, RotateCcw, Trash2 } from '@lucide/vue'
 import {
   createPrintTemplate,
@@ -41,6 +41,7 @@ const auth = useAuthStore()
 const loading = ref(false)
 
 const showEditor = ref(false)
+const editorBody = ref<HTMLElement | null>(null)
 const editing = ref<PrintTemplateRow | null>(null)
 const fields = ref<PrintTemplateField[]>([])
 const templateCode = ref('')
@@ -104,6 +105,7 @@ function openEditor(row: PrintTemplateRow | null) {
   resetNewField()
   formError.value = ''
   showEditor.value = true
+  void nextTick(() => editorBody.value?.focus({ preventScroll: true }))
 }
 
 /**
@@ -464,7 +466,7 @@ ref="printTemplateColSettingsPopRef"
       @close="!saving && (showEditor = false)"
       @save="saveTemplate"
     >
-      <div class="md-print-template-dialog-body">
+      <div ref="editorBody" class="md-print-template-dialog-body" tabindex="-1">
         <div v-if="formError" ref="saveFeedback">
           <StatusMessage :message="formError" tone="error" role="alert" />
         </div>

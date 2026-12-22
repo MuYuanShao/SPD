@@ -12,6 +12,7 @@ const props = defineProps<{
   applicationType?: string
   saving?: boolean
   attachmentCount?: number
+  onlyRequired?: boolean
 }>()
 
 const record = computed(() => props.form as Record<string, unknown>)
@@ -102,12 +103,30 @@ const editorSections = [
     textField('经营许可证号', 'businessLicenseNo', { locked: qualificationLocked })
   ] }
 ]
+const visibleSections = computed(() => {
+  const sections = props.onlyRequired
+    ? editorSections
+      .map(group => ({ ...group, fields: group.fields.filter(field => field.required) }))
+      .filter(group => group.fields.length)
+    : editorSections
+  return sections.map(group => {
+    const filled = group.fields.filter(item => fieldValue(item) !== '').length
+    return {
+      ...group,
+      filled,
+      total: group.fields.length,
+      percent: group.fields.length ? Math.round(filled * 100 / group.fields.length) : 0
+    }
+  })
+})
 function fieldValue(item: CreateEditorField) {
   const value = item.extraKey ? props.form.additionalFields?.[item.extraKey] : record.value[item.key]
   return value == null ? '' : String(value)
 }
 function updateField(item: CreateEditorField, event: Event) {
-  const value = (event.target as HTMLInputElement | HTMLSelectElement).value
+  applyField(item, (event.target as HTMLInputElement).value)
+}
+function applyField(item: CreateEditorField, value: string) {
   if (item.extraKey) {
     props.form.additionalFields = { ...props.form.additionalFields, [item.extraKey]: value || null }
     return
@@ -142,10 +161,19 @@ function fieldStep(item: CreateEditorField) {
   <div class="catalog-detail-layout">
     <div class="catalog-detail-record">
       <slot name="before-fields" />
-      <section v-for="(group, index) in editorSections" :key="group.title" :aria-labelledby="headingId + '-group-' + index">
+      <section v-for="(group, index) in visibleSections" :key="group.title" :aria-labelledby="headingId + '-group-' + index">
         <div class="catalog-detail-section-heading">
-          <h2 :id="headingId + '-group-' + index">{{ group.title }}</h2>
-          <SpdStatusChip tone="primary" :label="`${group.fields.filter(item => fieldValue(item) !== '').length}/${group.fields.length}`" />
+          <div class="catalog-detail-section-title">
+            <span class="catalog-detail-section-index" aria-hidden="true">{{ String(index + 1).padStart(2, '0') }}</span>
+            <div class="catalog-detail-section-copy">
+              <h2 :id="headingId + '-group-' + index">{{ group.title }}</h2>
+              <p>{{ group.filled }} / {{ group.total }} 项已填写 · {{ group.percent }}%</p>
+            </div>
+          </div>
+          <div class="catalog-detail-section-progress" aria-hidden="true">
+            <span :style="{ width: `${group.percent}%` }" />
+          </div>
+          <SpdStatusChip tone="primary" :label="`${group.filled}/${group.total}`" />
         </div>
         <InsuranceClassification v-if="group.title === '医保分类与支付'" v-model="form.additionalFields"
           :readonly="!canEditInformation || saving" />
@@ -153,18 +181,22 @@ function fieldStep(item: CreateEditorField) {
           <div v-for="item in group.fields" :key="item.extraKey || item.key" class="catalog-detail-field">
             <dt>{{ item.label }}<i v-if="item.required" class="req-mark" aria-hidden="true"> *</i></dt>
             <dd class="catalog-detail-editor">
-              <select v-if="item.type === 'boolean'" :aria-label="item.label" :value="fieldValue(item)"
-                :disabled="saving || item.locked?.()" @change="updateField(item, $event)">
-                <option v-if="item.extraKey" value="">未填写</option>
-                <option value="true">是</option>
-                <option value="false">否</option>
-              </select>
-              <select v-else-if="item.type === 'partner'" :aria-label="item.label" :value="fieldValue(item)"
-                :disabled="saving || item.locked?.()" @change="updateField(item, $event)">
-                <option value="">请选择</option>
-                <option v-for="option in fieldPartners(item)" :key="option.code + option.name"
-                  :value="option.name" :disabled="option.status !== 1">{{ option.name }}</option>
-              </select>
+              <el-select v-if="item.type === 'boolean'" :aria-label="item.label" :model-value="fieldValue(item)"
+                :disabled="saving || item.locked?.()" popper-class="spd-select-popper" @change="(value: string) => applyField(item, value)">
+                <el-option v-if="item.extraKey" label="未填写" value="" />
+                <el-option label="是" value="true" />
+                <el-option label="否" value="false" />
+              </el-select>
+              <el-select v-else-if="item.type === 'partner'" :aria-label="item.label" :model-value="fieldValue(item)"
+                :disabled="saving || item.locked?.()" placeholder="请选择" popper-class="spd-select-popper"
+                @change="(value: string) => applyField(item, value)">
+                <el-option v-for="option in fieldPartners(item)" :key="option.code + option.name"
+                  :label="option.name" :value="option.name" :disabled="option.status !== 1" />
+              </el-select>
+              <el-date-picker v-else-if="item.type === 'date'" :aria-label="item.label" :model-value="fieldValue(item)"
+                type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" placeholder="请选择日期"
+                :disabled="saving" :readonly="item.locked?.()"
+                @update:model-value="(value: string) => applyField(item, value ?? '')" />
               <input v-else :aria-label="item.label" :type="item.type" :value="fieldValue(item)"
                 :disabled="saving" :readonly="item.locked?.()" :required="item.required" :step="fieldStep(item)" :max="item.max"
                 :min="item.type === 'number' ? (['minPurchaseQty', 'conversionRate', 'purchasePackageQty'].includes(item.key) ? 1 : 0) : undefined" :maxlength="item.maxlength"

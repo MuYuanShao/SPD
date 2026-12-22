@@ -300,13 +300,14 @@ body .el-date-editor .el-input__inner::placeholder {
   flex-wrap: wrap !important;
 }
 
-/* 按钮本身不被压缩，始终完整显示（可折行但不截字） */
+/* 按钮本身不被压缩、文字不换行：列宽不足时由 .ulc-actions 的 flex-wrap
+   让按钮整体换行到下一行，按钮文字禁止拆行/断词（用户明确要求） */
 .spd-unified-list .ulc-table .ulc-actions > *,
 .spd-unified-list .ulc-table .ulc-actions .ulc-action {
   flex-shrink: 0;
   max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap !important;
+  overflow-wrap: normal !important;
 }
 
 /* =============================================================================
@@ -994,4 +995,38 @@ body .el-date-editor .el-input__inner::placeholder {
   .stocktaking-standard-dialog .stocktaking-form-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* =============================================================================
+ * 9. 页面最外层容器拍平（供应链业务统一口径）
+ * -----------------------------------------------------------------------------
+ * 标准页布局：页面最外层不加边框 / 阴影 / 底色 / 圆角，
+ * 筛选区（.spd-filter-bar）与列表卡片（.md-table-card）各自成卡，
+ * 不再在最外层套一圈大边框（避免「框套框」）。
+ * 这里只拍平供应链页面（.spd-unified-list）的外层工作区容器；
+ * 弹窗内面板（.purchase-create-panel / .pt-reservation-panel 等）与
+ * 筛选区、列表卡片本身的边框不在此列，保持不变。
+ * 基础数据模块共用的 .hospital-catalog-panel 全局样式不受影响，
+ * 本节选择器被 .spd-unified-list 限定，只作用于供应链页面。
+ * ============================================================================= */
+.spd-unified-list :is(
+  .hospital-catalog-panel,
+  .purchase-workspace,
+  .receiving-workspace,
+  .dept-req-table-wrap,
+  .dept-req-history-card,
+  .invoice-panel,
+  .cold-panel,
+  .charge-panel,
+  .snp-panel,
+  .lbl-panel,
+  .evt-panel,
+  .delivery-workspace-card,
+  .picking-workbench
+) {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
 }

@@ -28,6 +28,7 @@ const DISPLAY_TEXT: Record<string, string> = {
   sent: '已发送',
   signed: '已签收',
   pending_receipt: '待中心库签收',
+  pending_replenish: '待补货',
   recall_in_transit: '召回退库在途',
   received: '已签收入库',
   delivered: '已配送',

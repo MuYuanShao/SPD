@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
-import { ClipboardCheck, FileCheck2, RefreshCw, Search } from '@lucide/vue'
-import PaginationControls from '../common/PaginationControls.vue'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { ClipboardCheck, FileCheck2, RefreshCw } from '@lucide/vue'
+import BaseModal from '../common/BaseModal.vue'
+import MdDataTableCard from '../master-data/MdDataTableCard.vue'
+import MdPagination from '../master-data/MdPagination.vue'
 import {
   bindHighValuePatient,
   fetchClosureList,
@@ -19,7 +20,10 @@ const currentPage = ref(1)
 const pageSize = ref(20)
 const action = reactive<{ busy: 'bind' | 'charge' | '' }>({ busy: '' })
 
-const form = reactive({
+const bindOpen = ref(false)
+const chargeOpen = ref(false)
+
+const emptyForm = () => ({
   patientNo: '',
   patientNameMasked: '',
   uniqueCodes: '',
@@ -27,32 +31,55 @@ const form = reactive({
   externalChargeNo: ''
 })
 
+const form = reactive(emptyForm())
+
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / Math.max(pageSize.value, 1))))
+
 function notifyError(text: string) { actionError.value = text }
 function notifyOk(text: string) { actionOk.value = text; actionError.value = '' }
-function clearMessages() { actionError.value = ''; actionOk.value = '' }
 
+let listVersion = 0
 async function loadData() {
+  const version = ++listVersion
   loading.value = true
   try {
     const result = await fetchClosureList('high-value', {
       page: String(currentPage.value),
       size: String(pageSize.value)
     })
+    if (version !== listVersion) return
     rows.value = result.rows ?? []
     total.value = result.total ?? 0
   } catch (error) {
-    notifyError(formatApiErrorText(error, '高值计费记录加载失败'))
+    if (version === listVersion) notifyError(formatApiErrorText(error, '高值计费记录加载失败'))
   } finally {
-    loading.value = false
+    if (version === listVersion) loading.value = false
   }
 }
 
+function openBindDialog() {
+  if (action.busy) return
+  Object.assign(form, emptyForm())
+  actionError.value = ''
+  actionOk.value = ''
+  bindOpen.value = true
+}
+
+function openChargeDialog() {
+  if (action.busy) return
+  Object.assign(form, emptyForm())
+  actionError.value = ''
+  actionOk.value = ''
+  chargeOpen.value = true
+}
+
 async function bindPatient() {
+  if (!bindOpen.value || action.busy) return
   if (!form.patientNo.trim() || !form.uniqueCodes.trim()) {
     notifyError('请填写患者号和高值耗材码')
     return
   }
-  if (action.busy || !window.confirm('确认将 ' + form.uniqueCodes + ' 绑定患者 ' + form.patientNo + '？绑定不扣库，计费回传后扣库。')) return
+  if (!window.confirm('确认将 ' + form.uniqueCodes + ' 绑定患者 ' + form.patientNo + '？绑定不扣库，计费回传后扣库。')) return
   action.busy = 'bind'
   try {
     const uniqueCode = form.uniqueCodes.trim()
@@ -63,6 +90,7 @@ async function bindPatient() {
     })
     const code = (result as Record<string, unknown>)?.uniqueCode || uniqueCode || ''
     notifyOk(`唯一码 ${code} 已绑定患者 ${form.patientNo}`)
+    bindOpen.value = false
     await loadData()
   } catch (error) {
     notifyError(formatApiErrorText(error, '高值患者绑定失败'))
@@ -72,6 +100,7 @@ async function bindPatient() {
 }
 
 async function submitCharge() {
+  if (!chargeOpen.value || action.busy) return
   if (!form.uniqueCodes.trim() || !form.externalChargeNo.trim()) {
     notifyError('请填写高值耗材码和外部计费流水号')
     return
@@ -89,6 +118,7 @@ async function submitCharge() {
     const chargeNo = (result as Record<string, unknown>)?.chargeNo || (result as Record<string, unknown>)?.recordNo || ''
     notifyOk(`已登记高值计费回执：${chargeNo}`)
     form.externalChargeNo = ''
+    chargeOpen.value = false
     await loadData()
   } catch (error) {
     notifyError(formatApiErrorText(error, '高值计费回传失败'))
@@ -110,63 +140,24 @@ onMounted(loadData)
 
 <template>
   <div class="hv-ops-panel" aria-label="高值耗材计费操作">
-    <p v-if="actionError" class="inline-message is-error" role="alert">{{ actionError }}</p>
+    <p v-if="actionError && !bindOpen && !chargeOpen" class="inline-message is-error" role="alert">{{ actionError }}</p>
     <p v-if="actionOk" class="inline-message is-ok" role="status">{{ actionOk }}</p>
 
-    <section class="hv-ops-card">
-      <div class="section-title">
-        <ClipboardCheck :size="20" />
-        <div>
-          <h3>高值患者绑定</h3>
-          <p class="hv-ops-section-description">绑定仅记录患者关联。首次有效计费回传后扣库一件并生成实销应付。</p>
-        </div>
-      </div>
-      <div class="hv-ops-form">
-        <label><span>患者号</span><input v-model.trim="form.patientNo" placeholder="门诊 / 住院号" /></label>
-        <label><span>码类型</span><select v-model="form.codeType"><option value="uniqueCode">唯一码</option><option value="udiCode">UDI码</option></select></label>
-        <label class="wide-field"><span>高值耗材码</span>
-          <input v-model.trim="form.uniqueCodes" placeholder="每次扫描一个码" />
-        </label>
-        <label><span>患者姓名</span><input v-model.trim="form.patientNameMasked" placeholder="脱敏姓名" /></label>
-        <div class="hv-ops-actions">
-          <SpdButton label="绑定患者" tone="primary" :disabled="!!action.busy || loading" @click="bindPatient">
-          <template #icon><ClipboardCheck :size="18" /></template>
+    <MdDataTableCard class="hv-ops-list" :loading="loading">
+      <template #toolbar>
+        <SpdButton label="绑定患者" tone="primary" :disabled="!!action.busy || loading" @click="openBindDialog">
+          <template #icon><ClipboardCheck :size="16" /></template>
         </SpdButton>
-        </div>
-      </div>
-    </section>
-
-    <section class="hv-ops-card">
-      <div class="section-title">
-        <FileCheck2 :size="20" />
-        <div>
-          <h3>HIS / 麻醉 / 手麻计费回传</h3>
-          <p class="hv-ops-section-description">已绑定扣库的实例仅登记计费回执，未扣库的实例首次计费时扣库。</p>
-        </div>
-      </div>
-      <div class="hv-ops-form">
-        <label class="wide-field"><span>外部计费流水</span>
-          <input v-model.trim="form.externalChargeNo" placeholder="HIS / AIMS / 手麻 计费流水号" />
-        </label>
-        <div class="hv-ops-actions">
-          <SpdButton tone="primary" :disabled="!!action.busy || loading" @click="submitCharge">
-          <template #icon><FileCheck2 :size="18" /></template>
-          {{ action.busy === 'charge' ? '回传中…' : '登记计费回执' }}
+        <SpdButton label="计费回传" tone="success" :disabled="!!action.busy || loading" @click="openChargeDialog">
+          <template #icon><FileCheck2 :size="16" /></template>
         </SpdButton>
-          <SpdButton label="刷新列表" tone="primary" :disabled="loading" @click="loadData">
+        <SpdButton label="刷新" tone="neutral" :disabled="loading" @click="loadData">
           <template #icon><RefreshCw :size="16" /></template>
         </SpdButton>
-        </div>
-      </div>
-    </section>
+      </template>
 
-    <section class="hv-ops-card">
-      <div class="section-title">
-        <Search :size="20" />
-        <h3>高值计费记录</h3>
-      </div>
-      <div class="table-scroll hv-ops-table-scroll">
-        <table class="master-table purchase-table">
+      <div class="hv-ops-table-scroll">
+        <table class="master-table compact-table">
           <thead>
             <tr>
               <th>计费单号</th>
@@ -214,88 +205,90 @@ onMounted(loadData)
           </tbody>
         </table>
       </div>
-      <PaginationControls
-        :page="currentPage"
-        :size="pageSize"
-        :total="total"
-        :loading="loading"
-        @change-page="changePage"
-        @change-size="changeSize"
-      />
-    </section>
+
+      <template #pagination>
+        <MdPagination
+          :page="currentPage"
+          :total-pages="totalPages"
+          :total="total"
+          :size="pageSize"
+          :loading="loading"
+          @update:page="changePage"
+          @update:size="changeSize"
+        />
+      </template>
+    </MdDataTableCard>
+
+    <BaseModal
+      :open="bindOpen"
+      title="高值患者绑定"
+      width="640px"
+      confirm-text="绑定患者"
+      :loading="action.busy === 'bind'"
+      @close="!action.busy && (bindOpen = false)"
+      @confirm="bindPatient"
+    >
+      <template #body>
+        <p v-if="actionError" class="inline-message is-error" role="alert">{{ actionError }}</p>
+        <p class="hv-ops-dialog-hint">扫描唯一码并指定患者号，把高值耗材与具体患者绑定后再回传计费。</p>
+        <div class="hv-ops-dialog-grid">
+          <label>
+            <span>患者号 <em>*</em></span>
+            <input :disabled="!!action.busy" v-model.trim="form.patientNo" class="md-input" placeholder="门诊 / 住院号" />
+          </label>
+          <label>
+            <span>患者姓名</span>
+            <input :disabled="!!action.busy" v-model.trim="form.patientNameMasked" class="md-input" placeholder="脱敏姓名" />
+          </label>
+          <label class="is-wide">
+            <span>高值唯一码 <em>*</em></span>
+            <el-select :disabled="!!action.busy" v-model="form.codeType" aria-label="码类型" popper-class="spd-select-popper"><el-option label="唯一码" value="uniqueCode" /><el-option label="UDI码" value="udiCode" /></el-select>
+            <input :disabled="!!action.busy" v-model.trim="form.uniqueCodes" class="md-input" placeholder="每次扫描一个码" />
+          </label>
+        </div>
+      </template>
+    </BaseModal>
+
+    <BaseModal
+      :open="chargeOpen"
+      title="计费回传并扣减"
+      width="640px"
+      confirm-text="计费回传并扣减"
+      :loading="action.busy === 'charge'"
+      @close="!action.busy && (chargeOpen = false)"
+      @confirm="submitCharge"
+    >
+      <template #body>
+        <p v-if="actionError" class="inline-message is-error" role="alert">{{ actionError }}</p>
+        <p class="hv-ops-dialog-hint">收到 HIS、AIMS、手麻系统计费流水后，按唯一码扣减高值库存并写入计费事件。</p>
+        <div class="hv-ops-dialog-grid">
+          <label>
+            <span>患者号</span>
+            <input :disabled="!!action.busy" v-model.trim="form.patientNo" class="md-input" placeholder="门诊 / 住院号" />
+          </label>
+          <label>
+            <span>患者姓名</span>
+            <input :disabled="!!action.busy" v-model.trim="form.patientNameMasked" class="md-input" placeholder="脱敏姓名" />
+          </label>
+          <label class="is-wide">
+            <span>高值唯一码 <em>*</em></span>
+            <el-select :disabled="!!action.busy" v-model="form.codeType" aria-label="码类型" popper-class="spd-select-popper"><el-option label="唯一码" value="uniqueCode" /><el-option label="UDI码" value="udiCode" /></el-select>
+            <input :disabled="!!action.busy" v-model.trim="form.uniqueCodes" class="md-input" placeholder="每次扫描一个码" />
+          </label>
+          <label class="is-wide">
+            <span>外部计费流水 <em>*</em></span>
+            <input :disabled="!!action.busy" v-model.trim="form.externalChargeNo" class="md-input" placeholder="HIS / AIMS / 手麻 计费流水号" />
+          </label>
+        </div>
+      </template>
+    </BaseModal>
   </div>
 </template>
 
 <style scoped>
-.hv-ops-card {
-  border: 1px solid var(--md-border, var(--spd-border-subtle));
-  border-radius: var(--spd-radius-md, 10px);
-  background: var(--md-bg-card, var(--spd-p-bg));
-  box-shadow: var(--spd-p-shadow-1);
-  padding: 18px 20px 20px;
+.hv-ops-panel {
   display: grid;
-  gap: 14px;
-}
-
-.hv-ops-card .section-title {
-  display: flex;
-  align-items: center;
   gap: 12px;
-}
-
-.hv-ops-card .section-title h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-lg);
-  font-weight: 600;
-  color: var(--spd-text-heading, var(--spd-p-text));
-}
-
-.hv-ops-section-description {
-  margin: 2px 0 0;
-  color: var(--md-text-secondary, var(--spd-p-info));
-  font-size: var(--spd-font-size-sm);
-  font-weight: 400;
-}
-
-.hv-ops-form {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(160px, 1fr));
-  gap: 12px 14px;
-  align-items: end;
-}
-
-.hv-ops-form label {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-  color: var(--md-text-secondary, var(--spd-p-info));
-  font-size: var(--spd-font-size-sm);
-  font-weight: 600;
-}
-
-.hv-ops-form input {
-  min-height: 32px;
-  height: 32px;
-  border: 1px solid var(--md-border, var(--spd-border-subtle));
-  border-radius: var(--spd-radius-sm, 6px);
-  padding: 0 11px;
-  background: var(--md-bg-card, var(--spd-p-bg));
-  color: var(--spd-text-primary, var(--spd-p-info-bg));
-  font-size: var(--spd-font-size-base);
-}
-
-.hv-ops-form .wide-field {
-  grid-column: span 2;
-}
-
-.hv-ops-actions {
-  grid-column: span 4;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-  border-top: 1px dashed var(--md-border-soft, var(--spd-border-subtle));
-  padding-top: 12px;
 }
 
 .hv-ops-table-scroll {
@@ -338,46 +331,9 @@ onMounted(loadData)
   padding: 18px 12px;
 }
 
-@media (max-width: 1080px) {
-  .hv-ops-form { grid-template-columns: repeat(2, minmax(160px, 1fr)); }
-  .hv-ops-form .wide-field { grid-column: span 2; }
-  .hv-ops-actions { grid-column: span 2; }
-}
-
-@media (max-width: 720px) {
-  .hv-ops-form { grid-template-columns: 1fr; }
-  .hv-ops-form .wide-field { grid-column: span 1; }
-  .hv-ops-actions { grid-column: span 1; }
-}
-
-</style>
-
-<style scoped>
-/* =====================================================================
-   高值耗材计费操作 — 标准化重构
-   ---------------------------------------------------------------------
-   结构与标准页一致：
-     操作条（spd-action-bar） → 列表卡片（MdDataTableCard，含表格 + 分页）
-   业务表单收敛进弹窗，页面不再常驻大段输入区。
-   ===================================================================== */
-.hv-ops-panel {
-  display: grid;
-  gap: 12px;
-}
-
-/* ---------- 列表卡片 ----------
-   卡片自带 1px 外框（MdDataTableCard 标准），
-   这里只压平内部表格包裹层，避免「框套框」。 */
-.hv-ops-card :deep(.ulc-table-wrap) {
-  border: 0 !important;
-  border-radius: 0 !important;
-  box-shadow: none !important;
-}
-
-/* ---------- 弹窗 ----------
-   弹窗外壳（遮罩 / 头部 / 底部操作条 / 滚动区）统一由
-   frontend/src/components/common/BaseModal.vue 提供；
-   本页只保留弹窗**内容**的排版规则。 */
+/* ---------- 弹窗内容 ----------
+   弹窗外壳（遮罩 / 头部 / 底部操作条 / 滚动区）统一由 BaseModal 提供，
+   这里只保留弹窗内容的排版规则。 */
 .hv-ops-dialog-hint {
   margin: 0 0 14px;
   color: var(--spd-p-text-secondary);
@@ -410,29 +366,6 @@ onMounted(loadData)
 .hv-ops-dialog-grid label > span em {
   color: var(--spd-p-danger);
   font-style: normal;
-}
-
-.hv-ops-dialog-grid input {
-  box-sizing: border-box;
-  min-height: var(--spd-p-field-height);
-  height: var(--spd-p-field-height);
-  border: 1px solid var(--spd-p-border);
-  border-radius: var(--spd-p-field-radius, 6px);
-  padding: 0 11px;
-  background: var(--spd-p-field-bg);
-  color: var(--spd-p-text-primary);
-  font-size: var(--spd-font-size-base);
-}
-
-.hv-ops-dialog-grid input:focus {
-  border-color: var(--spd-p-primary);
-  outline: none;
-}
-
-.hv-ops-dialog-foot {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }
 
 @media (max-width: 640px) {

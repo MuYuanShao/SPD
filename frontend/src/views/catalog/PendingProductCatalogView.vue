@@ -3,9 +3,8 @@ import { useAuthStore } from '../../stores/auth'
 import CatalogCreateEditor from "../../components/master-data/CatalogCreateEditor.vue"
 import { catalogAdditionalColumns, displayCatalogAdditionalField } from "../../config/catalogAdditionalFields"
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
-import { Teleport } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-import { AlertTriangle, ArrowRight, CheckCircle2, ChevronDown, ClipboardCheck, Clock3, Columns3, Download, FileDown, FileUp, Plus, Search, Send, Upload, UserRound, XCircle } from '@lucide/vue'
+import { AlertTriangle, ArrowRight, Ban, CheckCircle2, ChevronDown, ClipboardCheck, Clock3, Columns3, Download, Eraser, FileDown, FileUp, ListFilter, Plus, Search, Send, Sparkles, Undo2, Upload, UserRound, XCircle } from '@lucide/vue'
 import { ElIcon } from 'element-plus'
 import {
   Check,
@@ -16,6 +15,7 @@ import {
   View
 } from '@element-plus/icons-vue'
 import PendingProductQualificationAttachments from '../../components/catalog/PendingProductQualificationAttachments.vue'
+import BaseModal from '../../components/common/BaseModal.vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
 import MdDataTableCard from '../../components/master-data/MdDataTableCard.vue'
@@ -143,6 +143,20 @@ const activeMineOption = computed(
   () => mineStatusOptions.find((item) => item.key === activeMineStatus.value) ?? mineStatusOptions[0]
 )
 
+const onlyRequired = ref(false)
+const pendingRequiredFields = [
+  { key: 'productName', label: '商品名称' },
+  { key: 'specModel', label: '规格型号' },
+  { key: 'unit', label: '基本单位' }
+] as const
+const missingRequired = computed(() =>
+  pendingRequiredFields.filter(field => !String(createForm[field.key] ?? '').trim())
+)
+const requiredProgress = computed(() => `${pendingRequiredFields.length - missingRequired.value.length}/${pendingRequiredFields.length} 已填写`)
+const requiredHint = computed(() => missingRequired.value.length
+  ? `还差：${missingRequired.value.map(field => field.label).join('、')}`
+  : '必填项已全部填写')
+
 const activeType = computed(() => approvalTypes.find((item) => item.key === activeTypeKey.value) ?? approvalTypes[0])
 const isReturnedMineDirectory = computed(() => activeScope.value === 'mine' && activeMineStatus.value === 'returned')
 
@@ -165,7 +179,7 @@ const {
   createAttachments,
   createAttachmentPreviews,
   attachmentInput,
-  resetCreateForm,
+  resetCreateForm: resetPendingCreateForm,
   handleCreateAttachments,
   removeCreateAttachment,
   submitCreateForm
@@ -235,9 +249,17 @@ function triggerAttachmentPicker() {
   input.click()
 }
 
+function resetCreateFormAndHelpers() {
+  resetPendingCreateForm()
+  sourceKeyword.value = ''
+  sourceRows.value = []
+  sourceSelected.value = false
+  onlyRequired.value = false
+}
+
 async function openCreateModal() {
   notify.success('')
-  resetCreateForm()
+  resetCreateFormAndHelpers()
   showCreateModal.value = true
   sourceSelected.value = true
   await loadPartnerOptions()
@@ -258,9 +280,70 @@ function handleOutsideClick(e: MouseEvent) {
   }
 }
 
+function examplePendingForm(manufacturer?: PartnerOption, supplier?: PartnerOption) {
+  return {
+    productName: '一次性使用无菌注射器',
+    genericName: '一次性使用无菌注射器',
+    aliasName: '无菌注射器',
+    specModel: '5ml 带针',
+    brand: '示例品牌',
+    manufacturerName: manufacturer?.name || '',
+    supplierName: supplier?.name || '',
+    unit: '支',
+    purchasePrice: 0.85,
+    retailPrice: 1.2,
+    minPurchaseQty: 100,
+    purchaseUnit: '包',
+    conversionRate: 100,
+    purchasePackageQty: 1000,
+    udiCode: '06971234567890',
+    registrationNo: '国械注准20250000001',
+    registrationExpireDate: '2030-12-31',
+    productionLicenseNo: manufacturer?.licenseNo || '',
+    businessLicenseNo: supplier?.businessLicenseNo || '',
+    contractCode: 'HT2026-001',
+    firstCategory: '医疗耗材',
+    secondCategory: '注射穿刺类',
+    thirdCategory: '注射器',
+    tenderSubCode: 'ZC2026-001',
+    storageCondition: '常温',
+    additionalFields: {
+      materialCategory: '注射类耗材',
+      hisProductCode: 'HIS-SYR-5ML',
+      financeCategory1: '低值耗材',
+      settlementTerm: '月结',
+      productRemark: '示例数据，提交前请按实际商品修改'
+    },
+    changeReason: '示例数据，提交前请按实际商品修改'
+  }
+}
+
+function fillExampleCreateForm() {
+  if (!showCreateModal.value) return
+  const manufacturer = manufacturerOptions.value.find(item => item.status === 1)
+  const supplier = supplierOptions.value.find(item => item.status === 1)
+  Object.assign(createForm, examplePendingForm(manufacturer, supplier))
+  sourceSelected.value = true
+  sourceRows.value = []
+  sourceKeyword.value = ''
+  createAttachments.value = []
+  createForm.qualificationAttachmentCount = 0
+  notify.success('已填写示例数据，请按实际商品修改后提交')
+}
+
+function clearCreateForm() {
+  if (!showCreateModal.value) return
+  resetCreateFormAndHelpers()
+  notify.success('已清空新增表单')
+}
+
 async function handleCreateSubmit() {
   if (!isNewApplication.value && !sourceSelected.value) {
     notify.warning('请先搜索并选择医院目录商品')
+    return
+  }
+  if (missingRequired.value.length) {
+    notify.warning(`请填写必填项：${missingRequired.value.map(field => field.label).join('、')}`)
     return
   }
   try {
@@ -874,7 +957,7 @@ onUnmounted(() => document.removeEventListener('click', handleOutsideClick))
           <template #icon><Plus :size="16" /></template>
         </SpdButton>
                 <details class="import-menu" ref="importMenuRef" @toggle="handleImportMenuToggle">
-                  <summary class="md-btn md-btn-primary" tabindex="0">
+                  <summary class="md-btn md-btn-success" tabindex="0">
                     <FileUp :size="16" />
                     <span>导入</span>
                     <ChevronDown :size="14" />
@@ -894,9 +977,7 @@ onUnmounted(() => document.removeEventListener('click', handleOutsideClick))
           <template #icon><Download :size="16" /></template>
         </SpdButton>
               <div class="ulc-col-settings">
-                <SpdButton label="列设置" tone="warning" variant="ghost" ref="approvalColSettingsAnchorRef"
-                 
-                 
+                <SpdButton label="列设置" tone="neutral" variant="ghost" ref="approvalColSettingsAnchorRef"
                   @click="approvalCols.settingsOpen.value = !approvalCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
@@ -920,7 +1001,6 @@ ref="approvalColSettingsPopRef"
               排序：{{ sortableColumns.get(sortKey) }} {{ sortDirection === 'asc' ? '↑' : '↓' }}
               <button type="button" aria-label="清除排序" @click="clearApprovalSort" @keydown.esc.stop.prevent="clearApprovalSort">×</button>
             </span>
-            <span class="md-chip primary">共 {{ totalItems.toLocaleString('zh-CN') }} 条</span>
             <span class="approval-sort-announcement" aria-live="polite">{{ sortAnnouncement }}</span>
           </template>
           <div class="approval-wide-table-shell">
@@ -1323,25 +1403,25 @@ ref="approvalColSettingsPopRef"
                 <div class="ulc-actions">
                   <!-- 资质阅览 / 查看 / 审批：图标统一走 Element Plus，
                        与弹窗、详情页的图标语言保持一致。 -->
-                  <button class="ulc-action" type="button" @click="qualificationApplicationNo = row.no; qualificationModalOpen = true">
+                  <button class="ulc-action is-info" type="button" @click="qualificationApplicationNo = row.no; qualificationModalOpen = true">
                     <ElIcon><FolderOpened /></ElIcon>资质阅览
                   </button>
                   <RouterLink
                     v-if="!canWriteCatalog || (activeScope !== 'todo' && !isReturnedMineDirectory)"
-                    class="ulc-action"
+                    class="ulc-action is-info"
                     :to="rowDetailRoute(row)"
                   >
                     <ElIcon><View /></ElIcon>查看
                   </RouterLink>
                   <template v-else>
                     <RouterLink
-                      class="ulc-action"
+                      class="ulc-action is-info"
                       :to="rowDetailRoute(row)"
                     >
                       <ElIcon><View /></ElIcon>查看
                     </RouterLink>
                     <RouterLink
-                      class="ulc-action"
+                      class="ulc-action is-success"
                       :to="rowEditRoute(row)"
                     >
                       <ElIcon><SelectIcon /></ElIcon>{{ rowPrimaryActionLabel() }}
@@ -1363,10 +1443,10 @@ ref="approvalColSettingsPopRef"
             <template #icon><CheckCircle2 :size="14" /></template>
           </SpdButton>
           <SpdButton label="批量退回" tone="warning" :disabled="batchApproveLoading" @click="openBatchApprove('return')">
-            <template #icon><XCircle :size="14" /></template>
+            <template #icon><Undo2 :size="14" /></template>
           </SpdButton>
           <SpdButton label="批量驳回" tone="danger" :disabled="batchApproveLoading" @click="openBatchApprove('reject')">
-            <template #icon><XCircle :size="14" /></template>
+            <template #icon><Ban :size="14" /></template>
           </SpdButton>
           <SpdButton label="清除选择" tone="neutral" class="approval-batch-clear" :disabled="batchApproveLoading" @click="selectedNos = []"></SpdButton>
         </div>
@@ -1386,49 +1466,36 @@ ref="approvalColSettingsPopRef"
       </main>
     </div>
 
-    <!-- 资质阅览弹窗：头部与「新增待审批目录」「修改后重新提交」弹窗完全同构
-         （主色竖条 + 单号副标题 + 主标题 + 同款关闭按钮），
-         底部操作区同样是「分隔线 + 右对齐 + 34px 按钮」，
-         避免三个弹窗各自一套语言造成的割裂感。 -->
-    <el-dialog
-      v-model="qualificationModalOpen"
-      width="min(1280px, 94vw)"
-      append-to-body
-      destroy-on-close
-      class="qualification-review-dialog"
-      :show-close="false"
+    <!-- 资质阅览弹窗：统一走 BaseModal（全站唯一标准弹窗外壳）。 -->
+    <BaseModal
+      :open="qualificationModalOpen"
+      title="资质证照附件"
+      :subtitle="qualificationApplicationNo ? `审批单 ${qualificationApplicationNo}` : '待审批目录'"
+      width="1280px"
+      body-max-height="70vh"
+      @close="qualificationModalOpen = false"
     >
-      <template #header>
-        <header class="approval-create-head">
-          <div>
-            <p>资质证照附件</p>
-            <h3>审批单 {{ qualificationApplicationNo }}</h3>
-          </div>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" @click="qualificationModalOpen = false">
-            <template #icon><ElIcon><Close /></ElIcon></template>
-          </SpdButton>
-        </header>
-      </template>
       <!-- 只保留「图片预览」网格（两两一行），
            下方冗余的附件清单整段去掉，查看大图 / 下载由网格点击进入大图查看器承担。 -->
-      <PendingProductQualificationAttachments v-if="qualificationModalOpen" :application-no="qualificationApplicationNo" two-column />
+      <template #body>
+        <PendingProductQualificationAttachments v-if="qualificationModalOpen" :application-no="qualificationApplicationNo" two-column />
+      </template>
       <template #footer>
         <SpdButton label="关闭" tone="neutral" @click="qualificationModalOpen = false"></SpdButton>
       </template>
-    </el-dialog>
+    </BaseModal>
 
-    <Teleport to="body">
-    <div v-if="showBatchApproveModal" class="attachment-preview-mask" @click.self="!batchApproveLoading && (showBatchApproveModal = false)">
-      <section class="supplier-dialog product-dialog large approval-batch-dialog" role="dialog" aria-modal="true">
-        <header class="approval-create-head">
-          <div>
-            <h3 id="batch-approval-title">批量{{ batchActionText }}</h3>
-          </div>
-          <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" :disabled="batchApproveLoading" @click="showBatchApproveModal = false">
-          <template #icon><ElIcon><Close /></ElIcon></template>
-        </SpdButton>
-        </header>
-        <form class="approval-create-form" @submit.prevent="confirmBatchApprove">
+    <BaseModal
+      :open="showBatchApproveModal"
+      :title="`批量${batchActionText}`"
+      subtitle="批量审批"
+      width="1720px"
+      body-max-height="60vh"
+      :close-on-overlay="!batchApproveLoading"
+      @close="!batchApproveLoading && (showBatchApproveModal = false)"
+    >
+      <template #body>
+        <form id="batch-approval-form" class="approval-create-form" @submit.prevent="confirmBatchApprove">
           <div class="approval-create-scroll">
           <div class="approval-create-section">
             <p style="margin:0 0 12px;color:var(--spd-p-text-secondary);">已选择 <strong>{{ uncertainNos.length || selectedNos.length }}</strong> 条审批单</p>
@@ -1483,40 +1550,65 @@ ref="approvalColSettingsPopRef"
             </template>
           </div>
           </div>
-          <div class="dialog-actions approval-create-actions">
-            <SpdButton label="取消" tone="neutral" :disabled="batchApproveLoading" @click="showBatchApproveModal = false"></SpdButton>
-            <SpdButton v-if="uncertainNos.length" label="刷新核对" type="button" :disabled="checkingStatuses" @click="checkBatchStatuses" />
-            <SpdButton v-else tone="primary" type="submit" :disabled="batchApproveLoading">
+        </form>
+      </template>
+      <template #footer>
+        <SpdButton label="取消" tone="neutral" :disabled="batchApproveLoading" @click="showBatchApproveModal = false"></SpdButton>
+        <SpdButton v-if="uncertainNos.length" label="刷新核对" type="button" :disabled="checkingStatuses" @click="checkBatchStatuses" />
+        <SpdButton
+          v-else
+          :tone="batchApproveAction === 'approve' ? 'success' : batchApproveAction === 'return' ? 'warning' : 'danger'"
+          type="submit"
+          form="batch-approval-form"
+          :disabled="batchApproveLoading"
+        >
           <template #icon><ElIcon><Check /></ElIcon></template>
           {{ batchApproveLoading ? '提交中...' : `确认${batchActionText} ${selectedNos.length} 条` }}
         </SpdButton>
-          </div>
-        </form>
-      </section>
-    </div>
-    </Teleport>
+      </template>
+    </BaseModal>
 
-    <Teleport to="body">
-    <div v-if="showCreateModal" class="attachment-preview-mask" @click.self="showCreateModal = false">
-      <section class="supplier-dialog product-dialog approval-create-dialog pending-create-dialog" role="dialog" aria-modal="true" aria-labelledby="approval-create-title">
-        <header class="approval-create-head">
-          <div>
-            <p>待审批目录</p>
-            <h3 id="approval-create-title">新增待审批目录</h3>
-          </div>
-          <div class="catalog-detail-actions">
-            <SpdButton label="取消" tone="neutral" type="button" @click="showCreateModal = false" />
-            <SpdButton label="提交审批" tone="primary" type="submit" form="pending-product-editor" />
-            <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" @click="showCreateModal = false">
-              <template #icon><ElIcon><Close /></ElIcon></template>
-            </SpdButton>
-          </div>
-        </header>
+    <BaseModal
+      :open="showCreateModal"
+      title="新增待审批目录"
+      :subtitle="`${createForm.applicationType} · 待审批目录`"
+      width="1320px"
+      body-max-height="70vh"
+      @close="showCreateModal = false"
+    >
+      <template #body>
         <form id="pending-product-editor" class="approval-create-form" @submit.prevent="handleCreateSubmit">
+          <div class="pending-create-tools">
+            <div class="pending-create-tools__hint">
+              <strong>填写辅助</strong>
+              <span>先集中填必填项，填完再展开补充其他字段；示例数据提交前请按实际商品修改。</span>
+            </div>
+            <div class="pending-create-tools__actions">
+              <SpdButton tone="success" type="button" @click="fillExampleCreateForm">
+                <template #icon><Sparkles :size="16" /></template>
+                一键填写示例数据
+              </SpdButton>
+              <SpdButton :tone="onlyRequired ? 'primary' : 'info'" type="button" :aria-pressed="onlyRequired" @click="onlyRequired = !onlyRequired">
+                <template #icon><ListFilter :size="16" /></template>
+                {{ onlyRequired ? '查看全部字段' : '只看必填项' }}
+              </SpdButton>
+              <SpdButton tone="danger" type="button" @click="clearCreateForm">
+                <template #icon><Eraser :size="16" /></template>
+                一键清空
+              </SpdButton>
+            </div>
+          </div>
+          <div v-if="onlyRequired" class="pending-create-required-bar" role="status">
+            <strong>必填项 {{ requiredProgress }}</strong>
+            <span :class="{ 'is-complete': !missingRequired.length }">{{ requiredHint }}</span>
+            <span class="pending-create-required-bar__keys">
+              <span v-for="field in pendingRequiredFields" :key="field.key" :class="{ 'is-done': String(createForm[field.key] ?? '').trim() }">{{ field.label }}</span>
+            </span>
+          </div>
           <div class="approval-create-scroll pending-create-scroll">
             <CatalogCreateEditor :form="createForm" :application-type="createForm.applicationType"
               :manufacturer-options="manufacturerOptions" :supplier-options="supplierOptions"
-              :attachment-count="createAttachments.length">
+              :attachment-count="createAttachments.length" :only-required="onlyRequired">
               <template #before-fields>
 <section v-if="!isNewApplication" class="approval-create-section">
             <div class="approval-source-picker">
@@ -1602,22 +1694,91 @@ ref="approvalColSettingsPopRef"
             </CatalogCreateEditor>
           </div>
         </form>
-      </section>
-    </div>
-    </Teleport>
+      </template>
+      <template #foot-hint>* 为必填项（商品名称、规格型号、基本单位）；新品准入的商品编码可留空，系统会自动编码。</template>
+      <template #footer>
+        <SpdButton label="取消" tone="neutral" type="button" @click="showCreateModal = false" />
+        <SpdButton label="提交审批" tone="primary" type="submit" form="pending-product-editor">
+          <template #icon><ElIcon><Check /></ElIcon></template>
+        </SpdButton>
+      </template>
+    </BaseModal>
   </section>
 </template>
 
 <style scoped src="../../styles/master-data/catalog-record-editor.css"></style>
 
 <style scoped>
-.supplier-dialog.product-dialog.approval-create-dialog.pending-create-dialog {
-  width: min(1320px, 96vw) !important;
-}
-
 .pending-create-dialog .pending-create-scroll {
   padding: 8px 12px 16px;
-  background: var(--spd-bg-page-gradient, var(--spd-bg-page));
+  background: var(--spd-p-bg);
+}
+
+.pending-create-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 12px 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--spd-p-border);
+  border-radius: 10px;
+  background: var(--spd-p-bg-subtle);
+}
+
+.pending-create-tools__hint {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 240px;
+}
+
+.pending-create-tools__hint strong {
+  color: var(--spd-p-text-strong);
+  font-size: var(--spd-font-size-base);
+}
+
+.pending-create-tools__hint span {
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+
+.pending-create-tools__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pending-create-required-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 10px 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--spd-p-border);
+  border-radius: 8px;
+  background: var(--spd-p-bg);
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+
+.pending-create-required-bar strong { color: var(--spd-p-text-strong); }
+.pending-create-required-bar .is-complete { color: var(--spd-p-success, var(--spd-p-primary-text)); font-weight: 700; }
+.pending-create-required-bar__keys { display: inline-flex; gap: 6px; margin-left: auto; }
+.pending-create-required-bar__keys span {
+  padding: 2px 8px;
+  border: 1px solid var(--spd-p-border);
+  border-radius: 999px;
+}
+.pending-create-required-bar__keys span.is-done {
+  border-color: var(--spd-p-primary);
+  background: var(--spd-p-primary-bg);
+  color: var(--spd-p-primary-text);
+  font-weight: 700;
 }
 
 .pending-editor-attachments { display: grid; gap: 8px; padding: 10px 14px; }
@@ -1647,7 +1808,8 @@ ref="approvalColSettingsPopRef"
 .batch-approval-body {
   overflow: auto;
   padding: 16px clamp(12px, 2vw, 32px) 20px;
-  font-size: 14px;
+  /* 批量审批列表正文：--spd-font-size-base */
+  font-size: var(--spd-font-size-base);
 }
 
 .batch-approval-count {
@@ -1682,7 +1844,7 @@ ref="approvalColSettingsPopRef"
   position: sticky;
   top: 0;
   z-index: 2;
-  background: #eef2f6;
+  background: var(--spd-p-bg-muted);
 }
 
 .batch-approval-table tr > :first-child {

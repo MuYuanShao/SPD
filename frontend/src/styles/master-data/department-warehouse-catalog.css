@@ -1,21 +1,16 @@
 .master-page .md-table-card-catalog .md-table-toolbar-main {
   flex: 1 1 100%;
-  justify-content: space-between;
+  justify-content: flex-start;
   min-width: 0;
 }
 
-.department-catalog-summary,
 .department-catalog-buttons {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px 8px;
   min-width: 0;
-}
-
-.department-catalog-summary small {
-  color: var(--spd-p-text-muted);
-  overflow-wrap: anywhere;
+  margin-right: auto;
 }
 
 .md-table-card-catalog .department-catalog-scope {
@@ -47,7 +42,7 @@
   background: var(--spd-p-bg-muted);
   color: var(--spd-p-text-secondary);
   font-size: var(--spd-font-size-xs);
-  line-height: 18px;
+  line-height: var(--spd-lh-tight);
   white-space: nowrap;
 }
 
@@ -67,8 +62,9 @@
 
 .master-page .md-table-card-catalog .ulc-table .department-catalog-row-actions {
   display: inline-flex;
-  flex-wrap: nowrap !important;
+  flex-wrap: wrap !important;
   gap: 6px;
+  max-width: 100%;
 }
 
 .master-page .md-table-card-catalog .ulc-table .department-catalog-row-actions .ulc-action {
@@ -76,6 +72,24 @@
   min-width: 0;
   padding-inline: 5px;
   border-radius: 4px;
+  white-space: normal;
+}
+
+/* 统一列表的全局规则会强制操作列 nowrap，并按内容撑宽按钮组。
+   科室库房目录的操作按钮较多，列宽不足时需要折行，避免按钮溢出或遮挡相邻列。 */
+.master-page .spd-unified-list.department-warehouse-catalog-list-card .ulc-table td.el-table__cell .cell > .ulc-actions,
+.master-page .spd-unified-list.department-warehouse-catalog-list-card .ulc-table td.el-table__cell .cell > .ulc-actions.department-catalog-row-actions {
+  flex-wrap: wrap !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  width: auto !important;
+  white-space: normal !important;
+}
+
+.master-page .spd-unified-list.department-warehouse-catalog-list-card .ulc-table td.el-table__cell:has(.ulc-actions) .cell {
+  white-space: normal !important;
+  flex-wrap: wrap !important;
+  overflow: hidden;
 }
 
 .master-page .md-table-card-catalog .ulc-table .spd-status-chip {
@@ -86,11 +100,8 @@
   white-space: nowrap;
 }
 
-.master-page .md-table-card-catalog .ulc-table .department-catalog-row-actions .ulc-action:not(:hover) {
-  border-color: var(--spd-p-border-strong);
-  background: var(--spd-p-bg);
-  color: var(--spd-p-text-secondary);
-}
+/* 行操作按钮颜色由统一列表规则按功能区分（编辑 is-info、启用 is-success、停用/删除 is-danger），
+   此处只控制紧凑尺寸，不再覆盖背景/边框/文字颜色，避免全部按钮变成黑白样式。 */
 
 @media (max-width: 1100px) {
   .master-page .md-table-card-catalog .md-table-toolbar-main {

@@ -1,15 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
-import {
-  ChevronDown,
-  Columns3,
-  Download,
-  FileSpreadsheet,
-  ListChecks,
-  RefreshCw,
-  Search,
-} from '@lucide/vue'
+import { ElCheckbox, ElMessage, ElOption, ElSelect } from 'element-plus'
+import { Columns3, Download, Printer } from '@lucide/vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import MdDataTableCard from '../../components/master-data/MdDataTableCard.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
@@ -32,6 +24,7 @@ const today = new Date()
 const thirtyDaysAgo = new Date(today)
 thirtyDaysAgo.setDate(today.getDate() - 29)
 
+const showMoreFilters = ref(false)
 const query = reactive<ReconciliationQuery>({
   dateFrom: formatInputDate(thirtyDaysAgo),
   dateTo: formatInputDate(today),
@@ -165,22 +158,27 @@ function difference(value: number) {
   return `${normalized > 0 ? '+' : ''}${quantity(normalized)}`
 }
 
+let appliedQuery = { ...query }
+let reportRequest = 0
 async function loadReport() {
+  const request = ++reportRequest
   loading.value = true
   error.value = ''
   try {
-    const result = await fetchSpdHisReconciliation({ ...query })
+    const result = await fetchSpdHisReconciliation({ ...appliedQuery, page: query.page, size: query.size })
+    if (request !== reportRequest) return
     rows.value = result.rows
     total.value = result.total
     summary.value = normalizeSummary(result.summary)
   } catch (reason) {
+    if (request !== reportRequest) return
     rows.value = []
     total.value = 0
     summary.value = emptySummary()
     error.value = readableError(reason, '对账报表加载失败，请稍后重试')
     ElMessage.error(error.value)
   } finally {
-    loading.value = false
+    if (request === reportRequest) loading.value = false
   }
 }
 
@@ -192,8 +190,7 @@ function resetQuery() {
   query.patientKeyword = ''
   query.riskType = 'ALL'
   query.onlyExceptions = false
-  query.page = 1
-  void loadReport()
+  applyQuery()
 }
 
 function changePage(page: number) {
@@ -241,6 +238,7 @@ function applyQuery() {
     return
   }
   query.page = 1
+  appliedQuery = { ...query }
   void loadReport()
 }
 
@@ -253,11 +251,12 @@ function changeSize(size: number) {
 async function exportExcel() {
   exporting.value = true
   try {
-    const blob = await exportSpdHisReconciliationExcel({ ...query, page: undefined, size: undefined })
+    const filters = appliedQuery
+    const blob = await exportSpdHisReconciliationExcel({ ...filters, page: undefined, size: undefined })
     const href = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = href
-    link.download = `SPD-HIS收费核对对账报表_${query.dateFrom}_${query.dateTo}.xlsx`
+    link.download = `SPD-HIS收费核对对账报表_${filters.dateFrom}_${filters.dateTo}.xlsx`
     link.click()
     URL.revokeObjectURL(href)
     ElMessage.success('Excel 已开始下载')
@@ -286,99 +285,72 @@ onMounted(() => void loadReport())
   <main class="report-page reconciliation-page spd-unified-list">
     <MdPageHeader
       crumb="运营与决策 / 报表中心 / 医保合规与 DRG"
-      title="SPD 消耗 - HIS 收费核对对账报表"
+      title="SPD-HIS收费核对"
       :loading="loading"
       :show-refresh="false"
       @refresh="loadReport"
     />
 
     <StatusMessage :message="error" tone="error" role="alert" />
+    <SpdFilterBar role="search" aria-label="SPD-HIS收费核对查询" :fields-per-row="3" collapsible :expanded="showMoreFilters" @submit="applyQuery" @reset="resetQuery" @toggle="(value: boolean) => { showMoreFilters = value }">
+      <label><span>结算日期</span><div class="date-range">
+        <el-date-picker
+          v-model="query.dateFrom"
+          type="date"
+          format="YYYY-MM-DD"
+          value-format="YYYY-MM-DD"
+          placeholder="开始日期"
+          clearable
+          class="report-date-picker"
+          :disabled-date="disableAfterEnd"
+        />
+        <i>至</i>
+        <el-date-picker
+          v-model="query.dateTo"
+          type="date"
+          format="YYYY-MM-DD"
+          value-format="YYYY-MM-DD"
+          placeholder="结束日期"
+          clearable
+          class="report-date-picker"
+          :disabled-date="disableBeforeStart"
+        />
+      </div></label>
+      <label><span>科室</span><input v-model.trim="query.department" class="md-input" type="search" placeholder="全部科室" @keyup.enter="applyQuery" /></label>
+      <template v-if="showMoreFilters">
+      <label><span>耗材</span><input v-model.trim="query.productKeyword" class="md-input" type="search" placeholder="编码 / 名称 / 医保编码" @keyup.enter="applyQuery" /></label>
+      <label><span>患者</span><input v-model.trim="query.patientKeyword" class="md-input" type="search" placeholder="姓名 / 住院号" @keyup.enter="applyQuery" /></label>
+      <label><span>风险类型</span>
+        <ElSelect v-model="query.riskType" popper-class="spd-select-popper" placeholder="全部风险">
+          <ElOption label="全部风险" value="ALL" />
+          <ElOption label="漏计费" value="MISSING_CHARGE" />
+          <ElOption label="重复计费" value="DUPLICATE_CHARGE" />
+          <ElOption label="疑似串换" value="SUSPECTED_SWAP" />
+          <ElOption label="一致" value="CONSISTENT" />
+        </ElSelect>
+      </label>
+      <label class="switch-field"><span>仅看异常</span><el-checkbox v-model="query.onlyExceptions">只看异常记录</el-checkbox></label>
+      </template>
+    </SpdFilterBar>
 
-    <section class="report-panel report-toolbar-panel">
-      <div class="section-title">
-        <i class="section-title-icon is-toolbar"><Search :size="16" /></i>
-        <div>
-          <h3>查询条件</h3>
-          <p>选择结算日期范围、科室、耗材、患者、风险类型筛选对账记录。</p>
-        </div>
-      </div>
-      <div class="report-filters">
-        <label><span>结算日期</span><div class="date-range">
-          <el-date-picker
-            v-model="query.dateFrom"
-            type="date"
-            format="YYYY-MM-DD"
-            value-format="YYYY-MM-DD"
-            placeholder="开始日期"
-            clearable
-            class="report-date-picker"
-            :disabled-date="disableAfterEnd"
-          />
-          <i>至</i>
-          <el-date-picker
-            v-model="query.dateTo"
-            type="date"
-            format="YYYY-MM-DD"
-            value-format="YYYY-MM-DD"
-            placeholder="结束日期"
-            clearable
-            class="report-date-picker"
-            :disabled-date="disableBeforeStart"
-          />
-        </div></label>
-        <label><span>科室</span><input v-model.trim="query.department" type="search" placeholder="全部科室" @keyup.enter="applyQuery" /></label>
-        <label><span>耗材</span><input v-model.trim="query.productKeyword" type="search" placeholder="编码 / 名称 / 医保编码" @keyup.enter="applyQuery" /></label>
-        <label><span>患者</span><input v-model.trim="query.patientKeyword" type="search" placeholder="姓名 / 住院号" @keyup.enter="applyQuery" /></label>
-        <label><span>风险类型</span><select v-model="query.riskType"><option value="ALL">全部风险</option><option value="MISSING_CHARGE">漏计费</option><option value="DUPLICATE_CHARGE">重复计费</option><option value="SUSPECTED_SWAP">疑似串换</option><option value="CONSISTENT">一致</option></select></label>
-        <label class="switch"><input v-model="query.onlyExceptions" type="checkbox" /><span>仅看异常</span></label>
-      </div>
-      <div class="report-actions">
-        <SpdButton label="查询" tone="primary" :disabled="loading" @click="applyQuery">
-          <template #icon><Search :size="16" /></template>
-        </SpdButton>
-        <SpdButton label="重置" tone="neutral" :disabled="loading" @click="resetQuery">
-          <template #icon><RefreshCw :size="16" /></template>
-        </SpdButton>
-        <SpdButton label="导出 Excel" tone="primary" :disabled="exporting" @click="exportExcel">
-          <template #icon><FileSpreadsheet :size="16" /></template>
-        </SpdButton>
-        <SpdButton label="导出 PDF" tone="primary" @click="exportPdf">
-          <template #icon><Download :size="16" /></template>
-        </SpdButton>
-      </div>
-    </section>
-
-    <section class="report-panel report-summary-panel">
-      <div class="section-title">
-        <i class="section-title-icon is-summary"><ListChecks :size="16" /></i>
-        <div>
-          <h3>风险汇总</h3>
-          <p>按风险类型聚合；顶部 KPI 卡已移除，汇总指标统一在此展示。</p>
-        </div>
-      </div>
-      <div class="report-summary">
-        <span class="summary-text">核对记录数 <strong>{{ summary.totalCount.toLocaleString('zh-CN') }}</strong> 条</span>
-        <span class="summary-text">异常记录数 <strong class="danger-text">{{ summary.exceptionCount.toLocaleString('zh-CN') }}</strong> 条</span>
-        <span class="summary-text">差异金额 <strong class="danger-text">¥{{ amount(summary.differenceAmount) }}</strong></span>
-        <i class="divider"></i>
-        <span class="summary-chip missing">漏计费 {{ summary.missingChargeCount }}</span>
-        <span class="summary-chip duplicate">重复计费 {{ summary.duplicateChargeCount }}</span>
-        <span class="summary-chip swap">疑似串换 {{ summary.suspectedSwapCount }}</span>
-      </div>
+    <section class="report-summary" aria-label="风险汇总">
+      <span class="md-chip">核对记录 <strong>{{ summary.totalCount.toLocaleString('zh-CN') }}</strong></span>
+      <span class="md-chip danger">异常记录 <strong>{{ summary.exceptionCount.toLocaleString('zh-CN') }}</strong></span>
+      <span class="md-chip danger">差异金额 <strong>¥{{ amount(summary.differenceAmount) }}</strong></span>
+      <span class="summary-chip missing">漏计费 {{ summary.missingChargeCount }}</span>
+      <span class="summary-chip duplicate">重复计费 {{ summary.duplicateChargeCount }}</span>
+      <span class="summary-chip swap">疑似串换 {{ summary.suspectedSwapCount }}</span>
     </section>
 
     <MdDataTableCard :loading="loading">
       <template #toolbar>
-        <!-- 查询 / 重置 / 导出 按钮保留在「查询条件」面板内，
-             表格工具条只承载列设置，避免同一动作出现两处。 -->
-        <div class="ulc-col-settings">
-          <SpdButton label="列设置" tone="neutral" ref="reconciliationColSettingsAnchorRef"
-           
-           
-            @click="reconciliationCols.settingsOpen.value = !reconciliationCols.settingsOpen.value">
-          <template #icon><Columns3 :size="16" /></template>
-        </SpdButton>
-          <SpdColumnSettings
+        <div class="reconciliation-table-actions">
+          <div class="ulc-col-settings">
+            <SpdButton label="列设置" tone="neutral" variant="ghost" ref="reconciliationColSettingsAnchorRef"
+              @click="reconciliationCols.settingsOpen.value = !reconciliationCols.settingsOpen.value">
+              <template #icon><Columns3 :size="16" /></template>
+            </SpdButton>
+            <SpdColumnSettings
 v-if="reconciliationCols.settingsOpen.value"
 ref="reconciliationColSettingsPopRef"
 :class="{ 'is-align-right': reconciliationColSettingsPop.align.value === 'right', 'is-align-up': reconciliationColSettingsPop.vertical.value === 'up' }"
@@ -389,11 +361,18 @@ ref="reconciliationColSettingsPopRef"
 @move="reconciliationCols.moveColumn"
 @reset="reconciliationCols.resetColumns()"
 @confirm="reconciliationCols.settingsOpen.value = false"
-          />
+            />
+          </div>
+          <SpdButton label="导出 Excel" tone="info" :disabled="exporting || loading" @click="exportExcel">
+            <template #icon><Download :size="16" /></template>
+          </SpdButton>
+          <SpdButton label="导出 PDF" tone="info" :disabled="loading" @click="exportPdf">
+            <template #icon><Printer :size="16" /></template>
+          </SpdButton>
         </div>
       </template>
       <template #meta-extra>
-        <span class="md-chip primary">共 {{ total.toLocaleString('zh-CN') }} 条</span>
+        <span class="md-chip">共 {{ total.toLocaleString('zh-CN') }} 条</span>
       </template>
 
       <div class="ulc-table-wrap">
@@ -605,172 +584,70 @@ ref="reconciliationColSettingsPopRef"
 </template>
 
 <style scoped>
-.report-page > .md-header {
-  border-radius: var(--spd-radius-md, 10px);
-}
-.report-panel {
-  border: 1px solid var(--spd-p-border);
-  border-radius: var(--spd-radius-md, 10px);
-  background: var(--spd-p-bg);
-  padding: 18px;
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-.section-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 14px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--spd-p-border);
-}
-
-.section-title-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  flex-shrink: 0;
-}
-
-.section-title-icon.is-toolbar {
-  background: var(--spd-p-success-bg);
-  color: var(--spd-p-success-strong);
-}
-.section-title-icon.is-summary {
-  background: var(--spd-p-border);
-  color: var(--spd-p-info-strong);
-}
-
-.section-title h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-lg);
-  font-weight: 600;
-  color: var(--spd-text-heading);
-}
-
-.section-title p {
-  margin: 2px 0 0;
-  font-size: var(--spd-font-size-sm);
-  color: var(--spd-text-tertiary);
-}
-
-.section-title-tools {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.report-toolbar-panel {
+/* =====================================================================
+   报表中心 / 医保合规与 DRG · SPD-HIS 收费核对对账报表
+   ---------------------------------------------------------------------
+   标准结构：MdPageHeader + SpdFilterBar + 汇总条 + MdDataTableCard。
+   筛选栏外观由 styles/components/spd-filter-bar.css 统一提供，
+   本页只保留日期区间、汇总与风险标签的页面级样式。
+   ===================================================================== */
+.report-page {
   display: flex;
   flex-direction: column;
-}
-
-.report-toolbar-panel .section-title {
-  margin-bottom: 12px;
-}
-
-.report-filters {
-  display: grid;
-  grid-template-columns: minmax(260px, 1.2fr) repeat(4, minmax(140px, 1fr)) auto;
-  gap: 10px 14px;
-  align-items: end;
-}
-
-.report-filters label {
-  display: grid;
-  gap: 5px;
-  min-width: 0;
-  color: var(--spd-p-text-secondary);
-  font-size: var(--spd-font-size-sm);
-  font-weight: 600;
-}
-
-.report-filters input,
-.report-filters select {
+  gap: 12px;
   width: 100%;
-  min-height: 36px;
-  height: 36px;
-  border: 1px solid var(--spd-p-border-strong);
-  border-radius: 7px;
+  min-width: 0;
+  padding: 16px 20px 24px;
+  box-sizing: border-box;
   background: var(--spd-p-bg);
-  color: var(--spd-p-text);
-  padding: 0 10px;
-  font: inherit;
-  font-size: var(--spd-font-size-base);
-  font-weight: 500;
-  transition: border-color 0.15s, box-shadow 0.15s;
 }
 
-.report-filters input:focus,
-.report-filters select:focus {
-  outline: none;
-  border-color: var(--spd-p-border-strong);
-  box-shadow: none;
-}
-
-.report-filters label.switch {
-  align-self: end;
-  display: flex;
+/* 日期区间：两个日期选择器 + 连接符 */
+.date-range {
+  display: grid;
+  grid-template-columns: minmax(112px, 1fr) auto minmax(112px, 1fr);
   align-items: center;
   gap: 6px;
-  min-height: 36px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
+}
+
+.date-range i {
   color: var(--spd-p-text-muted);
-  white-space: nowrap;
+  font-style: normal;
 }
 
-.report-filters label.switch input {
-  width: 16px;
-  min-height: 16px;
-  accent-color: var(--spd-p-success);
-}
-
-.report-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 10px;
-  padding-top: 12px;
-  border-top: 1px solid var(--spd-p-border);
-}
-.report-summary-panel .section-title {
-  margin-bottom: 8px;
-}
-
-.report-summary {
+.reconciliation-table-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px 16px;
+  gap: 8px;
+}
+
+/* el-date-picker 外壳（.el-input__wrapper）的高度 / 圆角 / 边框 / 字号
+   已由共享样式表统一到字段令牌；这里只让它撑满 .date-range 的栅格列。 */
+.report-date-picker {
+  width: 100%;
+}
+
+.report-date-picker .el-input__wrapper {
+  width: 100%;
+}
+
+/* 「仅看异常」：复选框与标签同行，垂直方向与其它控件底对齐 */
+.switch-field :deep(.el-checkbox) {
+  height: var(--spd-p-field-height);
+  margin-right: 0;
+}
+
+.switch-field :deep(.el-checkbox__label) {
   font-size: var(--spd-font-size-base);
-  color: var(--spd-p-text-muted);
-}
-
-.report-summary .summary-text {
-  color: var(--spd-p-text-secondary);
-}
-
-.report-summary strong {
+  font-weight: 400;
   color: var(--spd-p-text);
-  font-size: var(--spd-font-size-base);
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
 }
 
-.report-summary .danger-text {
-  color: var(--spd-p-danger-strong);
-}
-
-.report-summary .divider {
-  width: 1px;
-  height: 20px;
-  background: var(--spd-p-border);
+/* ---------- 风险汇总条 ----------
+   白底 + 单层细边框，指标以文字 + 语义色呈现，不再单独包一张卡片。 */
+.report-summary {
+  display: none;
 }
 
 .summary-chip {
@@ -807,146 +684,6 @@ ref="reconciliationColSettingsPopRef"
   color: var(--spd-p-primary);
   background: var(--spd-p-success-bg);
   border-color: var(--spd-p-success);
-}
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-height: 32px;
-  height: 32px;
-  padding: 0 14px;
-  border: 1px solid var(--spd-p-border-strong);
-  border-radius: 6px;
-  background: var(--spd-p-bg);
-  color: var(--spd-p-text-secondary);
-  font-size: var(--spd-font-size-base);
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-
-.btn:hover:not(:disabled) {
-  background: var(--spd-p-bg-muted);
-  border-color: var(--spd-p-text-muted);
-}
-
-.btn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.btn-primary {
-  background: linear-gradient(180deg, var(--spd-p-success) 0%, var(--spd-p-success) 100%);
-  border-color: var(--spd-p-success-strong);
-  color: var(--spd-p-bg);
-}
-
-.btn-primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, var(--spd-p-success) 0%, var(--spd-p-success-strong) 100%);
-  border-color: var(--spd-p-primary-strong);
-  color: var(--spd-p-bg);
-}
-@media (max-width: 1480px) {
-  .report-filters {
-    grid-template-columns: repeat(3, minmax(160px, 1fr));
-  }
-}
-@media (max-width: 1100px) {
-  .report-filters {
-    grid-template-columns: repeat(2, minmax(160px, 1fr));
-  }
-}
-@media (max-width: 720px) {
-  .report-filters {
-    grid-template-columns: 1fr;
-  }
-  .report-actions {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-  }
-  .report-actions .btn {
-    width: 100%;
-  }
-  .report-page {
-    padding: 12px;
-  }
-}
-
-</style>
-
-<style scoped>
-/* =====================================================================
-   报表中心 / 医保合规与 DRG · SPD-HIS 收费核对对账报表
-   ---------------------------------------------------------------------
-   标准化后本页只保留两块内容：
-     1. 筛选区（SpdFilterBar，自带白底 + 单层外框）
-     2. 列表卡片（MdDataTableCard）
-   不再自绘标题卡 / 汇总卡 / 额外外框，避免双层边框。
-   ===================================================================== */
-.report-page {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  width: 100%;
-  min-width: 0;
-  padding: 16px 20px 24px;
-  box-sizing: border-box;
-}
-
-/* ---------- 筛选区 ----------
-   SpdFilterBar 组件自带白底 + 1px 外框与字段规格，
-   这里只做页面级微调，不重画边框（避免「框套框」）。 */
-.reconciliation-filter-bar {
-  background: var(--spd-p-bg);
-}
-
-/* 日期区间：两个日期选择器 + 连接符 */
-.date-range {
-  display: grid;
-  grid-template-columns: minmax(112px, 1fr) auto minmax(112px, 1fr);
-  align-items: center;
-  gap: 6px;
-}
-
-.date-range i {
-  color: var(--spd-p-text-muted);
-  font-style: normal;
-}
-
-/* ---------- Element Plus 日期选择器 ----------
-   el-date-picker 外壳是 .el-input__wrapper，共享样式表
-   styles/components/spd-input.css 已把高度 / 圆角 / 边框 / 字号
-   统一到字段令牌（34px / --spd-p-field-radius / 1px 内阴影环 / 基础字号）。
-   这里只补两件事：
-     1) 选择器撑满 .date-range 的两列（EP 默认是 inline-block，不会撑开栅格）；
-     2) 兜住共享样式表里「原生 input 统一规格」那条通用规则，
-        避免内层 input 被画成第二层小框（框中框）。
-   三套配色方案都走同一批令牌，无需额外适配。 */
-.report-date-picker {
-  width: 100%;
-}
-
-.report-date-picker .el-input__wrapper {
-  width: 100%;
-}
-
-/* 「仅看异常」：复选框与标签同行，垂直方向与其它控件底对齐 */
-.switch-field :deep(.el-checkbox) {
-  height: var(--spd-p-field-height);
-  margin-right: 0;
-}
-
-.switch-field :deep(.el-checkbox__label) {
-  font-size: var(--spd-font-size-base);
-  font-weight: 400;
-  color: var(--spd-p-text);
-}
-
-/* ---------- 列表卡片 ----------
-   卡片外框由 MdDataTableCard 提供，这里不额外加边框。 */
-.reconciliation-table-card {
-  min-height: 0;
 }
 
 /* ---------- 表格 ----------
@@ -1007,7 +744,7 @@ ref="reconciliationColSettingsPopRef"
 @media print {
   .sidebar,
   .topbar,
-  .reconciliation-filter-bar,
+  .spd-filter-bar,
   .report-page > .md-header,
   .hospital-pagination {
     display: none !important;

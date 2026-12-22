@@ -193,14 +193,8 @@
   --spd-gray-900: #e8edf3;
   --spd-gray-950: #f2f6fa;
 
-  /* —— 内容区整体渐变：暗夜黑 —— */
-  --spd-bg-page-gradient: linear-gradient(
-    180deg,
-    #0b0f14 0%,
-    #10151c 42%,
-    #0d1319 74%,
-    #0b0f14 100%
-  );
+  /* —— 内容区背景：统一纯色（与标准页一致，不使用渐变）—— */
+  --spd-bg-page-gradient: #131920;
 
   /* —— 阴影：暗底上需要更重的阴影来撑起层次 —— */
   --spd-shadow-1: 0 1px 2px 0 rgba(0, 0, 0, 0.4), 0 1px 6px -1px rgba(0, 0, 0, 0.3);

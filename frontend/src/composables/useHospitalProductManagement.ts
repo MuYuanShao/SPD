@@ -53,7 +53,18 @@ const HOSPITAL_EXPORT_COLUMNS: Array<{ prop: string; label: string }> = [
   { prop: 'updateTime', label: '修改时间' }
 ]
 
-function emptyProductForm(): ProductCreatePayload {
+function emptyProductForm(cleared = false): ProductCreatePayload {
+  if (cleared) {
+    return {
+      productCode: '', productName: '', genericName: '', additionalFields: undefined, aliasName: '',
+      specModel: '', brand: '', manufacturerName: '', supplierName: '', unit: '', purchasePrice: '',
+      retailPrice: null, minPurchaseQty: '', purchaseUnit: '', conversionRate: '', purchasePackageQty: null,
+      udiCode: '', registrationNo: '', registrationExpireDate: '', productionLicenseNo: '', businessLicenseNo: '',
+      volumeBased: false, centralizedProcurement: false, domestic: true, contractCode: '', firstCategory: '',
+      secondCategory: '', thirdCategory: '', chargeable: true, tenderSubCode: '', highValue: false,
+      coldChain: false, quotaManaged: false, keyMonitored: false, storageCondition: ''
+    }
+  }
   return {
     productCode: '',
     productName: '',
@@ -132,6 +143,7 @@ export function useHospitalProductManagement(options: {
   const productOpening = ref(false)
   const submittedApplicationNo = ref('')
   let productDialogMode: ProductDialogMode = 'create'
+  const isCreateProductDialog = ref(true)
   let active = true
   let openRequest = 0
   let productSnapshot = ''
@@ -265,6 +277,7 @@ export function useHospitalProductManagement(options: {
       await loadPartnerOptions()
       if (!active || request !== openRequest) return
       productDialogMode = 'create'
+      isCreateProductDialog.value = true
       productForm.value = emptyProductForm()
       originalQuotaManaged = false
       productSnapshot = JSON.stringify(productForm.value)
@@ -285,6 +298,7 @@ export function useHospitalProductManagement(options: {
       const [detail] = await Promise.all([fetchHospitalProductDetail(rowCode), loadPartnerOptions()])
       if (!active || request !== openRequest) return
       productDialogMode = 'edit'
+      isCreateProductDialog.value = false
       fillProductForm(detail)
       originalQuotaManaged = detail.quotaManaged
       productSnapshot = JSON.stringify(productForm.value)
@@ -294,6 +308,13 @@ export function useHospitalProductManagement(options: {
     } finally {
       if (request === openRequest) productOpening.value = false
     }
+  }
+
+  function clearProductForm() {
+    if (busy.value || productDialogMode !== 'create' || !options.productDialogOpen.value) return
+    productForm.value = emptyProductForm(true)
+    originalQuotaManaged = false
+    options.actionMessage.value = '已清空新增商品表单'
   }
 
   async function saveProduct() {
@@ -475,6 +496,8 @@ export function useHospitalProductManagement(options: {
     openCreateProduct,
     openEditProduct,
     saveProduct,
+    isCreateProductDialog,
+    clearProductForm,
     batchEditSelectedProducts,
     saveBatchProductEdit,
     disableProducts,

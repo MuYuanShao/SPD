@@ -10,6 +10,7 @@ import com.hospital.spd.foundation.*;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -109,8 +110,9 @@ public class FoundationService {
             throw new IllegalArgumentException(duplicateUserFieldMessage(ex));
         }
         Long userId = jdbcTemplate.queryForObject("SELECT user_id FROM sys_user WHERE username = ?", Long.class, request.username());
-        assignUserRoles(userId, request.roleIds());
-        auditLogService.record("user", "create", userId, request.username(), "新增用户（含初始角色）");
+        boolean rolesAssigned = assignProfileRoles(userId, request.roleIds());
+        auditLogService.record("user", "create", userId, request.username(),
+                rolesAssigned && !request.roleIds().isEmpty() ? "新增用户（含初始角色）" : "新增用户");
         return Map.of("userId", userId);
     }
 
@@ -128,10 +130,10 @@ public class FoundationService {
         } catch (DuplicateKeyException ex) {
             throw new IllegalArgumentException(duplicateUserFieldMessage(ex));
         }
-        assignUserRoles(userId, request.roleIds());
+        boolean rolesAssigned = assignProfileRoles(userId, request.roleIds());
         String bizNo = request.username() == null || request.username().isBlank()
                 ? String.valueOf(userId) : request.username();
-        auditLogService.record("user", "update", userId, bizNo, "修改用户资料与角色");
+        auditLogService.record("user", "update", userId, bizNo, rolesAssigned ? "修改用户资料与角色" : "修改用户资料");
         return Map.of("updated", 1);
     }
 
@@ -190,6 +192,15 @@ public class FoundationService {
         auditLogService.record("user", "assign_roles", request.userId(), String.valueOf(request.userId()),
                 "更新用户角色关联");
         return Map.of("assigned", true);
+    }
+
+    public List<Map<String, Object>> assignmentOptions() {
+        return jdbcTemplate.queryForList("""
+                SELECT role_id AS roleId, role_code AS roleCode, role_name AS roleName
+                  FROM sys_role
+                 WHERE deleted = 0 AND status = 1
+                 ORDER BY sort_order, role_id
+                """);
     }
 
     public Map<String, Object> roles(String roleName, String roleCode, String status, Map<String, String> params) {
@@ -322,6 +333,16 @@ public class FoundationService {
                  WHERE deleted = 0 AND status = 1
                  ORDER BY sort_order, dept_id
                 """);
+    }
+
+    // 资料写入权限不包含分配角色。省略字段保留原角色，显式空列表才表示清空。
+    private boolean assignProfileRoles(Long userId, List<Long> roleIds) {
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (roleIds == null || authentication == null || !authentication.isAuthenticated()) return false;
+        boolean allowed = authentication.getAuthorities().stream().anyMatch(grant ->
+                "ROLE_ADMIN".equals(grant.getAuthority()) || "PERM_user:assign-role".equals(grant.getAuthority()));
+        if (allowed) assignUserRoles(userId, roleIds);
+        return allowed;
     }
 
     private void assignUserRoles(Long userId, List<Long> roleIds) {

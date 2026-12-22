@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Check, CheckSquare, Square, X } from '@lucide/vue'
+import { Check } from '@lucide/vue'
 import { formatStatusText } from '../../utils/chineseDisplay'
+import BaseModal from '../common/BaseModal.vue'
 import type { QuotaTemplateRow } from '../../api/quotaPackages'
 
 const props = defineProps<{
@@ -39,23 +40,13 @@ function closeDialog() {
 </script>
 
 <template>
-  <div v-if="isOpen" class="attachment-preview-mask" @click.self="closeDialog">
-    <section class="qts-dialog" role="dialog" aria-modal="true">
-      <header class="qts-dialog-header">
-        <div class="qts-dialog-title">
-          <p>打包任务确认</p>
-          <h3>选择定数包模板</h3>
-        </div>
-        <SpdButton label="" tone="primary" aria-label="关闭" @click="closeDialog">
-          <template #icon><X :size="18" /></template>
-        </SpdButton>
-      </header>
-
+  <BaseModal :open="isOpen" width="1280px" title="选择定数包模板" body-flex @close="closeDialog">
+    <template #body>
       <div class="qts-dialog-body">
         <div class="qts-toolbar">
           <div class="qts-search-group">
-            <input v-model="templateQuery.templateCode" placeholder="模板编码" />
-            <input v-model="templateQuery.templateName" placeholder="模板名称" />
+            <input v-model="templateQuery.templateCode" class="md-input" type="search" placeholder="模板编码" />
+            <input v-model="templateQuery.templateName" class="md-input" type="search" placeholder="模板名称" />
           </div>
           <label class="qts-toggle">
             <span class="qts-toggle-box" :class="{ on: includeDisabled }">
@@ -66,7 +57,7 @@ function closeDialog() {
         </div>
 
         <div class="qts-table-wrap">
-          <table class="qts-table">
+          <table class="spd-modal-table qts-table">
             <colgroup>
               <col style="min-width: 130px" />
               <col style="min-width: 150px" />
@@ -130,127 +121,16 @@ function closeDialog() {
           </table>
         </div>
       </div>
-    </section>
-  </div>
+    </template>
+  </BaseModal>
 </template>
-
-<style scoped>
-.qts-dialog {
-  width: min(1280px, calc(100vw - 32px)) !important;
-  max-height: 92vh !important;
-  display: flex !important;
-  flex-direction: column;
-  background: var(--spd-p-bg);
-  border: 0 !important;
-  border-radius: 16px !important;
-  box-shadow: var(--spd-p-shadow-dialog);
-  overflow: hidden;
-}
-
-.qts-dialog-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 18px 24px;
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-strong));
-  color: var(--spd-p-bg);
-}
-
-.qts-dialog-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.qts-dialog-title p {
-  width: 100%;
-  margin: 0 0 4px;
-  font-size: var(--spd-font-size-sm);
-  font-weight: 500;
-  letter-spacing: 0.5px;
-  opacity: 0.85;
-}
-
-.qts-dialog-title h3 {
-  margin: 0;
-  font-size: var(--spd-font-size-xl);
-  font-weight: 600;
-  color: var(--spd-p-bg);
-}
-
-.qts-table tbody td {
-  padding: 9px 14px;
-  border-bottom: 1px solid var(--spd-p-bg-muted);
-  vertical-align: middle;
-}
-
-.qts-table tbody tr:nth-child(even) td {
-  background: var(--spd-p-bg-muted);
-}
-
-.qts-table tbody tr:hover td {
-  background: var(--spd-p-primary-bg);
-}
-.qts-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 30px;
-  padding: 4px 12px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.18s, transform 0.18s, box-shadow 0.18s, color 0.18s;
-  font-family: inherit;
-}
-
-.qts-btn:hover { transform: translateY(-1px); }
-.qts-btn:active { transform: translateY(0); }
-.qts-btn:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
-
-.qts-btn-sm {
-  min-height: 26px;
-  padding: 2px 10px;
-  font-size: var(--spd-font-size-sm);
-}
-
-.qts-btn-primary {
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-strong));
-  color: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-1);
-}
-
-.qts-btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-strong));
-  box-shadow: var(--spd-p-shadow-2);
-}
-
-.qts-btn-ghost {
-  width: 32px;
-  min-height: 32px;
-  padding: 0;
-  justify-content: center;
-  background: color-mix(in srgb, var(--spd-p-bg) 18%, transparent);
-  color: var(--spd-p-bg);
-  border-color: color-mix(in srgb, var(--spd-p-bg) 30%, transparent);
-}
-
-.qts-btn-ghost:hover {
-  background: color-mix(in srgb, var(--spd-p-bg) 30%, transparent);
-}
-
-</style>
 
 <style scoped>
 /* ============================================================
    模板选择弹窗 · 内容层
    ------------------------------------------------------------
-   弹窗外壳（遮罩 / 头部 / 底部操作条 / 滚动区）已统一由
-   frontend/src/components/common/BaseModal.vue 提供，
+   弹窗外壳（遮罩 / 头部 / 底部操作条 / 滚动区）统一由
+   components/common/BaseModal.vue 提供，
    本文件只描述弹窗**内容**的排版。
    ============================================================ */
 .qts-dialog-body {
@@ -289,20 +169,18 @@ function closeDialog() {
 
 .qts-toolbar {
   display: flex;
-  align-items: center;
+  align-items: end;
   justify-content: space-between;
   gap: 16px;
-  padding: 12px 14px;
-  background: var(--spd-p-bg-subtle);
-  border-bottom: 1px solid var(--spd-p-border);
+  padding: 0 0 12px;
   flex-wrap: wrap;
 }
 
 .qts-search-group {
   display: flex;
   gap: 8px;
-  flex: 1;
-  flex-wrap: wrap;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
 }
 
 .qts-search-group input {
@@ -314,7 +192,9 @@ function closeDialog() {
   color: var(--spd-p-text);
   font-size: var(--spd-font-size-base);
   transition: border-color 0.18s, box-shadow 0.18s;
-  min-width: 140px;
+  width: 220px;
+  flex: 0 0 220px;
+  box-sizing: border-box;
 }
 
 .qts-search-group input:focus {
@@ -350,7 +230,7 @@ function closeDialog() {
 }
 
 .qts-toggle-box.on {
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-strong));
+  background: var(--spd-p-primary);
   border-color: transparent;
   color: var(--spd-p-bg);
 }
@@ -391,11 +271,6 @@ function closeDialog() {
 .qts-table tbody td.col-action {
   text-align: center;
   white-space: nowrap;
-}
-
-.qts-table tbody td.col-action .qts-btn {
-  white-space: nowrap;
-  flex-shrink: 0;
 }
 
 .cell-code {

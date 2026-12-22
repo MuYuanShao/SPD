@@ -182,23 +182,23 @@ function reset() {
       <span v-else-if="values.insuranceBatch">批次 #{{ values.insuranceBatch }}</span>
       <span v-else>可按 15 位码、分类或通用名检索</span>
       <span role="status">{{ note }}</span>
-      <button v-if="!readonly && !medical && (legacy || values.insuranceBatch)" type="button" :disabled="resolving" @click="reset">清空分类</button>
+      <SpdButton label="清空分类" tone="neutral" v-if="!readonly && !medical && (legacy || values.insuranceBatch)" type="button" :disabled="resolving" @click="reset" />
     </div>
     <div class="insurance-code">
       <span>商品医保编码</span>
       <span v-if="readonly">{{ medical || '—' }}</span>
       <template v-else>
-        <input aria-label="商品医保编码" :value="medical" maxlength="80" autocomplete="off"
+        <input class="md-input" aria-label="商品医保编码" :value="medical" maxlength="80" autocomplete="off"
           placeholder="输入完整医保编码，按前 15 位自动回填" :disabled="resolving"
           @input="changeMedical(($event.target as HTMLInputElement).value)"
           @keydown.enter.prevent="medical && changeMedical(medical,true)" />
-        <button v-if="medical" type="button" @click="changeMedical(medical,true)">重新匹配</button>
+        <SpdButton v-if="medical" label="重新匹配" tone="neutral" type="button" @click="changeMedical(medical,true)" />
       </template>
     </div>
     <div v-for="field in insuranceFields" :key="field.key" class="insurance-control">
       <span>{{ field.label }}</span>
       <span v-if="readonly || medical">{{ values[field.key] || '—' }}</span>
-      <el-select v-else :aria-label="field.label" :model-value="values[field.key] ? 'snapshot-' + values[field.key] : undefined"
+      <el-select v-else popper-class="spd-select-popper" :aria-label="field.label" :model-value="values[field.key] ? 'snapshot-' + values[field.key] : undefined"
         :disabled="resolving" filterable remote remote-show-suffix :remote-method="(term: string) => query(field,term)"
         :loading="loading && active === field.key" placeholder="搜索或选择" :no-data-text="note || '暂无候选'"
         :no-match-text="note || '无匹配项'" @focus="query(field)"
@@ -221,10 +221,10 @@ function reset() {
 <style scoped>
 .insurance-picker { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr)); gap:10px 14px; grid-column:1/-1; padding:10px 0; }
 .insurance-code { grid-column:1/-1; display:flex; gap:10px; align-items:center; flex-wrap:wrap; overflow-wrap:anywhere; }
-.insurance-code input { flex:1 1 300px; min-width:0; border:1px solid var(--el-border-color); border-radius:4px; background:var(--el-bg-color); color:inherit; padding:6px 10px; font:inherit; }
-.insurance-caption,.insurance-pager { display:flex; align-items:center; flex-wrap:wrap; gap:10px; grid-column:1/-1; color:var(--el-text-color-secondary); }
+.insurance-code input { flex:1 1 300px; min-width:0; }
+.insurance-caption,.insurance-pager { display:flex; align-items:center; flex-wrap:wrap; gap:10px; grid-column:1/-1; color:var(--spd-p-text-secondary); }
 .insurance-control { display:grid; align-content:start; gap:4px; min-width:0; overflow-wrap:anywhere; }
-.insurance-control > span:first-child { color:var(--el-text-color-secondary); font-size:.9em; }
-.insurance-picker button,.insurance-pager button { color:var(--el-color-primary); background:transparent; border:0; cursor:pointer; }
+.insurance-control > span:first-child { color:var(--spd-p-text-secondary); font-size:var(--spd-font-size-sm); }
+.insurance-picker button,.insurance-pager button { color:var(--spd-p-primary); background:transparent; border:0; cursor:pointer; }
 .insurance-pager button:disabled { color:var(--el-text-color-disabled); }
 </style>

@@ -2,6 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { Box, CheckSquare, Save, Search, Square, Warehouse } from '@lucide/vue'
 import SectionTitle from '../common/SectionTitle.vue'
+import BaseModal from '../common/BaseModal.vue'
+import SpdButton from '../common/SpdButton.vue'
 import type {
   CampusOption,
   WarehouseDepartmentOption,
@@ -138,28 +140,23 @@ const emit = defineEmits<{
   save: []
 }>()
 
-function updateVisibility(open: boolean) {
-  if (!open && !props.saving) emit('close')
-}
-
 function submit() {
   if (!props.saving && !props.productsLoading) emit('save')
 }
 </script>
 
 <template>
-  <el-dialog :model-value="open" :title="title" append-to-body align-center
-    class="warehouse-editor" width="min(1080px, calc(100vw - 32px))"
-    :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving"
-    @update:model-value="updateVisibility">
-    <template #header="{ titleId }">
-      <div class="warehouse-editor-heading">
-        <span><Warehouse :size="14" /> 库房 / 货位管理</span>
-        <h3 :id="titleId">{{ title }}</h3>
-        <p>库房参与库存扣减、收货与统计口径，编码保存后不可修改。</p>
-      </div>
-    </template>
-    <form id="warehouse-editor-form" @submit.prevent="submit">
+  <BaseModal
+    :open="open"
+    width="1080px"
+    :title="title"
+    subtitle="库房 / 货位管理"
+    body-flex
+    :close-on-overlay="false"
+    @close="!saving && emit('close')"
+  >
+    <template #body>
+      <form id="warehouse-editor-form" class="warehouse-editor-form" @submit.prevent="submit">
       <fieldset class="warehouse-editor-fields" :disabled="saving">
         <section class="warehouse-editor-section" aria-label="基本信息">
           <SectionTitle title="基本信息" :level="4"><template #icon><Warehouse :size="16" /></template></SectionTitle>
@@ -174,20 +171,16 @@ function submit() {
             <input v-model.trim="form.warehouseName" placeholder="如 中心库房" required />
           </label>
           <label class="field-cell">
-            <span>库房类型 <em>*</em></span>
-            <select v-model.trim="form.warehouseType" required>
-              <option value="">请选择库房类型</option>
-              <option v-for="type in WAREHOUSE_TYPES" :key="type" :value="type">{{ type }}</option>
-            </select>
+            <span>库房类型</span>
+            <el-select v-model.trim="form.warehouseType" placeholder="请选择库房类型" clearable popper-class="spd-select-popper">
+              <el-option v-for="type in WAREHOUSE_TYPES" :key="type" :label="type" :value="type" />
+            </el-select>
           </label>
           <label class="field-cell">
-            <span>所属院区 <em>*</em></span>
-            <select v-model.trim="form.campusName" required @change="changeCampus">
-              <option value="">请选择院区</option>
-              <option v-for="campus in campusOptions" :key="campus.code" :value="campus.name">
-                {{ campus.name }}
-              </option>
-            </select>
+            <span>所属院区</span>
+            <el-select v-model.trim="form.campusName" placeholder="请选择院区" clearable popper-class="spd-select-popper" @change="changeCampus">
+              <el-option v-for="campus in campusOptions" :key="campus.code" :label="campus.name" :value="campus.name" />
+            </el-select>
           </label>
           <label class="field-cell warehouse-dept-field">
             <span>关联科室 <em v-if="requiresDepartment">*</em></span>
@@ -321,35 +314,22 @@ function submit() {
         </section>
 
       </fieldset>
-    </form>
+      </form>
+    </template>
+
     <template #footer>
       <SpdButton label="取消" tone="neutral" :disabled="saving" @click="emit('close')" />
-      <SpdButton tone="success" type="submit" form="warehouse-editor-form" :loading="saving" :disabled="productsLoading">
+      <SpdButton tone="success" type="button" :loading="saving" :disabled="productsLoading" @click="submit">
         <template #icon><Save :size="16" /></template>
         {{ saving ? '保存中…' : '保存' }}
       </SpdButton>
     </template>
-  </el-dialog>
+  </BaseModal>
 </template>
 
 <style scoped>
-:global(.el-dialog.warehouse-editor) {
-  width: var(--el-dialog-width) !important;
-  max-width: calc(100vw - 32px) !important;
-  max-height: 92dvh !important;
-}
-:global(.warehouse-editor .el-dialog__header) { padding: 0 !important; }
-:global(.warehouse-editor .el-dialog__body) { min-height: 0; overflow: auto; padding: 14px 18px !important; }
-:global(.warehouse-editor .el-dialog__footer) {
-  display: flex; flex-shrink: 0; justify-content: flex-end; gap: 10px;
-  padding: 12px 18px !important; border-top: 1px solid var(--spd-p-border-subtle);
-}
-:global(.warehouse-editor .el-dialog__footer .spd-btn) { min-width: 92px; }
-.warehouse-editor-heading { padding: 14px 64px 14px 18px; }
-.warehouse-editor-heading > span { display: inline-flex; align-items: center; gap: 5px; color: var(--spd-p-primary-strong); font-weight: 600; }
-.warehouse-editor-heading h3 { margin: 5px 0; }
-.warehouse-editor-heading p { margin: 0; }
-.warehouse-editor-fields { margin: 0; padding: 0; border: 0; min-width: 0; }
+.warehouse-editor-form { display: flex; flex-direction: column; gap: 12px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-right: 2px; }
+.warehouse-editor-fields { margin: 0; padding: 0; border: 0; min-width: 0; min-height: 0; }
 .warehouse-editor-section { min-width: 0; padding: 12px 14px; border: 1px solid var(--spd-p-primary-border); border-radius: 9px; }
 .warehouse-editor-section + .warehouse-editor-section { margin-top: 12px; }
 .warehouse-editor-section :deep(.section-title) { display: flex; gap: 8px; align-items: center; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid var(--spd-p-border-subtle); }
@@ -359,7 +339,8 @@ function submit() {
 .field-cell { display: grid; min-width: 0; align-content: start; gap: 4px; font-weight: 600; }
 .field-cell em { color: var(--spd-p-danger-strong); font-style: normal; }
 .field-cell small { color: var(--spd-p-text-secondary); font-size: var(--spd-font-size-sm); font-weight: 400; }
-.warehouse-dialog-form-grid input:not([type='radio']), .warehouse-dialog-form-grid select, .warehouse-product-search input { width: 100%; min-width: 0; }
+.warehouse-dialog-form-grid input:not([type='radio']), .warehouse-product-search input { width: 100%; min-width: 0; }
+.warehouse-dialog-form-grid :deep(.el-select) { width: 100%; }
 .dept-search { position: relative; }
 .dept-search-input { display: flex; gap: 4px; }
 .dept-search-input input { flex: 1; }

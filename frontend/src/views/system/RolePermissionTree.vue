@@ -69,8 +69,8 @@ function checkMenu(id: number, event: Event) {
         <Search :size="16" />
         <input v-model="keyword" type="search" aria-label="搜索权限" placeholder="搜索菜单、按钮或权限编码" />
       </label>
-      <button type="button" @click="collapsed.clear()">全部展开</button>
-      <button type="button" @click="foldAll">全部收起</button>
+      <SpdButton label="全部展开" tone="neutral" type="button" @click="collapsed.clear()" />
+      <SpdButton label="全部收起" tone="neutral" type="button" @click="foldAll" />
     </div>
     <div class="summary">
       <span>勾选菜单会联动下级菜单，按钮权限单独设置。</span>
@@ -124,15 +124,15 @@ function checkMenu(id: number, event: Event) {
 .permission-editor { display: flex; flex-direction: column; gap: 10px; height: 100%; min-height: 0; }
 .tools, .summary, .menu, .actions, label { display: flex; align-items: center; gap: 8px; }
 .tools, .summary, .menu, .actions { flex-wrap: wrap; }
-.search { flex: 1; min-width: 175px; border: 1px solid var(--spd-p-border-strong); border-radius: 6px; padding: 7px 10px; }
+.search { flex: 1; min-width: 175px; border: 1px solid var(--spd-p-border-strong); border-radius: var(--spd-p-field-radius); background: var(--spd-p-field-bg); min-height:var(--spd-p-field-height); padding: 0 var(--spd-p-field-padding-x); }
 .search:focus-within { border-color: var(--spd-p-primary-strong); }
-.search input { min-width: 0; width: 100%; font: inherit; background: transparent; color: inherit; border: none; outline: none; }
-button { cursor: pointer; background: transparent; color: var(--spd-p-primary-strong); border: 0; font: inherit; padding: 4px; }
-button:hover { background: var(--spd-p-primary-bg); border-radius: 4px; }
+.search input { min-width: 0; width: 100%; font: inherit; height:auto; min-height:0; padding:0; background: transparent; color: inherit; border: none; outline: none; }
+button:not(.spd-btn) { cursor: pointer; background: transparent; color: var(--spd-p-primary-strong); border: 0; font: inherit; padding: 4px; }
+button:not(.spd-btn):hover { background: var(--spd-p-primary-bg); border-radius: 4px; }
 .summary, small { font-size: var(--spd-font-size-sm); color: var(--spd-p-text-muted); }
 .summary { justify-content: space-between; }
 strong { color: var(--spd-p-primary-strong); }
-.grid { flex: 1; overflow: auto; border: 1px solid var(--spd-p-border); border-radius: 8px; }
+.grid { flex: 1 1 auto; max-height:52vh; background:var(--spd-p-bg); font-size:var(--spd-font-size-base); overflow: auto; border: 1px solid var(--spd-p-border); border-radius: 8px; }
 .row { display: grid; grid-template-columns: minmax(285px, 35%) 1fr; min-width: 540px; border-bottom: 1px solid var(--spd-p-border); }
 .row:last-child { border-bottom: 0; }
 .row:hover, .group { background: var(--spd-p-bg-muted); }

@@ -1,4 +1,5 @@
-<script setup lang="ts">
+<script setup lang='ts'>
+import BaseModal from '../../components/common/BaseModal.vue'
 import InsuranceSyncPanel from './InsuranceSyncPanel.vue'
 import InsuranceClassification from '../../components/master-data/InsuranceClassification.vue'
 import { computed, ref } from 'vue'
@@ -97,7 +98,7 @@ async function activate() {
 
 <template>
   <SpdButton label="医保耗材分类字典" tone="neutral" @click="open=true; showBatch()" />
-  <el-dialog v-model="open" title="医保耗材分类字典" width="min(1240px, 95vw)" append-to-body :close-on-click-modal="false">
+  <BaseModal :open="open" title="医保耗材分类字典" width="min(1240px, 95vw)" hide-footer :close-on-overlay="false" @close="open=false">
     <div class="dict-bar dict-tabs">
       <SpdButton label="字典批次" :tone="syncOpen ? 'neutral' : 'primary'" @click="showBatch(selected)" />
       <SpdButton label="定时同步设置与日志" :tone="syncOpen ? 'primary' : 'neutral'" @click="syncOpen=true" />
@@ -108,7 +109,7 @@ async function activate() {
       <span>首次发布须核实完整目录，后续仅使用签核的全量或连续增量。未覆盖的条目沿用上批状态。</span>
       <form class="dict-bar" @submit.prevent="stage">
         <input type="file" aria-label="字典工作簿" accept=".xlsx" @change="file=($event.target as HTMLInputElement).files?.[0]" />
-        <label>官方维护日期 <input v-model="maintained" type="date" /></label>
+        <label>官方维护日期 <input class="md-input" v-model="maintained" type="date" /></label>
         <SpdButton type="submit" label="暂存并预览" tone="primary" :disabled="busy" />
       </form>
       <details>
@@ -118,16 +119,16 @@ async function activate() {
       </details>
       <p v-if="error" role="alert">{{ error }}</p>
       <div v-if="batches.length" class="dict-bar">
-        <select v-model="selected" aria-label="选择批次" :disabled="busy" @change="changeBatch">
+        <select class="md-select" v-model="selected" aria-label="选择批次" :disabled="busy" @change="changeBatch">
           <option v-for="b in batches" :key="b.id" :value="b.id">
             #{{ b.id }} · {{ b.maintained }} · {{ b.source }} · {{ b.id === active ? '生效' : b.referenceOnly ? '仅参考' : b.publishedAt ? '历史' : '暂存' }}
           </option>
         </select>
-        <select v-model="kind" aria-label="差异类型" @change="preview()">
+        <select class="md-select" v-model="kind" aria-label="差异类型" @change="preview()">
           <option value="">全部差异类型</option>
           <option v-for="k in ['新增','内容变更','冲突','明确停用','本批未覆盖','未变']" :key="k">{{ k }}</option>
         </select>
-        <input v-model="keyword" placeholder="分类代码、名称、材质" aria-label="查询字典" @keyup.enter="preview()" />
+        <input class="md-input" v-model="keyword" placeholder="分类代码、名称、材质" aria-label="查询字典" @keyup.enter="preview()" />
         <SpdButton label="查询" tone="neutral" @click="preview()" />
       </div>
       <template v-if="current && data">
@@ -166,25 +167,27 @@ async function activate() {
           {{ page }} / {{ Math.max(1,Math.ceil(data.total/30)) }} · {{ data.total }} 条
           <SpdButton tone="neutral" label="下一页" :disabled="page*30>=data.total" @click="preview(page+1)" />
           <template v-if="canSwitch">
-            <input v-model.trim="review" maxlength="200" :placeholder="rollback ? '回滚原因' : '来源与覆盖范围签核依据'" aria-label="复核依据" />
+            <input class="md-input" v-model.trim="review" maxlength="200" :placeholder="rollback ? '回滚原因' : '来源与覆盖范围签核依据'" aria-label="复核依据" />
             <SpdButton tone="primary" :label="rollback ? '回滚至该批次' : '复核发布'" :disabled="busy || !review" @click="activate" />
           </template>
         </div>
       </template>
     </div>
-  </el-dialog>
+  </BaseModal>
 </template>
 
 <style scoped>
 .dict-tabs { margin-bottom:12px; }
 .insurance-admin { display:grid; gap:10px; grid-template-columns:minmax(0,1fr); max-height:72vh; overflow:auto; }
 .dict-bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
-.dict-bar input,.dict-bar select { background:var(--el-bg-color); color:inherit; border:1px solid var(--el-border-color); padding:6px; border-radius:4px; max-width:100%; }
+.dict-bar input,.dict-bar select { min-width:0; max-width:100%; }
+.dict-bar input[type=file] { font:inherit; color:var(--spd-p-text-secondary); }
 .dict-scroll { overflow:auto; max-height:34vh; min-height:100px; }
-.dict-scroll table { border-collapse:separate; border-spacing:0; white-space:nowrap; }
-.dict-scroll th { position:sticky; top:0; background:var(--el-fill-color-light); }
-.dict-scroll th,.dict-scroll td { padding:7px 10px; text-align:left; border-bottom:1px solid var(--el-border-color); }
+.dict-scroll table { width:100%; font-size:var(--spd-font-size-base); background:var(--spd-p-bg); border-collapse:separate; border-spacing:0; white-space:nowrap; }
+.dict-scroll th { position:sticky; top:0; background:var(--spd-p-bg-muted); color:var(--spd-p-text-strong); font-weight:600; }
+.dict-scroll th,.dict-scroll td { padding:7px 10px; text-align:left; border-bottom:1px solid var(--spd-p-border); }
+.dict-scroll tbody tr:hover { background:var(--spd-p-primary-bg); }
 del,[role=alert] { color:var(--el-color-danger); }
 del { display:block; }
-summary { cursor:pointer; color:var(--el-color-primary); }
+summary { cursor:pointer; color:var(--spd-p-primary); }
 </style>

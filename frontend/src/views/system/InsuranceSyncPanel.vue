@@ -60,16 +60,16 @@ function run() {
       <fieldset :disabled="busy || !writable">
         <label><input v-model="settings.enabled" type="checkbox" /> 启用自动同步</label>
         <label>同步周期
-          <select v-model="settings.frequency" aria-label="同步周期">
+          <select class="md-select" v-model="settings.frequency" aria-label="同步周期">
             <option value="daily">每天</option>
             <option value="weekly">每周一</option>
             <option value="monthly">每月1日</option>
           </select>
         </label>
-        <label>执行时间（北京时间） <input v-model="settings.runTime" type="time" required /></label>
+        <label>执行时间（北京时间） <input class="md-input" v-model="settings.runTime" type="time" required /></label>
         <label><input v-model="settings.notifyAdmin" type="checkbox" /> 通知管理员复核及处理异常</label>
         <label class="directory">服务器目录 <code>{{ history.root }}</code>
-          <input v-model.trim="settings.folder" aria-label="子目录" placeholder="子目录（可选）" maxlength="160" />
+          <input class="md-input" v-model.trim="settings.folder" aria-label="子目录" placeholder="子目录（可选）" maxlength="160" />
         </label>
       </fieldset>
       <p>读取最新维护日期的 .xlsx 文件，例如 2026-01-15_医保分类.xlsx。同日只保留一个文件，增量请按顺序逐批放入并复核。</p>
@@ -98,7 +98,7 @@ function run() {
           <tr v-for="row in history.rows" :key="row.id">
             <td>{{ row.executedAt }}</td><td>{{ row.triggerType }}</td><td>{{ row.operatorName }}</td>
             <td>{{ row.fileName || '—' }}</td><td>{{ row.outcome }}</td><td>{{ row.detail }}</td>
-            <td><button v-if="row.batchId" type="button" @click="$emit('show-batch',row.batchId)">#{{ row.batchId }}</button></td>
+            <td><button class="ulc-action" v-if="row.batchId" type="button" @click="$emit('show-batch',row.batchId)">#{{ row.batchId }}</button></td>
           </tr>
           <tr v-if="!history.total"><td colspan="7">暂无同步记录</td></tr>
         </tbody>
@@ -112,13 +112,17 @@ function run() {
 fieldset,.actions,.directory { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
 fieldset { border:none; padding:8px 0; margin:0; }
 .directory { width:100%; }
-select,input:not([type=checkbox]) { background:var(--el-bg-color); border:1px solid var(--el-border-color); border-radius:4px; color:inherit; padding:6px; }
-p { margin:6px 0; color:var(--el-text-color-secondary); }
+label { display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0; }
+input[type=checkbox] { accent-color:var(--spd-p-primary); }
+.directory code { overflow-wrap:anywhere; }
+p { margin:6px 0; color:var(--spd-p-text-secondary); }
 .actions { margin:10px 0; }
 [role=alert] { color:var(--el-color-danger); }
 .sync-log { overflow:auto; }
-table { width:100%; border-collapse:collapse; }
-th,td { text-align:left; padding:7px; white-space:nowrap; border-bottom:1px solid var(--el-border-color); }
+th { background:var(--spd-p-bg-muted); color:var(--spd-p-text-strong); font-weight:600; }
+tbody tr:hover { background:var(--spd-p-primary-bg); }
+table { font-size:var(--spd-font-size-base); background:var(--spd-p-bg); width:100%; border-collapse:collapse; }
+th,td { text-align:left; padding:7px; white-space:nowrap; border-bottom:1px solid var(--spd-p-border); }
 td:nth-child(4),td:nth-child(6) { max-width:300px; overflow-wrap:anywhere; white-space:normal; }
-button { cursor:pointer; color:var(--el-color-primary); border:0; background:transparent; }
+button { cursor:pointer; color:var(--spd-p-primary); border:0; background:transparent; }
 </style>

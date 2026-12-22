@@ -300,6 +300,9 @@ public class RbacAuthorizationService {
     }
 
     private static String userManagementPermission(String verb, String path) {
+        if (path.equals("/users/assignment-options")) {
+            return "GET".equals(verb) ? "user:assign-role" : null;
+        }
         if (path.equals("/users/roles") && "PUT".equals(verb)) {
             return "user:assign-role";
         }

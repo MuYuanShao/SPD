@@ -1,19 +1,15 @@
 .master-page .manufacturer-management-list-card .md-table-toolbar-main {
   flex: 1 1 100%;
-  justify-content: space-between;
+  /* 工具栏按钮统一靠左：不再用 space-between 把按钮组推向右侧 */
+  justify-content: flex-start;
   min-width: 0;
 }
 
-.manufacturer-list-summary,
 .manufacturer-list-buttons {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px 8px;
-}
-
-.manufacturer-list-summary small {
-  color: var(--spd-p-text-muted);
 }
 
 .manufacturer-management-list-card .manufacturer-single-line {
@@ -30,17 +26,6 @@
 
 .manufacturer-management-list-card.spd-unified-list .ulc-actions {
   gap: 6px;
-}
-
-.manufacturer-management-list-card.spd-unified-list .ulc-action {
-  min-height: 26px;
-  border-radius: 4px;
-}
-
-.manufacturer-management-list-card.spd-unified-list .ulc-action:not(.is-danger):not(:hover) {
-  border-color: var(--spd-p-border-strong);
-  background: var(--spd-p-bg);
-  color: var(--spd-p-text-secondary);
 }
 
 @media (max-width: 1100px) {

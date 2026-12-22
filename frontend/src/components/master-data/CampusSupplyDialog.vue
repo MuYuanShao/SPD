@@ -1,11 +1,14 @@
-<script setup lang="ts">
+<script setup lang='ts'>
+import BaseModal from '../../components/common/BaseModal.vue'
 import { computed, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { useSpdConfirm } from '../../composables/useSpdConfirm'
+import { ElMessage } from 'element-plus'
 import {
   authorizeSupply, revokeSupply, supplyGrants, supplyOptions,
   type SupplyGrant, type SupplyOptions, type SupplyScope
 } from '../../api/campusSupply'
 
+const { ask, ConfirmHost } = useSpdConfirm()
 const open = ref(false)
 const editing = ref(false)
 const busy = ref(false)
@@ -69,9 +72,10 @@ function submit() {
     departments.value.find(d => d.id === f.dept)?.name, warehouses.value.find(w => w.id === f.warehouse)?.name]
     .filter(Boolean).join(' / ')
   run(async () => {
-    await ElMessageBox.confirm(
-      `允许【${src.campus} / ${src.name}】向【${target}】供货，范围为${scopes[f.scope]}，有效期从 ${f.from} 至 ${f.until}。确认授权？`,
-      '确认跨院区供货', { confirmButtonText: '确认授权', cancelButtonText: '取消' })
+    if (!await ask({
+      title: '确认跨院区供货', tone: 'warning', confirmText: '确认授权',
+      description: `允许【${src.campus} / ${src.name}】向【${target}】供货，范围为${scopes[f.scope]}，有效期从 ${f.from} 至 ${f.until}。确认授权？`
+    })) return
     await authorizeSupply({ sourceWarehouseId: src.id, sourceCampusId: src.campusId,
       targetCampusId: f.campus, scope: f.scope, targetDeptId: f.dept || null,
       targetWarehouseId: f.warehouse || null, validFrom: f.from, validUntil: f.until,
@@ -84,9 +88,10 @@ function submit() {
 
 function revoke(row: SupplyGrant) {
   run(async () => {
-    await ElMessageBox.confirm(
-      `撤销【${row.sourceName} → ${row.targetCampus} ${row.department || ''} ${row.warehouse || ''}】后，依赖该授权的未完成申领、拣配和签收将被拦截。历史记录保留。`,
-      '撤销供货授权', { type: 'warning', confirmButtonText: '确认撤销', cancelButtonText: '取消' })
+    if (!await ask({
+      title: '撤销供货授权', tone: 'danger', confirmText: '确认撤销',
+      description: `撤销【${row.sourceName} → ${row.targetCampus} ${row.department || ''} ${row.warehouse || ''}】后，依赖该授权的未完成申领、拣配和签收将被拦截。历史记录保留。`
+    })) return
     await revokeSupply(row.id)
     ElMessage.success('已撤销供货授权')
     await load(page.value)
@@ -96,14 +101,14 @@ function revoke(row: SupplyGrant) {
 
 <template>
   <SpdButton label="跨院区供货授权" tone="neutral" @click="show" />
-  <el-dialog v-model="open" append-to-body align-center class="campus-supply-dialog"
-    :title="editing ? '新增跨院区供货授权' : '跨院区供货授权'" :close-on-click-modal="false"
-    :close-on-press-escape="!busy" :show-close="!busy" width="min(1160px, 96vw)">
+  <BaseModal :open="open"
+    :title="editing ? '新增跨院区供货授权' : '跨院区供货授权'" :close-on-overlay="false"
+    @close="!busy && (open = false)" :show-close="!busy" width="min(1160px, 96vw)">
     <div v-if="!editing" class="supply-head">
       <span>默认仅限同院区供货。授权仅用于申领配送，出库和签收按各自库房独立记账。</span>
       <SpdButton label="新增授权" tone="primary" :disabled="busy" @click="startGrant" />
     </div>
-    <el-table v-if="!editing" :data="rows" v-loading="busy" border max-height="52vh"
+    <el-table class="ulc-table" stripe v-if="!editing" :data="rows" v-loading="busy" border max-height="52vh"
       empty-text="暂无跨院区供货授权" row-key="id">
       <el-table-column label="供货院区 / 库房" min-width="165">
         <template #default="{ row }">{{ row.sourceCampus }}<br>{{ row.sourceName }} · {{ row.sourceCode }}</template>
@@ -126,37 +131,37 @@ function revoke(row: SupplyGrant) {
     </el-table>
     <div v-else class="supply-form">
       <label>供货一级库 / 中心库
-        <select v-model="form.source" @change="form.campus = form.dept = form.warehouse = 0">
+        <select class="md-select" v-model="form.source" @change="form.campus = form.dept = form.warehouse = 0">
           <option disabled :value="0">请选择供货库房</option>
           <option v-for="s in options.sources" :key="s.id" :value="s.id">{{ s.campus }} / {{ s.name }} · {{ s.code }}</option>
         </select>
       </label>
       <label>收货院区
-        <select v-model="form.campus" :disabled="!source" @change="form.dept = form.warehouse = 0">
+        <select class="md-select" v-model="form.campus" :disabled="!source" @change="form.dept = form.warehouse = 0">
           <option disabled :value="0">请选择其他院区</option>
           <option v-for="c in campuses" :key="c.id" :value="c.id">{{ c.name }}</option>
         </select>
       </label>
       <label>授权范围
-        <select v-model="form.scope" @change="form.dept = form.warehouse = 0">
+        <select class="md-select" v-model="form.scope" @change="form.dept = form.warehouse = 0">
           <option v-for="(name, key) in scopes" :key="key" :value="key">{{ name }}</option>
         </select>
       </label>
       <label>收货科室
-        <select v-model="form.dept" :disabled="!form.campus || form.scope === 'campus'" @change="form.warehouse = 0">
+        <select class="md-select" v-model="form.dept" :disabled="!form.campus || form.scope === 'campus'" @change="form.warehouse = 0">
           <option disabled :value="0">{{ form.scope === 'campus' ? '全部科室' : '请选择收货科室' }}</option>
           <option v-for="d in departments" :key="d.id" :value="d.id">{{ d.name }} · {{ d.code }}</option>
         </select>
       </label>
       <label>收货库房
-        <select v-model="form.warehouse" :disabled="!form.dept || form.scope !== 'warehouse'">
+        <select class="md-select" v-model="form.warehouse" :disabled="!form.dept || form.scope !== 'warehouse'">
           <option disabled :value="0">{{ form.scope !== 'warehouse' ? '全部收货库房' : '请选择收货库房' }}</option>
           <option v-for="w in warehouses" :key="w.id" :value="w.id">{{ w.name }} · {{ w.code }}</option>
         </select>
       </label>
-      <label>审批依据<input v-model.trim="form.approval" maxlength="200" placeholder="填写批准文件编号或审批单号"></label>
-      <label>开始日期<input v-model="form.from" type="date"></label>
-      <label>结束日期（含当日）<input v-model="form.until" type="date" :min="form.from"></label>
+      <label>审批依据<input class="md-input" v-model.trim="form.approval" maxlength="200" placeholder="填写批准文件编号或审批单号"></label>
+      <label>开始日期<input class="md-input" v-model="form.from" type="date"></label>
+      <label>结束日期（含当日）<input class="md-input" v-model="form.until" type="date" :min="form.from"></label>
       <p>按科室或院区授权时，范围内后续新增的合规收货库也可申领。到期后未完成业务须重新取得授权。</p>
     </div>
     <template #footer>
@@ -168,7 +173,8 @@ function revoke(row: SupplyGrant) {
         <SpdButton v-if="editing" label="提交授权" tone="primary" :disabled="busy || !ready" @click="submit" />
       </div>
     </template>
-  </el-dialog>
+  </BaseModal>
+  <ConfirmHost />
 </template>
 
 <style scoped>
@@ -178,7 +184,6 @@ function revoke(row: SupplyGrant) {
 .supply-foot .el-pagination { margin-right:auto; }
 .supply-form { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr)); gap:16px; max-height:60vh; overflow:auto; }
 .supply-form label { display:grid; gap:6px; min-width:0; }
-.supply-form input,.supply-form select { width:100%; min-width:0; height:36px; padding:0 9px; border:1px solid var(--el-border-color); border-radius:4px; color:var(--el-text-color-primary); background:var(--el-fill-color-blank); font:inherit; }
-.supply-form select:disabled { color:var(--el-text-color-secondary); background:var(--el-fill-color-light); }
+.supply-form input,.supply-form select { width:100%; min-width:0; }
 .supply-form p { grid-column:1/-1; color:var(--el-text-color-regular); margin:0; }
 </style>

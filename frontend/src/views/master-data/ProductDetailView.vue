@@ -167,8 +167,9 @@ function editable(label: string, key: EditableKey, value: unknown, editor: Edito
 const draftSummary = computed(() => editOpen.value ? productForm.value : detail.value)
 
 function setField(item: DetailField, event: Event) {
-  const input = event.target as HTMLInputElement | HTMLSelectElement
-  const value = input.value
+  setFieldValue(item, (event.target as HTMLInputElement).value)
+}
+function setFieldValue(item: DetailField, value: string) {
   if (item.extraKey) {
     productForm.value.additionalFields = { ...productForm.value.additionalFields, [item.extraKey]: value }
     return
@@ -217,6 +218,11 @@ function additional(key: string, values: ProductDetail['additionalFields']): Det
     ...field(definition.label, value, copyable),
     placeholder: !copyable && /^V124-(?:browser-save|[0-9a-f]{8,}-\d{2})$/i.test(value)
   }
+}
+
+function sectionCompletion(section: DetailSection) {
+  const filled = section.fields.filter(item => item.value).length
+  return { filled, total: section.fields.length, percent: section.fields.length ? Math.round(filled * 100 / section.fields.length) : 0 }
 }
 
 const detailSections = computed<DetailSection[]>(() => {
@@ -309,6 +315,13 @@ function placeholderCount(fields: DetailField[]) {
 
 const totalPlaceholders = computed(() => detailSections.value.reduce((count, section) => count + placeholderCount(section.fields), 0))
 
+const activeSection = ref('basic')
+
+function scrollToSection(id: string) {
+  activeSection.value = id
+  document.getElementById(`catalog-section-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
 async function loadDetail() {
   if (!active || route.name !== 'hospital-product-detail') return
   const request = ++requestVersion
@@ -365,41 +378,88 @@ watch(() => route.query.edit, () => { void enterRequestedEdit() })
           <button type="button" @click="returnToCatalog">医院目录</button><span aria-hidden="true">/</span>
           <strong aria-current="page">商品详情</strong>
         </nav>
-        <div class="catalog-detail-heading">
-          <div class="catalog-detail-title">
-            <h1>{{ detail.productName }}</h1>
-            <span class="catalog-detail-code">{{ detail.productCode }}</span>
+
+        <section class="catalog-detail-hero" aria-label="商品概览">
+          <div class="catalog-detail-hero__main">
+            <span class="catalog-detail-hero__eyebrow">医院目录 · 商品档案</span>
+            <div class="catalog-detail-title">
+              <h1>{{ detail.productName }}</h1>
+              <span class="catalog-detail-code">{{ detail.productCode }}</span>
+            </div>
+            <p class="catalog-detail-hero__summary">
+              {{ detail.categoryName || '未分类' }}
+              <span aria-hidden="true">·</span>
+              {{ detail.specModel || '暂无规格' }}
+              <span aria-hidden="true">·</span>
+              {{ detail.manufacturerName || '暂无厂家' }}
+            </p>
+            <div class="catalog-detail-tags">
+              <SpdStatusChip v-if="detail.statusLabel" :tone="statusTone" :label="detail.statusLabel" dot />
+              <SpdStatusChip tone="neutral" :label="detail.domestic ? '国产产品' : '进口产品'" />
+              <SpdStatusChip v-if="detail.chargeable" tone="neutral" label="收费项目" />
+              <SpdStatusChip v-if="detail.categoryName" tone="neutral" :label="detail.categoryName" />
+              <SpdStatusChip v-if="totalPlaceholders" tone="warning" :label="`${totalPlaceholders} 项疑似占位值`" />
+            </div>
           </div>
+
+          <div class="catalog-detail-hero__metrics" aria-label="关键指标">
+            <div>
+              <span>目录单价</span>
+              <strong>{{ money(detail.purchasePrice) || '未填写' }}</strong>
+            </div>
+            <div>
+              <span>库存属性</span>
+              <strong>{{ detail.quotaManaged ? '定数管理' : '普通管理' }}</strong>
+            </div>
+            <div>
+              <span>附件资料</span>
+              <strong>{{ detail.attachments.length }} 份</strong>
+            </div>
+          </div>
+
           <div class="catalog-detail-actions">
-            <SpdButton label="返回列表" @click="returnToCatalog">
+            <SpdButton label="返回列表" tone="neutral" variant="soft" @click="returnToCatalog">
               <template #icon><ArrowLeft :size="15" aria-hidden="true" /></template>
             </SpdButton>
             <template v-if="editOpen">
-              <SpdButton label="取消编辑" :disabled="productSaving" @click="closeProductDialog" />
+              <SpdButton label="取消编辑" tone="neutral" variant="soft" :disabled="productSaving" @click="closeProductDialog" />
               <SpdButton label="提交审批" tone="primary" type="submit" form="catalog-detail-edit-form" :disabled="productSaving" />
             </template>
             <SpdButton v-else-if="auth.canWrite('hospital-product-catalog')" label="编辑商品" tone="primary" :disabled="productOpening" @click="editProduct">
               <template #icon><Pencil :size="15" aria-hidden="true" /></template>
             </SpdButton>
           </div>
-        </div>
-        <div class="catalog-detail-tags">
-          <SpdStatusChip v-if="detail.statusLabel" :tone="statusTone" :label="detail.statusLabel" dot />
-          <SpdStatusChip tone="neutral" :label="detail.domestic ? '国产产品' : '进口产品'" />
-          <SpdStatusChip v-if="detail.chargeable" tone="neutral" label="收费项目" />
-          <SpdStatusChip v-if="detail.categoryName" tone="neutral" :label="detail.categoryName" />
-          <SpdStatusChip v-if="totalPlaceholders" tone="warning" :label="`${totalPlaceholders} 项疑似占位值`" />
-        </div>
+        </section>
+
+        <nav class="catalog-detail-section-nav" aria-label="详情分区">
+          <button
+            v-for="section in detailSections"
+            :key="section.id"
+            type="button"
+            :class="{ 'is-active': activeSection === section.id }"
+            @click="scrollToSection(section.id)"
+          >
+            {{ section.title }}
+          </button>
+        </nav>
       </header>
 
       <div class="catalog-detail-layout">
         <form id="catalog-detail-edit-form" class="catalog-detail-record" @submit.prevent="submitEdit">
           <p v-if="editOpen && editError" class="catalog-detail-edit-error" role="alert">{{ editError }}</p>
-          <section v-for="section in detailSections" :key="section.id" :aria-labelledby="`${section.id}-heading`">
+          <section v-for="section in detailSections" :id="`catalog-section-${section.id}`" :key="section.id" :aria-labelledby="`${section.id}-heading`">
             <header class="catalog-detail-section-heading">
-              <h2 :id="`${section.id}-heading`">{{ section.title }}</h2>
+              <div class="catalog-detail-section-title">
+                <span class="catalog-detail-section-index" aria-hidden="true">{{ String(detailSections.indexOf(section) + 1).padStart(2, '0') }}</span>
+                <div class="catalog-detail-section-copy">
+                  <h2 :id="`${section.id}-heading`">{{ section.title }}</h2>
+                  <p>{{ sectionCompletion(section).filled }} / {{ sectionCompletion(section).total }} 项已填写 · {{ sectionCompletion(section).percent }}%</p>
+                </div>
+              </div>
+              <div class="catalog-detail-section-progress" aria-hidden="true">
+                <span :style="{ width: `${sectionCompletion(section).percent}%` }" />
+              </div>
               <div class="catalog-detail-tags">
-                <SpdStatusChip tone="primary" :label="`${section.fields.filter(item => item.value).length}/${section.fields.length}`" />
                 <SpdStatusChip v-if="placeholderCount(section.fields)" tone="warning" :label="`${placeholderCount(section.fields)} 项疑似占位`" />
               </div>
             </header>
@@ -410,16 +470,18 @@ watch(() => route.query.edit, () => { void enterRequestedEdit() })
               <div v-for="item in section.fields" :key="item.label" class="catalog-detail-field">
                 <dt>{{ item.label }}</dt>
                 <dd v-if="editOpen && item.editor" class="catalog-detail-editor">
-                  <select v-if="item.editor === 'boolean'" :aria-label="item.label" :value="draftValue(item)" :disabled="productSaving" @change="setField(item, $event)">
-                    <option v-if="item.extraKey" value="">未填写</option>
-                    <option value="true">是</option>
-                    <option value="false">否</option>
-                  </select>
-                  <select v-else-if="item.editor === 'partner'" :aria-label="item.label" :value="draftValue(item)" :disabled="productSaving" @change="setField(item, $event)">
-                    <option value="">请选择</option>
-                    <option v-if="draftValue(item) && !partners(item).some(option => option.name === draftValue(item))" :value="draftValue(item)">{{ draftValue(item) }}</option>
-                    <option v-for="option in partners(item)" :key="option.code" :value="option.name" :disabled="option.status !== 1">{{ option.name }}</option>
-                  </select>
+                  <el-select v-if="item.editor === 'boolean'" :aria-label="item.label" :model-value="draftValue(item)" :disabled="productSaving" popper-class="spd-select-popper" @change="(value: string) => setFieldValue(item, value)">
+                    <el-option v-if="item.extraKey" label="未填写" value="" />
+                    <el-option label="是" value="true" />
+                    <el-option label="否" value="false" />
+                  </el-select>
+                  <el-select v-else-if="item.editor === 'partner'" :aria-label="item.label" :model-value="draftValue(item)" :disabled="productSaving" placeholder="请选择" popper-class="spd-select-popper" @change="(value: string) => setFieldValue(item, value)">
+                    <el-option v-if="draftValue(item) && !partners(item).some(option => option.name === draftValue(item))" :label="draftValue(item)" :value="draftValue(item)" />
+                    <el-option v-for="option in partners(item)" :key="option.code" :label="option.name" :value="option.name" :disabled="option.status !== 1" />
+                  </el-select>
+                  <el-date-picker v-else-if="item.editor === 'date'" :aria-label="item.label" :model-value="draftValue(item)"
+                    type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" placeholder="请选择日期"
+                    :disabled="productSaving" @update:model-value="(value: string) => setFieldValue(item, value ?? '')" />
                   <input v-else :aria-label="item.label" :type="item.editor" :value="draftValue(item)"
                     :disabled="productSaving" :step="item.step" :max="item.max" :maxlength="item.maxlength"
                     :min="item.editor === 'number' ? (item.step === '1' ? 1 : 0) : undefined"
@@ -563,21 +625,151 @@ watch(() => route.query.edit, () => { void enterRequestedEdit() })
   background: var(--spd-bg-page-gradient, var(--spd-bg-page)) !important;
 }
 
-.catalog-detail-header,
-.catalog-detail-sidebar {
+.catalog-detail-header {
   display: grid;
   gap: 12px;
 }
 
-.catalog-detail-breadcrumb,
-.catalog-detail-heading,
-.catalog-detail-title,
-.catalog-detail-actions,
-.catalog-detail-tags {
+.catalog-detail-hero {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 24px;
+  min-height: 152px;
+  padding: 22px 24px;
+  border: 1px solid var(--spd-p-border-subtle);
+  border-radius: 14px;
+  background:
+    radial-gradient(circle at 8% 0%, color-mix(in srgb, var(--spd-p-primary) 9%, transparent), transparent 38%),
+    linear-gradient(120deg, color-mix(in srgb, var(--spd-p-primary-bg) 60%, var(--spd-p-bg)) 0%, var(--spd-p-bg) 62%);
+  box-shadow: var(--spd-p-shadow-2);
+  overflow: hidden;
+}
+
+.catalog-detail-hero::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 180px;
+  height: 100%;
+  background: radial-gradient(circle at 100% 0%, color-mix(in srgb, var(--spd-p-primary) 12%, transparent), transparent 70%);
+  pointer-events: none;
+}
+
+.catalog-detail-hero__main {
+  position: relative;
+  min-width: 0;
+}
+
+.catalog-detail-hero__eyebrow {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  margin-bottom: 8px;
+  border: 1px solid color-mix(in srgb, var(--spd-p-primary) 24%, transparent);
+  border-radius: 999px;
+  background: var(--spd-p-bg);
+  color: var(--spd-p-primary-text);
+  font-size: var(--spd-font-size-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.catalog-detail-hero__summary {
+  margin: 8px 0 0;
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+
+.catalog-detail-hero__summary span {
+  margin: 0 6px;
+  color: var(--spd-p-text-muted);
+}
+
+.catalog-detail-hero__metrics {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(96px, 1fr));
+  gap: 1px;
+  padding: 1px;
+  border: 1px solid var(--spd-p-border-subtle);
+  border-radius: 10px;
+  background: var(--spd-p-border-subtle);
+  overflow: hidden;
+}
+
+.catalog-detail-hero__metrics > div {
+  display: grid;
+  align-content: center;
+  gap: 5px;
+  min-width: 100px;
+  padding: 12px 16px;
+  background: var(--spd-p-bg);
+}
+
+.catalog-detail-hero__metrics span {
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-xs);
+}
+
+.catalog-detail-hero__metrics strong {
+  color: var(--spd-p-text-strong);
+  font-size: var(--spd-font-size-lg);
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.catalog-detail-actions {
+  position: relative;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.catalog-detail-section-nav {
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--spd-p-border-subtle);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--spd-p-bg) 94%, transparent);
+  box-shadow: var(--spd-p-shadow-1);
+  backdrop-filter: blur(8px);
+  overflow-x: auto;
+}
+
+.catalog-detail-section-nav button {
+  flex: 0 0 auto;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--spd-p-text-secondary);
+  font: inherit;
+  font-size: var(--spd-font-size-sm);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.catalog-detail-section-nav button:hover {
+  background: var(--spd-p-bg-subtle);
+  color: var(--spd-p-text-strong);
+}
+
+.catalog-detail-section-nav button.is-active {
+  border-color: color-mix(in srgb, var(--spd-p-primary) 28%, transparent);
+  background: var(--spd-p-primary-bg);
+  color: var(--spd-p-primary-text);
+  font-weight: 650;
 }
 
 .catalog-detail-breadcrumb,
@@ -598,20 +790,41 @@ watch(() => route.query.edit, () => { void enterRequestedEdit() })
   text-underline-offset: 3px;
 }
 
-.catalog-detail-heading,
-.catalog-detail-section-heading {
-  justify-content: space-between;
+.catalog-detail-breadcrumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .catalog-detail-title {
   min-width: 0;
   overflow-wrap: anywhere;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.catalog-detail-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.catalog-detail-heading,
+.catalog-detail-section-heading {
+  justify-content: space-between;
 }
 
 .catalog-detail-title h1 {
   margin: 0;
+  color: var(--spd-p-text-strong);
   font-size: 1.5rem;
+  font-weight: 650;
   line-height: 1.25;
+  letter-spacing: -0.01em;
 }
 
 .catalog-detail-code,
@@ -620,10 +833,13 @@ watch(() => route.query.edit, () => { void enterRequestedEdit() })
 }
 
 .catalog-detail-code {
-  padding: 4px 8px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--el-color-primary) 12%, var(--el-bg-color));
-  color: var(--el-color-primary);
+  padding: 4px 9px;
+  border: 1px solid color-mix(in srgb, var(--spd-p-primary) 26%, transparent);
+  border-radius: 6px;
+  background: var(--spd-p-bg);
+  color: var(--spd-p-primary-text);
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
 }
 
 .catalog-detail-edit-error {

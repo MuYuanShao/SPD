@@ -163,8 +163,8 @@ test('打包任务确认界面支持按验收单号分配散货（查询→部�
   test.info().annotations.push({ type: '冒烟单据', description: `${fixture.receivingNo} / ${fixture.taskNo}` })
   await page.reload()
 
-  // 页面标题（h2）在紧凑数据工作台模式下被样式隐藏，改用面板标题与任务表断言页面就绪
-  await expect(page.getByRole('heading', { name: '按验收单分配散货' })).toBeVisible()
+  // 页面标题（h2）在紧凑数据工作台模式下被样式隐藏，改用分配页签与任务表断言页面就绪
+  await expect(page.getByRole('tab', { name: '按验收单分配' })).toBeVisible()
   const taskRow = page.getByRole('row').filter({ hasText: fixture.taskNo })
   await expect(taskRow).toBeVisible()
 
@@ -180,8 +180,9 @@ test('打包任务确认界面支持按验收单号分配散货（查询→部�
   expect(initialAvailable % fixture.packageQuantity).toBe(0)
 
   const allocatePanel = page.locator('.receiving-allocate-panel')
-  const looseTable = allocatePanel.locator('.pt-sub-group').filter({ hasText: '散货批次' }).locator('.el-table__body')
-  const allocationTable = allocatePanel.locator('.pt-sub-group').filter({ hasText: '已分配记录' }).locator('.el-table__body')
+  await page.getByRole('tab', { name: '按验收单分配' }).click()
+  const looseTable = allocatePanel.locator('.pt-sub-group').filter({ hasText: '可用散货' }).locator('.el-table__body')
+  const allocationTable = allocatePanel.locator('.pt-sub-group').filter({ hasText: '已分配' }).locator('.el-table__body')
 
   // 选择任务并查询验收单散货
   const taskPicker = allocatePanel.locator('.el-select__wrapper')
@@ -194,21 +195,33 @@ test('打包任务确认界面支持按验收单号分配散货（查询→部�
   await expect(looseTable.locator('tbody tr').first().locator('td').nth(3)).toContainText(String(initialAvailable))
 
   // 部分分配 3 包：剩余保持散货库存，生成验收单来源分配明细。
-  await page.getByLabel('分配数量').fill(String(partialQty))
-  await page.getByRole('button', { name: '分配', exact: true }).click()
-  await expect(page.locator('.pt-feedback-success')).toContainText(`分配 ${partialQty}`)
-  await expect(page.locator('.pt-feedback-success')).toContainText('剩余保持散货库存')
+  const confirmAllocation = async (qty: number) => {
+    await allocatePanel.getByRole('button', { name: '确认分配' }).click()
+    const dialog = page.getByRole('dialog', { name: '确认分配' })
+    await expect(dialog).toContainText(`散货 ${qty} 分配到任务 ${fixture.taskNo}`)
+    await expect(dialog).toContainText('分配后剩余散货继续保留在库存中')
+    await dialog.getByRole('button', { name: '确认分配', exact: true }).click()
+    await expect(page.getByText(`${fixture.taskNo} 已按验收单 ${fixture.receivingNo} 分配 ${qty}`, { exact: true }).first()).toBeVisible()
+  }
+  await allocatePanel.getByRole('radio', { name: '指定包数' }).click()
+  await allocatePanel.getByPlaceholder('输入包数').fill('3')
+  await expect(allocatePanel.locator('.pt-alloc-qty-preview')).toContainText(`= ${partialQty}`)
+  await confirmAllocation(partialQty)
   await expect(looseTable.locator('tbody tr').first().locator('td').nth(3)).toHaveText(String(initialAvailable - partialQty))
 
+  await allocatePanel.getByRole('tab', { name: '已分配记录' }).click()
   const receivingRows = allocationTable.locator('tbody tr').filter({ hasText: fixture.receivingNo })
   await expect(receivingRows).toHaveCount(1)
   await expect(receivingRows.first().locator('td').nth(4)).toHaveText(String(partialQty))
 
   // 全部打包分配：剩余全部转入任务，验收单不再有散货
-  await page.getByRole('button', { name: '全部打包分配', exact: true }).click()
-  await expect(page.locator('.pt-feedback-success')).toContainText(`全部打包分配 ${initialAvailable - partialQty}`)
-  await expect(allocatePanel.getByRole('status')).toContainText('该验收单没有可分配的散货库存')
+  await allocatePanel.getByRole('tab', { name: '散货批次' }).click()
+  await allocatePanel.getByRole('radio', { name: `全部可分配（${initialAvailable - partialQty}）` }).click()
+  await confirmAllocation(initialAvailable - partialQty)
+  await expect(page.getByText('该验收单没有可分配的散货库存', { exact: true }).first()).toBeVisible()
+  await expect(allocatePanel.locator('.pt-alloc-empty')).toHaveText('暂无可分配散货')
   await expect(looseTable).toHaveCount(0)
+  await allocatePanel.getByRole('tab', { name: '已分配记录' }).click()
   await expect(receivingRows).toHaveCount(2)
   const allocatedQuantities = await receivingRows.locator('td:nth-child(5)').allTextContents()
   expect(allocatedQuantities.map(Number).sort((a, b) => a - b))

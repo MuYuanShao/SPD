@@ -23,6 +23,7 @@ import { ElRow } from 'element-plus/es/components/row/index.mjs'
 import { ElCol } from 'element-plus/es/components/col/index.mjs'
 import { ElTag } from 'element-plus/es/components/tag/index.mjs'
 import { ElButton } from 'element-plus/es/components/button/index.mjs'
+import { ElInputNumber } from 'element-plus/es/components/input-number/index.mjs'
 import { ElInput } from 'element-plus/es/components/input/index.mjs'
 import { ElProgress } from 'element-plus/es/components/progress/index.mjs'
 import { ElTimeline, ElTimelineItem } from 'element-plus/es/components/timeline/index.mjs'
@@ -134,7 +135,7 @@ app.component('SpdColumnSettings', SpdColumnSettings)
    详见 components/common/SpdOrderedColumns.vue 的说明。 */
 app.component('SpdOrderedColumns', SpdOrderedColumns)
 
-for (const component of [ElContainer, ElHeader, ElMain, ElMenu, ElMenuItem, ElSubMenu, ElIcon, ElDropdown, ElDropdownMenu, ElDropdownItem, ElBreadcrumb, ElBreadcrumbItem, ElCard, ElRow, ElCol, ElTag, ElButton, ElInput, ElProgress, ElTimeline, ElTimelineItem, ElPagination, ElDialog, ElCheckboxGroup, ElEmpty, ElSelect, ElOption, ElDatePicker]) {
+for (const component of [ElContainer, ElHeader, ElMain, ElMenu, ElMenuItem, ElSubMenu, ElIcon, ElDropdown, ElDropdownMenu, ElDropdownItem, ElBreadcrumb, ElBreadcrumbItem, ElCard, ElRow, ElCol, ElTag, ElButton, ElInput, ElInputNumber, ElProgress, ElTimeline, ElTimelineItem, ElPagination, ElDialog, ElCheckboxGroup, ElEmpty, ElSelect, ElOption, ElDatePicker]) {
   app.use(component)
 }
 setSessionAdapter({

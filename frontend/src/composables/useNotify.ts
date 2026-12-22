@@ -42,7 +42,11 @@ function show(type: MessageType, text: string, options: MessageOptions = {}) {
   // appendTo 把消息挂到 body 末尾，脱离业务页面的 stacking context（如 .modal-mask 的 isolation: isolate），
   // zIndex 必须大于 .modal-mask 的 99999，否则消息仍会被弹窗的遮罩层压住。
   // 使用 customClass 配合最高优先级 z-index，确保 ElMessage 始终浮在所有业务 mask 之上。
+  // 提示避开顶部菜单，避免鼠标悬停暂停自动关闭后持续挡住导航。
+  const nav = typeof document === 'undefined' ? null : document.querySelector('.spd-topnav')
+  const offset = Math.max(16, Math.ceil(nav?.getBoundingClientRect().bottom ?? 0) + 8)
   return ElMessage({
+    offset,
     type,
     message: text,
     grouping: true,

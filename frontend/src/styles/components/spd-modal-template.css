@@ -417,7 +417,8 @@
 }
 
 .spd-modal-split__form {
-  flex: 0 0 auto;
+  /* 允许收缩并在区内滚动：矮视口下表单区过高时不再把下表区挤出可视范围、裁掉底部文字 */
+  flex: 0 1 auto;
   min-height: 0;
   overflow-y: auto;
 }

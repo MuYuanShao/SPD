@@ -4,26 +4,23 @@ import { Teleport } from 'vue'
 import { fetchLabelWarehouses, fetchPackableLooseStock, fetchQuotaTemplates } from '../../api/quotaPackages'
 import { packageReferencePrice } from '../../utils/quotaPackagePricing'
 import { useRoute, useRouter } from 'vue-router'
-import { ElDialog, ElOption, ElSelect } from 'element-plus'
-import { notifyError as notifyErrorShared, notifyWarning } from '../../composables/useNotify'
+import { ElOption, ElSelect } from 'element-plus'
+import { notifyError as notifyErrorShared, notifySuccess as notifySuccessShared, notifyWarning } from '../../composables/useNotify'
 import {
-  ArchiveRestore,
   ArrowRight,
   Ban,
-  CheckCircle2,
+  Check,
   ClipboardList,
   Columns3,
   Download,
-  Edit3,
   FileDown,
-  History,
   PackageCheck,
+  Pencil,
   Plus,
+  Power,
   Printer,
   RefreshCw,
-  Save,
   Search,
-  ShieldCheck,
   Upload,
   X
 } from '@lucide/vue'
@@ -44,6 +41,7 @@ import { useQuotaTemplateSelector } from '../../composables/useQuotaTemplateSele
 import { useSpdConfirm } from '../../composables/useSpdConfirm'
 import {
   labelStatusText,
+  quotaPackageSections,
   taskStatusText
 } from '../../config/quotaPackageDisplay'
 import {
@@ -62,13 +60,12 @@ import { useListColumns, type ListColumnConfig } from '../../composables/useList
 import { useActionColumnFix } from '../../composables/useActionColumnFix'
 import { useColSettingsPopover } from '../../composables/useColSettingsPopover'
 import MdDataTableCard from '../../components/master-data/MdDataTableCard.vue'
+import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
+import BaseModal from '../../components/common/BaseModal.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
 import MdEmptyState from '../../components/master-data/MdEmptyState.vue'
 import StatusMessage from '../../components/common/StatusMessage.vue'
 
-import {
-  ChevronDown
-} from '@lucide/vue'
 import QuotaTemplateSelectorDialog from '../../components/supply-chain/QuotaTemplateSelectorDialog.vue'
 import { useFillHeightTable } from '../../composables/useFillHeightTable'
 
@@ -99,6 +96,8 @@ const labelPrintTemplates = ref<PrintTemplateRow[]>([])
 const labelPrintTemplateId = ref<number | ''>('')
 const labelPrintTemplateError = ref('')
 const labelPrintPending = ref(false)
+const printDialogOpen = ref(false)
+const printDialogRow = ref<PackageLabelRow | null>(null)
 let labelPrintCatalogVersion = 0
 const selectedLabelPrintTemplate = computed(() =>
   labelPrintTemplates.value.find(row => row.id === labelPrintTemplateId.value)
@@ -147,11 +146,16 @@ const safetyWarehouseOptions = ref<Array<{ name: string; dept: string; deptCode:
 async function loadSafetyWarehouses() {
   try {
     const page = await fetchMasterDataPage('warehouse-location-management', { page: '1', size: '200' })
-    safetyWarehouseOptions.value = page.rows.map((row) => ({
-      name: String(row.name ?? ''),
-      dept: String(row.dept ?? ''),
-      deptCode: String(row.deptCode ?? '')
-    }))
+    // 安全量按科室维护：只能选择已关联科室的库房。未关联科室的中心库/虚拟库
+    // 若被选中，deptCode/deptName 均为空，后端必然以「科室不能为空」拒绝保存，
+    // 因此在这里直接过滤，避免用户选完才报错。
+    safetyWarehouseOptions.value = page.rows
+      .map((row) => ({
+        name: String(row.name ?? ''),
+        dept: String(row.dept ?? ''),
+        deptCode: String(row.deptCode ?? '').trim()
+      }))
+      .filter((row) => row.name && row.deptCode)
   } catch (err) {
     safetyWarehouseOptions.value = []
   }
@@ -163,72 +167,122 @@ function selectSafetyWarehouse(warehouse: { name: string; dept: string; deptCode
   safetyForm.deptCode = warehouse.deptCode
 }
 
-// ── 按验收单分配散货 ──
+// ── 按验收单分配散货（四步：选任务 → 输验收单查询 → 核对散货 → 确认分配）──
 const allocateTaskNo = ref('')
 const receivingNo = ref('')
 const allocateQty = ref<number | null>(null)
 const looseStockRows = ref<Record<string, unknown>[]>([])
 const receivingAllocations = ref<Record<string, unknown>[]>([])
+const allocationsLoading = ref(false)
+const allocationsError = ref('')
+let allocationRequest = 0
+let stockRequest = 0
 const searchedReceivingNo = ref('')
 const receivingStockLoading = ref(false)
 const allocatingReceivingStock = ref(false)
+const allocationTab = ref<'loose' | 'allocations'>('loose')
+const packingPageTab = ref<'tasks' | 'allocate'>('tasks')
+/** 分配方式：全部可打包数量 / 指定包数（二选一，只有一个确认按钮，避免两个按钮混淆） */
+const allocMode = ref<'all' | 'packs'>('all')
+const allocPacks = ref<number | null>(null)
+
+const selectedAllocateTask = computed(() => tasks.value.find((t: any) => t.taskNo === allocateTaskNo.value) as any)
+/** 仅待确认 / 待重算任务可分配（与后端 allocateFromReceiving 的状态校验一致） */
+const allocatableTasks = computed(() => tasks.value.filter((t: any) => t.status === 'pending_confirm' || t.status === 'need_recalculate'))
+const totalAvailableQty = computed(() => looseStockRows.value.reduce((sum: number, r: any) => sum + Number(r.availableQty || 0), 0))
+const allocPackageQty = computed(() => Number(selectedAllocateTask.value?.packageQuantity || 0))
+/** “全部”实际可分配量：向下取整到整包倍数，避免后端因非整包倍数拒绝 */
+const effectiveFullQty = computed(() => allocPackageQty.value ? Math.floor(totalAvailableQty.value / allocPackageQty.value) * allocPackageQty.value : 0)
+const allocQtyPreview = computed(() => allocMode.value === 'all' ? effectiveFullQty.value : (allocPacks.value ? allocPacks.value * allocPackageQty.value : 0))
+const allocStep = computed(() => {
+  if (!allocateTaskNo.value) return 1
+  if (!searchedReceivingNo.value) return 2
+  if (!looseStockRows.value.length) return 3
+  return 4
+})
 const canAllocateReceivingStock = computed(() => Boolean(
   allocateTaskNo.value && searchedReceivingNo.value && searchedReceivingNo.value === receivingNo.value.trim()
-  && looseStockRows.value.length && !receivingStockLoading.value && !allocatingReceivingStock.value
+  && looseStockRows.value.length && allocPackageQty.value && effectiveFullQty.value > 0
+  && !receivingStockLoading.value && !allocatingReceivingStock.value
+  && (allocMode.value === 'all' || (allocPacks.value != null && allocPacks.value > 0 && allocQtyPreview.value <= totalAvailableQty.value))
 ))
-
+function resetAllocationQuery() {
+  allocateTaskNo.value = ''
+  receivingNo.value = ''
+  allocateQty.value = null
+  allocPacks.value = null
+  allocMode.value = 'all'
+  looseStockRows.value = []
+  receivingAllocations.value = []
+  searchedReceivingNo.value = ''
+  allocationTab.value = 'loose'
+}
 async function searchReceivingLooseStock() {
   if (receivingStockLoading.value) return
+  if (!allocateTaskNo.value) { notifyError('请先选择打包任务', 'warning'); return }
   const no = receivingNo.value.trim()
-  if (!no) {
-    notifyError('请输入验收单号', 'warning')
-    return
-  }
+  if (!no) { notifyError('请输入验收单号', 'warning'); return }
+  const request = ++stockRequest
   receivingStockLoading.value = true
   looseStockRows.value = []
   searchedReceivingNo.value = ''
+  allocPacks.value = null
   try {
     const rows = await fetchReceivingLooseStock(no)
-    if (no !== receivingNo.value.trim()) return
-    looseStockRows.value = rows
+    if (request !== stockRequest || no !== receivingNo.value.trim()) return
+    const task: any = selectedAllocateTask.value
+    const matched = task ? rows.filter((r: any) => Number(r.productId) === Number(task.productId ?? task.productCode) || String(r.productCode) === String(task.productCode)).filter((r: any) => !task.warehouseId || !r.warehouseId || Number(r.warehouseId) === Number(task.warehouseId)) : rows
     searchedReceivingNo.value = no
+    allocationTab.value = 'loose'
+    if (!matched.length) {
+      looseStockRows.value = []
+      notifyError(rows.length ? '该验收单散货与所选任务的商品或库房不一致，无法分配' : '该验收单没有可分配的散货库存', 'warning')
+      return
+    }
+    looseStockRows.value = matched
   } catch (error: any) {
-    notifyError(error?.response?.data?.message || error?.message || '验收单散货查询失败')
+    if (request === stockRequest && no === receivingNo.value.trim()) {
+      notifyError(error?.response?.data?.message || error?.message || '验收单散货查询失败')
+    }
   } finally {
-    receivingStockLoading.value = false
+    if (request === stockRequest) receivingStockLoading.value = false
   }
 }
-
 async function loadReceivingAllocations() {
-  if (!allocateTaskNo.value) {
-    receivingAllocations.value = []
-    return
-  }
+  const request = ++allocationRequest
+  const taskNo = allocateTaskNo.value
+  receivingAllocations.value = []
+  allocationsError.value = ''
+  allocationsLoading.value = Boolean(taskNo)
+  if (!taskNo) return
   try {
-    receivingAllocations.value = await fetchPackingTaskAllocations(allocateTaskNo.value)
+    const rows = await fetchPackingTaskAllocations(taskNo)
+    if (request === allocationRequest) receivingAllocations.value = rows
   } catch {
-    receivingAllocations.value = []
+    if (request === allocationRequest) allocationsError.value = '已分配记录加载失败，请重试'
+  } finally {
+    if (request === allocationRequest) allocationsLoading.value = false
   }
 }
-
 async function doAllocateFromReceiving(full: boolean) {
-  if (!allocateTaskNo.value || !receivingNo.value.trim()) {
-    notifyError('请先选择打包任务并输入验收单号', 'warning')
-    return
-  }
   if (!canAllocateReceivingStock.value) return
+  const qty = full ? effectiveFullQty.value : allocQtyPreview.value
+  if (!qty || qty <= 0) { notifyError('暂无可分配数量', 'warning'); return }
+  const packs = allocPackageQty.value ? qty / allocPackageQty.value : 0
+  const ok = await ask({
+    title: '确认分配',
+    description: `将验收单 ${searchedReceivingNo.value} 的散货 ${qty} 分配到任务 ${allocateTaskNo.value}？`,
+    details: [`共 ${packs} 包（每包 ${allocPackageQty.value}）`, `分配后剩余散货继续保留在库存中`],
+    tone: 'success',
+    confirmText: '确认分配',
+  })
+  if (!ok) return
   allocatingReceivingStock.value = true
   try {
-    const result = await allocatePackingTaskFromReceiving(allocateTaskNo.value, {
-      receivingNo: receivingNo.value.trim(),
-      quantity: full ? null : allocateQty.value
-    })
-    notifySuccess(
-      full
-        ? `${result.taskNo} 已按验收单 ${result.receivingNo} 全部打包分配 ${result.allocatedQty}`
-        : `${result.taskNo} 已按验收单 ${result.receivingNo} 分配 ${result.allocatedQty}，剩余保持散货库存`
-    )
+    const result: any = await allocatePackingTaskFromReceiving(allocateTaskNo.value, { receivingNo: searchedReceivingNo.value, quantity: qty })
+    notifySuccess(`${result.taskNo} 已按验收单 ${result.receivingNo} 分配 ${result.allocatedQty}`)
     allocateQty.value = null
+    allocPacks.value = null
     await loadReceivingAllocations()
     await searchReceivingLooseStock()
     await loadData()
@@ -238,8 +292,16 @@ async function doAllocateFromReceiving(full: boolean) {
     allocatingReceivingStock.value = false
   }
 }
-
+function goAllocateTask(row: any) {
+  packingPageTab.value = 'allocate'
+  allocateTaskNo.value = row.taskNo
+}
 watch(allocateTaskNo, () => {
+  ++stockRequest
+  receivingStockLoading.value = false
+  looseStockRows.value = []
+  searchedReceivingNo.value = ''
+  allocPacks.value = null
   void loadReceivingAllocations()
 })
 const packingForm = reactive({
@@ -288,6 +350,7 @@ const {
 const {
   safetyDialogOpen,
   safetyDialogMode,
+  safetySubmitting,
   editingSafetyId,
   fillSafety,
   resetSafetyForm,
@@ -322,6 +385,13 @@ const { mode, packageSection } = useQuotaPackageViewState({
   candidates
 })
 
+/** 无障碍页面标题：随当前子菜单变化（视觉标题由各 section 的表格承担）。 */
+const pageTitle = computed(() =>
+  mode.value === 'safety'
+    ? '定数包安全库存'
+    : (quotaPackageSections[packageSection.value]?.title ?? '定数包管理')
+)
+
 const {
   quotaPagination,
   changeQuotaPage,
@@ -347,11 +417,11 @@ const { loadData: loadQuotaPackageData, invalidateLoad, templateQuery } = useQuo
 })
 
 async function loadData() {
-  await Promise.all([loadQuotaPackageData(), loadLabelPrintTemplates()])
+  await loadQuotaPackageData()
 }
 
 async function loadLabelPrintTemplates() {
-  if (packageSection.value !== 'quota-label-unpack' || !authStore.hasPermission('quota-package-label:print')) return
+  if (!authStore.hasPermission('quota-package-label:print')) return
   const version = ++labelPrintCatalogVersion
   try {
     const catalog = await fetchActiveLabelPrintTemplates()
@@ -739,15 +809,29 @@ const {
   selectedTaskNo,
   taskReservations,
   reload: loadData,
-  showGeneratedLabels
+  showGeneratedLabels,
+  askConfirm: ask
 })
 
-async function printLabelWithTemplate(row: PackageLabelRow) {
+function openPrintDialog(row: PackageLabelRow) {
   if (labelPrintPending.value) return
+  printDialogRow.value = row
+  labelPrintTemplateId.value = ''
+  labelPrintTemplateError.value = ''
+  printDialogOpen.value = true
+  void loadLabelPrintTemplates()
+}
+
+async function confirmPrintLabel() {
+  const row = printDialogRow.value
+  if (labelPrintPending.value || !row) return
   labelPrintPending.value = true
   try {
     const catalog = await loadLabelPrintTemplates()
-    if (!catalog) return
+    if (!catalog) {
+      notifyError(labelPrintTemplateError.value || '打印模板加载失败，请重试')
+      return
+    }
     const templateId = labelPrintTemplateId.value || catalog.defaultTemplateId
     const template = catalog.templates.find(item => item.id === templateId)
     if (templateId && !template) {
@@ -755,6 +839,8 @@ async function printLabelWithTemplate(row: PackageLabelRow) {
       return
     }
     await printLabel(row, template)
+    printDialogOpen.value = false
+    printDialogRow.value = null
   } finally {
     labelPrintPending.value = false
   }
@@ -768,7 +854,8 @@ async function printLabelWithTemplate(row: PackageLabelRow) {
    因此无论在哪个子菜单操作，提示都不会跑到别的菜单去。
    ===================================================================== */
 function notifySuccess(text: string) {
-  packingFeedback.value = text
+  packingFeedback.value = ''
+  notifySuccessShared(text, { duration: 4000, showClose: true })
 }
 
 function notifyError(text: string, tone: 'error' | 'warning' = 'error') {
@@ -1315,6 +1402,8 @@ async function loadInspection(page: number) {
     <!-- 全局横幅已移除：所有操作反馈统一走通用消息接口（Element Plus ElMessage，失败/警告）
          或当前子菜单的就地提示条（成功），不会跨菜单残留。
          请求失败同样以消息弹层抛出，不再渲染 .pt-load-error 内联错误面板。 -->
+    <!-- 标准页头部：只保留隐藏的无障碍标题与右上角「刷新」按钮，不再有 hero / 大标题 / 副标题。 -->
+    <MdPageHeader :title="pageTitle" :loading="loading" @refresh="loadData" />
 
     <template v-if="mode === 'template'">
       <section v-if="packageSection === 'quota-template-maintenance'" class="tpl-card">
@@ -1323,73 +1412,47 @@ async function loadInspection(page: number) {
           <span>{{ packingFeedback }}</span>
         </div>
 
-        <form class="tpl-filter" @submit.prevent="onTemplateQuerySubmit">
-          <label class="tpl-field">
+        <SpdFilterBar @submit="onTemplateQuerySubmit" @reset="resetTemplateQuery">
+          <label>
             <span>模板编码</span>
-            <input v-model.trim="query.templateCode" type="search" placeholder="模糊查询模板编码" autocomplete="off" />
+            <input v-model.trim="query.templateCode" class="md-input" type="search" placeholder="模糊查询模板编码" autocomplete="off" />
           </label>
-          <label class="tpl-field">
+          <label>
             <span>模板名称</span>
-            <input v-model.trim="query.templateName" type="search" placeholder="模糊查询模板名称" autocomplete="off" />
+            <input v-model.trim="query.templateName" class="md-input" type="search" placeholder="模糊查询模板名称" autocomplete="off" />
           </label>
-          <label class="tpl-field">
+          <label>
             <span>商品编码</span>
-            <input v-model.trim="query.productCode" type="search" placeholder="模糊查询商品编码" autocomplete="off" />
+            <input v-model.trim="query.productCode" class="md-input" type="search" placeholder="模糊查询商品编码" autocomplete="off" />
           </label>
-          <label class="tpl-field">
+          <label>
             <span>商品名称</span>
-            <input v-model.trim="query.productName" type="search" placeholder="模糊查询商品名称" autocomplete="off" />
+            <input v-model.trim="query.productName" class="md-input" type="search" placeholder="模糊查询商品名称" autocomplete="off" />
           </label>
-          <div class="tpl-filter-actions">
-            <SpdButton label="重置" tone="neutral" :disabled="loading || !hasTemplateQuery" @click="resetTemplateQuery">
-          <template #icon><RefreshCw :size="15" /></template>
-        </SpdButton>
-            <SpdButton label="查询" tone="primary" type="submit" :disabled="loading">
-          <template #icon><Search :size="16" /></template>
-        </SpdButton>
-          </div>
-        </form>
+        </SpdFilterBar>
 
         <MdDataTableCard class="quota-template-list">
           <template #toolbar>
-            <div class="tpl-list-summary">
-              <strong>模板列表</strong>
-              <span class="md-chip primary">共 {{ quotaPagination.templates.total }} 条</span>
-              <span v-if="selectedTemplateCodes.length" class="md-chip primary tpl-selection-summary">
-                已选 {{ selectedTemplateCodes.length }} 条
-                <button type="button" @click="selectedTemplateCodes = []">取消选择</button>
-              </span>
-              <small>按修改时间倒序</small>
-            </div>
-            <div class="tpl-toolbar-main">
             <SpdButton label="新增" tone="primary" v-if="authStore.hasPermission('quota-template-maintenance:write')"
-             
-             
               aria-label="新增定数包模板"
               title="新增定数包模板"
               @click="openCreateTemplate">
           <template #icon><Plus :size="16" /></template>
         </SpdButton>
             <SpdButton label="修改" tone="primary" v-if="authStore.hasPermission('quota-template-maintenance:write')"
-             
-             
               :disabled="selectedTemplates.length !== 1"
               @click="openEditTemplate()">
-          <template #icon><Edit3 :size="16" /></template>
+          <template #icon><Pencil :size="16" /></template>
         </SpdButton>
             <SpdButton label="停用" tone="danger" v-if="authStore.hasPermission('quota-template-maintenance:write')"
-             
-             
               :disabled="!selectedTemplates.some(row => row.status !== '禁用')"
               @click="disableSelectedTemplates()">
           <template #icon><Ban :size="16" /></template>
         </SpdButton>
             <SpdButton label="启用" tone="success" v-if="authStore.hasPermission('quota-template-maintenance:write')"
-             
-             
               :disabled="!selectedTemplates.some(row => row.status === '禁用')"
               @click="enableSelectedTemplates()">
-          <template #icon><CheckCircle2 :size="16" /></template>
+          <template #icon><Power :size="16" /></template>
         </SpdButton>
             <details class="tpl-import">
               <summary class="tpl-btn">
@@ -1397,22 +1460,20 @@ async function loadInspection(page: number) {
                 导入
               </summary>
               <div class="tpl-import-menu">
-                <SpdButton label="导入模板下载" tone="neutral" @click="downloadTemplateImportFile">
+                <SpdButton label="导入模板下载" tone="info" @click="downloadTemplateImportFile">
                   <template #icon><FileDown :size="16" /></template>
                 </SpdButton>
-                <SpdButton label="上传模板导入" tone="neutral" @click="triggerTemplateImport">
+                <SpdButton label="上传模板导入" tone="success" @click="triggerTemplateImport">
                   <template #icon><Upload :size="16" /></template>
                 </SpdButton>
               </div>
             </details>
-            <SpdButton label="导出" tone="neutral" :disabled="!selectedTemplates.length" @click="exportTemplates">
+            <SpdButton label="导出" tone="info" :disabled="!selectedTemplates.length" @click="exportTemplates">
           <template #icon><Download :size="16" /></template>
         </SpdButton>
             <input ref="importInput" class="tpl-file-input" type="file" accept=".csv" @change="handleTemplateImport" />
           <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="neutral" ref="quotaTemplateColSettingsAnchorRef"
-             
-             
+            <SpdButton label="列设置" tone="neutral" variant="ghost" ref="quotaTemplateColSettingsAnchorRef"
               @click="quotaTemplateCols.settingsOpen.value = !quotaTemplateCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
@@ -1429,7 +1490,12 @@ ref="quotaTemplateColSettingsPopRef"
 @confirm="quotaTemplateCols.settingsOpen.value = false"
           />
           </div>
-            </div>
+          </template>
+          <template #meta-extra>
+            <span v-if="selectedTemplateCodes.length" class="md-chip primary">
+              已选 {{ selectedTemplateCodes.length }} 条
+              <button type="button" @click="selectedTemplateCodes = []">取消选择</button>
+            </span>
           </template>
           <div class="ulc-table-wrap">
             <el-table
@@ -1658,18 +1724,18 @@ ref="quotaTemplateColSettingsPopRef"
                 <template #default="{ row }">
                 <div class="ulc-actions tpl-inline-actions">
                   <button v-if="authStore.hasPermission('quota-template-maintenance:write')"
-                      @click="openEditTemplate(row)" class="ulc-action tpl-act" type="button">
-                      修改</button>
+                      @click="openEditTemplate(row)" class="ulc-action is-info" type="button">
+                      <Pencil :size="14" />修改</button>
                   <button v-if="authStore.hasPermission('quota-template-maintenance:write')"
-                      v-show="row.status !== '禁用'" @click="disableSelectedTemplates(row)" class="ulc-action tpl-act tpl-act-danger" type="button">
-                      停用</button>
+                      v-show="row.status !== '禁用'" @click="disableSelectedTemplates(row)" class="ulc-action is-danger" type="button">
+                      <Ban :size="14" />停用</button>
                   <button v-if="row.status === '禁用' && authStore.hasPermission('quota-template-maintenance:write')"
-                      @click="enableSelectedTemplates(row)" class="ulc-action tpl-act" type="button">
-                      启用</button>
+                      @click="enableSelectedTemplates(row)" class="ulc-action is-success" type="button">
+                      <Power :size="14" />启用</button>
                   <button v-if="authStore.hasPermission('quota-packing-task:create') && authStore.canAccessMenu('packing-task-confirmation')"
                       :disabled="row.status !== '启用' && row.status !== 'enabled'"
-                      @click="openPackingTaskForTemplate(row)" class="ulc-action tpl-act tpl-act-primary" type="button">
-                      打包</button>
+                      @click="openPackingTaskForTemplate(row)" class="ulc-action" type="button">
+                      <PackageCheck :size="14" />打包</button>
                 </div>
                 </template>
               </el-table-column>
@@ -1699,75 +1765,74 @@ ref="quotaTemplateColSettingsPopRef"
         v-if="packageSection === 'packing-task-confirmation'"
         class="pt-page"
       >
-        <!-- 分配卡片 -->
-        <div class="pt-card receiving-allocate-panel">
-          <div class="pt-card-header">
-            <div class="pt-card-header-left">
-              <span class="pt-card-header-icon">
-                <PackageCheck :size="14" />
-              </span>
-              <h3 class="pt-card-header-title">按验收单分配散货</h3>
-            </div>
-          </div>
-          <div v-if="authStore.hasPermission('quota-packing-task:create')" class="pt-form-grid pt-form-grid-3 pt-allocation-form">
-            <label class="pt-form-field">
-              <span class="pt-form-label">打包任务</span>
-              <el-select v-model="allocateTaskNo" aria-label="打包任务" :disabled="allocatingReceivingStock"
-                popper-class="spd-select-popper" placeholder="请选择待确认打包任务">
-                <el-option
-                  v-for="task in tasks"
-                  :key="task.taskNo"
-                  :label="`${task.taskNo}（${task.productName}，已预占 ${task.reservedLooseQty}）`"
-                  :value="task.taskNo"
-                />
-              </el-select>
-            </label>
-            <label class="pt-form-field">
-              <span class="pt-form-label">验收单号</span>
-              <input
-                v-model.trim="receivingNo"
-                placeholder="输入验收单号"
-                class="pt-input"
-                :disabled="allocatingReceivingStock"
-                @input="looseStockRows = []; searchedReceivingNo = ''"
-                @keydown.enter.prevent="searchReceivingLooseStock"
-              />
-            </label>
-            <label class="pt-form-field">
-              <span class="pt-form-label">分配数量</span>
-              <input v-integer-quantity
-                v-model.number="allocateQty"
-                type="number"
-                min="0"
-                placeholder="留空为全部"
-                class="pt-input"
-                aria-describedby="packing-allocation-hint"
-                :disabled="allocatingReceivingStock"
-              />
-            </label>
-            <div class="pt-form-actions">
-              <SpdButton label="查询散货" tone="neutral" :loading="receivingStockLoading"
-                :disabled="allocatingReceivingStock" @click="searchReceivingLooseStock">
-                <template #icon><Search :size="14" aria-hidden="true" /></template>
-              </SpdButton>
-              <SpdButton label="分配" tone="primary" :disabled="!canAllocateReceivingStock" @click="doAllocateFromReceiving(false)" />
-              <SpdButton label="全部打包分配" tone="neutral" :disabled="!canAllocateReceivingStock" @click="doAllocateFromReceiving(true)" />
-            </div>
-            <p id="packing-allocation-hint" class="pt-allocation-hint">分配量须为每包数量的整数倍，剩余量继续作为散货库存。</p>
-            <p v-if="searchedReceivingNo && !looseStockRows.length" class="pt-allocation-hint" role="status">
-              该验收单没有可分配的散货库存
-            </p>
+        <div class="pt-page-tabs" role="tablist" aria-label="打包任务">
+          <button type="button" role="tab" :aria-selected="packingPageTab === 'tasks'" :class="{ active: packingPageTab === 'tasks' }" @click="packingPageTab = 'tasks'">打包任务确认</button>
+          <button type="button" role="tab" :aria-selected="packingPageTab === 'allocate'" :class="{ active: packingPageTab === 'allocate' }" @click="packingPageTab = 'allocate'">按验收单分配</button>
+        </div>
+        <div v-if="packingPageTab === 'allocate'" class="receiving-allocate-panel">
+          <div v-if="authStore.hasPermission('quota-packing-task:create')" class="pt-alloc-body">
+            <ol class="pt-alloc-steps">
+              <li :class="{ active: allocStep === 1, done: allocStep > 1 }"><i>1</i>选择打包任务</li>
+              <li :class="{ active: allocStep === 2, done: allocStep > 2 }"><i>2</i>输入验收单号</li>
+              <li :class="{ active: allocStep === 3, done: allocStep > 3 }"><i>3</i>核对散货</li>
+              <li :class="{ active: allocStep === 4 }"><i>4</i>确认分配</li>
+            </ol>
+            <section class="pt-alloc-step" :class="{ current: allocStep === 1 }">
+              <div class="pt-alloc-step-row">
+                <label class="pt-alloc-field pt-alloc-field-grow"><span>打包任务</span>
+                  <el-select v-model="allocateTaskNo" aria-label="打包任务" :disabled="allocatingReceivingStock" popper-class="spd-select-popper" placeholder="请选择待确认打包任务">
+                    <el-option v-for="task in allocatableTasks" :key="task.taskNo" :label="`${task.taskNo}（${task.productName}，已预占 ${task.reservedLooseQty}）`" :value="task.taskNo" />
+                  </el-select>
+                </label>
+              </div>
+              <dl v-if="selectedAllocateTask" class="pt-alloc-task-summary">
+                <div><dt>商品</dt><dd>{{ selectedAllocateTask.productName }}</dd></div>
+                <div><dt>库房</dt><dd>{{ selectedAllocateTask.warehouseName }}</dd></div>
+                <div><dt>每包数量</dt><dd>{{ selectedAllocateTask.packageQuantity }} {{ selectedAllocateTask.unit || '' }}</dd></div>
+                <div><dt>当前包数</dt><dd>{{ selectedAllocateTask.packageCount }}</dd></div>
+                <div><dt>已预占</dt><dd>{{ selectedAllocateTask.reservedLooseQty }}</dd></div>
+              </dl>
+            </section>
+            <section class="pt-alloc-step" :class="{ current: allocStep === 2 }">
+              <div class="pt-alloc-step-row">
+                <label class="pt-alloc-field pt-alloc-field-grow"><span>验收单号</span>
+                  <input v-model.trim="receivingNo" placeholder="输入验收单号后点查询" autocomplete="off" :disabled="allocatingReceivingStock || !allocateTaskNo" @input="looseStockRows = []; searchedReceivingNo = ''" @keydown.enter.prevent="searchReceivingLooseStock" />
+                </label>
+                <SpdButton label="查询散货" tone="primary" :loading="receivingStockLoading" :disabled="allocatingReceivingStock || !allocateTaskNo" @click="searchReceivingLooseStock"><template #icon><Search :size="15" /></template></SpdButton>
+                <SpdButton label="重置" tone="neutral" :disabled="receivingStockLoading || allocatingReceivingStock" @click="resetAllocationQuery"><template #icon><RefreshCw :size="15" /></template></SpdButton>
+              </div>
+            </section>
           </div>
 
-          <!-- 散货批次 -->
-          <div v-if="looseStockRows.length" class="pt-sub-group">
-            <div class="pt-sub-group-header">
-              <span class="pt-sub-group-title">
-                <ClipboardList :size="13" />
-                散货批次
-              </span>
-              <span class="pt-chip">共 {{ looseStockRows.length }} 条</span>
+<div class="pt-alloc-tabs" role="tablist" aria-label="分配明细">
+            <button type="button" role="tab" :aria-selected="allocationTab === 'loose'" :class="{ active: allocationTab === 'loose' }" @click="allocationTab = 'loose'">散货批次</button>
+            <button type="button" role="tab" :aria-selected="allocationTab === 'allocations'" :class="{ active: allocationTab === 'allocations' }" @click="allocationTab = 'allocations'">已分配记录</button>
+          </div>
+<div v-if="allocationTab === 'loose' && looseStockRows.length" class="pt-alloc-confirm">
+            <div class="pt-alloc-mode" role="radiogroup" aria-label="分配方式">
+              <button type="button" role="radio" :aria-checked="allocMode === 'all'" :class="{ active: allocMode === 'all' }" @click="allocMode = 'all'">全部可分配（{{ effectiveFullQty }}）</button>
+              <button type="button" role="radio" :aria-checked="allocMode === 'packs'" :class="{ active: allocMode === 'packs' }" @click="allocMode = 'packs'">指定包数</button>
             </div>
+            <label v-if="allocMode === 'packs'" class="pt-alloc-packs"><span>包数</span>
+              <input v-integer-quantity v-model.number="allocPacks" type="number" min="1" placeholder="输入包数" :disabled="allocatingReceivingStock" />
+            </label>
+            <span v-if="allocMode === 'packs' && allocPacks" class="pt-alloc-qty-preview">= {{ allocQtyPreview }}</span>
+            <SpdButton tone="primary" :disabled="!canAllocateReceivingStock" :loading="allocatingReceivingStock" @click="doAllocateFromReceiving(allocMode === 'all')">
+              <template #icon><Check :size="15" /></template>
+              <span>确认分配</span>
+            </SpdButton>
+          </div>
+                    <div v-if="allocationTab === 'loose' && !looseStockRows.length" class="pt-alloc-empty">{{ searchedReceivingNo ? '暂无可分配散货' : '暂无数据' }}</div>
+          <div v-if="allocationTab === 'allocations' && !receivingAllocations.length" class="pt-alloc-empty">
+            <span v-if="allocationsLoading" role="status">正在加载已分配记录…</span>
+            <template v-else-if="allocationsError">
+              <span role="alert">{{ allocationsError }}</span>
+              <SpdButton label="重试" tone="neutral" @click="loadReceivingAllocations" />
+            </template>
+            <span v-else>暂无已分配记录</span>
+          </div>
+          <!-- 散货批次 -->
+          <div v-if="allocationTab === 'loose' && looseStockRows.length" class="pt-sub-group">
                         <MdDataTableCard>
               <template #toolbar>
               <div class="ulc-col-settings">
@@ -1890,14 +1955,7 @@ ref="quotaLooseStockColSettingsPopRef"
           </div>
 
           <!-- 已分配记录 -->
-          <div v-if="receivingAllocations.length" class="pt-sub-group">
-            <div class="pt-sub-group-header">
-              <span class="pt-sub-group-title">
-                <ClipboardList :size="13" />
-                已分配记录
-              </span>
-              <span class="pt-chip">共 {{ receivingAllocations.length }} 条</span>
-            </div>
+          <div v-if="allocationTab === 'allocations' && receivingAllocations.length" class="pt-sub-group">
                         <MdDataTableCard>
               <template #toolbar>
               <div class="ulc-col-settings">
@@ -2033,113 +2091,69 @@ ref="quotaReceivingAllocColSettingsPopRef"
           </div>
         </div>
 
-          <ElDialog v-model="packingCreateOpen" title="新建打包任务" width="min(760px, 94vw)" append-to-body
-            :close-on-click-modal="false" :close-on-press-escape="!taskLoading" :show-close="!taskLoading">
-          <div class="pt-page pt-create-form">
-          <div class="pt-form-grid">
-            <div class="pt-form-field pt-template-controls">
-              <span class="pt-form-label">打包模板 <em class="pt-form-required">*</em></span>
-              <div class="pt-template-controls-actions">
-                <SpdButton tone="primary" :disabled="taskLoading" @click="openTemplateSelector">
-          <template #icon><Search :size="14" /></template>
-          {{ selectedPackingTemplate ? '更换打包模板' : '选择打包模板' }}
-        </SpdButton>
-                <SpdButton label="清除" tone="primary" v-if="selectedPackingTemplate"
-                  :disabled="taskLoading" @click="clearPackingTemplate">
-          <template #icon><X :size="14" /></template>
-        </SpdButton>
-              </div>
+        <BaseModal
+          :open="packingCreateOpen"
+          width="880px"
+          title="新建打包任务"
+          body-flex
+          :loading="taskLoading"
+          @close="packingCreateOpen = false"
+        >
+          <template #body>
+            <div class="ptc-body">
+              <section class="ptc-section">
+                <div class="ptc-section-head">
+                  <strong>定数包模板</strong>
+                  <div class="ptc-section-actions">
+                    <SpdButton tone="primary" :disabled="taskLoading" @click="openTemplateSelector">
+                      <template #icon><Search :size="14" /></template>
+                      {{ selectedPackingTemplate ? '更换模板' : '选择模板' }}
+                    </SpdButton>
+                    <SpdButton label="清除" tone="neutral" v-if="selectedPackingTemplate" :disabled="taskLoading" @click="clearPackingTemplate">
+                      <template #icon><X :size="14" /></template>
+                    </SpdButton>
+                  </div>
+                </div>
+                <div v-if="selectedPackingTemplate" class="ptc-template-grid">
+                  <label class="ptc-field"><span>模板编码</span><input class="ptc-input" :value="selectedPackingTemplate.templateCode" readonly /></label>
+                  <label class="ptc-field"><span>模板名称</span><input class="ptc-input" :value="selectedPackingTemplate.templateName" readonly /></label>
+                  <label class="ptc-field"><span>商品名称</span><input class="ptc-input" :value="selectedPackingTemplate.productName" readonly /></label>
+                  <label class="ptc-field"><span>规格型号</span><input class="ptc-input" :value="selectedPackingTemplate.specModel || '-'" readonly /></label>
+                  <label class="ptc-field"><span>生产厂家</span><input class="ptc-input" :value="selectedPackingTemplate.manufacturerName || '-'" readonly /></label>
+                  <label class="ptc-field"><span>每包数量</span><input class="ptc-input" readonly :value="`${selectedPackingTemplate.quantity} ${selectedPackingTemplate.unit}/包`" /></label>
+                </div>
+                <p v-else class="ptc-empty">请点击右上角「选择模板」选择定数包模板，选中后模板信息会显示在这里。</p>
+              </section>
+              <section class="ptc-section">
+                <div class="ptc-section-head"><strong>任务信息</strong></div>
+                <div class="ptc-form-grid">
+                  <label class="ptc-field ptc-field-wide"><span>库房 <em>*</em></span>
+                    <ElSelect v-model="packingForm.warehouseName" class="ptc-select" aria-label="库房" placeholder="搜索或选择库房" filterable :disabled="taskLoading">
+                      <ElOption v-for="item in warehouses" :key="item.warehouseName" :label="item.warehouseName" :value="item.warehouseName" />
+                    </ElSelect>
+                  </label>
+                  <label class="ptc-field"><span>打包数量 <em>*</em></span><input v-integer-quantity v-model.number="packingForm.packageCount" :disabled="taskLoading" type="number" min="1" class="ptc-input" /></label>
+                  <label class="ptc-field"><span>备注</span><input v-model.trim="packingForm.remark" :disabled="taskLoading" placeholder="任务说明（选填）" class="ptc-input" /></label>
+                </div>
+              </section>
             </div>
-            <label class="pt-form-field">
-              <span class="pt-form-label">模板编码</span>
-              <input class="pt-input pt-template-readonly" :value="selectedPackingTemplate?.templateCode" readonly placeholder="—" />
-            </label>
-            <label class="pt-form-field">
-              <span class="pt-form-label">模板名称</span>
-              <input class="pt-input pt-template-readonly" :value="selectedPackingTemplate?.productName" readonly placeholder="—" />
-            </label>
-            <label class="pt-form-field">
-              <span class="pt-form-label">商品名称</span>
-              <input class="pt-input pt-template-readonly" :value="selectedPackingTemplate?.productName" readonly placeholder="—" />
-            </label>
-            <label class="pt-form-field">
-              <span class="pt-form-label">规格型号</span>
-              <input class="pt-input pt-template-readonly" :value="selectedPackingTemplate?.specModel" readonly placeholder="—" />
-            </label>
-            <label class="pt-form-field">
-              <span class="pt-form-label">生产厂家</span>
-              <input class="pt-input pt-template-readonly" :value="selectedPackingTemplate?.manufacturerName" readonly placeholder="—" />
-            </label>
-            <label class="pt-form-field">
-              <span class="pt-form-label">每包数量</span>
-              <input class="pt-input pt-template-readonly" readonly placeholder="—"
-                :value="selectedPackingTemplate ? `${selectedPackingTemplate.quantity} ${selectedPackingTemplate.unit}/包` : ''" />
-            </label>
-            <label class="pt-form-field">
-              <span class="pt-form-label">库房</span>
-              <ElSelect v-model="packingForm.warehouseName" class="pt-warehouse-select"
-                aria-label="库房" placeholder="搜索或选择库房" filterable :disabled="taskLoading">
-                <ElOption
-                  v-for="item in warehouses"
-                  :key="item.warehouseName"
-                  :label="item.warehouseName"
-                  :value="item.warehouseName"
-                />
-              </ElSelect>
-            </label>
-            <label class="pt-form-field">
-              <span class="pt-form-label">打包数量</span>
-              <input v-integer-quantity
-                v-model.number="packingForm.packageCount"
-                :disabled="taskLoading"
-                type="number"
-                min="1"
-                class="pt-input"
-              />
-            </label>
-            <label class="pt-form-field">
-              <span class="pt-form-label">备注</span>
-              <input
-                v-model="packingForm.remark"
-                :disabled="taskLoading"
-                placeholder="任务说明"
-                class="pt-input"
-              />
-            </label>
-          </div>
-          <div class="pt-form-actions">
-              <SpdButton label="取消" tone="neutral" :disabled="taskLoading" @click="packingCreateOpen = false"></SpdButton>
-              <SpdButton tone="primary" v-if="authStore.hasPermission('quota-packing-task:create')"
-               
-               
-                :disabled="taskLoading || !selectedPackingTemplate || !packingForm.warehouseName"
-                :title="!packingForm.templateCode ? '请先选择打包模板' : '创建打包任务'"
-                @click="submitPackingTask">
-          <template #icon><Save :size="14" /></template>
-          <span>{{ taskLoading ? '创建中...' : '确认创建' }}</span>
-        </SpdButton>
-            </div>
-          </div>
-          </ElDialog>
+          </template>
+          <template #footer>
+            <SpdButton label="取消" tone="neutral" :disabled="taskLoading" @click="packingCreateOpen = false" />
+            <SpdButton tone="primary" v-if="authStore.hasPermission('quota-packing-task:create')" :disabled="taskLoading || !selectedPackingTemplate || !packingForm.warehouseName" :loading="taskLoading" @click="submitPackingTask">
+              <template #icon><Check :size="14" /></template>
+              <span>{{ taskLoading ? '创建中...' : '确认创建' }}</span>
+            </SpdButton>
+          </template>
+        </BaseModal>
+        <div v-if="packingPageTab === 'tasks'">
 
-        <div class="pt-card">
 
-          <!-- 成功提示就地显示；失败统一用 ElMessage 弹出，不占用页面版面 -->
-          <div
-            v-if="packingFeedback"
-            class="pt-feedback pt-feedback-success"
-          >
-            <CheckCircle2 :size="14" />
-            <span>{{ packingFeedback }}</span>
-          </div>
-
-          <MdDataTableCard :meta-count="`共 ${quotaPagination.tasks.total} 条`">
+          <MdDataTableCard>
             <template #toolbar>
-            <h3 class="pt-card-header-title">打包任务列表</h3>
+            <SpdButton v-if="authStore.hasPermission('quota-packing-task:create')" label="新建打包任务" tone="primary" :disabled="taskLoading" @click="packingCreateOpen = true"><template #icon><Plus :size="15" /></template></SpdButton>
             <div class="ulc-col-settings">
-              <SpdButton label="列设置" tone="neutral" ref="quotaPackingTaskColSettingsAnchorRef"
-               
-               
+              <SpdButton label="列设置" tone="neutral" variant="ghost" ref="quotaPackingTaskColSettingsAnchorRef"
                 @click="quotaPackingTaskCols.settingsOpen.value = !quotaPackingTaskCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
@@ -2327,14 +2341,15 @@ ref="quotaPackingTaskColSettingsPopRef"
                         @click="approveTask(row)" class="ulc-action is-success" type="button"><CheckCircle2 :size="13" />
                         确认</button>
                     <button v-if="(row.status === 'pending_confirm' || row.status === 'need_recalculate') && authStore.hasPermission('quota-packing-task:recalculate')"
-                        @click="recalculateTask(row)" class="ulc-action is-primary" type="button"><RefreshCw :size="13" />
+                        @click="recalculateTask(row)" class="ulc-action is-info" type="button"><RefreshCw :size="13" />
                         重算</button>
                     <button v-if="(row.status === 'pending_confirm' || row.status === 'need_recalculate') && authStore.hasPermission('quota-packing-task:cancel')"
-                        @click="cancelTask(row)" class="ulc-action pt-btn-text pt-btn-text-danger" type="button"><X :size="13" />
+                        @click="cancelTask(row)" class="ulc-action is-danger" type="button"><X :size="13" />
                         取消</button>
                     <button v-if="(row.status === 'pending_confirm' || row.status === 'need_recalculate' || row.status === 'confirmed') && authStore.hasPermission('quota-packing-task:terminate')"
                         @click="terminateTask(row)" class="ulc-action is-danger" type="button"><Ban :size="13" />
                         终止</button>
+                    <button v-if="(row.status === 'pending_confirm' || row.status === 'need_recalculate') && authStore.hasPermission('quota-packing-task:create')" @click="goAllocateTask(row)" class="ulc-action is-info" type="button"><PackageCheck :size="13" />去分配</button>
                     <button @click="viewTaskReservations(row)" class="ulc-action is-info" type="button"><ClipboardList :size="13" />
                         预占明细</button>
                   </div>
@@ -2360,20 +2375,17 @@ ref="quotaPackingTaskColSettingsPopRef"
         </div>
 
         <!-- 预占明细弹窗 -->
-        <el-dialog
-          :model-value="Boolean(selectedTaskNo)"
-          title="预占明细"
-          width="min(1000px, 94vw)"
-          append-to-body
+        <BaseModal
+          :open="Boolean(selectedTaskNo)"
+          width="1000px"
+          :title="`预占明细：${selectedTaskNo}`"
+          body-flex
           @close="selectedTaskNo = ''"
         >
-          <div class="reservation-panel">
-            <div class="section-title compact">
-              <ClipboardList :size="18" />
-              <h3>打包任务：{{ selectedTaskNo }}</h3>
-            </div>
+          <template #body>
+          <div class="reservation-panel pt-reservation-panel">
             <div class="table-scroll">
-              <table class="master-table compact-table">
+              <table class="spd-modal-table pt-reservation-table">
                 <thead>
                   <tr>
                     <th>系统批次</th>
@@ -2392,20 +2404,17 @@ ref="quotaPackingTaskColSettingsPopRef"
                     <td>{{ row.systemBatchNo }}</td>
                     <td>{{ row.productionBatchNo || '-' }}</td>
                     <td>{{ row.expireDate || '-' }}</td>
-                    <td>{{ row.reservedQty }}</td>
-                    <td>{{ row.unitPrice }}</td>
+                    <td class="is-num">{{ row.reservedQty }}</td>
+                    <td class="is-num">{{ row.unitPrice }}</td>
                     <td>{{ row.createTime }}</td>
-                  </tr>
-                  <TableStateRow
-                    v-if="taskReservations.length === 0"
-                    :colspan="6"
-                    message="暂无预占明细"
-                  />
+                  </tr><tr v-if="taskReservations.length === 0"><td colspan="6" class="is-empty">暂无预占明细</td></tr>
                 </tbody>
               </table>
             </div>
           </div>
-        </el-dialog>
+          </template>
+        <template #footer><SpdButton label="关闭" tone="neutral" @click="selectedTaskNo = ''" /></template>
+        </BaseModal>
       </section>
 
       <section v-if="packageSection === 'quota-label-unpack'" class="lbl-panel">
@@ -2414,53 +2423,26 @@ ref="quotaPackingTaskColSettingsPopRef"
           <span>{{ packingFeedback }}</span>
         </div>
 
-        <!-- 工具条：标题 + 状态概览 + 操作 -->
-        <header class="lbl-toolbar">
-          <div class="lbl-toolbar-lead">
-            <span class="lbl-toolbar-icon"><ArchiveRestore :size="18" /></span>
-            <div class="lbl-toolbar-text">
-              <h3>定数包标签与解包</h3>
-              <p>打印后可解包退回散货；已解包标签不可复用</p>
-            </div>
-          </div>
-
-          <div class="lbl-stats">
-            <div class="lbl-stat">
-              <span class="lbl-stat-label">待打印</span>
-              <strong class="lbl-stat-value is-pending">{{ labelStat.pending_print }}</strong>
-            </div>
-            <div class="lbl-stat">
-              <span class="lbl-stat-label">可用</span>
-              <strong class="lbl-stat-value is-available">{{ labelStat.available }}</strong>
-            </div>
-            <div class="lbl-stat">
-              <span class="lbl-stat-label">已解包</span>
-              <strong class="lbl-stat-value is-void">{{ labelStat.void }}</strong>
-            </div>
-          </div>
-        </header>
-
-        <!-- 筛选条 -->
-        <div class="lbl-filter">
-          <label class="lbl-field">
+        <SpdFilterBar @submit="quotaPagination.labels.page = 1; loadData()" @reset="resetLabelQuery" :reset-disabled="loading || !hasLabelQuery" :loading="loading">
+          <label>
             <span>标签号</span>
-            <input v-model="query.labelNo" placeholder="DYYYYMMDD000001" />
+            <input v-model="query.labelNo" class="md-input" type="search" placeholder="DYYYYMMDD000001" autocomplete="off" />
           </label>
-          <label class="lbl-field">
+          <label>
             <span>模板编码</span>
-            <input v-model="query.templateCode" placeholder="模糊查询模板" />
+            <input v-model="query.templateCode" class="md-input" type="search" placeholder="模糊查询模板" autocomplete="off" />
           </label>
-          <label class="lbl-field">
+          <label>
             <span>商品编码</span>
-            <input v-model="query.productCode" placeholder="模糊查询商品编码" />
+            <input v-model="query.productCode" class="md-input" type="search" placeholder="模糊查询商品编码" autocomplete="off" />
           </label>
-          <label class="lbl-field">
+          <label>
             <span>商品名称</span>
-            <input v-model="query.productName" placeholder="模糊查询商品" />
+            <input v-model="query.productName" class="md-input" type="search" placeholder="模糊查询商品" autocomplete="off" />
           </label>
-          <label class="lbl-field">
+          <label>
             <span>科室</span>
-            <input v-model="query.deptName" placeholder="模糊查询科室" />
+            <input v-model="query.deptName" class="md-input" type="search" placeholder="模糊查询科室" autocomplete="off" />
           </label>
           <label class="lbl-field">
             <span>库房</span>
@@ -2475,29 +2457,42 @@ ref="quotaPackingTaskColSettingsPopRef"
               <ElOption v-for="(name, value) in labelStatusText" :key="value" :value="value" :label="name" />
             </ElSelect>
           </label>
-          <div class="lbl-filter-actions">
-            <SpdButton label="查询" tone="primary" :disabled="loading" @click="quotaPagination.labels.page = 1; loadData()">
-          <template #icon><Search :size="16" /></template>
-        </SpdButton>
-            <SpdButton label="重置" tone="neutral" :disabled="loading || !hasLabelQuery" @click="resetLabelQuery">
-          <template #icon><RefreshCw :size="15" /></template>
-        </SpdButton>
-          </div>
-        </div>
-
-        <div v-if="authStore.hasPermission('quota-package-label:print')" class="lbl-print-template">
-          <label class="lbl-field">
-            <span>打印模板</span>
-            <select v-model="labelPrintTemplateId" :disabled="labelPrintPending" @change="labelPrintTemplateError = ''">
-              <option value="">默认打印模板</option>
-              <option v-if="labelPrintTemplateId && !selectedLabelPrintTemplate" :value="labelPrintTemplateId" disabled>原选模板不可用</option>
-              <option v-for="template in labelPrintTemplates" :key="template.id" :value="template.id">
-                {{ template.templateName }}（{{ template.templateCode }}）
-              </option>
-            </select>
-          </label>
-          <StatusMessage :message="labelPrintTemplateError" tone="error" role="alert" />
-        </div>
+        </SpdFilterBar>
+        <BaseModal
+          :open="printDialogOpen"
+          width="560px"
+          title="打印标签"
+          body-flex
+          :loading="labelPrintPending"
+          @close="printDialogOpen = false"
+        >
+          <template #body>
+            <div class="lbl-print-body">
+              <dl v-if="printDialogRow" class="lbl-print-info">
+                <div><dt>标签号</dt><dd>{{ printDialogRow.labelNo }}</dd></div>
+                <div><dt>商品</dt><dd>{{ printDialogRow.productName }}</dd></div>
+                <div><dt>模板</dt><dd>{{ printDialogRow.templateName || '-' }}</dd></div>
+                <div><dt>包数量</dt><dd>{{ printDialogRow.packageQuantity }}</dd></div>
+              </dl>
+              <label class="lbl-print-field">
+                <span>打印模板</span>
+                <el-select v-model="labelPrintTemplateId" :disabled="labelPrintPending" popper-class="spd-select-popper" placeholder="默认打印模板" @change="labelPrintTemplateError = ''">
+                  <el-option label="默认打印模板" value="" />
+                  <el-option v-if="labelPrintTemplateId && !selectedLabelPrintTemplate" :label="'原选模板不可用'" :value="labelPrintTemplateId" disabled />
+                  <el-option v-for="template in labelPrintTemplates" :key="template.id" :label="`${template.templateName}（${template.templateCode}）`" :value="template.id" />
+                </el-select>
+              </label>
+              <StatusMessage :message="labelPrintTemplateError" tone="error" role="alert" />
+            </div>
+          </template>
+          <template #footer>
+            <SpdButton label="取消" tone="neutral" :disabled="labelPrintPending" @click="printDialogOpen = false" />
+            <SpdButton tone="primary" :disabled="labelPrintPending || !printDialogRow" :loading="labelPrintPending" @click="confirmPrintLabel">
+              <template #icon><Printer :size="15" /></template>
+              <span>{{ labelPrintPending ? '打印中...' : '确认打印' }}</span>
+            </SpdButton>
+          </template>
+        </BaseModal>
         <!-- 标签列表 -->
                 <MdDataTableCard>
           <template #toolbar>
@@ -2696,10 +2691,10 @@ ref="quotaLabelColSettingsPopRef"
                 <template #default="{ row }">
                 <div class="ulc-actions">
                   <button v-if="(row.status === 'pending_print' || row.status === 'available') && authStore.hasPermission('quota-package-label:print')"
-                      @click="printLabelWithTemplate(row)" class="ulc-action lbl-act" type="button"><Printer :size="14" />
+                      @click="openPrintDialog(row)" class="ulc-action is-info" type="button"><Printer :size="14" />
                       {{ row.status === 'pending_print' ? '打印' : '重打' }}</button>
                   <button v-if="row.status === 'available' && authStore.hasPermission('quota-label-unpack:write')"
-                      @click="unpackLabel(row)" class="ulc-action lbl-act lbl-act-danger" type="button"><ArchiveRestore :size="14" />
+                      @click="unpackLabel(row)" class="ulc-action is-danger" type="button"><ArchiveRestore :size="14" />
                       解包</button>
                 </div>
                 </template>
@@ -2724,51 +2719,23 @@ ref="quotaLabelColSettingsPopRef"
       </section>
 
       <section v-if="packageSection === 'quota-package-events'" class="evt-panel">
-        <header class="evt-toolbar">
-          <div class="evt-toolbar-lead">
-            <span class="evt-toolbar-icon"><History :size="18" /></span>
-            <div class="evt-toolbar-text">
-              <h3>定数包事件</h3>
-              <p>标签全生命周期追溯记录，仅供追溯不可编辑</p>
-            </div>
-          </div>
-          <div class="evt-stats">
-            <div class="evt-stat">
-              <span class="evt-stat-label">本页事件</span>
-              <strong class="evt-stat-value">{{ events.length }}</strong>
-            </div>
-            <div class="evt-stat">
-              <span class="evt-stat-label">累计</span>
-              <strong class="evt-stat-value">{{ quotaPagination.events.total }}</strong>
-            </div>
-          </div>
-        </header>
-
-        <div class="evt-filter">
-          <label class="evt-field">
+        <SpdFilterBar @submit="onEventQuerySubmit" @reset="resetEventQuery" :reset-disabled="loading || !hasEventQuery" :loading="loading">
+          <label>
             <span>事件号</span>
-            <input v-model="query.eventNo" placeholder="模糊查询事件号" />
+            <input v-model="query.eventNo" class="md-input" type="search" placeholder="模糊查询事件号" autocomplete="off" />
           </label>
-          <label class="evt-field">
+          <label>
             <span>标签号</span>
-            <input v-model="query.labelNo" placeholder="模糊查询标签号" />
+            <input v-model="query.labelNo" class="md-input" type="search" placeholder="模糊查询标签号" autocomplete="off" />
           </label>
-          <label class="evt-field evt-field-wide">
+          <label>
             <span>事件类型</span>
             <el-select v-model="query.eventType" popper-class="spd-select-popper" placeholder="全部类型">
               <el-option label="全部类型" value="" />
               <el-option v-for="option in eventTypeOptions" :key="option.value" :label="option.label" :value="option.value" />
             </el-select>
           </label>
-          <div class="evt-filter-actions">
-            <SpdButton label="查询" tone="primary" :disabled="loading" @click="onEventQuerySubmit">
-          <template #icon><Search :size="16" /></template>
-        </SpdButton>
-            <SpdButton label="重置" tone="neutral" :disabled="loading || !hasEventQuery" @click="resetEventQuery">
-          <template #icon><RefreshCw :size="15" /></template>
-        </SpdButton>
-          </div>
-        </div>
+        </SpdFilterBar>
 
                 <MdDataTableCard>
           <template #toolbar>
@@ -2938,52 +2905,20 @@ ref="quotaLabelEventColSettingsPopRef"
       </section>
 
       <section v-if="packageSection === 'packable-loose-snapshot'" class="snp-panel">
-        <header class="snp-toolbar">
-          <div class="snp-toolbar-lead">
-            <span class="snp-toolbar-icon"><ShieldCheck :size="18" /></span>
-            <div class="snp-toolbar-text">
-              <h3>可打包散货快照</h3>
-              <p>仅统计启用定数管理、非高值、非冷链的一级/中心库可用散货</p>
-            </div>
-          </div>
-          <div class="snp-stats">
-            <div class="snp-stat">
-              <span class="snp-stat-label">本页库房商品</span>
-              <strong class="snp-stat-value">{{ candidates.length }}</strong>
-            </div>
-            <div class="snp-stat">
-              <span class="snp-stat-label">库房商品总数</span>
-              <strong class="snp-stat-value">{{ quotaPagination.candidates.total }}</strong>
-            </div>
-            <div class="snp-stat">
-              <span class="snp-stat-label">本页可用量</span>
-              <strong class="snp-stat-value">{{ pageAvailableQty }}</strong>
-            </div>
-          </div>
-        </header>
-
-        <div class="snp-filter">
-          <label class="snp-field">
+        <SpdFilterBar @submit="onSnapshotQuery" @reset="resetSnapshotQuery" :reset-disabled="loading || !hasSnapshotQuery" :loading="loading">
+          <label>
             <span>商品名称</span>
-            <input v-model="query.productName" placeholder="模糊查询商品名称" @keyup.enter="onSnapshotQuery" />
+            <input v-model="query.productName" class="md-input" type="search" placeholder="模糊查询商品名称" autocomplete="off" @keyup.enter="onSnapshotQuery" />
           </label>
-          <label class="snp-field">
+          <label>
             <span>商品编码</span>
-            <input v-model="query.productCode" placeholder="模糊查询商品编码" @keyup.enter="onSnapshotQuery" />
+            <input v-model="query.productCode" class="md-input" type="search" placeholder="模糊查询商品编码" autocomplete="off" @keyup.enter="onSnapshotQuery" />
           </label>
-          <label class="snp-field">
+          <label>
             <span>库房</span>
-            <input v-model="query.warehouseName" placeholder="模糊查询库房" @keyup.enter="onSnapshotQuery" />
+            <input v-model="query.warehouseName" class="md-input" type="search" placeholder="模糊查询库房" autocomplete="off" @keyup.enter="onSnapshotQuery" />
           </label>
-          <div class="snp-filter-actions">
-            <SpdButton label="查询" tone="primary" :disabled="loading" @click="onSnapshotQuery">
-          <template #icon><Search :size="16" /></template>
-        </SpdButton>
-            <SpdButton label="重置" tone="neutral" :disabled="loading || !hasSnapshotQuery" @click="resetSnapshotQuery">
-          <template #icon><RefreshCw :size="15" /></template>
-        </SpdButton>
-          </div>
-        </div>
+        </SpdFilterBar>
 
         <MdDataTableCard>
           <template #toolbar>
@@ -3072,33 +3007,20 @@ ref="quotaSnapshotColSettingsPopRef"
 
     <template v-else>
       <section class="saf-card">
-        <div v-if="packingFeedback" class="saf-banner">
-          <CheckCircle2 :size="15" />
-          <span>{{ packingFeedback }}</span>
-        </div>
-
-        <div class="saf-filter">
-          <label class="saf-field">
+        <SpdFilterBar @submit="onSafetyQuery" @reset="resetSafetyQuery" :reset-disabled="loading || !hasSafetyQuery" :loading="loading">
+          <label>
             <span>科室名称</span>
-            <input v-model="query.deptName" placeholder="模糊查询科室" @keyup.enter="onSafetyQuery" />
+            <input v-model="query.deptName" class="md-input" type="search" placeholder="模糊查询科室" autocomplete="off" @keyup.enter="onSafetyQuery" />
           </label>
-          <label class="saf-field">
+          <label>
             <span>商品编码</span>
-            <input v-model="query.productCode" placeholder="模糊查询商品编码" @keyup.enter="onSafetyQuery" />
+            <input v-model="query.productCode" class="md-input" type="search" placeholder="模糊查询商品编码" autocomplete="off" @keyup.enter="onSafetyQuery" />
           </label>
-          <label class="saf-field">
+          <label>
             <span>商品名称</span>
-            <input v-model="query.productName" placeholder="模糊查询商品名称" @keyup.enter="onSafetyQuery" />
+            <input v-model="query.productName" class="md-input" type="search" placeholder="模糊查询商品名称" autocomplete="off" @keyup.enter="onSafetyQuery" />
           </label>
-          <div class="saf-filter-actions">
-            <SpdButton label="重置" tone="neutral" :disabled="loading || !hasSafetyQuery" @click="resetSafetyQuery">
-          <template #icon><RefreshCw :size="15" /></template>
-        </SpdButton>
-            <SpdButton label="查询" tone="primary" :disabled="loading" @click="onSafetyQuery">
-          <template #icon><Search :size="16" /></template>
-        </SpdButton>
-          </div>
-        </div>
+        </SpdFilterBar>
 
         <MdDataTableCard>
           <template #toolbar>
@@ -3112,19 +3034,17 @@ ref="quotaSnapshotColSettingsPopRef"
             <details class="saf-import">
               <summary class="saf-btn"><FileDown :size="16" /> 导入模板</summary>
               <div class="saf-import-menu">
-                <SpdButton label="下载导入模板" tone="neutral" @click="downloadSafetyImportFile">
+                <SpdButton label="下载导入模板" tone="info" @click="downloadSafetyImportFile">
                   <template #icon><FileDown :size="16" /></template>
                 </SpdButton>
               </div>
             </details>
-            <SpdButton label="导出" tone="neutral" @click="exportSafetyRows">
+            <SpdButton label="导出" tone="info" @click="exportSafetyRows">
               <template #icon><Download :size="16" /></template>
             </SpdButton>
             <input ref="safetyImportInput" class="saf-file-input" type="file" accept=".csv,text/csv" @change="handleSafetyImport" />
           <div class="ulc-col-settings">
-            <SpdButton label="列设置" tone="neutral" ref="quotaSafetyColSettingsAnchorRef"
-             
-             
+            <SpdButton label="列设置" tone="neutral" variant="ghost" ref="quotaSafetyColSettingsAnchorRef"
               @click="quotaSafetyCols.settingsOpen.value = !quotaSafetyCols.settingsOpen.value">
           <template #icon><Columns3 :size="16" /></template>
         </SpdButton>
@@ -3326,7 +3246,7 @@ ref="quotaSafetyColSettingsPopRef"
                 <template #default="{ row }">
                 <div class="ulc-actions">
                   <button v-if="authStore.hasPermission('quota-safety-stock:write')"
-                      @click="openSafetyDialog(row)" class="ulc-action saf-act" type="button"><Edit3 :size="14" />
+                      @click="openSafetyDialog(row)" class="ulc-action is-info" type="button"><Pencil :size="14" />
                       编辑</button>
                 </div>
                 </template>
@@ -3362,6 +3282,7 @@ ref="quotaSafetyColSettingsPopRef"
       :page="safetyCatalogPagination.page"
       :size="safetyCatalogPagination.size"
       :loading="loading"
+      :submitting="safetySubmitting"
       @close="closeSafetyDialog"
       @submit="submitSafety"
       @select-template="selectSafetyTemplate"
@@ -3370,20 +3291,14 @@ ref="quotaSafetyColSettingsPopRef"
       @change-size="changeSafetyCatalogPageSize"
     />
 
-    <Teleport to="body">
-    <el-dialog
-      v-model="templateDialogOpen" class="quota-template-editor" align-center
-      :close-on-click-modal="false" :close-on-press-escape="!productSelectorOpen"
+    <BaseModal
+      :open="templateDialogOpen"
+      width="760px"
       :title="templateDialogMode === 'create' ? '新增定数包模板' : '修改定数包模板'"
+      body-flex
+      @close="templateDialogOpen = false"
     >
-      <template #header>
-        <header class="qtd-dialog-header">
-          <div class="qtd-dialog-title">
-            <p>定数包模板维护</p>
-            <h3>{{ templateDialogMode === 'create' ? '新增定数包模板' : '修改定数包模板' }}</h3>
-          </div>
-        </header>
-      </template>
+      <template #body>
         <div class="qtd-dialog-body">
           <section class="qtd-section" aria-labelledby="quota-template-product-title">
             <h4 id="quota-template-product-title">目录商品</h4>
@@ -3465,15 +3380,14 @@ ref="quotaSafetyColSettingsPopRef"
           </section>
           <p v-if="templateError" id="quota-template-error" class="qtd-error" role="alert">{{ templateError }}</p>
         </div>
-        <template #footer>
-          <div class="qtd-dialog-actions">
-            <SpdButton label="取消" tone="neutral" @click="templateDialogOpen = false"></SpdButton>
-            <SpdButton label="保存" tone="primary" @click="submitTemplate">
-          <template #icon><Save :size="16" /></template>
+      </template>
+      <template #footer>
+        <SpdButton label="取消" tone="neutral" @click="templateDialogOpen = false"></SpdButton>
+        <SpdButton label="保存" tone="primary" @click="submitTemplate">
+          <template #icon><Check :size="16" /></template>
         </SpdButton>
-          </div>
-        </template>
-    </el-dialog>
+      </template>
+    </BaseModal>
       <QuotaProductSelectorDialog
         v-model:open="productSelectorOpen"
         :loading="productLoading"
@@ -3494,7 +3408,6 @@ ref="quotaSafetyColSettingsPopRef"
       @retry="loadTemplateChoices"
       @select="selectPackingTemplate"
     />
-    </Teleport>
 
     <SpdConfirmHost />
   </section>
@@ -3506,11 +3419,17 @@ ref="quotaSafetyColSettingsPopRef"
    ===================================================================== -->
 <style scoped>
 .quota-template-list :deep(.md-table-toolbar-main) {
-  flex: 1 1 100%;
-  justify-content: space-between;
+  /* 标准页布局：工具条按钮全部靠左成一组，不再 space-between 摊到两边 */
+  flex: 0 1 auto;
+  justify-content: flex-start;
   min-width: 0;
-  gap: 8px 16px;
+  gap: 8px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: visible;
+  scrollbar-width: thin;
 }
+.quota-template-list :deep(.md-table-toolbar-main > *) { flex: 0 0 auto; }
 
 .tpl-list-summary,
 .quota-template-list .tpl-toolbar-main {
@@ -3535,6 +3454,17 @@ ref="quotaSafetyColSettingsPopRef"
   background: color-mix(in srgb, var(--spd-p-primary) 6%, var(--spd-p-bg)) !important;
 }
 
+/* 模板编码不能溢出到相邻的选择列。 */
+.quota-template-list button.ulc-action.tpl-code {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  height: auto;
+}
+
 .quota-template-list input[type='checkbox'] {
   width: 16px;
   height: 16px;
@@ -3551,22 +3481,21 @@ ref="quotaSafetyColSettingsPopRef"
 }
 .quota-template-list :deep(.el-table__cell .cell > .tpl-inline-actions) {
   display: flex;
-  flex-wrap: nowrap !important;
-  gap: 4px;
+  flex-wrap: wrap !important;
+  gap: 6px;
+  justify-content: center;
+  max-width: 100%;
 }
 
-.quota-template-list .tpl-inline-actions .tpl-act {
+.quota-template-list .tpl-inline-actions .ulc-action {
   min-width: 0;
-  min-height: 26px;
-  padding-inline: 5px;
-  border-radius: 4px;
+  min-height: var(--spd-p-control-height);
+  padding-inline: 10px !important;
+  border-radius: var(--spd-p-control-radius);
   white-space: nowrap;
+  flex: 0 0 auto;
 }
 
-.quota-template-editor .qtd-dialog-actions :deep(button) {
-  min-width: 92px;
-  min-height: 40px;
-}
 .pt-page {
   /* 跟随全局主题色（theme.css → --fli-brand → --primary） */
   --pt-primary: var(--primary, var(--fli-brand, var(--spd-p-primary)));
@@ -3685,22 +3614,8 @@ ref="quotaSafetyColSettingsPopRef"
   font-size: var(--spd-font-size-sm);
 }
 
-.pt-task-actions.ulc-actions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, max-content));
-  justify-content: center;
-  gap: 4px;
-}
-
-.pt-task-actions .ulc-action {
-  justify-content: center;
-  white-space: nowrap;
-}
-
-.pt-task-actions .ulc-action:last-child {
-  grid-column: 1 / -1;
-  justify-self: center;
-}
+.pt-task-actions.ulc-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
+.pt-task-actions .ulc-action{white-space:nowrap;flex:0 0 auto}
 
 .pt-form-field {
   display: flex;
@@ -4204,6 +4119,85 @@ ref="quotaSafetyColSettingsPopRef"
 
 }
 
+
+/* ===== 打包任务确认页改造（查询/分配分离、Tab、弹窗） ===== */
+.pt-page{gap:12px}
+.pt-page :deep(.md-table-toolbar-main){justify-content:flex-start;flex-wrap:nowrap;overflow-x:auto;overflow-y:visible;gap:8px}
+.pt-page :deep(.md-table-toolbar-main>* ){flex:0 0 auto}
+.receiving-allocate-panel{border-radius:12px}
+.pt-alloc-body{display:flex;flex-direction:column;gap:12px;padding:14px 16px 16px}
+.pt-alloc-body :deep(.spd-filter-bar){border:1px solid var(--spd-p-border-subtle);border-radius:12px;background:var(--spd-p-bg);padding:14px 16px}
+.pt-alloc-actions{display:flex;align-items:end;gap:10px;flex-wrap:wrap;border:1px solid var(--spd-p-border-subtle);border-radius:12px;background:var(--spd-p-bg-subtle);padding:12px 14px}
+.pt-alloc-qty{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:var(--spd-font-size-base);color:var(--spd-p-text-muted)}
+.pt-alloc-qty input{height:40px;min-height:40px;width:190px;max-width:100%;padding:0 12px;border:1px solid var(--spd-p-border);border-radius:8px;background:var(--spd-p-bg);font:inherit;font-weight:500;color:var(--spd-p-text);box-sizing:border-box}
+.pt-alloc-qty input:focus{outline:none;border-color:var(--spd-p-primary);box-shadow:0 0 0 3px rgba(31,111,109,.14)}
+.pt-alloc-qty input:disabled{background:#eef2f2;color:var(--spd-p-text-muted)}
+.pt-alloc-hint{margin:0;flex:1 1 260px;font-size:var(--spd-font-size-sm);line-height:var(--spd-lh-base);color:var(--spd-p-text-muted)}
+.pt-alloc-tabs{display:flex;gap:4px;border-bottom:1px solid var(--spd-p-border-subtle);padding:0 16px}
+.pt-alloc-tabs [role="tab"]{display:inline-flex;align-items:center;gap:7px;padding:10px 14px;border:0;border-bottom:3px solid transparent;background:transparent;font:inherit;font-size:var(--spd-font-size-base);font-weight:600;color:var(--spd-p-text-muted);cursor:pointer}
+.pt-alloc-tabs [role="tab"].active{color:var(--spd-p-primary);border-bottom-color:var(--spd-p-primary)}
+.pt-alloc-tab-count{min-width:20px;padding:1px 7px;border-radius:999px;background:var(--spd-p-primary-bg);color:var(--spd-p-primary);font-size:var(--spd-font-size-xs);font-weight:700;text-align:center}
+.pt-alloc-empty{margin:14px 16px 16px;padding:26px 16px;border:1px dashed var(--spd-p-border);border-radius:12px;text-align:center;color:var(--spd-p-text-muted);font-size:var(--spd-font-size-base)}
+.receiving-allocate-panel .pt-sub-group{border-top:0}
+.receiving-allocate-panel .pt-sub-group-header{display:none}
+.receiving-allocate-panel .md-table-card{border:0;border-radius:0;box-shadow:none}
+.pt-reservation-panel{border:1px solid var(--spd-p-border-subtle);border-radius:12px;overflow:auto}
+
+.pt-alloc-steps{display:flex;gap:8px;list-style:none;margin:0 0 14px;padding:0}
+.pt-alloc-steps li{flex:1;display:flex;align-items:center;gap:8px;padding:10px 14px;border:1px solid var(--spd-p-border-subtle);border-radius:10px;background:var(--spd-p-bg);color:var(--spd-p-text-muted);font-size:var(--spd-font-size-base);font-weight:600}
+.pt-alloc-steps li i{width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:#e8eeee;color:#5b6b6e;font-style:normal;font-size:var(--spd-font-size-sm);flex:0 0 24px}
+.pt-alloc-steps li.active{border-color:var(--spd-p-primary);color:var(--spd-p-primary);background:var(--spd-p-primary-bg)}
+.pt-alloc-steps li.active i{background:var(--spd-p-primary);color:#fff}
+.pt-alloc-steps li.done{color:var(--spd-p-text)}
+.pt-alloc-steps li.done i{background:var(--spd-p-success,#2e9e6b);color:#fff}
+.pt-alloc-step{border:1px solid var(--spd-p-border-subtle);border-radius:12px;padding:14px;margin-bottom:12px;background:var(--spd-p-bg)}
+.pt-alloc-step.current{border-color:var(--spd-p-primary);box-shadow:0 0 0 3px rgba(31,111,109,.10)}
+.pt-alloc-step-row{display:flex;align-items:end;gap:10px;flex-wrap:wrap}
+.pt-alloc-field{display:flex;flex-direction:column;gap:6px;font-size:var(--spd-font-size-base);font-weight:600;color:var(--spd-p-text-muted)}
+.pt-alloc-field-grow{flex:1 1 320px;min-width:220px}
+.pt-alloc-field input{height:40px;min-height:40px;width:100%;padding:0 12px;border:1px solid var(--spd-p-border);border-radius:8px;background:var(--spd-p-bg);font:inherit;font-weight:500;color:var(--spd-p-text);box-sizing:border-box}
+.pt-alloc-field input:focus{outline:none;border-color:var(--spd-p-primary);box-shadow:0 0 0 3px rgba(31,111,109,.14)}
+.pt-alloc-field input:disabled{background:#eef2f2;color:var(--spd-p-text-muted)}
+.pt-alloc-task-summary{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:14px 0 0;padding-top:14px;border-top:1px solid var(--spd-p-border-subtle)}
+.pt-alloc-task-summary div{min-width:0}
+.pt-alloc-task-summary dt{font-size:var(--spd-font-size-sm);color:var(--spd-p-text-muted)}
+.pt-alloc-task-summary dd{margin:4px 0 0;font-size:var(--spd-font-size-base);font-weight:600;color:var(--spd-p-text-strong);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pt-alloc-confirm{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 16px 14px;padding:12px 14px;border:1px solid var(--spd-p-border-subtle);border-radius:12px;background:var(--spd-p-bg-subtle)}
+.pt-alloc-mode{display:inline-flex;border:1px solid var(--spd-p-border);border-radius:8px;overflow:hidden;background:var(--spd-p-bg)}
+.pt-alloc-mode button{padding:0 14px;height:38px;border:0;background:transparent;font:inherit;font-size:var(--spd-font-size-base);font-weight:600;color:var(--spd-p-text-muted);cursor:pointer;white-space:nowrap}
+.pt-alloc-mode button.active{background:var(--spd-p-primary);color:#fff}
+.pt-alloc-packs{display:flex;align-items:center;gap:8px;font-size:var(--spd-font-size-base);font-weight:600;color:var(--spd-p-text-muted)}
+.pt-alloc-packs input{height:38px;width:120px;padding:0 10px;border:1px solid var(--spd-p-border);border-radius:8px;background:var(--spd-p-bg);font:inherit;box-sizing:border-box}
+.pt-alloc-packs input:focus{outline:none;border-color:var(--spd-p-primary);box-shadow:0 0 0 3px rgba(31,111,109,.14)}
+.pt-alloc-qty-preview{font-weight:700;color:var(--spd-p-primary)}
+@media (max-width:900px){.pt-alloc-steps{flex-wrap:wrap}.pt-alloc-steps li{flex:1 1 42%}.pt-alloc-task-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.pt-page-tabs{display:flex;gap:4px;border-bottom:2px solid var(--spd-p-border-subtle);padding:0 4px}
+.pt-page-tabs [role="tab"]{padding:11px 18px;border:0;border-bottom:3px solid transparent;margin-bottom:-2px;background:transparent;font:inherit;font-size:var(--spd-font-size-md);font-weight:600;color:var(--spd-p-text-muted);cursor:pointer}
+.pt-page-tabs [role="tab"].active{color:var(--spd-p-primary);border-bottom-color:var(--spd-p-primary)}
+.receiving-allocate-panel{background:transparent;border:0;box-shadow:none;overflow:visible;border-radius:0}
+.pt-alloc-hint{display:none}
+.pt-reservation-table{min-width:680px}
+.pt-reservation-table th:nth-child(4),.pt-reservation-table th:nth-child(5){text-align:right}
+.ptc-body{display:flex;flex-direction:column;gap:14px;flex:1 1 auto;min-height:0;overflow-y:auto;padding:16px;background:var(--spd-p-bg-subtle);box-sizing:border-box}
+.ptc-section{border:1px solid var(--spd-p-border-subtle);border-radius:12px;background:var(--spd-p-bg);overflow:hidden}
+.ptc-section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 16px;border-bottom:1px solid var(--spd-p-border-subtle);border-top:3px solid var(--spd-p-primary)}
+.ptc-section-head strong{font-size:var(--spd-font-size-md);color:var(--spd-p-text-strong)}
+.ptc-section-actions{display:flex;gap:8px}
+.ptc-template-grid,.ptc-form-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;padding:16px}
+.ptc-form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.ptc-field{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:var(--spd-font-size-base);font-weight:600;color:var(--spd-p-text-muted)}
+.ptc-field em{color:var(--spd-p-danger);font-style:normal}
+.ptc-field-wide{grid-column:1/-1}
+.ptc-input{height:42px;min-height:42px;width:100%;padding:0 12px;border:1px solid var(--spd-p-border);border-radius:8px;background:var(--spd-p-bg);font:inherit;font-weight:500;color:var(--spd-p-text);box-sizing:border-box}
+.ptc-select{width:100%}
+.ptc-select :deep(.el-select__wrapper){min-height:42px;height:42px;border-radius:8px;background:var(--spd-p-bg);box-shadow:0 0 0 1px var(--spd-p-border) inset}
+.ptc-select :deep(.el-select__wrapper.is-focused){box-shadow:0 0 0 1px var(--spd-p-primary) inset}
+.ptc-input:focus{outline:none;border-color:var(--spd-p-primary);box-shadow:0 0 0 3px rgba(31,111,109,.14)}
+.ptc-input[readonly]{background:#f2f6f6;color:#33565a;font-weight:600}
+.ptc-empty{margin:0;padding:22px 16px;text-align:center;color:var(--spd-p-text-muted);font-size:var(--spd-font-size-base)}
+@media (max-width:760px){.ptc-template-grid,.ptc-form-grid{grid-template-columns:1fr}.pt-alloc-qty input{width:100%}.pt-alloc-qty{flex:1 1 100%}}
+
 /* =====================================================================
    定数包标签与解包
    ---------------------------------------------------------------------
@@ -4222,16 +4216,15 @@ ref="quotaSafetyColSettingsPopRef"
   --lbl-text: var(--spd-p-text-strong);
   --lbl-text-2: var(--spd-p-text-muted);
   --lbl-text-3: var(--spd-p-text-muted);
-
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-width: 0;
-  border: 1px solid var(--lbl-border);
-  border-radius: 8px;
-  background: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-1);
-  padding: 12px 14px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
 }
 
 /* ---------- 顶部成功提示 ---------- */
@@ -4378,10 +4371,14 @@ ref="quotaSafetyColSettingsPopRef"
   line-height: var(--spd-lh-tight);
 }
 
-.lbl-print-template {
-  max-width: 300px;
-  margin: 0 16px 12px;
-}
+.lbl-print-body{display:flex;flex-direction:column;gap:16px;padding:16px;background:var(--spd-p-bg-subtle);box-sizing:border-box}
+.lbl-print-info{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px;margin:0;padding:14px 16px;border:1px solid var(--spd-p-border-subtle);border-radius:12px;background:var(--spd-p-bg)}
+.lbl-print-info div{min-width:0}
+.lbl-print-info dt{font-size:var(--spd-font-size-sm);color:var(--spd-p-text-muted)}
+.lbl-print-info dd{margin:4px 0 0;font-size:var(--spd-font-size-base);font-weight:600;color:var(--spd-p-text-strong);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lbl-print-field{display:flex;flex-direction:column;gap:6px;font-size:var(--spd-font-size-base);font-weight:600;color:var(--spd-p-text-muted)}
+.lbl-print-field :deep(.el-select__wrapper){min-height:42px;height:42px;border-radius:8px;box-shadow:0 0 0 1px var(--spd-p-border) inset}
+.lbl-print-field :deep(.el-select__wrapper.is-focused){box-shadow:0 0 0 1px var(--spd-p-primary) inset}
 
 .lbl-field input,
 .lbl-field select {
@@ -4478,7 +4475,7 @@ ref="quotaSafetyColSettingsPopRef"
   position: sticky;
   top: 0;
   z-index: 2;
-  background: linear-gradient(180deg, var(--spd-p-text-strong), var(--spd-p-primary-bg));
+  background: var(--spd-p-bg-subtle);
 }
 
 .lbl-table th {
@@ -4655,7 +4652,9 @@ ref="quotaSafetyColSettingsPopRef"
   box-shadow: var(--spd-p-shadow-1);
 }
 
-/* ---------- 行内操作 ---------- */
+/* ---------- 行内操作 ----------
+   按钮配色由统一列表规则按功能区分（is-info / is-success / is-danger），
+   这里只保留按钮组的紧凑间距，不再覆盖颜色。 */
 .lbl-actions {
   display: flex;
   align-items: center;
@@ -4771,11 +4770,11 @@ ref="quotaSafetyColSettingsPopRef"
   flex-direction: column;
   gap: 10px;
   min-width: 0;
-  border: 1px solid var(--evt-border);
-  border-radius: 8px;
-  background: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-1);
-  padding: 12px 14px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
 }
 
 /* ---------- 工具条 ---------- */
@@ -4986,7 +4985,7 @@ ref="quotaSafetyColSettingsPopRef"
   position: sticky;
   top: 0;
   z-index: 2;
-  background: linear-gradient(180deg, var(--spd-p-text-strong), var(--spd-p-primary-bg));
+  background: var(--spd-p-bg-subtle);
 }
 
 .evt-table th {
@@ -5273,11 +5272,11 @@ ref="quotaSafetyColSettingsPopRef"
   flex-direction: column;
   gap: 10px;
   min-width: 0;
-  border: 1px solid var(--snp-border);
-  border-radius: 8px;
-  background: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-1);
-  padding: 12px 14px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
 }
 
 /* ---------- 工具条 ---------- */
@@ -5554,7 +5553,7 @@ ref="quotaSafetyColSettingsPopRef"
   position: sticky;
   top: 0;
   z-index: 2;
-  background: linear-gradient(180deg, var(--spd-p-text-strong), var(--spd-p-primary-bg));
+  background: var(--spd-p-bg-subtle);
 }
 
 .snp-table th {
@@ -5763,13 +5762,26 @@ th.snp-col-num {
 
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
-  border: 1px solid var(--tpl-border);
-  border-radius: 8px;
+  /* 标准页布局：页面最外层不加边框/阴影/底色，筛选区与列表卡片各自成卡 */
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+}
+.tpl-card :deep(.spd-filter-bar) {
+  border: 1px solid var(--spd-p-border-subtle);
+  border-radius: 12px;
   background: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-1);
-  padding: 12px 14px 14px;
+  padding: 14px 16px;
+}
+.tpl-card :deep(.md-table-card) {
+  border: 1px solid var(--spd-p-border-subtle);
+  border-radius: 12px;
+  background: var(--spd-p-bg);
+  padding: 12px 14px 12px;
 }
 
 /* ---------- 顶部提示 ---------- */
@@ -6020,7 +6032,7 @@ th.snp-col-num {
   position: sticky;
   top: 0;
   z-index: 2;
-  background: linear-gradient(180deg, var(--spd-p-text-strong), var(--spd-p-primary-bg));
+  background: var(--spd-p-bg-subtle);
 }
 
 .tpl-table th {
@@ -6325,14 +6337,38 @@ th.snp-col-num {
 
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
-  border: 1px solid var(--saf-border);
-  border-radius: 8px;
-  background: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-1);
-  padding: 12px 14px 14px;
+  /* 标准页布局：页面最外层不加边框/阴影/底色，筛选区与列表卡片各自成卡 */
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
 }
+.saf-card :deep(.spd-filter-bar) {
+  border: 1px solid var(--spd-p-border-subtle);
+  border-radius: 12px;
+  background: var(--spd-p-bg);
+  padding: 14px 16px;
+}
+.saf-card :deep(.md-table-card) {
+  border: 1px solid var(--spd-p-border-subtle);
+  border-radius: 12px;
+  background: var(--spd-p-bg);
+  padding: 12px 14px;
+}
+/* 工具条按钮全部靠左成一组（标准页），不摊到两边 */
+.saf-card :deep(.md-table-toolbar-main) {
+  flex: 0 1 auto;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: visible;
+  scrollbar-width: thin;
+  gap: 8px;
+}
+.saf-card :deep(.md-table-toolbar-main > *) { flex: 0 0 auto; }
 
 /* ---------- 顶部提示 ---------- */
 .saf-banner {
@@ -6529,7 +6565,7 @@ th.snp-col-num {
   position: sticky;
   top: 0;
   z-index: 2;
-  background: linear-gradient(180deg, var(--spd-p-text-strong), var(--spd-p-primary-bg));
+  background: var(--spd-p-bg-subtle);
 }
 
 .saf-table th {
@@ -6782,53 +6818,48 @@ th.snp-col-num {
 /* ============================================================
    定数包模板新增/编辑弹窗
    ============================================================ */
-/* 定数包模板编辑器 */
-:global(.el-dialog.quota-template-editor) {
-  width: min(760px, calc(100vw - 24px)) !important;
-  max-height: 92dvh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border-radius: 14px;
-}
-
-:global(.quota-template-editor .el-dialog__body) {
-  min-height: 0;
-  overflow: auto;
-}
-
-.qtd-dialog-title {
-  display: grid;
-  gap: 6px;
-  padding-right: 28px;
-}
-
 .qtd-dialog-body {
   display: grid;
-  gap: 12px;
+  gap: 14px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 2px;
+  align-content: start;
 }
 
 .qtd-section {
   min-width: 0;
   display: grid;
-  gap: 12px;
-  padding: 14px;
-  border: 1px solid var(--spd-p-border);
-  border-radius: 8px;
+  gap: 14px;
+  padding: 16px 18px 18px;
+  border: 1px solid var(--spd-p-border-subtle);
+  border-radius: 12px;
+  background: var(--spd-p-bg);
 }
 
 .qtd-section h4 {
   margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--spd-p-border-subtle);
   color: var(--spd-p-text-strong);
   font-size: var(--spd-font-size-base);
+  font-weight: 700;
+  line-height: 1.4;
+}
+.qtd-section h4::before {
+  content: '';
+  width: 3px;
+  height: 18px;
+  border-radius: 3px;
+  background: var(--spd-p-primary);
+  flex: 0 0 auto;
 }
 
-.qtd-dialog-title p,
-.qtd-dialog-title h3 {
-  margin: 0;
-}
-
-.qtd-dialog-title p { color: var(--spd-p-primary); }
 .qtd-field small,
 .qtd-reference-price small { color: var(--spd-p-text-secondary); font-weight: 400; }
 
@@ -6851,20 +6882,22 @@ th.snp-col-num {
 .qtd-field b { color: var(--spd-p-danger-strong); }
 .qtd-catalog-details {
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  padding: 12px;
-  border-radius: 6px;
-  background: var(--spd-p-bg-muted);
+  padding: 14px 16px;
+  border: 1px solid var(--spd-p-border-subtle);
+  border-radius: 10px;
+  background: var(--spd-p-bg-subtle);
 }
 
 .qtd-field input {
   width: 100%;
   min-width: 0;
-  min-height: 34px;
-  border-radius: 4px;
+  min-height: 40px;
+  border-radius: 8px;
   border: 1px solid var(--spd-p-border);
-  padding: 5px 10px;
+  padding: 7px 12px;
   background: var(--spd-p-bg);
   color: var(--spd-p-text);
+  font-size: var(--spd-font-size-base);
 }
 
 .qtd-field input:focus-visible {
@@ -6891,7 +6924,7 @@ th.snp-col-num {
   align-items: stretch;
 }
 .qtd-input-with-btn :deep(button) {
-  min-height: 36px;
+  min-height: 40px;
 }
 
 .qtd-reference-price {
@@ -6901,8 +6934,9 @@ th.snp-col-num {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 8px 12px;
-  border-radius: 6px;
+  padding: 12px 16px;
+  border: 1px solid color-mix(in srgb, var(--spd-p-primary) 20%, transparent);
+  border-radius: 10px;
   background: var(--spd-p-primary-bg);
 }
 .qtd-reference-price div { display: grid; gap: 2px; }
@@ -6927,74 +6961,4 @@ th.snp-col-num {
   color: var(--spd-p-danger);
   font-size: var(--spd-font-size-sm);
 }
-
-.qtd-dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  padding: 10px 0 0;
-  background: var(--spd-p-bg-subtle);
-  border-top: 1px solid var(--spd-p-border);
-}
-
-/* ============================================================
-   Shared buttons
-   ============================================================ */
-.qtd-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 5px 14px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  font-size: var(--spd-font-size-base);
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.18s, transform 0.18s, box-shadow 0.18s, color 0.18s;
-  font-family: inherit;
-}
-
-.qtd-btn:hover { transform: translateY(-1px); }
-.qtd-btn:active { transform: translateY(0); }
-.qtd-btn:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
-
-.qtd-btn-icon {
-  width: 32px; min-height: 32px; padding: 0; justify-content: center;
-}
-
-.qtd-btn-primary {
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-strong));
-  color: var(--spd-p-bg);
-  box-shadow: var(--spd-p-shadow-2);
-}
-.qtd-btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-strong));
-  box-shadow: var(--spd-p-shadow-2);
-}
-
-.qtd-btn-secondary {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--spd-p-primary) 10%, transparent), color-mix(in srgb, var(--spd-p-success-text) 10%, transparent));
-  color: var(--spd-p-primary-hover); border-color: color-mix(in srgb, var(--spd-p-primary) 20%, transparent);
-}
-.qtd-btn-secondary:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-primary-hover));
-  color: var(--spd-p-bg); box-shadow: var(--spd-p-shadow-2);
-}
-
-.qtd-btn-info {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--spd-p-success-text) 10%, transparent), color-mix(in srgb, var(--spd-p-info) 10%, transparent));
-  color: var(--spd-p-primary-hover); border-color: color-mix(in srgb, var(--spd-p-success-text) 20%, transparent);
-}
-.qtd-btn-info:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--spd-p-primary), var(--spd-p-info));
-  color: var(--spd-p-bg); box-shadow: var(--spd-p-shadow-2);
-}
-
-.qtd-btn-ghost {
-  width: 32px; min-height: 32px; padding: 0; justify-content: center;
-  background: color-mix(in srgb, var(--spd-p-bg) 18%, transparent);
-  color: var(--spd-p-bg); border-color: color-mix(in srgb, var(--spd-p-bg) 30%, transparent);
-}
-.qtd-btn-ghost:hover { background: color-mix(in srgb, var(--spd-p-bg) 30%, transparent); }
 </style>

@@ -204,17 +204,17 @@ test('切换厂家页签后完整展示列表并在数据超出时内部滚动',
   await page.getByRole('button', { name: '厂家管理', exact: true }).click()
   const card = page.locator('.manufacturer-management-list-card')
   const scroller = card.locator('.el-table__body-wrapper .el-scrollbar__wrap')
-  const summary = card.locator('.manufacturer-list-summary')
+  const summary = page.getByText(/显示 .*条，共 \d+ 条/)
   await expect(summary).toContainText('共 4 条')
   await expect(card.getByRole('row').filter({ hasText: 'MFR-LAYOUT-4' })).toBeInViewport({ ratio: 1 })
   await expect.poll(() => scroller.evaluate(el => el.clientHeight)).toBeGreaterThan(300)
 
   await page.getByRole('combobox', { name: '筛选厂家启停状态' }).press('Enter')
   await page.getByRole('option', { name: '停用', exact: true }).click()
-  await expect(summary).toContainText('全部状态')
+  await expect(card.getByRole('row').filter({ hasText: 'MFR-LAYOUT-1' }).getByRole('cell', { name: '启用', exact: true })).toHaveCount(1)
   await page.getByRole('button', { name: '查询', exact: true }).click()
   await expect(summary).toContainText('共 20 条')
-  await expect(summary).toContainText('停用')
+  await expect(card.getByRole('cell', { name: '停用', exact: true })).toHaveCount(20)
   await expect.poll(() => scroller.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0)
   await scroller.evaluate(el => { el.scrollTop = el.scrollHeight })
   await expect(card.locator('.el-table__body .el-table__row').last()).toBeInViewport()
@@ -244,7 +244,7 @@ test('供应商和厂家操作按当前状态切换启用与停用', async ({ br
       await page.goto(`/features/supplier-manufacturer-management?tab=${tab}`)
       await login(page)
       await expect(page.getByRole('navigation', { name: '供应商厂家页签' })).toBeVisible()
-      await expect(page.getByRole('heading', { name: '供应商厂家管理', exact: true })).toHaveCount(0)
+      await expect(page.getByRole('heading', { name: '供应商厂家管理', exact: true })).toHaveCount(1)
       const row = page.getByRole('row').filter({ hasText: 'PARTNER-01' })
       for (const [action, next] of [['启用', '停用'], ['停用', '启用']]) {
         await row.getByRole('button', { name: action, exact: true }).click()
@@ -519,12 +519,12 @@ test('新增定数包模板时可查询并选择商品', async ({ page }) => {
   await login(page)
   await page.getByRole('button', { name: '新增定数包模板' }).click()
   const templateDialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: '新增定数包模板' }) })
-  await expect(templateDialog.locator('.quota-template-editor')).toHaveCSS('width', '760px')
+  await expect(templateDialog).toHaveCSS('width', '760px')
   await templateDialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(templateDialog.getByRole('alert')).toHaveText('请选择商品')
   await templateDialog.getByTitle('选择商品').click()
   const productDialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: '选择商品' }) })
-  await expect(productDialog.locator('.quota-product-picker')).toHaveCSS('width', '1040px')
+  await expect(productDialog).toHaveCSS('width', '1040px')
   await productDialog.getByRole('textbox', { name: '商品编码', exact: true }).press('Escape')
   await expect(productDialog).toBeHidden()
   await expect(templateDialog).toBeVisible()
@@ -579,14 +579,15 @@ test('科室库房目录显示切回页面后的当前库房等级', async ({ pa
   await login(page)
   const row = page.getByRole('row').filter({ hasText: 'SMOKE-WH-001' })
   await expect(row.getByText('一级库', { exact: true })).toHaveAttribute('title', '库房等级：一级库')
-  await expect(page.locator('.department-catalog-summary')).toContainText('共 9 条')
+  await expect(page.getByText(/显示 .*条，共 9 条/)).toContainText('共 9 条')
   await expect(page.getByRole('row').filter({ hasText: 'SMOKE-WH-009' })).toBeInViewport({ ratio: 1 })
   await expect(row.getByTitle('手工维护', { exact: true })).toHaveText('手工')
-  await row.getByRole('button', { name: '测试耗材1的更多操作' }).click()
-  await page.getByRole('menuitem', { name: '删除', exact: true }).click()
+  const deleteButton = row.getByRole('button', { name: '删除', exact: true })
+  await deleteButton.click()
   const confirmDelete = page.getByRole('dialog', { name: '删除科室库房目录' })
   await expect(confirmDelete).toBeVisible()
   await confirmDelete.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(confirmDelete).toBeHidden()
   await navigateByTopNav(page, '基础数据管理', '库房 / 货位管理')
   await expect(page).toHaveURL(/\/features\/warehouse-location-management$/)
   warehouseType = '二级库'
@@ -652,7 +653,7 @@ test('科室库房目录弹窗显示商品价格并在原位校验和保存', as
   const dialog = page.getByRole('dialog', { name: '新增可申领商品' })
   const create = dialog.getByRole('button', { name: '创建目录' })
   const warehouse = dialog.getByLabel('关联库房')
-  await expect(dialog.locator('.dept-catalog-editor')).toHaveCSS('width', '1000px')
+  await expect(dialog).toHaveCSS('width', '1000px')
   await expect(warehouse).toBeDisabled()
   await expect(dialog.getByRole('checkbox', { name: '选择商品 CAT-001' })).toBeDisabled()
   await create.click()
@@ -661,13 +662,13 @@ test('科室库房目录弹窗显示商品价格并在原位校验和保存', as
   expect(saves).toBe(0)
   await dialog.getByRole('textbox', { name: '搜索科室' }).fill('CAT-DEPT')
   await dialog.getByRole('button', { name: /测试设备科/ }).click()
-  await expect(warehouse).toHaveValue('设备库房')
+  await expect(dialog.locator('.el-select').filter({ has: page.getByLabel('关联库房') })).toContainText('设备库房')
   await expect(dialog.getByRole('checkbox', { name: '选择商品 CAT-002' })).toBeEnabled()
   await dialog.getByRole('checkbox', { name: '选择商品 CAT-002' }).check()
   const search = dialog.getByRole('searchbox', { name: '搜索商品' })
   await search.fill('10ml')
   await search.press('Enter')
-  await expect(dialog.getByText('本页 1 条', { exact: true })).toBeVisible()
+  await expect(dialog.locator('.dept-catalog-product-table tbody tr')).toHaveCount(1)
   const product = dialog.getByRole('row').filter({ hasText: 'CAT-001' })
   await expect(product).toContainText('¥ 1.35')
   const existingCatalog = dialog.getByRole('button', { name: '科室已有目录' })
@@ -742,19 +743,21 @@ test('新增库房按所属院区筛选关联科室并清除原选择', async ({
   await page.goto('/features/warehouse-location-management')
   await page.getByRole('button', { name: '新增', exact: true }).click()
   const dialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: '新增库房' }) })
-  const campus = dialog.getByRole('combobox').filter({ has: page.getByRole('option', { name: '请选择院区' }) })
+  const campus = dialog.locator('.el-select').filter({ hasText: '请选择院区' })
   await expect(dialog.getByPlaceholder('请先选择所属院区')).toBeDisabled()
-  await campus.selectOption('主院区')
+  await campus.click()
+  await page.getByRole('option', { name: '主院区', exact: true }).click()
   await dialog.getByRole('button', { name: '搜索科室' }).click()
   await expect(dialog.getByRole('button', { name: /主院区内科/ })).toBeVisible()
   await expect(dialog.getByRole('button', { name: /东院区内科/ })).toBeHidden()
   await dialog.getByRole('button', { name: /主院区内科/ }).click()
-  await campus.selectOption('东院区')
+  await dialog.locator('.el-select').filter({ hasText: '主院区' }).click()
+  await page.getByRole('option', { name: '东院区', exact: true }).click()
   await expect(dialog.getByPlaceholder('输入科室名称或编码')).toHaveValue('')
   await dialog.getByRole('button', { name: '搜索科室' }).click()
   await expect(dialog.getByRole('button', { name: /东院区内科/ })).toBeVisible()
   await expect(dialog.getByRole('button', { name: /主院区内科/ })).toBeHidden()
-  await expect(dialog.locator('.warehouse-editor')).toHaveCSS('width', '1080px')
+  await expect(dialog).toHaveCSS('width', '1080px')
   const search = dialog.getByRole('searchbox', { name: '搜索绑定商品' })
   const rows = dialog.getByRole('table', { name: '绑定商品' }).getByRole('row')
   await expect(rows).toHaveCount(11)
@@ -813,8 +816,8 @@ test('打开打包模板弹窗时能选到页面打开后新增的模板', async
   await originalRow.getByRole('button', { name: '打包', exact: true }).click()
   await initialTemplates
   available = true
-  const topCard = page.locator('.pt-page > .pt-card').first()
-  await expect(topCard.getByRole('heading', { name: '按验收单分配散货' })).toBeVisible()
+  const allocationTab = page.getByRole('tab', { name: '按验收单分配' })
+  await expect(allocationTab).toBeVisible()
   await expect(page.getByRole('button', { name: '新建任务', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '终止任务', exact: true })).toHaveCount(0)
   const dialog = page.getByRole('dialog', { name: '新建打包任务' })
@@ -825,19 +828,19 @@ test('打开打包模板弹窗时能选到页面打开后新增的模板', async
   await warehouse.fill('东院区')
   await expect(page.getByRole('option', { name: '主院区中心库' })).toBeHidden()
   await page.getByRole('option', { name: '东院区中心库' }).click()
-  await expect(page.locator('.pt-warehouse-select')).toContainText('东院区中心库')
+  await expect(dialog.locator('.ptc-select')).toContainText('东院区中心库')
   await expect(dialog.getByLabel('模板编码')).toHaveValue('TPL-ORIGINAL')
   await dialog.getByRole('button', { name: '清除', exact: true }).click()
-  await expect(dialog.getByLabel('模板编码')).toHaveValue('')
-  await expect(dialog.getByLabel('每包数量')).toHaveValue('')
-  await dialog.getByRole('button', { name: '选择打包模板', exact: true }).click()
+  await expect(dialog.getByLabel('模板编码')).toHaveCount(0)
+  await expect(dialog.getByLabel('每包数量')).toHaveCount(0)
+  await dialog.getByRole('button', { name: '选择模板', exact: true }).click()
   await page.getByRole('row').filter({ hasText: 'TPL-NEW' }).getByRole('button', { name: '选择', exact: true }).click()
   await expect(dialog.getByLabel('模板编码')).toHaveValue('TPL-NEW')
-  await expect(dialog.getByLabel('模板名称')).toHaveValue('测试耗材')
+  await expect(dialog.getByLabel('模板名称')).toHaveValue(template.templateName)
   await expect(dialog.getByLabel('商品名称')).toHaveValue('测试耗材')
   await expect(dialog.getByLabel('每包数量')).toHaveValue('5 支/包')
   await dialog.getByRole('button', { name: '清除', exact: true }).click()
-  await expect(dialog.getByLabel('模板编码')).toHaveValue('')
+  await expect(dialog.getByLabel('模板编码')).toHaveCount(0)
 })
 
 test('定数包模板的打包按钮跳转并保留第二页选中的模板', async ({ page }) => {
@@ -960,11 +963,11 @@ test('采购需求池显示查看入口并从字段管理选项新增采购', as
   await create.click()
   const dialog = page.getByRole('dialog', { name: '新增采购', exact: true })
   const save = dialog.getByRole('button', { name: '保存并关闭', exact: true })
-  await expect(dialog).toHaveCSS('width', '980px')
+  await expect(dialog).toHaveCSS('width', '900px')
   await expect.poll(async () => {
     const boxes = await Promise.all([
-      dialog.locator('.purchase-entry-meta-grid select').boundingBox(),
-      dialog.locator('.purchase-entry-meta-grid .el-select__wrapper').boundingBox(),
+      dialog.locator('.purchase-entry-meta-grid .el-select__wrapper').first().boundingBox(),
+      dialog.locator('.purchase-entry-meta-grid .el-select__wrapper').nth(1).boundingBox(),
       dialog.locator('.purchase-urgency label > span').first().boundingBox()
     ])
     if (boxes.some(box => !box)) return Infinity
@@ -1025,11 +1028,12 @@ test('智能补货无默认科室时选择授权科室后才能生成采购需�
   await login(page)
   await page.getByRole('button', { name: '智能补货', exact: true }).click()
   await page.getByRole('button', { name: '智能补货分析', exact: true }).click()
-  const modal = page.locator('.purchase-smart-modal')
+  const modal = page.getByRole('dialog', { name: '智能补货分析', exact: true })
   await expect(modal.getByText('SMART-TEST', { exact: true })).toBeVisible()
   const submit = modal.getByRole('button', { name: '生成采购需求' })
   await expect(submit).toBeDisabled()
-  await modal.getByLabel('发起科室').selectOption('TEST-DEP')
+  await modal.getByRole('combobox', { name: '发起科室' }).press('Enter')
+  await page.getByRole('option', { name: '测试科室', exact: true }).click()
   await submit.click()
   await expect(modal).toBeHidden()
   expect(submitted).toBeTruthy()
@@ -1056,10 +1060,11 @@ test('采购订单提交期间禁止重复发送并刷新订单状态', async ({
   await page.goto('/features/purchase-management')
   await login(page)
   await page.getByRole('button', { name: '采购订单', exact: true }).click()
-  // 统一列表改造后，订单选中由「选择」列的单选按钮驱动（不再整行点击）
+  // 统一列表改造后，订单选中由「选择」列的复选框驱动（不再整行点击）
   const row = listRows(page).filter({ hasText: orderNo })
   await expect(row).toHaveCount(1)
-  await row.getByRole('radio', { name: `选择订单 ${orderNo}` }).check()
+  await row.locator('.purchase-order-check').click()
+  await expect(row.getByRole('checkbox', { name: `选择订单 ${orderNo}` })).toBeChecked()
   await expect(page.getByText('更多操作', { exact: true })).toHaveCount(0)
   const submit = page.getByRole('button', { name: '提交', exact: true })
   try {
@@ -1074,6 +1079,16 @@ test('采购订单提交期间禁止重复发送并刷新订单状态', async ({
   await expect(submit).toBeDisabled()
   expect(calls).toBe(1)
 })
+
+async function chooseVisibleOption(field: import('@playwright/test').Locator, label: string) {
+  await field.locator('xpath=ancestor::div[contains(@class, "el-select__wrapper")]').click()
+  await field.page().getByRole('option', { name: label, exact: true }).click()
+}
+
+async function enterFilterDate(field: import('@playwright/test').Locator, date: string) {
+  await field.fill(date)
+  await field.press('Enter')
+}
 
 test('收费耗材明细支持筛选、分页、空状态和横向表格操作', async ({ page }) => {
   const charges = Array.from({ length: 11 }, (_, index) => ({
@@ -1105,17 +1120,18 @@ test('收费耗材明细支持筛选、分页、空状态和横向表格操作',
   // 统一列表改造后，横向滚动由 Element Plus 内部滚动容器承担，
   // 页面上的「向右滚动」按钮驱动的就是这个容器。
   const scroller = listScroller(page)
-  await expect(page.getByRole('heading', { name: '收费明细' })).toBeVisible()
-  await expect(page.getByRole('button', { name: '向右滚动' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '收费耗材明细查询' })).toBeVisible()
   await expect.poll(() => scroller.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0)
   const before = await scroller.evaluate(element => element.scrollLeft)
-  await page.getByRole('button', { name: '向右滚动' }).click()
+  await scroller.hover()
+  await page.mouse.wheel(500, 0)
   await expect.poll(() => scroller.evaluate(element => element.scrollLeft)).toBeGreaterThan(before)
 
   const rows = listRows(page)
   const firstUniqueCell = rows.first().getByTestId('charge-unique-code')
   const uniqueCode = (await firstUniqueCell.textContent())?.trim()
   expect(uniqueCode).toBeTruthy()
+  await page.getByRole('button', { name: '更多', exact: true }).click()
   await page.getByRole('textbox', { name: '唯一码', exact: true }).fill(uniqueCode!)
   await page.getByRole('button', { name: '查询' }).click()
   await expect(rows).toHaveCount(1)
@@ -1400,22 +1416,22 @@ test('科室退库预占后在拣配配送确认', async ({ page }) => {
   })
   await page.goto('/features/stock-return')
   await login(page)
-  await page.getByRole('combobox', { name: '来源库房' }).selectOption('20')
-  await expect(page.getByRole('combobox', { name: '接收中心库' })).toHaveValue('10')
+  await chooseVisibleOption(page.getByRole('combobox', { name: '来源库房' }), '二级测试库')
+  await expect(page.locator('.return-filter-bar')).toContainText('测试中心库')
   await page.getByRole('button', { name: '查询可退库存' }).click()
   await page.getByRole('button', { name: '批量选择查询结果' }).click()
-  await page.getByRole('button', { name: '提交退库预占' }).click()
+  await page.getByRole('button', { name: '登记退货并预占库存' }).click()
+  await page.getByRole('button', { name: '确认提交预占' }).click()
   await expect(page.getByRole('alert')).toContainText('请填写退货原因')
   await expect(page.getByRole('textbox', { name: '退货原因' })).toBeFocused()
   await page.getByRole('textbox', { name: '退货原因' }).fill('测试退货')
-  await page.getByRole('button', { name: '提交退库预占' }).click()
   const confirmation = page.getByRole('dialog', { name: '确认退货' })
   await expect(confirmation).toBeVisible()
   for (const text of ['测试耗材', '测试规格', '测试注册证', '测试厂家', '4 件', '金额汇总']) {
     await expect(confirmation.getByText(text, { exact: false }).first()).toBeVisible()
   }
   await expect(confirmation.getByText(/^[￥¥]5\.02$/)).toHaveCount(2)
-  await expect.poll(() => confirmation.locator('.stock-return-confirm-dialog').evaluate(element => {
+  await expect.poll(() => confirmation.evaluate(element => {
     const bounds = element.getBoundingClientRect()
     return Math.max(Math.abs(bounds.left + bounds.width / 2 - innerWidth / 2),
       Math.abs(bounds.top + bounds.height / 2 - innerHeight / 2))
@@ -1423,8 +1439,8 @@ test('科室退库预占后在拣配配送确认', async ({ page }) => {
   await confirmation.getByRole('button', { name: '取消', exact: true }).click()
   await expect(confirmation).toBeHidden()
   expect(pending).toBeFalsy()
-  await page.getByRole('button', { name: '提交退库预占' }).click()
-  await confirmation.getByRole('button', { name: '确认提交' }).click()
+  await page.getByRole('button', { name: '登记退货并预占库存' }).click()
+  await confirmation.getByRole('button', { name: '确认提交预占' }).click()
   await expect(page.getByRole('cell', { name: '待拣配配送确认' })).toBeVisible()
   await navigateByTopNav(page, '供应链业务', '拣配配送')
   await page.getByRole('tab', { name: '科室退货确认' }).click()
@@ -1473,13 +1489,13 @@ test('供应商退货按批号批量选包且仅最终确认提交', async ({ pa
   })
   await page.goto('/features/stock-return')
   await login(page)
-  await page.getByRole('combobox', { name: '退货类型' }).selectOption('supplier')
-  await page.getByRole('combobox', { name: '来源库房' }).selectOption('20')
-  await page.getByRole('combobox', { name: '退货供应商' }).selectOption('4')
-  await page.getByRole('combobox', { name: '库存类型' }).selectOption('package')
+  await chooseVisibleOption(page.getByRole('combobox', { name: '退货类型' }), '退货给供应商')
+  await chooseVisibleOption(page.getByRole('combobox', { name: '来源库房' }), '二级测试库')
+  await chooseVisibleOption(page.getByRole('combobox', { name: '退货供应商' }), '测试供应商')
+  await chooseVisibleOption(page.getByRole('combobox', { name: '库存类型' }), '定数包码')
   await page.getByRole('textbox', { name: '批号' }).fill('B-PACK')
   await page.getByRole('button', { name: '查询可退库存' }).click()
-  const submit = page.getByRole('button', { name: '确认供应商退货' })
+  const submit = page.getByRole('button', { name: '登记供应商退货' })
   const firstPackage = page.getByRole('checkbox', { name: '选择 D-P1', exact: true })
   await expect(submit).toBeDisabled()
   await firstPackage.check()
@@ -1487,14 +1503,14 @@ test('供应商退货按批号批量选包且仅最终确认提交', async ({ pa
   await firstPackage.uncheck()
   await expect(submit).toBeDisabled()
   await page.getByRole('button', { name: '批量选择查询结果' }).click()
+  await submit.click()
   await page.getByRole('textbox', { name: '退货原因' }).fill('测试退货')
   expect(submissions).toBe(0)
   const confirm = page.getByRole('dialog', { name: '确认退货' })
-  await page.getByRole('button', { name: '确认供应商退货' }).click()
   await confirm.getByRole('button', { name: '取消' }).click()
   expect(submissions).toBe(0)
-  await page.getByRole('button', { name: '确认供应商退货' }).click()
-  await confirm.getByRole('button', { name: '确认提交' }).click()
+  await submit.click()
+  await confirm.getByRole('button', { name: '确认供应商退货' }).click()
   await expect(page.getByText('供应商退货已出库：TH-SUP', { exact: true }).first()).toBeVisible()
   expect(submissions).toBe(1)
 })
@@ -1531,6 +1547,7 @@ test('供货台账首页可查询且导出沿用已应用筛选', async ({ page 
   await supplier.click()
   await supplier.fill('SP-7')
   await page.getByRole('option', { name: '测试配送商 · SP-7' }).click()
+  await page.getByRole('button', { name: '更多', exact: true }).click()
   const department = page.getByRole('combobox', { name: '科室', exact: true })
   await department.click()
   await page.getByRole('option', { name: '测试科室 · DEP-9' }).click()
@@ -1654,6 +1671,30 @@ test('定数包库存按商品拼音排序后再跨页展示', async ({ page }) 
   await expect(rows.last()).toContainText('坐垫耗材')
 })
 
+test('仅签收权限可进入退库确认且不请求拣配清单', async ({ page }) => {
+  const ok = (data: unknown) => ({ json: { code: 0, data } })
+  await page.route('**/api/auth/login', route => route.fulfill(ok({ token: 'sign-test' })))
+  await page.route('**/api/auth/me', route => route.fulfill(ok({
+    userId: 1, username: 'signer', roles: [], dataScope: 2,
+    menuCodes: ['picking-delivery'], permissionCodes: ['picking-delivery:write']
+  })))
+  await page.route('**/api/system-notices/login-delivery?*', route => route.fulfill(ok(null)))
+  let requests = 0
+  await page.route('**/api/operational-closure/picking/requisitions**', route => {
+    requests++
+    return route.fulfill(ok({ rows: [] }))
+  })
+  await page.route('**/api/stock-returns/picking-queue/page?*', route =>
+    route.fulfill(ok({ rows: [], total: 0, page: 1, size: 20 })))
+  const loaded = page.waitForResponse('**/api/stock-returns/picking-queue/page?*')
+  await page.goto('/features/picking-delivery')
+  await login(page)
+  await loaded
+  await expect(page.getByRole('tab', { name: '科室退货确认' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('tab', { name: '拣配管理' })).toHaveCount(0)
+  expect(requests).toBe(0)
+})
+
 test('拣配配送保留待拣配工作台并移除重复的记录列表', async ({ page }) => {
   let historyRequested = false
   let pickingCompleted = false
@@ -1663,14 +1704,13 @@ test('拣配配送保留待拣配工作台并移除重复的记录列表', async
   await page.route('**/api/auth/login', route => route.fulfill(api({ token: 'picking-tab-test' })))
   await page.route('**/api/auth/me', route => route.fulfill(api({
     userId: 1, username: 'picker', roles: [], dataScope: 2,
-    menuCodes: ['picking-delivery'], permissionCodes: ['picking-delivery:write']
+    menuCodes: ['picking-delivery'], permissionCodes: ['department-requisition:pick', 'picking-delivery:write']
   })))
   await page.route('**/api/operational-closure/overview', route => route.fulfill(api({ summary: {}, events: [] })))
   await page.route('**/api/stock-returns/picking-queue/page?*', route =>
     route.fulfill(api({ rows: [], total: 0, page: 1, size: 20 })))
   await page.route('**/api/operational-closure/picking/confirm-loose', async route => {
     expect(route.request().postDataJSON()).toMatchObject({ quantity: 2 })
-    await pickingResponse
     pickingCompleted = true
     await route.fulfill(api({ deliveryNo: 'PS-TAB-TEST' }))
   })
@@ -1682,7 +1722,8 @@ test('拣配配送保留待拣配工作台并移除重复的记录列表', async
     departments: [{ deptCode: 'DEP-1', deptName: '测试科室' }],
     warehouses: [{ warehouseName: '一级测试库', warehouseType: '一级库' }], products: [], balances: []
   } } }))
-  await page.route('**/api/operational-closure/picking/requisitions**', route => {
+  await page.route('**/api/operational-closure/picking/requisitions**', async route => {
+    if (pickingCompleted) await pickingResponse
     const params = new URL(route.request().url()).searchParams
     return route.fulfill({ json: { code: 0, data: { rows: params.get('deptCode') && !pickingCompleted ? [{
       requisitionNo: 'SL-PICK-TEST', itemId: 1, deptName: '测试科室', sourceWarehouseName: '一级测试库',
@@ -1710,14 +1751,14 @@ test('拣配配送保留待拣配工作台并移除重复的记录列表', async
   await page.goto('/features/picking-delivery')
   await login(page)
   await pending
-  await expect(page.getByRole('heading', { name: '拣配出库', exact: true })).toBeVisible()
+  await expect(page.getByRole('tab', { name: '拣配管理', exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: '拣配记录', exact: true })).toHaveCount(0)
   expect(historyRequested).toBeFalsy()
   const filter = page.getByRole('search', { name: '待拣配申领查询' })
-  await filter.getByLabel('审批开始日期').fill('2026-11-18')
-  await filter.getByLabel('审批结束日期').fill('2026-11-18')
+  await enterFilterDate(filter.getByLabel('审批开始日期'), '2026-11-18')
+  await enterFilterDate(filter.getByLabel('审批结束日期'), '2026-11-18')
   const filtered = page.waitForRequest(r => r.url().includes('/picking/requisitions?') && r.url().includes('deptCode=DEP-1'))
-  await page.getByRole('combobox', { name: '科室', exact: true }).selectOption('DEP-1')
+  await chooseVisibleOption(page.getByRole('combobox', { name: '科室', exact: true }), '测试科室')
   await filter.getByRole('button', { name: '查询', exact: true }).click()
   expect(Object.fromEntries(new URL((await filtered).url()).searchParams)).toMatchObject({
     deptCode: 'DEP-1', dateFrom: '2026-11-18', dateTo: '2026-11-18'
@@ -1726,19 +1767,21 @@ test('拣配配送保留待拣配工作台并移除重复的记录列表', async
   await expect(req.getByRole('cell', { name: '紧急申领', exact: true })).toBeVisible()
   await expect(req.getByText('2026-11-18 10:00:00', { exact: true })).toBeVisible()
   await expect(req.getByText('2026-11-18 11:00:00', { exact: true })).toBeVisible()
-  await expect(page.getByRole('combobox', { name: '库房', exact: true })).toHaveValue('一级测试库')
+  await expect(filter).toContainText('一级测试库')
   const emptyStockRow = page.getByRole('row').filter({ hasText: 'SL2026102800007' })
   await emptyStockRow.getByRole('button', { name: '选择', exact: true }).click()
-  await expect(emptyStockRow.getByRole('button', { name: '已选择' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(emptyStockRow.getByRole('button', { name: '选择', exact: true })).toHaveAttribute('aria-pressed', 'true')
   // 该商品没有可用散货：明细表展示空态，且「确认拣配出库」保持禁用
   await expect(page.locator('.picking-panel--loose .el-table__body tbody tr')).toHaveCount(0)
   await expect(page.locator('.picking-panel--loose .el-table__empty-text:visible')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '确认拣配出库' })).toBeDisabled()
+  await page.keyboard.press('Escape')
   looseLookupFails = true
-  await emptyStockRow.getByRole('button', { name: '已选择' }).click()
+  await emptyStockRow.getByRole('button', { name: '选择', exact: true }).click()
   // 库存查询失败时不得残留上一轮的提示文案
   await expect(page.getByText('当前库房没有该商品的可用散货')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '确认拣配出库' })).toBeDisabled()
+  await page.keyboard.press('Escape')
   await req.getByRole('button', { name: '选择', exact: true }).click()
   const detailPager = page.locator('[aria-label="拣配库存明细分页"]')
   // 统一列表改造后，散货明细由 Element Plus 渲染（表体表格的数据行）
@@ -1762,6 +1805,8 @@ test('拣配配送保留待拣配工作台并移除重复的记录列表', async
   const submitting = page.waitForRequest('**/api/operational-closure/picking/confirm-loose')
   await page.getByRole('button', { name: '确认拣配出库' }).click()
   await submitting
+  // 确认成功后弹窗关闭，在待拣配列表刷新完成前切换页签。
+  await expect(page.getByRole('dialog', { name: '拣配明细' })).toBeHidden()
   await page.getByRole('tab', { name: '科室退货确认' }).click()
   const reloaded = page.waitForResponse(response => response.url().includes('/picking/requisitions?'))
   finishPicking()
@@ -1802,10 +1847,10 @@ test('拣配记录可签收并在弹窗逐条显示完整定数包码', async ({
   const withoutCodes = page.getByRole('row').filter({ hasText: 'PS-DETAIL-002' })
   await expect(withoutCodes).toBeVisible()
   await expect(withoutCodes.getByRole('button', { name: /查看详情/ })).toHaveCount(0)
-  await withoutCodes.getByRole('button', { name: '确认签收' }).click()
+  await withoutCodes.getByRole('button', { name: '确认签收', exact: true }).click()
   const sign = page.getByRole('dialog', { name: '确认签收' })
   await expect(sign.getByRole('spinbutton')).toHaveValue('4')
-  await sign.getByRole('button', { name: '确认签收' }).click()
+  await sign.getByRole('button', { name: '确认签收', exact: true }).click()
   await expect(withoutCodes.getByText('已签收', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '查看详情（80）' }).click()
   const dialog = page.getByRole('dialog', { name: '定数包码详情' })
@@ -1836,11 +1881,11 @@ test('科室消耗扫描高值唯一码直接提交并显示结算单号', async
   })
   await page.goto('/features/department-consumption')
   await login(page)
-  await page.getByRole('combobox', { name: '库房', exact: true }).selectOption({ label: '测试库房' })
+  await chooseVisibleOption(page.getByRole('combobox', { name: '库房', exact: true }), '测试库房')
   await page.getByPlaceholder(/扫码或输入定数包码、UDI、唯一码/).fill('HV-TEST-01')
   await page.getByRole('button', { name: '定位', exact: true }).click()
   await expect(page.getByText('HV-P / 高值耗材测试', { exact: true })).toBeVisible()
-  await expect(page.getByLabel('数量', { exact: true })).toHaveValue('1')
+  await expect(page.getByLabel('消耗数量', { exact: true })).toHaveValue('1')
   await page.getByRole('button', { name: '登记消耗', exact: true }).click()
   await expect(page.getByText(/科室消耗已登记：XH-TEST，结算单：JS-TEST/).first()).toBeVisible()
 })
@@ -1853,7 +1898,7 @@ test('召回与隔离组合查询并在拣配配送确认召回签收', async ({
   await page.route('**/api/auth/login', route => route.fulfill(api({ token: 'recall-ui-test', userId: 1, username: 'receiver' })))
   await page.route('**/api/auth/me', route => route.fulfill(api({
     userId: 1, username: 'receiver', roles: [], dataScope: 2,
-    menuCodes: ['recall-isolation', 'picking-delivery'], permissionCodes: ['picking-delivery:write']
+    menuCodes: ['recall-isolation', 'picking-delivery'], permissionCodes: ['department-requisition:pick', 'picking-delivery:write']
   })))
   await page.route('**/api/operational-closure/overview', route => route.fulfill(api({ summary: {}, events: [] })))
   await page.route('**/api/operational-closure/options', route => route.fulfill(api({
@@ -1898,11 +1943,16 @@ test('召回与隔离组合查询并在拣配配送确认召回签收', async ({
   })
   await page.goto('/features/recall-isolation')
   await login(page)
+  // 可召回库存与召回记录已拆成页签：默认只显示库存页签，历史记录在「召回与隔离记录」页签下
+  await expect(page.getByRole('tab', { name: '召回与隔离记录' })).toBeVisible()
+  await expect(page.getByText('ZH-ALL', { exact: true })).toHaveCount(0)
+  await page.getByRole('tab', { name: '召回与隔离记录' }).click()
   await expect(page.getByText('ZH-ALL', { exact: true })).toBeVisible()
-  const query = page.getByRole('form', { name: '召回与隔离记录查询' })
-  await query.getByLabel('开始日期').fill('2026-11-13')
-  await query.getByLabel('结束日期').fill('2026-11-13')
+  const query = page.getByRole('search', { name: '召回与隔离记录查询' })
+  await enterFilterDate(query.getByLabel('结束日期'), '2026-11-13')
+  await enterFilterDate(query.getByLabel('开始日期'), '2026-11-13')
   await query.getByLabel('商品名称').fill('耗材')
+  await query.getByRole('button', { name: '更多', exact: true }).click()
   await query.getByLabel('商品编码').fill('P1')
   await query.getByLabel('来源科室').fill('设备')
   const request = page.waitForRequest(r => r.url().includes('/lists/recall?') && Boolean(new URL(r.url()).searchParams.get('deptName')))
@@ -1944,6 +1994,7 @@ test('召回与隔离组合查询并在拣配配送确认召回签收', async ({
   await expect(queue).toContainText('显示 1-20 条，共 20 条')
   expect(received).toBeTruthy()
   await page.goto('/features/recall-isolation')
+  await page.getByRole('tab', { name: '召回与隔离记录' }).click()
   const history = page.getByRole('row').filter({ hasText: 'ZH-ALL' })
   await expect(history.getByText('已签收入库', { exact: true })).toBeVisible()
   await expect(history.getByText('2026-11-13 11:00:00', { exact: true })).toBeVisible()
@@ -1989,8 +2040,8 @@ test('反消耗确认使用选中原单并在红冲台账展示结果', async ({
   const blocked = page.getByRole('row').filter({ hasText: 'XH-A' })
   const registration = page.locator('.consumption-entry-card')
   const history = page.locator('.consumption-history-card')
-  await expect(registration.getByRole('heading', { name: '消耗登记' })).toBeVisible()
-  await expect(history.getByRole('heading', { name: '消耗记录' })).toBeVisible()
+  await expect(registration.getByRole('button', { name: '登记消耗' })).toBeVisible()
+  await expect(history.getByRole('table').first()).toBeVisible()
   await expect(history.getByRole('columnheader', { name: '成本金额' })).toBeVisible()
   await expect(history.locator('.md-table-card .md-pagination')).toBeVisible()
   const registrationBox = await registration.boundingBox()
@@ -2014,17 +2065,21 @@ test('反消耗确认使用选中原单并在红冲台账展示结果', async ({
   await navigateByTopNav(page, '结算与财务', '红冲管理')
   const record = page.getByRole('row').filter({ hasText: 'FXH-B' })
   await expect(record.getByText('XH-B', { exact: true })).toBeVisible()
-  const filters = page.getByRole('form', { name: '红冲记录查询' })
+  const filters = page.getByRole('search', { name: '红冲记录查询' })
   const department = filters.getByRole('combobox', { name: '科室', exact: true })
   const warehouse = filters.getByRole('combobox', { name: '库房', exact: true })
   await expect(warehouse).toBeDisabled()
-  await department.selectOption('D-A')
-  await warehouse.selectOption('10')
-  await expect(warehouse.locator('option')).toHaveText(['该科室全部库房', '甲科库房'])
-  await department.selectOption('D-B')
+  await chooseVisibleOption(department, '测试甲科')
+  await chooseVisibleOption(warehouse, '甲科库房')
+  await warehouse.locator('xpath=ancestor::div[contains(@class, "el-select__wrapper")]').click()
+  await expect(page.getByRole('option')).toHaveText(['该科室全部库房', '甲科库房'])
+  await warehouse.press('Escape')
+  await chooseVisibleOption(department, '测试乙科')
   await expect(warehouse).toHaveValue('')
-  await expect(warehouse.locator('option')).toHaveText(['该科室全部库房', '乙科库房'])
-  await warehouse.selectOption('20')
+  await warehouse.locator('xpath=ancestor::div[contains(@class, "el-select__wrapper")]').click()
+  await expect(page.getByRole('option')).toHaveText(['该科室全部库房', '乙科库房'])
+  await warehouse.press('Escape')
+  await chooseVisibleOption(warehouse, '乙科库房')
   const requested = page.waitForRequest(r => r.url().includes('/lists/red-flush?') && r.url().includes('warehouseId=20'))
   await filters.getByRole('button', { name: '查询' }).click()
   expect(Object.fromEntries(new URL((await requested).url()).searchParams)).toMatchObject({ deptCode: 'D-B', warehouseId: '20', page: '1' })
@@ -2051,9 +2106,10 @@ test('结算对账支持组合查询和服务端科室排序', async ({ page }) 
   await page.goto('/features/settlement-reconciliation')
   await login(page)
   await expect(page.getByText('JS-DEFAULT', { exact: true })).toBeVisible()
-  const query = page.getByRole('form', { name: '结算明细查询' })
-  await query.getByLabel('申领开始日期').fill('2026-11-01')
-  await query.getByLabel('申领结束日期').fill('2026-11-18')
+  const query = page.getByRole('search', { name: '结算对账查询' })
+  await enterFilterDate(query.getByLabel('申领开始日期'), '2026-11-01')
+  await enterFilterDate(query.getByLabel('申领结束日期'), '2026-11-18')
+  await query.getByRole('button', { name: '更多', exact: true }).click()
   await query.getByLabel('追溯码').fill('TEST-UDI')
   await query.getByLabel('科室', { exact: true }).fill('设备')
   await query.getByLabel('商品信息').fill('耗材')
@@ -2144,13 +2200,14 @@ test('科室申领历史按查询条件和服务端排序分页', async ({ page 
   await expect(page.getByText('SL-PAGE-2', { exact: true })).toBeVisible()
 
   const query = page.getByRole('search', { name: '历史申领单查询' })
-  await query.getByLabel('开始日期').fill('2026-11-01')
-  await query.getByLabel('结束日期').fill('2026-11-18')
-  await query.getByLabel('状态').selectOption('pending_approval')
+  await enterFilterDate(query.getByLabel('开始日期'), '2026-11-01')
+  await enterFilterDate(query.getByLabel('结束日期'), '2026-11-18')
+  await chooseVisibleOption(query.getByLabel('状态'), '待审批')
+  await query.getByRole('button', { name: '更多', exact: true }).click()
   await query.getByLabel('科室', { exact: true }).fill('设备')
   await query.getByLabel('申领单号').fill('SL')
   const loaded = page.waitForRequest(r => r.url().includes('/lists/requisition?') && r.url().includes('departmentDesc'))
-  await query.getByLabel('排序').selectOption('departmentDesc')
+  await chooseVisibleOption(query.getByLabel('排序'), '科室名称降序')
   const params = new URL((await loaded).url()).searchParams
   await expect(Object.fromEntries(params)).toMatchObject({
     page: '1', dateFrom: '2026-11-01', dateTo: '2026-11-18',
@@ -2204,6 +2261,61 @@ test('待审批科室申领单可在历史列表审批通过', async ({ page }) 
   await page.getByRole('button', { name: '确认通过' }).click()
   await expect(row.getByText('已通过', { exact: true })).toBeVisible()
   await expect(approve).toBeHidden()
+})
+
+test('科室申领跨页汇总，提交失败保留已选商品，切换收货库清空草稿', async ({ page }) => {
+  const ok = (data: unknown) => ({ json: { code: 0, data } })
+  const api = '**/api/operational-closure'
+  await page.route(api + '/lists/requisition**', route => route.fulfill(ok({ rows: [], total: 0, page: 1, size: 20 })))
+  await page.route(api + '/requisitions/options', route => route.fulfill(ok({
+    departments: [{ deptCode: 'TEST', deptName: '测试科室' }], warehouses: [], balances: [], products: [], requisitionTypes: []
+  })))
+  await page.route(api + '/requisitions/departments/TEST/warehouses', route => route.fulfill(ok(
+    [20, 21].map(warehouseId => ({
+      warehouseId, code: String(warehouseId), name: `科室库${warehouseId}`, selected: 1,
+      sourceWarehouses: [{ warehouseId: 30, code: '30', name: '中心库' }]
+    }))
+  )))
+  await page.route('**/api/quota-packages/requisition-catalog**', route => {
+    const query = new URL(route.request().url()).searchParams
+    const index = Number(query.get('page'))
+    const productCode = `TEST-${query.get('destinationWarehouseId')}-${index}`
+    return route.fulfill(ok({ rows: [{ productCode, productName: productCode, defaultMode: 'loose',
+      sourceWarehouseId: 30, allowedModes: ['loose'], looseAvailableQty: 20 }], page: index, size: 20, total: 21 }))
+  })
+  const attempts: unknown[] = []
+  await page.route(api + '/requisitions', route => {
+    attempts.push(route.request().postDataJSON())
+    return route.fulfill(attempts.length === 1
+      ? { json: { code: 1, message: '模拟申领失败' } }
+      : ok({ requisitionNo: 'TEST-OK' }))
+  })
+  await page.goto('/features/department-requisition')
+  await login(page)
+  await page.getByRole('button', { name: '新增申领' }).click()
+  const dialog = page.getByRole('dialog', { name: '新增科室申领' })
+  const rows = dialog.locator('.dept-req-catalog .el-table__body-wrapper tbody tr')
+  const selected = dialog.locator('.dept-req-selected-list li')
+  await rows.filter({ hasText: 'TEST-20-1' }).getByRole('checkbox').check()
+  await chooseVisibleOption(dialog.getByLabel('收货库房', { exact: true }), '科室库21')
+  await rows.filter({ hasText: 'TEST-21-1' }).getByRole('checkbox').check()
+  await expect(selected).toHaveCount(1)
+  await dialog.locator('.btn-next').click()
+  await rows.filter({ hasText: 'TEST-21-2' }).getByRole('checkbox').check()
+  await expect(selected).toHaveCount(2)
+  await selected.filter({ hasText: 'TEST-21-1' }).getByRole('spinbutton').fill('7')
+  const submit = dialog.getByRole('button', { name: /提交申领/ })
+  await submit.click()
+  await expect(page.getByText('模拟申领失败').first()).toBeVisible()
+  await expect(selected).toHaveCount(2)
+  await dialog.locator('.btn-prev').click()
+  await expect(rows.filter({ hasText: 'TEST-21-1' }).getByRole('spinbutton')).toHaveValue('7')
+  await submit.click()
+  await expect(selected).toHaveCount(0)
+  expect(attempts).toHaveLength(2)
+  expect(attempts[1]).toEqual(attempts[0])
+  expect(attempts[1]).toMatchObject({ deptCode: 'TEST', destinationWarehouseId: 21, sourceWarehouseId: 30,
+    items: [{ productCode: 'TEST-21-1', quantity: 7 }, { productCode: 'TEST-21-2', quantity: 1 }] })
 })
 
 test('科室申领从历史列表进入当前科室目录并按申领模式折算提交', async ({ page }) => {
@@ -2404,13 +2516,13 @@ test('科室申领从历史列表进入当前科室目录并按申领模式折�
   const requisitionType = page.getByRole('combobox', { name: '申领类型', exact: true })
   await expect(requisitionType).toHaveValue('')
   await expect(requisitionType).not.toHaveAttribute('required')
-  await requisitionType.selectOption('urgent')
+  await chooseVisibleOption(requisitionType, '紧急申领')
   // 说明：多个供货库房时的提示文案已不再单独渲染，
   // 改为「未选供货库房前不加载目录 + 智能补货入口禁用」来表达同一业务约束。
   const smartButton = page.getByRole('button', { name: '智能补货', exact: true })
   await expect(smartButton).toBeDisabled()
   expect(catalogCallCount).toBe(0)
-  await page.getByLabel('供货库房', { exact: true }).selectOption('30')
+  await chooseVisibleOption(page.getByLabel('供货库房', { exact: true }), 'WH-30 · 中心库')
   await expect(page.getByText('LOW-001')).toBeVisible()
   expect(catalogCallCount).toBeGreaterThan(0)
   const catalogUrl = new URL(catalogRequestUrl)
@@ -2502,7 +2614,7 @@ async function selectTemporaryReceiving(page: import('@playwright/test').Page, d
   await dialog.getByRole('combobox', { name: /^收货来源/ }).press('Enter')
   await page.getByRole('option', { name: '临时收货', exact: true }).click()
   await expect(dialog.getByRole('combobox', { name: /^采购订单/ })).toHaveCount(0)
-  await expect(dialog.getByPlaceholder('输入供应商名称或编码')).toBeEnabled()
+  await expect(dialog.getByRole('combobox', { name: '配送商' })).toBeEnabled()
 }
 
 test('收货验收按需加载选项且临时收货无需关联采购订单', async ({ page }) => {
@@ -2587,7 +2699,7 @@ test('收货验收删除单行后仍按原勾选明细批量删除', async ({ pa
   await login(page)
   await page.getByRole('row').filter({ hasText: 'RK-MOCK-DRAFT' }).getByRole('button', { name: '修改' }).click()
   const dialog = page.getByRole('dialog', { name: '修改 RK-MOCK-DRAFT' })
-  await dialog.getByRole('row').filter({ hasText: 'P-MOCK-B' }).getByRole('checkbox').check()
+  await dialog.getByRole('row').filter({ hasText: 'P-MOCK-B' }).locator('.el-checkbox').click()
   await dialog.getByRole('row').filter({ hasText: 'P-MOCK-A' }).getByRole('button', { name: '删除', exact: true }).click()
   await expect(dialog.getByRole('row').filter({ hasText: 'P-MOCK-B' }).getByRole('checkbox')).toBeChecked()
   await dialog.getByRole('button', { name: '删除勾选', exact: true }).click()
@@ -2663,7 +2775,8 @@ test('新增采购订单按供应商搜索、全选并保存医院目录商品',
   await page.getByRole('button', { name: '新增订单', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '新增采购订单' })
   await dialog.getByRole('combobox', { name: /归属部门/ }).selectOption({ label: '测试采购科' })
-  await dialog.getByRole('combobox', { name: /供应商/ }).selectOption('测试配送商')
+  await dialog.getByRole('combobox', { name: '供应商' }).press('Enter')
+  await page.getByRole('option', { name: '测试配送商', exact: true }).click()
   await expect(dialog.getByRole('columnheader')).toHaveCount(8)
   await dialog.getByRole('button', { name: '打开供应商商品目录' }).click()
   const picker = page.getByRole('dialog', { name: '供应商商品目录' })
@@ -2708,8 +2821,8 @@ test('收货两处新增明细均支持配送商目录搜索、全选和批量�
   await page.getByRole('button', { name: '新增收货', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '新增收货单' })
   await selectTemporaryReceiving(page, dialog)
-  await dialog.getByPlaceholder('输入供应商名称或编码').fill('测试配送商17')
-  await dialog.getByText('测试配送商17', { exact: true }).click()
+  await dialog.getByRole('combobox', { name: '配送商' }).fill('测试配送商17')
+  await page.getByRole('option', { name: /测试配送商17/ }).click()
 
   const picker = page.getByRole('dialog', { name: '配送商商品目录' })
   await dialog.locator('.empty-detail').getByRole('button', { name: '新增明细' }).click()
@@ -2747,8 +2860,8 @@ test('新增收货表内填写批号、UDI、日期及数量并直接保存', as
   await selectTemporaryReceiving(page, dialog)
   await dialog.getByLabel('收货库房').press('Enter')
   await page.getByRole('option', { name: '回归库房' }).click()
-  await dialog.getByPlaceholder('输入供应商名称或编码').fill('七十')
-  await dialog.getByRole('button', { name: /回归配送商七十九/ }).click()
+  await dialog.getByRole('combobox', { name: '配送商' }).fill('七十')
+  await page.getByRole('option', { name: /回归配送商七十九/ }).click()
   await dialog.locator('.receiving-entry-toolbar').getByRole('button', { name: '新增明细' }).click()
   const picker = page.getByRole('dialog', { name: '配送商商品目录' })
   await picker.getByRole('checkbox', { name: '选择商品 RC-INLINE-01' }).check()

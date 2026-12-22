@@ -17,7 +17,8 @@
    之前使用 --spd-page-padding(24px)，导致待审批目录的
    左边与上边留白比其他页面明显偏大。 */
 .approval-page {
-  background: transparent !important;
+  background: var(--spd-p-bg) !important;
+  background-image: none !important;
   color: var(--spd-text-primary) !important;
   padding: 16px !important;
   min-height: 100%;
@@ -43,31 +44,21 @@
   display: flex !important;
 }
 
-/* ===== 页面标题（主题色顶栏） ===== */
+/* ===== 页面标题（白色扁平，不再使用蓝色渐变） ===== */
 .approval-page-title {
-  background: var(--md-bg-header) !important;
+  background: var(--spd-p-bg) !important;
   border-radius: var(--spd-radius-md, 8px) !important;
   padding: 18px 24px !important;
-  border: 1px solid color-mix(in srgb, var(--primary, var(--spd-p-primary)) 35%, transparent) !important;
+  border: 1px solid var(--spd-p-border) !important;
   box-shadow: var(--spd-p-shadow-1);
   margin-bottom: 0 !important;
   position: relative;
   overflow: hidden;
 }
 
-.approval-page-title::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(circle at 8% 0%, color-mix(in srgb, var(--spd-p-bg) 18%, transparent) 0%, transparent 36%),
-    radial-gradient(circle at 92% 100%, color-mix(in srgb, var(--primary, var(--spd-p-primary)) 28%, transparent) 0%, transparent 32%);
-  pointer-events: none;
-}
-
 .approval-page-title h2 {
   margin: 0 0 6px !important;
-  color: var(--spd-p-bg) !important;
+  color: var(--spd-p-text-strong) !important;
   font-size: var(--spd-font-size-2xl) !important;
   font-weight: 600 !important;
   letter-spacing: -0.2px !important;
@@ -77,7 +68,7 @@
 
 .approval-page-title p {
   margin: 0 !important;
-  color: color-mix(in srgb, var(--spd-p-bg) 85%, transparent) !important;
+  color: var(--spd-p-text-secondary) !important;
   font-size: var(--spd-font-size-sm) !important;
   line-height: var(--spd-lh-loose);
   position: relative;
@@ -181,6 +172,8 @@
   grid-template-columns: 180px minmax(0, 1fr) !important;
   gap: 16px !important;
   align-items: start;
+  background: var(--spd-p-bg) !important;
+  background-image: none !important;
 }
 
 /* ===== 侧边栏 ===== */
@@ -1036,6 +1029,8 @@
   flex: 1 1 auto !important;
   min-height: 0 !important;
   align-items: stretch !important;
+  background: var(--spd-p-bg) !important;
+  background-image: none !important;
 }
 
 .approval-workspace > .approval-list-card {
@@ -1102,8 +1097,8 @@
   gap: 8px;
   padding: 12px 24px !important;
   margin: 0 !important;
-  background: var(--spd-primary-bg) !important;
-  border-top: 1px solid color-mix(in srgb, var(--primary) 18%, transparent) !important;
+  background: var(--spd-p-bg) !important;
+  border-top: 1px solid var(--spd-p-border) !important;
   border-radius: 0 !important;
   font-size: var(--spd-font-size-sm);
   color: var(--spd-text-primary);
@@ -1111,7 +1106,7 @@
 
 .approval-batch-bar > span {
   font-weight: 500;
-  color: var(--primary);
+  color: var(--spd-p-text-secondary);
 }
 
 .approval-batch-bar .btn {
@@ -1420,65 +1415,10 @@ body .attachment-preview-mask,
   overflow: auto;
 }
 
-body .approval-create-dialog.approval-create-dialog,
-.approval-create-dialog.approval-create-dialog {
-  position: relative;
-  width: min(880px, 100%) !important;
-  /* 高度自适应 = min(自然高度, 视口 - 88 - 16 = 视口 - 104) */
-  max-height: calc(100vh - 104px) !important;
-  margin: 0 !important;
-  top: auto !important;
-  left: auto !important;
-  transform: none !important;
-  display: flex !important;
-  flex-direction: column !important;
-  background: var(--spd-bg-container) !important;
-  border: 1px solid var(--spd-border-subtle) !important;
-  border-radius: var(--spd-radius-md, 10px) !important;
-  box-shadow: var(--spd-p-shadow-dialog);
-  overflow: hidden !important;
-  animation: dialog-pop 0.18s ease;
-}
-
-@keyframes dialog-pop {
-  from { transform: translateY(8px) scale(0.985); opacity: 0; }
-  to   { transform: translateY(0)   scale(1);      opacity: 1; }
-}
-
-.approval-create-head {
-  flex: none;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: space-between !important;
-  gap: 16px;
-  padding: 10px 18px !important;
-  border-bottom: 1px solid var(--spd-border-subtle) !important;
-  background: var(--spd-bg-page, var(--spd-p-bg-muted)) !important;
-}
-
-.approval-create-head > div {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.approval-create-head p {
-  margin: 0 !important;
-  color: var(--primary) !important;
-  font-size: var(--spd-font-size-sm) !important;
-  font-weight: 500;
-  letter-spacing: 0;
-  text-transform: none;
-}
-
-.approval-create-head h3 {
-  margin: 0 !important;
-  color: var(--spd-text-heading) !important;
-  font-size: var(--spd-font-size-lg) !important;
-  font-weight: 600 !important;
-  font-family: var(--spd-font-family-display);
-  letter-spacing: -0.2px;
-}
+/* .approval-create-dialog / .approval-create-head 自绘弹窗外壳已下线：
+   待审批目录的新增、批量审批、资质阅览、重新提交全部迁移到 BaseModal。
+   上面保留 .attachment-preview-mask 的最小兼容规则，
+   因为 FeatureView / ProductDetailView 的附件预览仍在使用该类。 */
 
 /* =====================================================================
  * 「新增待审批目录」弹窗的滚动链
@@ -1771,6 +1711,8 @@ body .approval-create-dialog.approval-create-dialog,
   accent-color: var(--primary);
 }
 
+/* 弹窗底部操作条：迁移到 BaseModal 后，页面统一使用 BaseModal 的 #footer；
+   这里保留最小兼容规则（仍适用于其它引用 .approval-create-actions 的自绘弹窗）。 */
 .approval-create-actions {
   flex: none !important;
   display: flex !important;
@@ -1779,7 +1721,7 @@ body .approval-create-dialog.approval-create-dialog,
   gap: 10px;
   padding: 12px 24px !important;
   border-top: 1px solid var(--spd-border-subtle) !important;
-  background: var(--spd-bg-page, var(--spd-p-bg-muted)) !important;
+  background: var(--spd-p-bg) !important;
 }
 
 .approval-create-actions .btn {
@@ -1840,18 +1782,7 @@ body .approval-create-dialog.approval-create-dialog,
   color: var(--primary) !important;
 }
 
-/* 资质阅览弹窗也走相同规格 */
-.el-dialog {
-  max-height: calc(100vh - 96px) !important;
-  display: flex !important;
-  flex-direction: column !important;
-}
-
-.el-dialog__body {
-  flex: 1 !important;
-  min-height: 0 !important;
-  overflow-y: auto !important;
-}
+/* 资质阅览弹窗：BaseModal 已处理高度/滚动，这里不再限定 el-dialog 规格 */
 
 /* =====================================================================
    列设置弹窗
@@ -1972,26 +1903,17 @@ body .approval-create-dialog.approval-create-dialog,
    这里用 `body .approval-create-dialog .approval-create-head` 提高特异度
    （0,2,1 > 0,1,1），把标准页拉回统一的浅色渐变底，
    不依赖「谁先加载」，也不会影响 .product-dialog 的其它弹窗。 */
+/* 头部：扁平纯白 + 1px 分隔线（不再使用浅色渐变底）。
+   迁移到 BaseModal 后，本仓库已没有模板再使用 .approval-create-head；
+   这里只保留最小兼容规则，供其它仍引用该类的共享样式使用。 */
 body .approval-create-dialog .approval-create-head,
 body .approval-batch-dialog .approval-create-head,
 body .approval-detail-page .approval-create-head {
   position: relative;
   gap: 20px !important;
   padding: 14px 22px !important;
-  background: linear-gradient(180deg, var(--spd-p-bg-page) 0%, var(--spd-p-bg) 100%) !important;
+  background: var(--spd-p-bg) !important;
   border-bottom: 1px solid var(--spd-p-border) !important;
-}
-
-/* 头部左侧主色竖条，强化「弹窗标题」层级 */
-.approval-create-head::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 10px;
-  bottom: 10px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--spd-p-accent-bar-gradient);
 }
 
 .approval-create-head > div {
@@ -2501,119 +2423,11 @@ body .approval-detail-page .approval-create-head {
  *   5. 间距节奏：分区之间 14px 留白 + 1px 分隔线（不画框）。
  * ===================================================================== */
 
-/* --- 1. 资质阅览弹窗头部（el-dialog 自定义 header） ---
-   头部直接复用「新增待审批目录」弹窗的 .approval-create-head 结构与样式，
-   三个弹窗因此读起来是同一套系统（主色竖条 + 副标题 + 主标题 + 关闭按钮）。 */
-
-/* 弹窗容器：与「新增待审批目录」弹窗同样的圆角 / 描边 / 投影 / 最大高度 */
-body .qualification-review-dialog.qualification-review-dialog {
-  /* 放宽到 1280px：图片按「两两一行」排布，每张能显示得足够大 */
-  width: min(1280px, 94vw) !important;
-  max-height: calc(100vh - 96px) !important;
-  border: 1px solid var(--spd-border-default) !important;
-  border-radius: 12px !important;
-  box-shadow: var(--spd-p-shadow-dialog);
-  overflow: hidden !important;
-  display: flex;
-  flex-direction: column;
-}
-
-.qualification-review-dialog .el-dialog__header {
-  padding: 0 !important;
-  margin: 0;
-  border-bottom: 0;
-  background: var(--spd-bg-page, var(--spd-p-bg-muted));
-}
-
-/* el-dialog 自带的关闭按钮已隐藏（:show-close="false"），改用统一的 SpdButton 关闭按钮 */
-.qualification-review-dialog .el-dialog__headerbtn {
-  display: none !important;
-}
-
-/* 头部内容：图标徽标 + 主副标题 */
-.qual-dialog-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding-right: 40px;
-}
-
-.qual-dialog-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  flex-shrink: 0;
-  border-radius: 8px;
-  background: var(--spd-primary-bg);
-  color: var(--primary);
-  font-size: 17px;
-}
-
-.qual-dialog-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.qual-dialog-text em {
-  color: var(--spd-p-text-secondary);
-  font-size: var(--spd-font-size-xs);
-  font-style: normal;
-  font-weight: 600;
-  letter-spacing: 0.4px;
-  line-height: 1.2;
-}
-
-.qual-dialog-text strong {
-  color: var(--spd-text-heading);
-  font-size: var(--spd-font-size-xl);
-  font-weight: 700;
-  letter-spacing: -0.2px;
-  line-height: 1.25;
-  overflow-wrap: anywhere;
-}
-
-/* 弹窗主体与底部：与新增弹窗的呼吸节奏对齐 */
-.qualification-review-dialog .el-dialog__body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 16px 22px 18px;
-  background: var(--spd-bg-container);
-}
-
-.qualification-review-dialog .el-dialog__footer {
-  flex: none;
-  padding: 12px 22px;
-  border-top: 1px solid var(--spd-border-default);
-  background: var(--spd-bg-page, var(--spd-p-bg-muted));
-}
-
-.qualification-review-dialog .el-dialog__footer .btn {
-  min-height: 34px !important;
-  height: 34px !important;
-  min-width: 88px;
-  border-radius: var(--spd-radius, 6px) !important;
-  font-size: var(--spd-font-size-base) !important;
-  font-weight: 600;
-}
-
-/* --- 2. 附件预览弹窗（资质附件阅览）沿用同一头部语言 --- */
-.qual-preview-dialog .el-dialog__header {
-  padding: 14px 22px !important;
-  margin: 0;
-  border-bottom: 1px solid var(--spd-border-default);
-  background: var(--spd-bg-page, var(--spd-p-bg-muted));
-}
-
-.qual-preview-dialog .el-dialog__title {
-  color: var(--spd-text-heading);
-  font-size: var(--spd-font-size-lg);
-  font-weight: 700;
-}
+/* --- 1. 资质阅览弹窗 ---
+   已迁移到 BaseModal（全站唯一标准弹窗外壳），
+   原先针对 el-dialog 容器 / 自绘头部（.qual-dialog-head / .qual-dialog-icon /
+   .qual-dialog-text）以及 .qual-preview-dialog 的规则已全部下线，
+   避免与 BaseModal 的头部规格并存造成两套语言。 */
 
 /* --- 2.5 弹窗内的 el-select：与旁边原生 input 完全同形 ---
    ---------------------------------------------------------------------
@@ -2848,9 +2662,13 @@ body .qualification-review-dialog.qualification-review-dialog {
   letter-spacing: 0.2px;
 }
 
+/* 顶部黑色/彩色竖条：已下线（列表页与弹窗标题不再使用装饰竖条）。
+   历史规则曾给 .approval-create-head::after 画一条 3px 主色竖条，
+   现在统一改为扁平白底 + 细边框。 */
 
 /* =====================================================================
  * 7. 详情页（查看 / 审批）· 区块底色统一标准化（2026-11）
+
  * ---------------------------------------------------------------------
  * 用户诉求：
  *   「点击查看和审批之后的界面以及整体样式做优化，
@@ -3555,4 +3373,259 @@ thead .approval-sticky-product {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+/* =====================================================================
+   ������Ŀ¼ �� ��ƽ��ɫ��׼����2026-12��
+   ---------------------------------------------------------------------
+   �û����󣺡���ʽ�Ż���������ҳ�汳��ɫ��Ҫʹ����ɫ���䣬
+             ���׼ҳ��һ��ʹ�ð�ɫ��������
+   ����ֻ�����������б�ҳ / ��������ҳ / ������ص�����
+   ͳһ��ͷ������Ƭ��������������Աȡ�������ĳɴ��ױ�ƽ�ף�
+   ��ɫֻ��������״̬ɫ���ɹ� / ���� / Σ�� / ʱ���ߣ���
+   ===================================================================== */
+
+/* --- 1. ��������ҳͷ�������հ�ɫ��Ƭ����ƽϸ�߿��޽��� --- */
+.approval-detail-page .approval-detail-header {
+  display: grid !important;
+  gap: 10px !important;
+  padding: 14px 16px !important;
+  border: 1px solid var(--spd-border-subtle) !important;
+  border-radius: var(--spd-radius-md, 8px) !important;
+  background: var(--spd-p-bg) !important;
+  box-shadow: none !important;
+}
+
+.approval-detail-page .approval-detail-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--spd-border-subtle);
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+
+.approval-detail-page .approval-header-top-row {
+  align-items: center;
+  gap: 12px;
+}
+
+.approval-detail-page .approval-heading {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.approval-detail-page .approval-actions {
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* 审批页顶部按钮：统一使用可见边框，避免 ghost/text 形态看起来无边框 */
+.approval-detail-page .approval-detail-toolbar .spd-btn,
+.approval-detail-page .approval-actions .spd-btn {
+  border: 1px solid var(--spd-p-border-strong) !important;
+  background: var(--spd-p-bg) !important;
+  box-shadow: none !important;
+}
+
+.approval-detail-page .approval-actions .spd-btn--tone-primary {
+  border-color: var(--spd-p-btn-primary-border) !important;
+  background: var(--spd-p-btn-primary-bg) !important;
+  color: var(--spd-p-btn-primary-text) !important;
+}
+
+.approval-detail-page .approval-actions .spd-btn--tone-success {
+  border-color: var(--spd-p-success-border) !important;
+  background: var(--spd-p-btn-success-bg) !important;
+  color: var(--spd-p-btn-success-text) !important;
+}
+
+.approval-detail-page .approval-actions .spd-btn--tone-danger {
+  border-color: var(--spd-p-danger-border) !important;
+  background: var(--spd-p-btn-danger-bg) !important;
+  color: var(--spd-p-btn-danger-text) !important;
+}
+
+.approval-detail-page .approval-actions .spd-btn--tone-warning {
+  border-color: var(--spd-p-warning-border) !important;
+  background: var(--spd-p-btn-warning-bg) !important;
+  color: var(--spd-p-btn-warning-text) !important;
+}
+
+.approval-detail-page .approval-detail-toolbar .spd-btn {
+  border-color: var(--spd-p-btn-primary-border) !important;
+  background: var(--spd-p-btn-primary-bg) !important;
+  color: var(--spd-p-btn-primary-text) !important;
+}
+
+.approval-detail-page .approval-actions .spd-btn:disabled {
+  border-color: var(--spd-p-border) !important;
+  background: var(--spd-p-bg-muted) !important;
+  color: var(--spd-p-text-muted) !important;
+  opacity: 1;
+}
+
+/* ͨ��������ǿ������ʵɫ�����ද��Ϊ��� / ���ֲ㼶 */
+.approval-detail-page .approval-actions .save-btn {
+  order: -1;
+}
+
+/* --- 2. ���ʿ� / ��Ϣ�� / ����Ա� / �������ͳһ���ױ�ƽ��� --- */
+.approval-detail-page .approval-info-card,
+.approval-detail-page .qualification-card,
+.approval-detail-page .change-diff-section,
+.approval-detail-page .approval-opinion-card,
+.approval-detail-page .approval-progress-card,
+.approval-detail-page .approval-reason-card {
+  border: 1px solid var(--spd-border-subtle) !important;
+  border-radius: var(--spd-radius-md, 8px) !important;
+  background: var(--spd-p-bg) !important;
+  box-shadow: none !important;
+}
+
+/* ����������ʹ��ǳ��� / ��ɫ����� */
+.approval-detail-page .qualification-card {
+  border: 1px solid var(--spd-border-subtle) !important;
+  background: var(--spd-p-bg) !important;
+}
+
+.approval-detail-page .qualification-card .info-card-header {
+  border-bottom: 1px solid var(--spd-border-subtle);
+}
+
+.approval-detail-page .qualification-card .info-card-header h4 {
+  color: var(--spd-p-text-strong) !important;
+}
+
+/* �������⣺��ƽ���� + ����ͼ��ɫ������ʹ�ò�ɫ�׿� / װ������ */
+.approval-detail-page .info-card-header,
+.approval-detail-page .approval-section-title {
+  position: static;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--spd-border-subtle);
+}
+
+.approval-detail-page .info-card-header::before,
+.approval-detail-page .approval-section-title::before {
+  content: none !important;
+  display: none !important;
+}
+
+.approval-detail-page .info-card-header .icn,
+.approval-detail-page .approval-section-title .swrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  font-size: 14px;
+}
+
+.approval-detail-page .info-card-header .icn.blue,
+.approval-detail-page .approval-section-title .swrap.blue {
+  background: var(--spd-p-info-bg);
+  color: var(--spd-p-info);
+}
+
+.approval-detail-page .info-card-header .icn.green,
+.approval-detail-page .approval-section-title .swrap.teal {
+  background: var(--spd-p-success-bg);
+  color: var(--spd-p-success);
+}
+
+.approval-detail-page .info-card-header .icn.orange {
+  background: var(--spd-p-warning-bg);
+  color: var(--spd-p-warning-strong);
+}
+
+/* ����Աȱ����׵ף�ֻ����������ֵ */
+.approval-detail-page .change-diff-table th {
+  background: var(--spd-p-bg-muted) !important;
+  color: var(--spd-p-text-secondary) !important;
+}
+
+.approval-detail-page .change-diff-table td:nth-child(3) {
+  background: var(--spd-p-success-bg) !important;
+  color: var(--spd-p-success-strong) !important;
+  font-weight: 600;
+}
+
+/* --- 3. �����������textarea + ��ʾ + ����������ť��Ψһ��ڣ� --- */
+.approval-detail-page .approval-opinion-card textarea {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--spd-p-bg) !important;
+  border: 1px solid var(--spd-p-border-strong) !important;
+  border-radius: var(--spd-p-field-radius, 6px) !important;
+  color: var(--spd-p-text);
+  font: inherit;
+  line-height: var(--spd-lh-base);
+  resize: vertical;
+}
+
+.approval-detail-page .approval-opinion-card textarea:focus {
+  outline: 0;
+  border-color: var(--spd-p-primary) !important;
+  box-shadow: 0 0 0 3px var(--spd-p-primary-soft);
+}
+
+/* --- 4. ʱ���ߣ���ƽ����ɫ��������� / ������ / ������ --- */
+.approval-detail-page .timeline-node.done .dot {
+  border-color: var(--spd-p-success);
+  background: var(--spd-p-success);
+  color: var(--spd-p-text-on-primary);
+}
+
+.approval-detail-page .timeline-node.done .connector {
+  background: var(--spd-p-success-border);
+}
+
+.approval-detail-page .timeline-node.active .dot {
+  border-color: var(--spd-p-warning-strong);
+  background: var(--spd-p-warning-bg);
+  color: var(--spd-p-warning-strong);
+}
+
+/* --- 5. ҵ�����Ա�ǩ�����Ե� + ������ߣ�ȥ�� emoji --- */
+.approval-detail-page .tag-pill.storage {
+  gap: 4px;
+}
+
+.approval-detail-page .tag-pill.storage .el-icon {
+  color: var(--spd-p-info);
+}
+
+/* --- 6. ���� / ��Դ / ��ע�����׵ף���ʹ��ҳ�׽��� --- */
+.approval-create-form .approval-create-scroll {
+  background: var(--spd-p-bg) !important;
+}
+
+.approval-source-picker,
+.approval-attachment-summary {
+  background: var(--spd-p-bg) !important;
+  border-color: var(--spd-border-default);
+}
+
+/* --- 7. �������ͨ�� Element Plus �Ի��򣺰׵� + ��ƽͷ --- */
+.qualification-review-dialog {
+  background: var(--spd-p-bg) !important;
+}
+
+/* --- 8. խ�������������У�����ѹ���� --- */
+@media (max-width: 900px) {
+  .approval-detail-page .approval-header-top-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .approval-detail-page .approval-actions {
+    justify-content: flex-start;
+  }
 }

@@ -108,7 +108,7 @@ onMounted(load)
     <SectionTitle title="MCP-UI对接地址" />
     <p class="connection-description">设置MCP-UI服务器IP地址或域名及后端端口。保存后自动生成接口地址，无需输入接口路径。</p>
     <SpdFilterBar @submit="save">
-      <label><span>连接协议</span><select v-model="protocol" :disabled="loading || saving"><option value="http">HTTP</option><option value="https">HTTPS</option></select></label>
+      <label><span>连接协议</span><el-select v-model="protocol" :disabled="loading || saving" popper-class="spd-select-popper" style="width: 100%"><el-option label="HTTP" value="http" /><el-option label="HTTPS" value="https" /></el-select></label>
       <label><span>MCP-UI IP地址／域名</span><input v-model.trim="host" required maxlength="253" placeholder="例如 192.168.1.20" :disabled="loading || saving" /></label>
       <label><span>端口</span><input v-model.number="port" type="number" min="1" max="65535" step="1" required :disabled="loading || saving" /></label>
       <label class="phase2-toggle"><input v-model="phase2Enabled" type="checkbox" :disabled="loading || saving" /><span>启用第二期收货、入库和批次库存同步</span></label>
@@ -124,8 +124,8 @@ onMounted(load)
       <div class="connection-actions"><SpdButton label="读取同步与反馈状态" tone="primary" :disabled="phase3Busy" @click="refreshPhase3"></SpdButton></div>
       <SpdFilterBar @submit="runBackfill">
         <label><span>回填供应商编码</span><input v-model.trim="backfillSupplier" aria-label="回填供应商编码" required maxlength="100" placeholder="来源供应商编码，如 SUP-001" :disabled="phase3Busy" /></label>
-        <label><span>来源生成日期起</span><input v-model="backfillStart" aria-label="回填开始日期" type="date" required :max="backfillEnd || undefined" :disabled="phase3Busy" /></label>
-        <label><span>来源生成日期止（含）</span><input v-model="backfillEnd" aria-label="回填结束日期" type="date" required :min="backfillStart || undefined" :disabled="phase3Busy" /></label>
+        <label><span>来源生成日期起</span><el-date-picker v-model="backfillStart" aria-label="回填开始日期" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" placeholder="请选择开始日期" :disabled-date="(d: Date) => backfillEnd ? d.getTime() > new Date(backfillEnd).getTime() : false" :disabled="phase3Busy" style="width: 100%" popper-class="spd-select-popper" /></label>
+        <label><span>来源生成日期止（含）</span><el-date-picker v-model="backfillEnd" aria-label="回填结束日期" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" placeholder="请选择结束日期" :disabled-date="(d: Date) => backfillStart ? d.getTime() < new Date(backfillStart).getTime() : false" :disabled="phase3Busy" style="width: 100%" popper-class="spd-select-popper" /></label>
         <template #actions>
           <SpdButton type="submit" label="回填历史计划与结算" tone="primary" :disabled="phase3Busy || !phase3Enabled"></SpdButton>
         </template>

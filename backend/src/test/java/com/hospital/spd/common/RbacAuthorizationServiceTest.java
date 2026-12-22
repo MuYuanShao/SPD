@@ -167,6 +167,16 @@ class RbacAuthorizationServiceTest {
         assertThat(service.isAllowed(9L, List.of("ROLE_OPERATOR"), "POST", "/api/users")).isTrue();
     }
     @Test
+    void assignment_options_require_assignment_permission_and_do_not_expose_role_management() {
+        stubPermissions(9L, List.of("user-management", "role-permission", "user:update"));
+        assertThat(service.isAllowed(9L, List.of(), "GET", "/api/users/assignment-options")).isFalse();
+        stubPermissions(10L, List.of("user:assign-role"));
+        assertThat(service.isAllowed(10L, List.of(), "GET", "/api/users/assignment-options")).isTrue();
+        assertThat(service.isAllowed(10L, List.of(), "GET", "/api/users/roles")).isFalse();
+        assertThat(service.isAllowed(10L, List.of(), "POST", "/api/users/assignment-options")).isFalse();
+    }
+
+    @Test
     void assigning_roles_to_a_user_requires_user_assign_role_permission() {
         stubPermissions(9L, List.of("role:create"));
         assertThat(service.isAllowed(9L, List.of("ROLE_OPERATOR"), "PUT", "/api/users/roles")).isFalse();

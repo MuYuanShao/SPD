@@ -2,10 +2,9 @@
 import { useAuthStore } from '../../stores/auth'
 import CatalogAdditionalFields from "../../components/master-data/CatalogAdditionalFields.vue"
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { Teleport } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
-import { ElIcon, ElMessageBox } from 'element-plus'
+import { ElIcon } from 'element-plus'
 import {
   ArrowLeft as EpArrowLeft,
   Calendar,
@@ -33,6 +32,7 @@ import {
 import { useCatalogApprovalRefreshStore } from '../../stores/catalogApprovalRefresh'
 import { useNotify } from '../../composables/useNotify'
 import PendingProductQualificationAttachments from '../../components/catalog/PendingProductQualificationAttachments.vue'
+import BaseModal from '../../components/common/BaseModal.vue'
 import type { PartnerOption } from '../../api/masterData'
 import type { SpdStatusChipTone } from '../../components/common/SpdStatusChip.vue'
 
@@ -50,6 +50,11 @@ const loading = ref(false)
 const error = ref('')
 const opinion = ref('')
 const resubmitModalOpen = ref(false)
+const decisionModalOpen = ref(false)
+const decisionAction = ref<'return' | 'reject'>('return')
+const decisionOpinion = ref('')
+const decisionReasonKey = ref('')
+const decisionApplicationNo = ref('')
 const resubmitCleanSnapshot = ref('')
 const resubmitForm = reactive({
   applicationType: '',
@@ -348,6 +353,27 @@ const qualificationInfo = computed(() => {
   ]
 })
 
+const sectionCompletion = (fields?: Array<{ value?: unknown }> | null) => {
+  const list = Array.isArray(fields) ? fields : []
+  const filled = list.filter(field => {
+    const value = field.value
+    return value !== undefined && value !== null && String(value).trim() !== '' && String(value).trim() !== '-'
+  }).length
+  const total = list.length
+  return { filled, total, percent: total ? Math.round((filled / total) * 100) : 0 }
+}
+
+const applicationMetrics = computed(() => {
+  const item = detail.value
+  if (!item) return []
+  return [
+    { label: '申请类型', value: item.applicationType || '-' },
+    { label: '申请单号', value: item.applicationNo || '-' },
+    { label: '申请人', value: item.applicant || '-' },
+    { label: '当前节点', value: currentApprovalNode.value || '-' }
+  ]
+})
+
 const changeItems = computed(() => detail.value?.changeItems ?? [])
 const showChangeDiff = computed(() => detail.value && detail.value.applicationType !== '新品准入')
 
@@ -435,43 +461,122 @@ function openReturnedEditFromRoute() {
   }
 }
 
-async function promptRequiredOpinion(action: 'return' | 'reject') {
-  const applicationNo = detail.value?.applicationNo
-  if (!detail.value?.canApprove || submitting.value || saving.value || loading.value) return
-  const label = action === 'return' ? '退回' : '驳回'
-  const title = action === 'return' ? '退回修改' : '驳回'
+const decisionPresets = {
+  return: [
+    { label: '资料不完整', value: '提交资料不完整，请补充缺失的证照或附件后重新提交。' },
+    { label: '信息需核对', value: '商品信息与证照信息不一致，请核对后重新提交。' },
+    { label: '证照已过期', value: '资质证照已过期，请更新有效证照后重新提交。' }
+  ],
+  reject: [
+    { label: '不符合准入要求', value: '该商品资料不符合当前准入要求，本次申请不予通过。' },
+    { label: '证照无效', value: '资质证照无效或无法核验，本次申请不予通过。' },
+    { label: '价格依据不足', value: '价格依据不足，本次申请不予通过。' }
+  ]
+} as const
 
-  try {
-    const { value } = await ElMessageBox.prompt(`请填写${label}原因，申请人将看到这段说明。`, title, {
-      inputType: 'textarea',
-      inputValue: opinion.value,
-      inputPattern: /\S/,
-      inputErrorMessage: `请输入${label}原因`,
-      confirmButtonText: `确认${label}`,
-      cancelButtonText: '取消',
-      showClose: false,
-      closeOnClickModal: false
+const decisionConfig = computed(() => decisionAction.value === 'return'
+  ? {
+      title: '退回修改',
+      kicker: '退回申请人补充资料',
+      message: '退回后，申请人可在「我发起的」中修改并重新提交，当前审批流程将重新开始。',
+      label: '退回原因',
+      placeholder: '请说明需要补充或修改的内容，例如：注册证附件不清晰，请重新上传。',
+      confirmText: '确认退回',
+      tone: 'warning' as const,
+      presets: decisionPresets.return
+    }
+  : {
+      title: '驳回申请',
+      kicker: '终止当前审批',
+      message: '驳回后本次申请将终止，申请人不能继续修改当前单据。请填写明确、可追溯的驳回理由。',
+      label: '驳回理由',
+      placeholder: '请说明驳回依据，例如：资质不符合准入要求，且无法补充有效证明。',
+      confirmText: '确认驳回',
+      tone: 'danger' as const,
+      presets: decisionPresets.reject
     })
-    if (detail.value?.applicationNo === applicationNo && !isViewOnly.value) {
-      opinion.value = value.trim()
-      await submitAction(action)
+
+const decisionReasonValid = computed(() => decisionOpinion.value.trim().length > 0)
+
+const decisionFooterHint = computed(() => {
+  const count = decisionOpinion.value.trim().length
+  return count ? `已填写 ${count} 字` : `${decisionConfig.value.label}必填`
+})
+
+function applyDecisionPreset(value: string) {
+  decisionReasonKey.value = decisionReasonKey.value === value ? '' : value
+  if (decisionReasonKey.value) decisionOpinion.value = value
+}
+
+function resetDecisionForm() {
+  decisionOpinion.value = ''
+  decisionReasonKey.value = ''
+}
+
+function closeDecisionModal() {
+  if (submitting.value) return
+  decisionModalOpen.value = false
+  resetDecisionForm()
+}
+
+function openDecisionModal(action: 'return' | 'reject') {
+  if (!detail.value?.canApprove || submitting.value || saving.value || loading.value) return
+  decisionAction.value = action
+  decisionApplicationNo.value = detail.value.applicationNo
+  decisionOpinion.value = opinion.value.trim()
+  decisionReasonKey.value = ''
+  decisionModalOpen.value = true
+}
+
+async function submitDecision() {
+  if (isViewOnly.value || submitting.value || saving.value || loading.value) return
+  if (!detail.value?.canApprove) {
+    notify.warning('当前账号无此节点审批权限')
+    return
+  }
+  if (!decisionReasonValid.value) {
+    notify.warning(`请先填写${decisionConfig.value.label}`)
+    return
+  }
+  if (detail.value?.applicationNo !== decisionApplicationNo.value) {
+    notify.warning('审批单已变更，请重新确认')
+    closeDecisionModal()
+    return
+  }
+  opinion.value = decisionOpinion.value.trim()
+  const action = decisionAction.value
+  const applicationNoAtSubmit = decisionApplicationNo.value
+
+  submitting.value = true
+  try {
+    if (isEditing.value && isDirty.value) {
+      await updatePendingProductApplication(applicationNoAtSubmit, buildPayload())
+      refreshStore.changed()
+      captureCleanSnapshot()
     }
+    const result = await approvePendingProductApplication(applicationNoAtSubmit, action, opinion.value)
+    refreshStore.changed({ catalogChanged: result.status === 'approved' })
+    notify.success(
+      action === 'return'
+        ? '已退回修改，申请人可在「我发起的」中修改后重新提交'
+        : '已驳回'
+    )
+    opinion.value = ''
+    decisionModalOpen.value = false
+    resetDecisionForm()
+    await loadDetail()
   } catch (err) {
-    if (err !== 'cancel' && err !== 'close') {
-      notify.error(err instanceof Error ? err.message : `无法打开${label}原因弹窗`)
-    }
+    notify.error(err instanceof Error ? err.message : '审批操作失败')
+  } finally {
+    submitting.value = false
   }
 }
 
-async function submitAction(action: 'approve' | 'return' | 'reject') {
+async function submitAction(action: 'approve') {
   if (!detail.value || submitting.value || saving.value || loading.value) return
   if (!detail.value.canApprove) {
     // 校验失败统一以 Element Plus message 播报，不在页面上内联渲染提示条。
     notify.warning('当前账号无此节点审批权限')
-    return
-  }
-  if ((action === 'return' || action === 'reject') && !opinion.value.trim()) {
-    notify.warning(action === 'return' ? '退回修改必须填写退回原因' : '驳回必须填写审批意见')
     return
   }
   submitting.value = true
@@ -490,9 +595,7 @@ async function submitAction(action: 'approve' | 'return' | 'reject') {
         ? result.status === 'approved'
           ? '审批通过，已同步到医院目录'
           : `${currentApprovalNode.value}通过，已进入下一审批节点`
-        : action === 'return'
-          ? '已退回修改，申请人可在"我发起的"中修改后重新提交'
-          : '已驳回'
+        : '审批完成'
     )
     opinion.value = ''
     await loadDetail()
@@ -643,8 +746,8 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
   <section class="approval-detail-page">
     <header class="approval-detail-header">
       <div class="approval-detail-toolbar">
-        <span>待审批目录 / 审批详情</span>
-        <SpdButton variant="link" tone="primary" :disabled="submitting || saving" @click="returnToCatalog">
+        <span>基础数据管理 / 待审批目录 / 审批详情</span>
+        <SpdButton variant="solid" tone="primary" :disabled="submitting || saving" @click="returnToCatalog">
           <template #icon><ElIcon><EpArrowLeft /></ElIcon></template>
           返回待审批目录
         </SpdButton>
@@ -654,8 +757,18 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
       <template v-else-if="detail">
         <div class="approval-header-top-row">
           <div class="approval-heading">
-            <span class="approval-type-badge">{{ detail.applicationType }}</span>
-            <SpdStatusChip :tone="approvalStatusChipTone(detail.approvalStatus)" :label="detail.statusLabel" />
+            <div class="approval-identity">
+              <h2 class="approval-product-title">{{ detail.productName }}</h2>
+              <p class="approval-product-subtitle">
+                <span>{{ detail.productCode || '无商品编码' }}</span>
+                <span class="sep">·</span>
+                <span>{{ detail.specModel || '无规格型号' }}</span>
+              </p>
+            </div>
+            <div class="approval-heading-tags">
+              <span class="approval-type-badge">{{ detail.applicationType }}</span>
+              <SpdStatusChip :tone="approvalStatusChipTone(detail.approvalStatus)" :label="detail.statusLabel" dot />
+            </div>
           </div>
           <!-- 审批动作区：图标统一走 Element Plus，与弹窗操作区语言一致。
                查看模式下完全不渲染任何动作按钮（只展示信息，不可修改）。 -->
@@ -664,23 +777,23 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
               <template #icon><ElIcon><Edit /></ElIcon></template>
               {{ detail.enableOnly ? '重新提交启用申请' : '修改后重新提交' }}
             </SpdButton>
-            <SpdButton label="驳回" tone="danger" variant="text" v-if="isPendingApprovalStatus(detail.approvalStatus)"
-              @click="promptRequiredOpinion('reject')"
+            <SpdButton label="驳回" tone="danger" variant="solid" v-if="isPendingApprovalStatus(detail.approvalStatus)"
+              @click="openDecisionModal('reject')"
               :disabled="submitting || saving || !detail.canApprove">
               <template #icon><ElIcon><Close /></ElIcon></template>
             </SpdButton>
-            <SpdButton label="退回修改" tone="neutral" variant="ghost" v-if="isPendingApprovalStatus(detail.approvalStatus)"
-              @click="promptRequiredOpinion('return')"
+            <SpdButton label="退回修改" tone="warning" variant="solid" v-if="isPendingApprovalStatus(detail.approvalStatus)"
+              @click="openDecisionModal('return')"
               :disabled="submitting || saving || !detail.canApprove">
               <template #icon><ElIcon><Refresh /></ElIcon></template>
             </SpdButton>
-            <SpdButton tone="primary" variant="ghost" class="save-btn" v-if="isEditing && isDirty"
+            <SpdButton tone="primary" variant="solid" class="save-btn" v-if="isEditing && isDirty"
               @click="saveChanges"
               :disabled="saving || submitting">
               <template #icon><ElIcon><Check /></ElIcon></template>
               {{ saving ? '保存中...' : '保存修改' }}
             </SpdButton>
-            <SpdButton tone="primary" variant="solid" v-if="isPendingApprovalStatus(detail.approvalStatus)"
+            <SpdButton tone="success" variant="solid" v-if="isPendingApprovalStatus(detail.approvalStatus)"
               @click="submitAction('approve')"
               :disabled="submitting || saving || !detail.canApprove">
               <template #icon><ElIcon><CircleCheck /></ElIcon></template>
@@ -689,16 +802,18 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
           </div>
         </div>
         <div class="approval-header-meta">
-          <span>{{ detail.applicationNo }}</span>
-          <span class="sep">·</span>
-          <span>{{ detail.applicant }}</span>
-          <span class="sep">·</span>
-          <span>{{ detail.submitTime }}</span>
-          <span class="sep">·</span>
-          <span>创建时间 {{ detail.createTime || '-' }}</span>
-          <span class="sep">·</span>
-          <span>修改时间 {{ detail.updateTime || '-' }}</span>
+          <span><strong>审批单号</strong>{{ detail.applicationNo }}</span>
+          <span><strong>申请人</strong>{{ detail.applicant }}</span>
+          <span><strong>提交时间</strong>{{ detail.submitTime }}</span>
+          <span><strong>创建时间</strong>{{ detail.createTime || '-' }}</span>
+          <span><strong>修改时间</strong>{{ detail.updateTime || '-' }}</span>
         </div>
+        <nav class="approval-detail-section-nav" aria-label="审批详情分区">
+          <span>商品档案</span>
+          <span>资质证照</span>
+          <span>审批进度</span>
+          <span>扩展信息</span>
+        </nav>
       </template>
     </header>
 
@@ -734,12 +849,19 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
             <p v-else-if="!detail?.comparisonUnavailable" class="muted">未检测到字段变更。</p>
           </section>
           <div class="approval-info-grid">
-            <div v-for="group in approvalInfoGroups.filter(group => group.type !== 'tags')" :key="group.title" class="approval-info-card">
-              <div class="info-card-header">
-                <span class="icn" :class="group.iconClass">
+            <div v-for="(group, groupIndex) in approvalInfoGroups.filter(group => group.type !== 'tags')" :key="group.title" class="approval-info-card">
+              <header class="info-card-header">
+                <span class="approval-section-index" aria-hidden="true">{{ String(groupIndex + 1).padStart(2, '0') }}</span>
+                <div class="approval-section-copy">
+                  <h4>{{ group.title }}</h4>
+                  <p>{{ sectionCompletion(group.fields).filled }} / {{ sectionCompletion(group.fields).total }} 项已填写 · {{ sectionCompletion(group.fields).percent }}%</p>
+                </div>
+                <span class="icn" :class="group.iconClass" aria-hidden="true">
                   <ElIcon><component :is="group.icon" /></ElIcon>
                 </span>
-                <h4>{{ group.title }}</h4>
+              </header>
+              <div class="approval-section-progress" aria-hidden="true">
+                <span :style="{ width: `${sectionCompletion(group.fields).percent}%` }" />
               </div>
               <div class="approval-info-fields">
                 <div
@@ -785,9 +907,16 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
           </div>
           <!-- ═══ Qualification / Certificate Hero Card ═══ -->
           <div v-if="qualificationInfo" class="qualification-card">
-            <div class="info-card-header">
-              <span class="icn green"><ElIcon><FolderOpened /></ElIcon></span>
-              <h4>资质证照信息</h4>
+            <header class="info-card-header">
+              <span class="approval-section-index" aria-hidden="true">03</span>
+              <div class="approval-section-copy">
+                <h4>资质证照信息</h4>
+                <p>{{ sectionCompletion(qualificationInfo).filled }} / {{ sectionCompletion(qualificationInfo).total }} 项已填写 · {{ sectionCompletion(qualificationInfo).percent }}%</p>
+              </div>
+              <span class="icn green" aria-hidden="true"><ElIcon><FolderOpened /></ElIcon></span>
+            </header>
+            <div class="approval-section-progress" aria-hidden="true">
+              <span :style="{ width: `${sectionCompletion(qualificationInfo).percent}%` }" />
             </div>
             <div class="qual-grid">
               <div v-for="q in qualificationInfo" :key="q.label" class="qual-item">
@@ -824,7 +953,13 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
         </div>
         <div class="approval-detail-column approval-detail-sidebar">
           <section class="approval-progress-card" aria-label="审批进度">
-            <h3>审批进度</h3>
+            <header class="info-card-header">
+              <span class="approval-section-index" aria-hidden="true">04</span>
+              <div class="approval-section-copy">
+                <h3>审批进度</h3>
+                <p>按节点查看当前审批流转</p>
+              </div>
+            </header>
             <div class="timeline-row">
               <div
                 v-for="(node, index) in detail.timeline"
@@ -844,12 +979,13 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
             </div>
           </section>
           <div v-for="group in approvalInfoGroups.filter(group => group.type === 'tags')" :key="group.title" class="approval-info-card">
-          <div class="info-card-header">
-            <span class="icn" :class="group.iconClass">
-              <ElIcon><component :is="group.icon" /></ElIcon>
-            </span>
-            <h4>{{ group.title }}</h4>
-          </div>
+            <header class="info-card-header">
+              <span class="approval-section-index" aria-hidden="true">05</span>
+              <div class="approval-section-copy">
+                <h4>{{ group.title }}</h4>
+                <p>{{ (group.booleans || []).filter(item => item.value).length }} / {{ (group.booleans || []).length }} 项已启用</p>
+              </div>
+            </header>
             <div class="tag-cloud">
               <template v-if="!isEditing || !canChangeField('storageCondition')">
                 <span
@@ -860,7 +996,7 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
                 >
                   {{ b.value ? '✓' : '✗' }} {{ b.label }}
                 </span>
-                <span class="tag-pill storage">🌡 {{ group.storage }}</span>
+                <span class="tag-pill storage"><ElIcon><Calendar /></ElIcon>{{ group.storage }}</span>
               </template>
               <template v-else>
                 <label v-for="b in group.booleans" :key="b.label" class="edit-checkbox-label">
@@ -885,10 +1021,13 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
           </div>
           <!-- ═══ Approval Opinion（查看模式下不显示填写入口） ═══ -->
           <section v-if="!isViewOnly" class="approval-opinion-card">
-            <div class="approval-section-title">
-              <span class="swrap blue"><ElIcon><Document /></ElIcon></span>
-              <h3>审批意见</h3>
-            </div>
+            <header class="approval-section-title">
+              <span class="approval-section-index" aria-hidden="true">06</span>
+              <div class="approval-section-copy">
+                <h3>审批意见</h3>
+                <p>填写后将随当前审批节点留痕</p>
+              </div>
+            </header>
             <textarea
               v-model="opinion"
               aria-label="审批意见"
@@ -922,10 +1061,13 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
            下面只保留「退回原因 / 驳回原因」——它们是审批流留存的**业务记录**，
            需要长期可见，因此以结构化卡片呈现，而不是一次性提示。 -->
       <section v-if="detail.initialReviewOpinion || detail.finalReviewOpinion || detail.approveOpinion || detail.returnReason || detail.rejectReason" class="approval-reason-card">
-        <div class="approval-section-title">
-          <span class="swrap blue"><ElIcon><Document /></ElIcon></span>
-          <h3>审批意见记录</h3>
-        </div>
+        <header class="approval-section-title">
+          <span class="approval-section-index" aria-hidden="true">07</span>
+          <div class="approval-section-copy">
+            <h3>审批意见记录</h3>
+            <p>审批流程中已留存的意见与原因</p>
+          </div>
+        </header>
         <div v-if="detail.initialReviewOpinion" class="approval-reason-item"><span class="reason-label">初审意见</span><span class="reason-text">{{ detail.initialReviewOpinion }}</span></div>
         <div v-if="detail.finalReviewOpinion" class="approval-reason-item"><span class="reason-label">终审意见</span><span class="reason-text">{{ detail.finalReviewOpinion }}</span></div>
         <div v-if="detail.approveOpinion && ![detail.finalReviewOpinion, detail.returnReason, detail.rejectReason].includes(detail.approveOpinion)" class="approval-reason-item"><span class="reason-label">审批意见</span><span class="reason-text">{{ detail.approveOpinion }}</span></div>
@@ -939,20 +1081,86 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
         </div>
       </section>
 
-      <!-- ═══ Resubmit Modal ═══ -->
-      <Teleport to="body">
-      <div v-if="resubmitModalOpen" class="attachment-preview-mask">
-        <section class="supplier-dialog product-dialog approval-create-dialog" role="dialog" aria-modal="true">
-          <header class="approval-create-head">
-            <div>
-              <p>{{ detail?.applicationNo }}</p>
-              <h3>{{ detail?.enableOnly ? '重新提交启用申请' : '修改后重新提交' }}</h3>
+      <!-- 驳回 / 退回修改：统一使用 BaseModal，避免 Element Plus prompt 的定位与样式割裂。 -->
+      <BaseModal
+        :open="decisionModalOpen"
+        :title="decisionConfig.title"
+        :subtitle="`${decisionConfig.kicker} · ${decisionApplicationNo || '待审批目录'}`"
+        width="600px"
+        body-max-height="min(62vh, calc(100vh - 220px))"
+        :tone="decisionConfig.tone"
+        :close-on-overlay="!submitting"
+        :show-close="!submitting"
+        :loading="submitting"
+        @close="closeDecisionModal"
+      >
+        <template #status>
+          <span class="approval-decision-icon" :class="`is-${decisionConfig.tone}`">
+            <ElIcon><component :is="decisionAction === 'return' ? Refresh : Close" /></ElIcon>
+          </span>
+        </template>
+        <template #body>
+          <div class="approval-decision-modal">
+            <div class="approval-decision-alert" :class="`is-${decisionConfig.tone}`">
+              <strong>{{ decisionAction === 'return' ? '此操作将退回申请人' : '此操作将终止当前审批' }}</strong>
+              <span>{{ decisionConfig.message }}</span>
             </div>
-            <SpdButton icon-only variant="ghost" tone="neutral" type="button" aria-label="关闭" :disabled="submitting || saving" @click="closeResubmitModal">
-          <template #icon><ElIcon><Close /></ElIcon></template>
-        </SpdButton>
-          </header>
-          <form class="approval-create-form" @submit.prevent="submitResubmitForm">
+
+            <div class="approval-decision-field">
+              <div class="approval-decision-label-row">
+                <label for="approval-decision-reason">{{ decisionConfig.label }}</label>
+                <span class="required-mark">必填</span>
+              </div>
+              <textarea
+                id="approval-decision-reason"
+                v-model="decisionOpinion"
+                :class="`is-${decisionConfig.tone}`"
+                :placeholder="decisionConfig.placeholder"
+                :disabled="submitting"
+                rows="5"
+                maxlength="300"
+                autofocus
+              ></textarea>
+              <div class="approval-decision-counter">{{ decisionOpinion.length }} / 300</div>
+            </div>
+
+            <div class="approval-decision-presets">
+              <p>常用说明（点击可快速填入，也可手动修改）</p>
+              <div class="approval-decision-preset-list">
+                <button
+                  v-for="preset in decisionConfig.presets"
+                  :key="preset.label"
+                  type="button"
+                  :class="{ active: decisionReasonKey === preset.value }"
+                  :disabled="submitting"
+                  @click="applyDecisionPreset(preset.value)"
+                >
+                  {{ preset.label }}
+                </button>
+              </div>
+            </div>
+          </div>
+        </template>
+        <template #foot-hint>{{ decisionFooterHint }}</template>
+        <template #footer>
+          <button class="approval-decision-btn" type="button" :disabled="submitting" @click="closeDecisionModal">取消</button>
+          <button class="approval-decision-btn is-primary" :class="`is-${decisionConfig.tone}`" type="button" :disabled="submitting || !decisionReasonValid" @click="submitDecision">
+            {{ submitting ? '处理中...' : decisionConfig.confirmText }}
+          </button>
+        </template>
+      </BaseModal>
+
+      <!-- ═══ Resubmit Modal ═══ -->
+      <BaseModal
+        :open="resubmitModalOpen"
+        :title="detail?.enableOnly ? '重新提交启用申请' : '修改后重新提交'"
+        :subtitle="detail?.applicationNo || '待审批目录'"
+        width="1080px"
+        body-max-height="70vh"
+        @close="closeResubmitModal"
+      >
+      <template #body>
+          <form id="resubmit-form" class="approval-create-form" @submit.prevent="submitResubmitForm">
             <div class="approval-create-scroll">
             <section class="approval-create-section">
             <h4>商品信息</h4>
@@ -1042,16 +1250,15 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
             </div>
             </section>
             </div>
-            <div class="dialog-actions approval-create-actions">
+          </form>
+      </template>
+      <template #footer>
               <SpdButton label="取消" tone="neutral" :disabled="submitting || saving" @click="closeResubmitModal"></SpdButton>
-              <SpdButton label="重新提交" tone="primary" type="submit" :disabled="submitting || saving">
+              <SpdButton label="重新提交" tone="primary" type="submit" form="resubmit-form" :disabled="submitting || saving">
                 <template #icon><ElIcon><SelectIcon /></ElIcon></template>
               </SpdButton>
-            </div>
-          </form>
-        </section>
-      </div>
-      </Teleport>
+      </template>
+      </BaseModal>
 
       <!-- ═══ Attachment Preview Modal ═══ -->
 
@@ -1059,6 +1266,7 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
   </section>
 </template>
 
+<style scoped src="../../styles/master-data/catalog-record-editor.css"></style>
 <style scoped>
 /* 详情页（查看 / 审批）内联编辑输入
    ---------------------------------------------------------------------
@@ -1207,5 +1415,487 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
 .approval-reason-item.is-danger .reason-label {
   background: var(--spd-p-danger-bg);
   color: var(--spd-p-danger-strong);
+}
+
+/* ── 审批详情：决策优先的信息架构 ── */
+.approval-detail-page {
+  gap: 14px;
+}
+
+.approval-detail-page :is(.approval-detail-header, .approval-info-card, .qualification-card, .change-diff-section, .approval-progress-card, .approval-opinion-card, .approval-reason-card, .catalog-additional) {
+  /* 继承全局字体栈（--spd-font-family），不再写死系统字体 */
+  font-family: inherit;
+}
+
+.approval-detail-toolbar {
+  padding-bottom: 10px;
+  color: var(--spd-text-secondary);
+  /* 工具栏辅助文字：--spd-font-size-sm */
+  font-size: var(--spd-font-size-sm);
+  font-weight: 500;
+}
+
+.approval-detail-page .approval-detail-header {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 22px 16px;
+  background: var(--el-bg-color);
+}
+
+.approval-detail-toolbar,
+.approval-header-top-row,
+.approval-header-meta,
+.approval-detail-section-nav {
+  width: 100%;
+}
+
+.approval-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+}
+
+.approval-heading-tags {
+  justify-content: flex-end;
+}
+
+.approval-current-node {
+  display: none;
+}
+
+.approval-header-meta {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px 18px;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--spd-border-subtle);
+}
+
+.approval-header-meta > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.approval-detail-section-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--spd-border-subtle);
+}
+
+.approval-detail-section-nav span {
+  padding: 4px 10px;
+  border: 1px solid var(--spd-border-subtle);
+  border-radius: 6px;
+  color: var(--spd-text-secondary);
+  /* 分节导航辅助标签：--spd-font-size-xs */
+  font-size: var(--spd-font-size-xs);
+  font-weight: 500;
+  line-height: var(--spd-lh-tight);
+}
+
+.approval-detail-workspace {
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 22%);
+  gap: 12px;
+}
+
+.approval-detail-column {
+  gap: 12px;
+}
+
+.approval-detail-page .approval-info-card,
+.approval-detail-page .qualification-card,
+.approval-detail-page .approval-progress-card,
+.approval-detail-page .approval-opinion-card,
+.approval-detail-page .approval-reason-card,
+.approval-detail-page .change-diff-section {
+  border-radius: 10px !important;
+  background: var(--el-bg-color) !important;
+}
+
+.approval-detail-page .info-card-header,
+.approval-detail-page .approval-section-title {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  position: static;
+  margin: 0;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--spd-border-subtle);
+}
+
+.approval-detail-page .info-card-header::before,
+.approval-detail-page .approval-section-title::before {
+  content: none !important;
+}
+
+.approval-section-copy {
+  min-width: 0;
+}
+
+.approval-section-copy h4,
+.approval-section-copy h3 {
+  margin: 0;
+  color: var(--spd-text-heading);
+  /* 区块标题：--spd-font-size-lg / --spd-lh-tight */
+  font-size: var(--spd-font-size-lg);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: var(--spd-lh-tight);
+  white-space: nowrap;
+}
+
+.approval-section-copy p {
+  margin: 2px 0 0;
+  color: var(--spd-text-secondary);
+  /* 次级说明：--spd-font-size-sm / --spd-lh-base */
+  font-size: var(--spd-font-size-sm);
+  font-weight: 400;
+  line-height: var(--spd-lh-base);
+}
+
+.approval-section-index {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid rgba(31, 111, 109, 0.22);
+  border-radius: 8px;
+  background: #f2f7f7;
+  color: #1f6f6d;
+  font-family: var(--spd-font-family-mono);
+  /* 序号角标：辅助信息 --spd-font-size-xs */
+  font-size: var(--spd-font-size-xs);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+
+.approval-section-progress {
+  height: 4px;
+  margin: 0 14px;
+  border-radius: 999px;
+  background: var(--el-fill-color-light);
+  overflow: hidden;
+}
+
+.approval-section-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #1f6f6d;
+  transition: width 0.2s ease;
+}
+
+.info-card-header .icn {
+  justify-self: end;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--spd-p-info-bg);
+  color: var(--spd-p-info);
+  font-size: 14px;
+}
+
+.info-card-header .icn.green {
+  background: var(--spd-p-success-bg);
+  color: var(--spd-p-success);
+}
+
+.info-card-header .icn.orange {
+  background: var(--spd-p-warning-bg);
+  color: var(--spd-p-warning-strong);
+}
+
+.approval-info-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 20px;
+  padding: 10px 14px 14px;
+}
+
+.approval-info-fields .field {
+  gap: 3px;
+}
+
+.approval-info-fields .field .flabel,
+.qual-item .q-body .qlabel {
+  /* 字段标签：--spd-font-size-sm / --spd-lh-base */
+  font-size: var(--spd-font-size-sm);
+  font-weight: 600;
+  line-height: var(--spd-lh-base);
+}
+
+.approval-info-fields .field .fvalue,
+.qual-item .q-body .qvalue {
+  /* 字段值：--spd-font-size-base / --spd-lh-base */
+  font-size: var(--spd-font-size-base);
+  font-weight: 400;
+  line-height: var(--spd-lh-base);
+}
+
+.qual-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 20px;
+  padding: 6px 14px 12px;
+}
+
+.qual-item {
+  padding: 8px 0 !important;
+}
+
+.approval-product-title {
+  margin: 0;
+  color: var(--spd-p-text-strong);
+  font-size: var(--spd-font-size-xl);
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.approval-product-subtitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 4px 0 0;
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+
+.approval-heading-tags {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.approval-current-node {
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+
+.approval-header-meta {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px 16px;
+}
+
+.approval-header-meta > span {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  color: var(--spd-p-text);
+  font-size: var(--spd-font-size-sm);
+}
+
+.approval-header-meta strong {
+  flex-shrink: 0;
+  color: var(--spd-p-text-muted);
+  font-weight: 600;
+}
+
+/* ── 驳回 / 退回修改弹窗 ── */
+.approval-decision-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  flex-shrink: 0;
+}
+
+.approval-decision-icon.is-warning {
+  background: var(--spd-p-warning-bg);
+  color: var(--spd-p-warning-strong);
+}
+
+.approval-decision-icon.is-danger {
+  background: var(--spd-p-danger-bg);
+  color: var(--spd-p-danger-strong);
+}
+
+.approval-decision-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.approval-decision-alert {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 11px 13px;
+  border: 1px solid var(--spd-p-border);
+  border-radius: 8px;
+  background: var(--spd-p-bg-muted);
+}
+
+.approval-decision-alert strong {
+  font-size: var(--spd-font-size-base);
+  font-weight: 700;
+}
+
+.approval-decision-alert span {
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+  line-height: 1.6;
+}
+
+.approval-decision-alert.is-warning {
+  border-color: var(--spd-p-warning-border);
+  background: var(--spd-p-warning-bg);
+}
+
+.approval-decision-alert.is-warning strong {
+  color: var(--spd-p-warning-strong);
+}
+
+.approval-decision-alert.is-danger {
+  border-color: var(--spd-p-danger-border);
+  background: var(--spd-p-danger-bg);
+}
+
+.approval-decision-alert.is-danger strong {
+  color: var(--spd-p-danger-strong);
+}
+
+.approval-decision-label-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+
+.approval-decision-label-row label {
+  color: var(--spd-p-text-strong);
+  font-size: var(--spd-font-size-base);
+  font-weight: 700;
+}
+
+.required-mark {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--spd-p-danger-bg);
+  color: var(--spd-p-danger-strong);
+  font-size: var(--spd-font-size-xs);
+  font-weight: 700;
+}
+
+#approval-decision-reason {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid var(--spd-p-border-strong);
+  border-radius: 8px;
+  background: var(--spd-p-bg);
+  color: var(--spd-p-text-strong);
+  font: inherit;
+  font-size: var(--spd-font-size-base);
+  line-height: 1.65;
+  resize: vertical;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+#approval-decision-reason::placeholder {
+  color: var(--spd-p-text-muted);
+}
+
+#approval-decision-reason.is-warning:focus {
+  border-color: var(--spd-p-warning-strong);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--spd-p-warning) 16%, transparent);
+}
+
+#approval-decision-reason.is-danger:focus {
+  border-color: var(--spd-p-danger-strong);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--spd-p-danger) 16%, transparent);
+}
+
+.approval-decision-counter {
+  margin-top: 4px;
+  color: var(--spd-p-text-muted);
+  font-size: var(--spd-font-size-xs);
+  text-align: right;
+}
+
+.approval-decision-presets {
+  padding-top: 12px;
+  border-top: 1px solid var(--spd-p-border);
+}
+
+.approval-decision-presets > p {
+  margin: 0 0 8px;
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+
+.approval-decision-preset-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.approval-decision-preset-list button {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--spd-p-border-strong);
+  border-radius: 6px;
+  background: var(--spd-p-bg);
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.approval-decision-preset-list button:hover:not(:disabled) {
+  border-color: var(--spd-p-primary);
+  color: var(--spd-p-primary-text);
+}
+
+.approval-decision-preset-list button.active {
+  border-color: var(--spd-p-primary);
+  background: var(--spd-p-primary-bg);
+  color: var(--spd-p-primary-text);
+  font-weight: 600;
+}
+
+.approval-decision-btn {
+  min-width: 96px;
+  min-height: 34px;
+  padding: 0 18px;
+  border: 1px solid var(--spd-p-border-strong);
+  border-radius: var(--spd-p-control-radius, 6px);
+  background: var(--spd-p-bg);
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-base);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.approval-decision-btn:hover:not(:disabled) {
+  background: var(--spd-p-bg-muted);
+  color: var(--spd-p-text-strong);
+}
+
+.approval-decision-btn.is-primary.is-warning {
+  border-color: var(--spd-p-warning-strong);
+  background: var(--spd-p-warning);
+  color: var(--spd-p-bg);
+}
+
+.approval-decision-btn.is-primary.is-danger {
+  border-color: var(--spd-p-danger-strong);
+  background: var(--spd-p-danger);
+  color: var(--spd-p-bg);
+}
+
+.approval-decision-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 </style>

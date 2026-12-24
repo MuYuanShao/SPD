@@ -28,17 +28,31 @@ public class WebMvcConfig implements WebMvcConfigurer {
             public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
                 String path = request.getRequestURI().substring(request.getContextPath().length());
                 if (WriteFieldWhitespace.applies(request.getMethod(), path)) {
-                    for (String[] values : request.getParameterMap().values()) {
-                        for (String value : values) WriteFieldWhitespace.requireValid(value);
-                    }
                     if (request instanceof MultipartHttpServletRequest multipart) {
                         multipart.getMultiFileMap().values().forEach(files -> files.forEach(
-                                file -> WriteFieldWhitespace.requireValid(file.getOriginalFilename())));
+                            file -> requireValidUploadFileName(file.getOriginalFilename())));
                     }
                 }
                 return true;
             }
         });
+    }
+
+    /**
+     * 附件文件名是用户原始数据，允许包含空格等常规字符（如「营业执照 (1).pdf」）。
+     * 仅拦截会破坏 HTTP 头 / 日志的控制字符和路径分隔符，文件签名与扩展名由附件服务校验。
+     */
+    private static void requireValidUploadFileName(String originalFileName) {
+        if (originalFileName == null || originalFileName.isEmpty()) return;
+        for (int index = 0; index < originalFileName.length(); index++) {
+            char character = originalFileName.charAt(index);
+            if (character < 0x20 || character == 0x7F) {
+                throw new IllegalArgumentException("附件文件名不允许包含控制字符");
+            }
+        }
+        if (originalFileName.indexOf('/') >= 0 || originalFileName.indexOf('\\') >= 0) {
+            throw new IllegalArgumentException("附件文件名不允许包含路径分隔符");
+        }
     }
 
     @Override

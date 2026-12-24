@@ -69,11 +69,7 @@ test('新增目录附件失败重试不重复创建申请', async ({ page }) => 
   await dialog.locator('input[type="file"]').setInputFiles({
     name: 'qualification (1).pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 test')
   })
-  await expect(page.getByText(/请重命名后重新选择/)).toBeVisible()
-  expect(uploadCount).toBe(0)
-  await dialog.locator('input[type="file"]').setInputFiles({
-    name: 'qualification.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 test')
-  })
+  await expect(dialog.locator('.approval-upload-card figcaption')).toHaveText('qualification (1).pdf')
   await dialog.getByRole('button', { name: '提交审批' }).click()
   await expect(page.getByText(/已创建，1 个附件上传失败/)).toBeVisible()
   expect(createCount).toBe(1)

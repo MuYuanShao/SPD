@@ -2142,8 +2142,8 @@ const OCCLOSUREDOC_COL_DEFAULTS: ListColumnConfig[] = [
 ]
 
 const ocClosureDocCols = useListColumns({
-  storageKey: 'spd-oc-closure-doc-cols-v1',
-  defaults: OCCLOSUREDOC_COL_DEFAULTS,
+  storageKey: 'spd-oc-closure-doc-cols-v2',
+  defaults: OCCLOSUREDOC_COL_DEFAULTS.map((column) => column.key === 'actions' ? { ...column, fixed: (type.value === 'consumption' ? 'right' : false) as 'right' | false } : column),
   fitMode: 'hybrid',
   reservedWidth: 0
 })

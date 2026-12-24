@@ -4,6 +4,10 @@ import { getSessionAdapter } from './session'
 
 declare module 'axios' {
   interface AxiosRequestConfig {
+    /**
+     * 写请求中允许保留空格 / 换行的字段（其余字符串字段会清洗掉空白）。
+     * 必须与后端 WriteFieldRequestAdvice 的白名单保持一致。
+     */
     freeTextFields?: readonly string[]
     multipart?: boolean
     /** 上传类请求的超时时间（毫秒）。大附件默认 10s 会中断，单独放宽。 */
@@ -32,45 +36,47 @@ export const http = axios.create({
 })
 
 const writeMethods = new Set(['post', 'put', 'patch', 'delete'])
-const fieldWhitespace = /[\s\u0085]/u
-
+const credentialFields = new Set([
+  'password', 'newPassword', 'oldPassword', 'currentPassword', 'confirmPassword',
+  'newpassword', 'oldpassword', 'currentpassword', 'confirmpassword'
+])
+/** 文件名允许包含空格 / 换行，仅拦截会破坏 HTTP 头与日志的控制字符。 */
 export function invalidUploadFilename(name: string): boolean {
-  return fieldWhitespace.test(name)
+  return /[\x00-\x1f\x7f]/u.test(name)
 }
-
-function validateWriteFields(value: unknown): void {
-  if (typeof value === 'string') {
-    if (fieldWhitespace.test(value)) throw new Error('不支持空格及换行符存在！')
-  } else if (value instanceof File) {
-    if (invalidUploadFilename(value.name)) throw new Error('文件名不能包含空格或换行，请重命名后重新选择')
-  } else if (value instanceof FormData || value instanceof URLSearchParams) {
-    value.forEach(entry => validateWriteFields(entry))
-  } else if (Array.isArray(value)) {
-    value.forEach(validateWriteFields)
-  } else if (isPlainRecord(value)) {
-    Object.values(value).forEach(validateWriteFields)
-  }
-}
-
 
 /**
- * 判断异常是否来自写入请求的前端字段校验。
- * 这类异常在请求拦截器里抛出，请求根本没有发出，
- * 因此不能按「网络错误」归类，否则用户会看到误导性的 `[Network Error]`。
+ * 写请求载荷清洗空白后提交，不因空格/换行报错。
+ * freeTextFields 中的字段与密码等凭据字段保留原文；
+ * File / Blob / FormData 原样保留，由后端校验文件签名与扩展名。
  */
-function isRequestValidationError(error: unknown): boolean {
-  const anyError = error as { config?: unknown; message?: string; request?: unknown }
-  if (!anyError || typeof anyError !== 'object') return false
-  // axios 会把请求拦截器里抛出的异常挂到 config 上，并附带 request 对象。
-  if (!anyError.config || !anyError.request) return false
-  return typeof anyError.message === 'string' && anyError.message.length > 0
+function sanitizeWritePayload(value: unknown, fieldName?: string, freeText = false): unknown {
+  if (freeText || (fieldName && credentialFields.has(fieldName))) return value
+  if (typeof value === 'string') return value.replace(/[\s\u0085\uFEFF]/gu, '')
+  if (value instanceof File || value instanceof Blob || value instanceof FormData) return value
+  if (value instanceof URLSearchParams) {
+    for (const [key, entry] of Array.from(value.entries())) value.set(key, entry.replace(/[\s\u0085\uFEFF]/gu, ''))
+    return value
+  }
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index += 1) {
+      value[index] = sanitizeWritePayload(value[index], fieldName, freeText)
+    }
+    return value
+  }
+  if (isPlainRecord(value)) {
+    for (const [key, item] of Object.entries(value)) {
+      value[key] = sanitizeWritePayload(item, key, freeText)
+    }
+  }
+  return value
 }
 
 /**
  * 判断是否是可以逐字段清洗的「普通对象」载荷。
  * 不能用 `Object.getPrototypeOf(value) === Object.prototype`：
  * Vue 的 reactive() 返回 Proxy，代理对象的原型判断在部分场景下不可靠，
- * 会导致 freeTextFields 清洗分支被跳过。
+ * 会导致清洗分支被跳过。
  * 这里改为排除掉所有特殊类型后按普通对象处理。
  */
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -86,17 +92,19 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 http.interceptors.request.use(
   (config) => {
     if (writeMethods.has(config.method ?? '')) {
-      const data = config.data
       const freeText = config.freeTextFields
-      if (freeText?.length && isPlainRecord(data)) {
-        for (const [field, value] of Object.entries(data)) {
-          if (!freeText.includes(field) || typeof value !== 'string') validateWriteFields(value)
+      if (freeText?.length && isPlainRecord(config.data)) {
+        for (const [field, value] of Object.entries(config.data)) {
+          config.data[field] = freeText.includes(field)
+            ? sanitizeWritePayload(value, field, true)
+            : sanitizeWritePayload(value, field)
         }
       } else {
-        validateWriteFields(data)
+        config.data = sanitizeWritePayload(config.data)
       }
-      validateWriteFields(config.params)
+      config.params = sanitizeWritePayload(config.params)
     }
+
     if (config.multipart) {
       // 上传大附件时 10s 默认超时容易中断，这里单独放宽。
       config.timeout = config.uploadTimeout ?? 60000
@@ -136,9 +144,6 @@ http.interceptors.response.use(
       }
     } else if (error.code === 'ECONNABORTED') {
       console.error('[Network Error] Request timeout')
-    } else if (isRequestValidationError(error)) {
-      // 前端写入请求的字段校验失败（请求未发出），不是网络问题，不要按 Network Error 归类。
-      console.error('[Request Validation Error]', error.message)
     } else {
       console.error('[Network Error]', error.message)
     }

@@ -4,11 +4,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
@@ -16,6 +18,7 @@ import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 import java.util.Map;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -31,6 +34,9 @@ class WriteFieldRequestAdviceTest {
     @RestController
     static class Endpoint {
         @PostMapping("/fields") ApiResponse<Void> write(@RequestBody Map<String, Object> body) { return ApiResponse.ok(null); }
+        @PostMapping("/upload") ApiResponse<String> upload(@RequestParam("file") org.springframework.web.multipart.MultipartFile file) {
+            return ApiResponse.ok(file.getOriginalFilename());
+        }
         @PostMapping({"/system-notices", "/stock-returns", "/pending-product-applications"})
         ApiResponse<Map<String, Object>> submit(@RequestBody Map<String, Object> body) { return ApiResponse.ok(body); }
         @PutMapping({"/pending-product-applications/A1/update", "/pending-product-applications/A1/resubmit"})
@@ -56,10 +62,16 @@ class WriteFieldRequestAdviceTest {
                         .andExpect(jsonPath("$.message").value("不支持空格及换行符存在！"));
             }
             mvc.perform(post("/fields").param("name", "a b").contentType("application/json").content("{}"))
-                    .andExpect(jsonPath("$.message").value("不支持空格及换行符存在！"));
+                    .andExpect(jsonPath("$.code").value(0));
             mvc.perform(post("/fields").contentType("application/json").content("{\n \"name\": \"ab\"\n}"))
                     .andExpect(jsonPath("$.code").value(0));
             mvc.perform(get("/fields").param("name", "a b")).andExpect(jsonPath("$.code").value(0));
+            String spacedName = "营业执照 (1).pdf";
+            mvc.perform(multipart("/upload").file(new MockMultipartFile("file", spacedName,
+                            "application/pdf", new byte[]{'%', 'P', 'D', 'F', '-'}))
+                            .with(request -> { request.setMethod("POST"); return request; }))
+                    .andExpect(jsonPath("$.code").value(0))
+                    .andExpect(jsonPath("$.data").value(spacedName));
             String template = """
                     {"templateCode":"label-a","templateName":"Label A","fieldsJson":"Printed by SPD","remark":"Line 1\\nLine 2"}
                     """;

@@ -267,6 +267,13 @@ export async function fetchPendingProductAttachmentBlob(attachmentId: number) {
 
 const PENDING_PRODUCT_FREE_TEXT_FIELDS = ['productName', 'genericName', 'aliasName', 'specModel', 'brand', 'manufacturerName', 'supplierName', 'storageCondition', 'changeReason'] as const
 
+/**
+ * 待审批目录的中文名称 / 规格 / 备注等字段允许空格与换行：
+ * 后端已对这些字段放行，前端请求层须保留原文，不能按默认清洗规则去掉空格。
+ */
+const PENDING_PRODUCT_FREE_TEXT_OPTIONS = { freeTextFields: PENDING_PRODUCT_FREE_TEXT_FIELDS } as const
+
+
 /** 仅提交申请字段，排除来源目录的状态等只读信息。 */
 export const PENDING_PRODUCT_PAYLOAD_FIELDS = [
   'applicationType',
@@ -327,7 +334,7 @@ export async function createPendingProductApplication(payload: PendingProductApp
   return postData<{ applicationNo: string; productCode?: string }>(
     '/pending-product-applications',
     toPendingProductPayload(payload),
-    { freeTextFields: PENDING_PRODUCT_FREE_TEXT_FIELDS }
+    PENDING_PRODUCT_FREE_TEXT_OPTIONS
   )
 }
 
@@ -384,7 +391,7 @@ export async function updatePendingProductApplication(applicationNo: string, pay
   return putData<{ applicationNo: string }>(
     `/pending-product-applications/${applicationNo}/update`,
     toPendingProductPayload(payload),
-    { freeTextFields: PENDING_PRODUCT_FREE_TEXT_FIELDS }
+    PENDING_PRODUCT_FREE_TEXT_OPTIONS
   )
 }
 
@@ -395,7 +402,7 @@ export async function resubmitPendingProductApplication(
   return putData<{ applicationNo: string; status: string }>(
     `/pending-product-applications/${applicationNo}/resubmit`,
     toPendingProductPayload(payload),
-    { freeTextFields: PENDING_PRODUCT_FREE_TEXT_FIELDS }
+    PENDING_PRODUCT_FREE_TEXT_OPTIONS
   )
 }
 

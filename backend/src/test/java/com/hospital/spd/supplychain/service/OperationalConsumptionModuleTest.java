@@ -147,6 +147,8 @@ class OperationalConsumptionModuleTest {
 
     @Test
     void registersHighValueTakeOutToTertiaryWithoutSettlement() throws Exception {
+        when(jdbcTemplate.queryForList(contains("a.institution_code"),eq(Integer.class),eq(20L),eq(30L)))
+                .thenReturn(List.of());
         mockExistingDepartment(20L);
         when(jdbcTemplate.queryForList(contains("warehouse_type = 'tertiary'"), eq(Long.class), eq(20L)))
                 .thenReturn(List.of(30L));

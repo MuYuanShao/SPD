@@ -88,6 +88,8 @@ const quotaMode = ref<'sign' | 'consume'>('sign')
 const showMoreFilters = ref(false)
 const quotaCodeInputRef = ref<HTMLInputElement | null>(null)
 const packageAction = reactive({
+  boxCode: '',
+  signature: '',
   code: '',
   deptName: ''
 })
@@ -243,6 +245,8 @@ function copyText(text: string) {
 function openQuota(mode: 'sign' | 'consume') {
   if (packageActionLoading.value || !auth.hasPermission('udi-traceability:write')) return
   packageAction.code = ''
+  packageAction.boxCode = ''
+  packageAction.signature = ''
   quotaMode.value = mode
   quotaOpen.value = true
 }
@@ -284,7 +288,7 @@ async function signQuotaPackage() {
   }
   packageActionLoading.value = true
   try {
-    const result = await signQuotaPackageByCode(code)
+    const result = await signQuotaPackageByCode(code, packageAction.boxCode, packageAction.signature)
     query.keyword = code
     page.value = 1
     await loadRecords()
@@ -612,6 +616,10 @@ const udiTraceColSettingsPop = useColSettingsPopover({
             <span>{{ quotaMode === 'sign' ? '定数包码 / 唯一码' : '定数包码 / UDI / 唯一码' }}</span>
             <el-input ref="quotaCodeInputRef" :disabled="packageActionLoading" v-model.trim="packageAction.code" placeholder="扫码或输入定数包码" clearable @keyup.enter="submitQuotaAction" />
           </label>
+          <template v-if="quotaMode === 'sign'">
+            <label><span>配送箱码（选填）</span><el-input v-model.trim="packageAction.boxCode" :disabled="packageActionLoading" maxlength="100" placeholder="已装箱时请扫描配送箱码" clearable /></label>
+            <label><span>电子签名（选填）</span><el-input v-model.trim="packageAction.signature" :disabled="packageActionLoading" maxlength="50" placeholder="电子签名模式请填写当前登录账号" clearable /></label>
+          </template>
           <label v-if="quotaMode === 'consume'">
             <span>消耗科室</span>
             <el-input v-model.trim="packageAction.deptName" readonly placeholder="按定数包绑定科室自动识别" @keyup.enter="submitQuotaAction" />

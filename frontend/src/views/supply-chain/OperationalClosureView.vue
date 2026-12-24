@@ -40,7 +40,7 @@ import {
   confirmPicking,
   createColdChainException,
   createConsumption,
-  createRecall,
+  createRecall, releaseFreeze,
   fetchPendingRecallReceipts,
   receiveRecall,
   type PendingRecallReceipt,
@@ -76,6 +76,7 @@ import { usePagedFilters } from '../../composables/usePagedFilters'
 import { formatDateTime } from '../../utils/dateTime'
 import { csvCell, downloadCsvContent } from '../../utils/downloadCsv'
 import type { PageResult } from '../../api/http'
+import { postData as postReplenish } from '../../api/http'
 import { useAuthStore } from '../../stores/auth'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
 import { useActionColumnFix } from '../../composables/useActionColumnFix'
@@ -267,6 +268,15 @@ let recallScopeRequest = 0
 const recallBatchId = ref<number | null>(null)
 const recallDialogOpen = ref(false)
 const recallSubmitting = ref(false)
+const freezeKind = ref('quality')
+async function reviewFreeze(no: string, approve: boolean) {
+  const title = approve ? '批准解除管理冻结' : '申请解除管理冻结'
+  if (!await ask({ title, description: no, confirmText: title, cancelText: '取消', tone: 'warning' })) return
+  try {
+    await releaseFreeze(no, approve ? 'approve' : 'request')
+    await loadData()
+  } catch (e) { notifyError(apiErrorText(e, '解除失败')) }
+}
 const recallBusinessType = ref<'recall' | 'isolate'>('recall')
 const recallScope = ref<'all' | 'primary' | 'secondary' | 'tertiary'>('all')
 const defaultRecallHistoryFilters = { dateFrom: '', dateTo: '', productName: '', productCode: '', deptName: '' }
@@ -299,6 +309,7 @@ const recallPageSummary = computed(() => [
 const receivingRecallNo = ref('')
 const recallBatchNo = ref('')
 const recallInventoryRows = ref<Array<Record<string, unknown>>>([])
+const frozenBatches = ref<Array<Record<string, unknown>>>([])
 
 const pageCode = computed(() => String(route.meta.operationalType || route.params.code))
 const type = computed(() => {
@@ -527,7 +538,7 @@ async function exportSettlementDetails() {
       ...detailRows.map(row => [
         row.settlementNo, [row.settlementDept, row.settlementWarehouse].join(' / '), row.requisitionTypeLabel,
         [row.productName, row.productCode].join(' / '), [row.specModel, row.unit].join(' / '),
-        [row.manufacturerName, row.registrationNo].join(' / '), row.settlementSupplier, settlementGoodsLabel(row.goodsType),
+        [row.manufacturerName, row.registrationNo].join(' / '), row.settlementCampus, row.settlementSupplier, settlementGoodsLabel(row.goodsType),
         row.unitPrice, row.settlementQuantity, row.packageCount, row.looseQuantity, row.highValueQuantity, row.settlementAmount,
         [row.volumeBased, row.medicalInsurancePayment].join(' / '), [row.uid, row.uniqueCode, row.quotaPackageCode].join(' / '),
         [row.patientName, row.financeDepartment].join(' / '),
@@ -568,6 +579,14 @@ function shortagePayload() {
     replenishmentDays: effectiveReplenishmentDays.value,
     replenishQty: form.replenishQty === '' ? undefined : form.replenishQty
   }
+}
+
+async function confirmReplenishment(taskNo: string) {
+  try {
+    await postReplenish('/operational-closure/shortage/confirm', { taskNo })
+    notifySuccess('已确认补货')
+    await loadData()
+  } catch (e) { notifyError(apiErrorText(e, '确认补货失败')) }
 }
 
 async function loadLinkedWarehouses(isCurrent = () => true, propagateError = false) {
@@ -1334,6 +1353,7 @@ async function loadRecallInventory() {
   const request = ++recallRequest
   recallBatchesLoading.value = false
   recallInventoryRows.value = []
+  frozenBatches.value = []
   if (!isRecallPage.value || !form.productCode) return
   if (recallScope.value !== 'all' && !form.warehouseName) return
   recallBatchesLoading.value = true
@@ -1346,6 +1366,7 @@ async function loadRecallInventory() {
     })
     if (request !== recallRequest) return
     recallInventoryRows.value = result.rows || []
+    frozenBatches.value = result.frozen || []
   } catch (error) {
     if (request !== recallRequest) return
     notifyError(apiErrorText(error, '召回范围库存加载失败'))
@@ -1358,6 +1379,7 @@ async function applyRecallScope() {
   const scopeRequest = ++recallScopeRequest
   recallRequest++
   recallInventoryRows.value = []
+  frozenBatches.value = []
   recallBatchesLoading.value = false
   recallBatchNo.value = ''
   if (recallScope.value === 'all') {
@@ -1382,6 +1404,7 @@ async function applyRecallScope() {
 async function openRecallDialog() {
   recallDialogError.value = ''
   recallScope.value = 'secondary'
+  freezeKind.value = 'quality'
   recallBusinessType.value = 'recall'
   form.reason = ''
   recallDialogOpen.value = true
@@ -1571,6 +1594,7 @@ async function performAction(action: string, row?: Record<string, unknown>) {
   }
   if (action === 'recall') {
     result = await createRecall({
+      freezeKind: freezeKind.value,
       businessType: recallBusinessType.value,
       scope: recallScope.value,
       deptName: recallScope.value === 'all' ? undefined : form.deptName,
@@ -1868,6 +1892,7 @@ const OCSETTLEMENT_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'productInfo', label: '商品信息', width: 190, visible: true, weight: 6, minWidth: 130, maxWidth: 320 },
   { key: 'specUnit', label: '规格 / 单位', width: 150, visible: true, weight: 4, minWidth: 110, maxWidth: 240 },
   { key: 'manufacturer', label: '厂家 / 注册证', width: 190, visible: true, weight: 5, minWidth: 130, maxWidth: 300 },
+  { key: 'settlementCampus', label: '结算归属院区', width: 140, visible: true, weight: 3, minWidth: 115, maxWidth: 240 },
   { key: 'supplierName', label: '结算供应商', width: 170, visible: true, weight: 4, minWidth: 120, maxWidth: 260 },
   { key: 'goodsType', label: '货型', width: 110, visible: true, weight: 2, minWidth: 80, maxWidth: 150 },
   { key: 'basePrice', label: '基本单价', width: 120, visible: true, weight: 2, minWidth: 90, maxWidth: 160 },
@@ -2409,12 +2434,21 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
       <template #body>
       <form @submit.prevent="submitRecallDialog">
         <div class="supplier-form-grid recall-register-form">
+          <label v-if="recallBusinessType === 'isolate'"><span>冻结类别</span><el-select v-model="freezeKind"><el-option label="质量安全冻结" value="quality"/><el-option label="管理冻结" value="management"/></el-select></label>
           <label><span>业务类型</span><el-select v-model="recallBusinessType" popper-class="spd-select-popper" placeholder="请选择业务类型"><el-option label="召回退库（待中心库签收）" value="recall" /><el-option label="隔离（原库房隔离）" value="isolate" /></el-select></label>
           <label><span>库存范围</span><el-select v-model="recallScope" popper-class="spd-select-popper" placeholder="请选择库存范围" @change="applyRecallScope"><el-option :label="recallBusinessType === 'recall' ? '全部非中心库' : '全部库房'" value="all" /><el-option v-if="recallBusinessType === 'isolate'" label="一级库" value="primary" /><el-option label="二级库" value="secondary" /><el-option label="三级库" value="tertiary" /></el-select></label>
           <label><span>科室<b v-if="['secondary', 'tertiary'].includes(recallScope)" class="req-mark">*</b></span><el-select v-model="form.deptName" popper-class="spd-select-popper" placeholder="请选择科室" :disabled="!['secondary', 'tertiary'].includes(recallScope)"><el-option label="请选择科室" value="" /><el-option v-for="item in options.departments" :key="item.deptCode" :label="item.deptName" :value="item.deptName" /></el-select></label>
           <label><span>库房<b v-if="recallScope !== 'all'" class="req-mark">*</b></span><el-select v-model="form.warehouseName" aria-label="库房" popper-class="spd-select-popper" placeholder="请选择库房" :disabled="recallScope === 'all'"><el-option label="请选择库房" value="" /><el-option v-for="item in warehouseChoices" :key="item.warehouseName" :label="item.warehouseName" :value="item.warehouseName" /></el-select></label>
           <label class="wide"><span>商品<b class="req-mark">*</b></span><el-select v-model="form.productCode" popper-class="spd-select-popper" placeholder="请选择商品"><el-option label="请选择商品" value="" /><el-option v-for="item in options.products" :key="item.productCode" :label="`${item.productName}（${item.productCode}）`" :value="item.productCode" /></el-select></label>
           <label><span>批号<b class="req-mark">*</b></span><input v-model.trim="recallBatchNo" required placeholder="系统批号或生产批号" /></label>
+          <label v-if="recallBusinessType === 'isolate' && frozenBatches.length">
+            <span>已冻结批次</span>
+            <el-select placeholder="选择叠加冻结，不重复扣减" filterable :model-value="undefined"
+                       @change="(value: string) => recallBatchNo = value">
+              <el-option v-for="b in frozenBatches" :key="String(b.eventId)" :value="String(b.systemBatchNo)"
+                         :label="[b.warehouseName,b.systemBatchNo,b.productionBatchNo,'已冻结 ' + b.totalQty].filter(Boolean).join(' / ')" />
+            </el-select>
+          </label>
           <label><span>原因<b class="req-mark">*</b></span><input v-model.trim="form.reason" required placeholder="填写召回或隔离原因" /></label>
         </div>
         <p v-if="recallDialogError" class="recall-inline-error" role="alert">{{ recallDialogError }}</p>
@@ -3953,6 +3987,12 @@ ref="ocSettlementColSettingsPopRef"
               </template>
             </el-table-column>
             <el-table-column
+              column-key="settlementCampus" label="结算归属院区"
+              v-if="isOcSettlementColVisible('settlementCampus')" v-bind="ocSettlementColBinding('settlementCampus')"
+            >
+              <template #default="{ row }">{{ row.settlementCampus || '未归属' }}</template>
+            </el-table-column>
+            <el-table-column
               column-key="supplierName"
               v-if="isOcSettlementColVisible('supplierName')"
               label="结算供应商"
@@ -4427,7 +4467,7 @@ ref="ocRecallHistoryColSettingsPopRef"
                   <span class="ulc-th-text">类型</span>
                 </template>
                 <template #default="{ row }">
-                  <SpdStatusChip size="sm" :tone="row.businessType === 'isolate' ? 'warning' : 'danger'" :label="row.businessType === 'isolate' ? '库存隔离' : '产品召回'" />
+                  <SpdStatusChip size="sm" :tone="row.businessType === 'isolate' ? 'warning' : 'danger'" :label="row.businessType === 'isolate' ? (row.freezeKind === 'management' ? '管理冻结' : '质量冻结') : '产品召回'" />
                 </template>
               </el-table-column>
               <el-table-column
@@ -4534,8 +4574,9 @@ ref="ocRecallHistoryColSettingsPopRef"
                   <span class="ulc-wrap-text">{{ row.receivedTime ? formatDateTime(row.receivedTime) : '—' }}</span>
                 </template>
               </el-table-column>
-              <el-table-column column-key="actions" label="操作" width="82">
+              <el-table-column column-key="actions" label="操作" width="160">
                 <template #default="{ row }">
+                  <button v-if="row.freezeKind === 'management' && row.status === 'isolated' && auth.canWrite('recall-isolation')" class="ulc-action" type="button" @click.stop="reviewFreeze(row.bizNo, !!row.releaseApplicant)">{{ row.releaseApplicant ? '审批解除' : '申请解除' }}</button>
                   <button class="ulc-action is-info" type="button" @click.stop="openRecallDetail(row)">
                     <Eye :size="14" />详情
                   </button>
@@ -4762,6 +4803,7 @@ ref="ocClosureDocColSettingsPopRef"
                     <button v-if="type === 'requisition' && row.status === 'pending_approval'" class="ulc-action is-danger" type="button" @click="runAction('rejectRequisition', row)">
                       <Ban :size="15" />驳回
                     </button>
+                    <button v-if="type === 'shortage' && row.status === 'pending_confirm' && canGenerateShortage" class="ulc-action is-info" type="button" @click="confirmReplenishment(String(row.bizNo))">确认补货</button>
                     <button v-if="type === 'shortage'" class="ulc-action is-info" type="button" @click="replenishmentDetail = row"><Eye :size="14" />查看联动</button>
                     <span v-else-if="type !== 'consumption'">已联动</span>
                   </div>

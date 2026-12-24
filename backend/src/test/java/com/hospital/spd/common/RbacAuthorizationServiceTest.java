@@ -13,6 +13,25 @@ import static org.mockito.Mockito.when;
 
 class RbacAuthorizationServiceTest {
     @Test
+    void specialtyActionsRequireTheirOwnPermission() {
+        var roles=List.of("ROLE_OPERATOR");
+        stubPermissions(171L,List.of("high-value-consumables","receiving-order:read","supplier-performance",
+                "supplier-performance:write","cold-chain-monitoring","supplier-delivery-ledger-report"));
+        assertThat(service.isAllowed(171L,roles,"GET","/api/surgery")).isTrue();
+        assertThat(service.isAllowed(171L,roles,"POST","/api/report-center/supplier-delivery-ledger/subscriptions/generate")).isTrue();
+        for(String path:List.of("/api/surgery/use","/api/receiving-orders/ocr","/api/receiving-orders/ocr/12/confirm",
+                "/api/supplier-performance/review","/api/operational-closure/cold-chain/reagents/open",
+                "/api/report-center/inventory-movement-summary/subscriptions"))
+            assertThat(service.isAllowed(171L,roles,"POST",path)).as(path).isFalse();
+        assertThat(service.isAllowed(171L,roles,"GET","/api/receiving-orders/ocr/12")).isFalse();
+        stubPermissions(172L,List.of("high-value-consumables:write","supplier-performance:review",
+                "cold-chain-monitoring:write","receiving-order:create"));
+        for(String path:List.of("/api/surgery/use","/api/receiving-orders/ocr","/api/receiving-orders/ocr/12/confirm",
+                "/api/supplier-performance/review","/api/operational-closure/cold-chain/reagents/open"))
+            assertThat(service.isAllowed(172L,roles,"POST",path)).as(path).isTrue();
+    }
+
+    @Test
     void sharedDashboardDoesNotGrantBusinessPermissions() {
         stubPermissions(71L, List.of("dashboard", "supply-chain", "inventory-management"));
         stubPermissions(72L, List.of("supply-chain", "udi-traceability", "udi-traceability:write"));

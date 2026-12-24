@@ -29,6 +29,17 @@ function fixture(journal = new MemoryJournal()) {
   return {journal, api, sent, success, flow: new SigningFlow(scope, 'device', journal, api)}
 }
 async function ready(f: ReturnType<typeof fixture>) { await f.flow.begin(detail); await f.flow.confirmLoose(true); await f.flow.review() }
+test('changing handoff invalidates review and submits trimmed box and account', async () => {
+  const f = fixture()
+  await ready(f)
+  await f.flow.setHandoff(' BOX-1 ', ' signer ')
+  await assert.rejects(f.flow.submit())
+  await f.flow.review()
+  await f.flow.submit()
+  assert.equal(f.sent.length, 1)
+  assert.equal(f.sent[0].boxCode, 'BOX-1')
+  assert.equal(f.sent[0].signature, 'signer')
+})
 
 test('WebView-compatible operation IDs are UUID v4 and unique', () => {
   const ids = Array.from({length: 100}, createOperationId)

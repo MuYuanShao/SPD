@@ -37,6 +37,31 @@ test('历史值保留及科室隔离', async ({ request }) => {
   }
 })
 
+test('科室盘点员盲盘预览、列表和明细保密，禁止通过漏扫清单获取账面实例', async ({ request }) => {
+  const auth = await request.post('/api/auth/login', { data: { username: 'counterA', password } })
+  const headers = { Authorization: 'Bearer ' + (await auth.json()).data.token }
+  const data = { warehouseId: Number(process.env.SPD_TEST_WAREHOUSE), deptId: Number(process.env.SPD_TEST_DEPT),
+    scopes: ['highValue'], includeZeroStock: false, blind: true, requestKey: 'counter-blind' }
+  const check = (row: Record<string, unknown>) => {
+    expect(row.blind).toBe(true)
+    for (const key of ['systemQty', 'initialQty', 'diffQty', 'priorActualQty']) expect(row).not.toHaveProperty(key)
+  }
+  const preview = await request.post(base + '/sheets/preview', { headers, data })
+  const previewRows = (await preview.json()).data.rows
+  expect(previewRows.length).toBeGreaterThan(0)
+  previewRows.forEach(check)
+  const sheet = await request.post(base + '/sheets', { headers, data })
+  const id = (await sheet.json()).data.stocktakingNo
+  const list = await request.get(base, { headers })
+  check((await list.json()).data.rows.find((row: { stocktakingNo: string }) => row.stocktakingNo === id))
+  const detail = await request.get(base + '/' + id + '/items', { headers })
+  const rows = (await detail.json()).data.rows
+  expect(rows.length).toBeGreaterThan(0)
+  rows.forEach(check)
+  const missing = await request.get(base + '/' + id + '/missing', { headers })
+  expect(await missing.text()).toContain('盲盘不提供未扫描实例清单')
+})
+
 test('禁止自审时同科室其他复核人可通过', async ({ request }) => {
   async function login(username: string) {
     const response = await request.post('/api/auth/login', { data: { username, password } })
@@ -72,7 +97,7 @@ test('现场扫码、撤销、重扫、审核盘亏', async ({ page }) => {
   await page.getByRole('button', { name: /^登\s*录$/ }).click()
   const row = page.locator('tr').filter({ hasText: no })
   await row.getByText('编辑').first().click()
-  const dialog = page.locator('.stocktaking-detail-dialog')
+  const dialog = page.getByRole('dialog', { name: '盘点明细' })
   const input = dialog.getByLabel('扫码盘点')
   const scan = async (value: string) => {
     await input.fill(value)

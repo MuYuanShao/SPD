@@ -153,8 +153,6 @@ class OperationalRequisitionModuleTest {
                 .thenReturn(Map.of("requisitionId", 15L, "deptId", 10L, "applicantId", 9L, "status", "pending_approval"));
         when(jdbcTemplate.queryForList(contains("SELECT dr.source_warehouse_id"), eq(no)))
                 .thenReturn(List.of(Map.of("sourceWarehouseId", 30L, "destinationWarehouseId", 20L, "deptId", 10L)));
-        when(approvalFlowGuard.recordDecision("department-requisition", "requisition-approval", no, 10L, 9L, true))
-                .thenReturn(true);
         when(jdbcTemplate.queryForList(contains("FROM department_requisition_item i"), eq(15L), eq(8L)))
                 .thenReturn(List.of(Map.of("quantity", BigDecimal.TEN, "item_type", "loose",
                         "quota_package_quantity", BigDecimal.ONE, "picked_quantity", BigDecimal.ZERO,
@@ -165,6 +163,7 @@ class OperationalRequisitionModuleTest {
         assertThatThrownBy(() -> module.action(no, request.toCompatibilityMap()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("审批数量必须为整数");
+        verify(approvalFlowGuard, never()).recordDecision("department-requisition", "requisition-approval", no, 10L, 9L, true);
         verify(jdbcTemplate, never()).update(contains("SET quantity = ?, requested_package_count"),
                 any(), any(), any(), any(), any(), any());
     }

@@ -75,7 +75,11 @@ public class McpPhase3Outbox {
             var item=items.addObject();item.put("sourceLineId",line.get("item_id").toString());item.put("sourceBizType",line.get("source_biz_type").toString());
             item.put("sourceBizId",line.get("source_biz_id").toString());item.put("productCode",line.get("product_code").toString());item.put("unit",line.get("unit").toString());
             item.put("unitOrigin","current_catalog_at_capture");nullable(item,"systemBatchNo",line.get("system_batch_no"));nullable(item,"traceCodeId",line.get("trace_code_id"));
-            item.put("goodsType",Objects.toString(line.get("goods_type"),"unknown"));item.put("quantity",whole(line.get("quantity")));
+            item.put("goodsType",Objects.toString(line.get("goods_type"),"unknown"));
+            BigDecimal quantity=(BigDecimal)line.get("quantity");
+            boolean credit="department_return_credit".equals(line.get("source_biz_type"))
+                    || "supplier_return_credit".equals(line.get("source_biz_type"));
+            item.put("quantity",credit ? "-" + whole(quantity.negate()) : whole(quantity));
             item.put("unitPrice",money(line.get("unit_price")));item.put("amount",money(line.get("amount")));
         }
         boolean cancel=reversal && items.isEmpty();if(cancel) payload.put("cancelReason","consumption_reversed");

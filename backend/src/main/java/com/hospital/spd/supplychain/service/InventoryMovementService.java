@@ -81,15 +81,15 @@ public class InventoryMovementService {
         List<Map<String, Object>> balances = jdbcTemplate.queryForList("""
                 SELECT bal.balance_id AS balanceId, bal.batch_id AS batchId, bal.available_qty AS availableQty,
                        bal.location_id AS locationId,
-                       ib.batch_unit_price AS unitPrice
+                       ib.batch_unit_price AS unitPrice, %s
                   FROM inventory_balance bal
                   JOIN inventory_batch ib ON ib.batch_id = bal.batch_id
                  WHERE bal.warehouse_id = ? AND bal.product_id = ? AND bal.available_qty > 0
                  %s
-                  ORDER BY %s ib.expire_date IS NULL, ib.expire_date, ib.batch_id
+                  ORDER BY %s
                  FOR UPDATE
-                """.formatted("stocktaking_loss".equals(eventType) ? "" : "AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)",
-                        "stocktaking_loss".equals(eventType) ? "ib.initial_stock DESC," : ""), warehouseId, productId);
+                """.formatted(InventoryIssueOrder.PORTIONS, "stocktaking_loss".equals(eventType) ? "" : "AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)",
+                        "stocktaking_loss".equals(eventType) ? "ib.initial_stock DESC, ib.expire_date IS NULL, ib.expire_date, ib.batch_id" : InventoryIssueOrder.SQL), warehouseId, productId);
         balances = balances.stream().map(balance -> {
             Map<String, Object> loose = new java.util.HashMap<>(balance);
             if (balance.get("locationId") == null) {
@@ -100,6 +100,7 @@ public class InventoryMovementService {
             }
             return loose;
         }).filter(balance -> ((BigDecimal) balance.get("availableQty")).signum() > 0).toList();
+        if (!"stocktaking_loss".equals(eventType)) balances = InventoryIssueOrder.portions(balances,"availableQty");
         BigDecimal totalAvailable = balances.stream()
                 .map(balance -> (BigDecimal) balance.get("availableQty"))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -132,6 +133,10 @@ public class InventoryMovementService {
             Long eventId = inventoryEventService.record(new InventoryEventCommand(eventType, sourceType, sourceId,
                     warehouseId, productId, batchId, deductQty.negate(), qtyAfter, remark, List.of(), locationId, null));
             finalizeBalanceMutation(balanceId, eventId);
+            if ("consignment".equals(balance.get("issueOwner")) && !"stocktaking_loss".equals(eventType)) {
+                BigDecimal settled = ((BigDecimal) balance.get("settledQty")).min(deductQty);
+                jdbcTemplate.update("INSERT INTO loose_settled_issue(event_id,settled_qty) VALUES (?,?)",eventId,settled);
+            }
             deductions.add(new InventoryDeduction(batchId, deductQty, (BigDecimal) balance.get("unitPrice"), eventId));
             remaining = remaining.subtract(deductQty);
         }
@@ -147,11 +152,14 @@ public class InventoryMovementService {
         if (sourceWarehouseId.equals(destinationWarehouseId)) {
             throw new IllegalArgumentException("source and destination warehouses must be different");
         }
+        InstitutionTransferService.checkMovement(jdbcTemplate,sourceWarehouseId,destinationWarehouseId,
+                productId,quantity,sourceType,sourceId);
         List<InventoryDeduction> deductions = consumeAvailableFifo(sourceWarehouseId, productId, quantity,
                 "warehouse_transfer_out", sourceType, sourceId, remark);
         for (InventoryDeduction deduction : deductions) {
-            receiveAvailable(destinationWarehouseId, productId, deduction.batchId(), deduction.quantity(),
+            Long inbound = receiveAvailable(destinationWarehouseId, productId, deduction.batchId(), deduction.quantity(),
                     "warehouse_transfer_in", sourceType, sourceId, remark);
+            jdbcTemplate.update("UPDATE loose_settled_issue SET transfer_in_event_id=? WHERE event_id=?", inbound, deduction.eventId());
         }
         return deductions;
     }
@@ -174,7 +182,9 @@ public class InventoryMovementService {
                  %s
                   LIMIT 1
                  FOR UPDATE
-                """.formatted("recall_event".equals(sourceType) && "warehouse_transfer_out".equals(eventType)
+                """.formatted("expiry_loss".equals(sourceType) && "stocktaking_loss".equals(eventType)
+                        ? "AND bal.location_id IS NULL AND ib.expire_date<CURRENT_DATE"
+                        : "recall_event".equals(sourceType) && "warehouse_transfer_out".equals(eventType)
                         ? "" : "AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)"), warehouseId, productId, batchId);
         if (rows.isEmpty()) {
             throw new IllegalArgumentException(INSUFFICIENT_INVENTORY_MESSAGE);
@@ -204,6 +214,8 @@ public class InventoryMovementService {
         if (sourceWarehouseId.equals(destinationWarehouseId)) {
             throw new IllegalArgumentException("source and destination warehouses must be different");
         }
+        InstitutionTransferService.checkMovement(jdbcTemplate,sourceWarehouseId,destinationWarehouseId,
+                productId,quantity,null,null);
         InventoryDeduction deduction = consumeSpecificBatch(sourceWarehouseId, productId, batchId, quantity,
                 "warehouse_transfer_out", sourceType, sourceId, remark);
         receiveAvailable(destinationWarehouseId, productId, batchId, quantity,
@@ -215,15 +227,16 @@ public class InventoryMovementService {
         requirePositive(requiredQty);
         List<Map<String, Object>> balances = jdbcTemplate.queryForList("""
                 SELECT bal.balance_id AS balanceId, bal.batch_id AS batchId, bal.available_qty AS availableQty,
-                       ib.batch_unit_price AS unitPrice
+                       ib.batch_unit_price AS unitPrice, %s
                   FROM inventory_balance bal
                   JOIN inventory_batch ib ON ib.batch_id = bal.batch_id
                  WHERE bal.warehouse_id = ? AND bal.product_id = ? AND bal.available_qty > 0
                  AND ib.product_id = bal.product_id
                  AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)
-                  ORDER BY ib.expire_date IS NULL, ib.expire_date, ib.batch_id
+                  ORDER BY %s
                  FOR UPDATE
-                """, warehouseId, productId);
+                """.formatted(InventoryIssueOrder.PORTIONS, InventoryIssueOrder.SQL), warehouseId, productId);
+        balances = InventoryIssueOrder.portions(balances,"availableQty");
         BigDecimal remaining = requiredQty;
         List<InventoryReservation> reservations = new ArrayList<>();
         for (Map<String, Object> balance : balances) {

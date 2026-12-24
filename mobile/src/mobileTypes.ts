@@ -2,6 +2,7 @@ export type SigningScope = { baseUrl: string; serverId: string; userId: number }
 export type Operation = {
   operationId: string; deviceId: string; kind: 'SIGN_DELIVERY'; taskId: number; deptId: number; warehouseId: number;
   packageIds: number[]; traceCodeIds: number[]; looseConfirmed: boolean; reviewHash?: string
+  boxCode?: string; signature?: string
 }
 export type DeliveryTask = {
   id: number; documentNo: string; status: string; deliveryType: string;

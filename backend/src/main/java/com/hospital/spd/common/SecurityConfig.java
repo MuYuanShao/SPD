@@ -181,7 +181,7 @@ public class SecurityConfig {
                        COALESCE(MIN(r.data_scope), 4) AS dataScope,
                        GROUP_CONCAT(DISTINCT r.role_code ORDER BY r.role_code) AS roleCodes
                   FROM sys_user u
-                  LEFT JOIN sys_user_role ur ON ur.user_id = u.user_id
+                  LEFT JOIN sys_user_role_effective ur ON ur.user_id = u.user_id
                   LEFT JOIN sys_role r ON r.role_id = ur.role_id AND r.deleted = 0 AND r.status = 1
                  WHERE u.user_id = ? AND u.deleted = 0 AND u.status = 1
                  GROUP BY u.user_id, u.dept_id

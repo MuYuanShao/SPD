@@ -17,6 +17,7 @@ export interface UserInfo {
   roles: string[]
   permissionCodes: string[]
   menuCodes: string[]
+  capabilities?: string[]
   dataScope: number
 }
 
@@ -120,7 +121,12 @@ export const useAuthStore = defineStore('auth', () => {
     return isAdministrator() || Boolean(currentUser.value?.permissionCodes?.includes(permissionCode))
   }
 
+  function supports(code: string) {
+    return currentUser.value?.capabilities?.includes(code) === true
+  }
+
   function canAccessMenu(menuCode: string) {
+    if (menuCode === 'supplier-performance' && !supports(menuCode)) return false
     if (menuCode === 'dashboard') return isAuthenticated.value
     return (
       isAdministrator() ||
@@ -168,6 +174,7 @@ export const useAuthStore = defineStore('auth', () => {
     fetchCurrentUser,
     init,
     hasPermission,
+    supports,
     canAccessMenu,
     canAccessSupplierManufacturerManagement,
     canWrite,

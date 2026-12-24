@@ -69,7 +69,7 @@ class PurchaseFlowCommandRunnerTest {
 
         assertThat(result).containsEntry("demandNo", "XQ001").containsEntry("status", "approved");
         verify(jdbcTemplate).update(contains("UPDATE purchase_demand"), eq("approved"), eq("approved"), eq("approved"),
-                eq("XQ001"), eq("pending_review"));
+                eq(1L), eq("XQ001"), eq("pending_review"));
     }
 
     @Test
@@ -111,7 +111,7 @@ class PurchaseFlowCommandRunnerTest {
         assertThat(subject.runDemandAction("XQ-FINAL", new PurchaseOrderActionRequest("approve", null)))
                 .containsEntry("status", "approved");
         verify(jdbcTemplate).update(contains("UPDATE purchase_demand"), eq("approved"), eq("approved"),
-                eq("approved"), eq("XQ-FINAL"), eq("pending_review"));
+                eq("approved"), eq(1L), eq("XQ-FINAL"), eq("pending_review"));
     }
 
     @Test

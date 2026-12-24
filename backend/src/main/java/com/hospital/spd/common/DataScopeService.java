@@ -95,7 +95,7 @@ public class DataScopeService {
             args.add(operator.deptId());
         } else if (scope == OperatorContext.DATA_SCOPE_CUSTOM && hasText(deptColumn) && operator.userId() != null) {
             predicates.add(deptColumn + " IN (SELECT rd.dept_id FROM sys_role_dept rd "
-                    + "JOIN sys_user_role ur ON ur.role_id = rd.role_id "
+                    + "JOIN sys_user_role_effective ur ON ur.role_id = rd.role_id "
                     + "JOIN sys_role r ON r.role_id = rd.role_id AND r.status = 1 AND r.deleted = 0 AND r.data_scope = 5 "
                     + "JOIN sys_dept d ON d.dept_id = rd.dept_id AND d.deleted = 0 AND d.status = 1 WHERE ur.user_id = ?)");
             args.add(operator.userId());

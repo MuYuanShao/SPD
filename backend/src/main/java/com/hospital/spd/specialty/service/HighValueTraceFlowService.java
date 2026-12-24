@@ -124,7 +124,15 @@ public class HighValueTraceFlowService {
     public void bindRequisition(Long requisitionId, Long itemId, List<TraceUnit> units, String requisitionNo,
                                 String departmentName) {
         for (TraceUnit unit : units) {
-            jdbcTemplate.update("INSERT INTO department_requisition_trace_code (requisition_id, requisition_item_id, trace_code_id) VALUES (?, ?, ?)",
+            // Only a verified timeout release permits reusing the current binding. Events and reservations retain history.
+            int rebound=jdbcTemplate.update("""
+                UPDATE department_requisition_trace_code r
+                  JOIN spd_delivery_trace_code t ON t.trace_code_id=r.trace_code_id
+                  JOIN spd_delivery_order d ON d.delivery_id=t.delivery_id
+                   SET r.requisition_id=?,r.requisition_item_id=?,r.create_time=NOW()
+                 WHERE r.trace_code_id=? AND d.status='released' AND t.recalled=1
+                """,requisitionId,itemId,unit.traceCodeId());
+            if (rebound==0) jdbcTemplate.update("INSERT INTO department_requisition_trace_code (requisition_id, requisition_item_id, trace_code_id) VALUES (?, ?, ?)",
                     requisitionId, itemId, unit.traceCodeId());
             transition(unit, null, "requisitioned", "department_requisition", "科室申领", requisitionNo,
                     null, departmentName, "高值耗材唯一码已绑定申领单", 30);
@@ -148,7 +156,12 @@ public class HighValueTraceFlowService {
 
     public void bindDelivery(Long deliveryId, List<TraceUnit> units, String deliveryNo, String departmentName) {
         for (TraceUnit unit : units) {
-            jdbcTemplate.update("INSERT INTO spd_delivery_trace_code (delivery_id, trace_code_id) VALUES (?, ?)",
+            int rebound=jdbcTemplate.update("""
+                UPDATE spd_delivery_trace_code t JOIN spd_delivery_order d ON d.delivery_id=t.delivery_id
+                   SET t.delivery_id=?,t.recalled=0,t.create_time=NOW()
+                 WHERE t.trace_code_id=? AND d.status='released' AND t.recalled=1
+                """,deliveryId,unit.traceCodeId());
+            if (rebound==0) jdbcTemplate.update("INSERT INTO spd_delivery_trace_code (delivery_id, trace_code_id) VALUES (?, ?)",
                     deliveryId, unit.traceCodeId());
             transition(unit, null, "delivery_picked", "picking_delivery", "高值耗材拣配", deliveryNo,
                     null, departmentName, "高值耗材唯一码已绑定配送单", 40);

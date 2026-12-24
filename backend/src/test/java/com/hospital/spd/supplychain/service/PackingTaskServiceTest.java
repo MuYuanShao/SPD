@@ -99,13 +99,9 @@ class PackingTaskServiceTest {
     void createsTaskAndReservesLooseStock() throws Exception {
         mockTemplate();
         mockWarehouse();
-        when(jdbcTemplate.queryForObject(contains("SELECT COALESCE(SUM(available_qty), 0)"),
-                eq(BigDecimal.class), anyLong(), anyLong())).thenReturn(BigDecimal.valueOf(100));
+        mockLoose(List.of(stock(200L, "A", 100)));
         when(support.nextNo(eq(DocumentKind.QUOTA_PACKING_TASK))).thenReturn("DB2026060800001");
         mockGeneratedKey(42L);
-        when(support.reserveAvailableFifo(anyLong(), anyLong(), any(BigDecimal.class)))
-                .thenReturn(List.of(new SupplyChainSupport.InventoryReservation(
-                        50L, 200L, BigDecimal.valueOf(30), BigDecimal.valueOf(5))));
 
         Map<String, Object> result = service.createTask(
                 new PackingTaskRequest("TP001", "MAIN", BigDecimal.valueOf(3), "remark"));
@@ -114,7 +110,7 @@ class PackingTaskServiceTest {
         assertThat(result).containsEntry("requestedPackageCount", BigDecimal.valueOf(3));
         assertThat(result).containsEntry("packageCount", BigDecimal.valueOf(3));
         assertThat(result).containsEntry("plannedLooseQty", BigDecimal.valueOf(30));
-        verify(support).reserveAvailableFifo(eq(1L), eq(100L), eq(BigDecimal.valueOf(30)));
+        verifyReserved(200L, 30);
         verify(support).writeAudit(eq("quota_package"), eq("create_quota_pack_task"), anyLong(), anyString(), anyString());
     }
 
@@ -138,8 +134,7 @@ class PackingTaskServiceTest {
     void previewsPartialPackingTaskWithoutWritingUntilOperatorConfirms() {
         mockTemplate();
         mockWarehouse();
-        when(jdbcTemplate.queryForObject(contains("SELECT COALESCE(SUM(available_qty), 0)"),
-                eq(BigDecimal.class), anyLong(), anyLong())).thenReturn(BigDecimal.valueOf(15));
+        mockLoose(List.of(stock(200L, "A", 15)));
         Map<String, Object> result = service.createTask(
                 new PackingTaskRequest("TP001", "MAIN", BigDecimal.valueOf(3), "partial", false, null));
 
@@ -157,8 +152,7 @@ class PackingTaskServiceTest {
     void rejectsTaskCreationWhenLooseStockInsufficient() {
         mockTemplate();
         mockWarehouse();
-        when(jdbcTemplate.queryForObject(contains("SELECT COALESCE(SUM(available_qty), 0)"),
-                eq(BigDecimal.class), anyLong(), anyLong())).thenReturn(BigDecimal.valueOf(9));
+        mockLoose(List.of(stock(200L, "A", 9)));
 
         assertThatThrownBy(() -> service.createTask(
                 new PackingTaskRequest("TP001", "MAIN", BigDecimal.valueOf(3), null)))
@@ -230,7 +224,85 @@ class PackingTaskServiceTest {
     }
 
     @Test
-    void confirmsTaskAllocatesLabelSourcesByBatchFifoInsteadOfAveragingBatches() throws Exception {
+    void partialConfirmationSkipsRemaindersFromOtherLots() throws Exception {
+        mockTemplate();
+        mockWarehouse();
+        mockLoose(List.of(stock(200L, "A", 5), stock(201L, "B", 15)));
+        var preview = service.createTask(new PackingTaskRequest("TP001", "MAIN", BigDecimal.valueOf(2), null));
+        assertThat(preview).containsEntry("availableLooseQty", BigDecimal.valueOf(20))
+                .containsEntry("packablePackageCount", BigDecimal.ONE);
+        verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
+        mockGeneratedKey(42L);
+        var result = service.createTask(new PackingTaskRequest("TP001", "MAIN", BigDecimal.valueOf(2), null, true, BigDecimal.ONE));
+        assertThat(result).containsEntry("packageCount", BigDecimal.ONE);
+        verifyReserved(201L, 10);
+    }
+
+    @Test
+    void increasedCapacityCannotSilentlyExpandPartialConfirmation() {
+        mockTemplate();
+        mockWarehouse();
+        mockLoose(List.of(stock(200L, "A", 5), stock(201L, "A", 15)));
+        var result = service.createTask(new PackingTaskRequest("TP001", "MAIN", BigDecimal.valueOf(2), null, true, BigDecimal.ONE));
+        assertThat(result).containsEntry("created", false).containsEntry("packablePackageCount", BigDecimal.valueOf(2));
+        verify(support, never()).nextNo(any(DocumentKind.class));
+    }
+
+    @Test
+    void differentLotsCannotCompleteOnePackageOnRecalculation() {
+        mockPackingTask("pending_confirm");
+        mockLoose(List.of(stock(200L, "A", 5), stock(201L, "B", 15)));
+        assertThat(service.recalculateTask("DB2026060800001")).containsEntry("status", "need_recalculate");
+        verify(jdbcTemplate, never()).update(contains("UPDATE inventory_balance"), any(Object[].class));
+    }
+
+    @Test
+    void receivingPreviewSplitsSameLotAcrossBalancesAndSkipsOtherRemainders() {
+        mockPackingTask("pending_confirm");
+        mockLoose(List.of(stock(200L, "A", 4), stock(201L, "B", 8), stock(202L, "A", 7)));
+        assertThat(service.receivingLooseStock("R1", "DB2026060800001"))
+                .extracting(row -> row.get("packableQty"))
+                .containsExactly(BigDecimal.valueOf(4), BigDecimal.ZERO, BigDecimal.valueOf(6));
+        verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test
+    void receivingAllocatesWholePackagesPerLotOnly() {
+        mockPackingTask("pending_confirm");
+        mockLoose(List.of(stock(200L, "A", 5), stock(201L, "B", 15)));
+        assertThatThrownBy(() -> service.allocateFromReceiving("DB2026060800001", "R1", BigDecimal.valueOf(20)))
+                .hasMessageContaining("不能跨批");
+        verify(jdbcTemplate, never()).update(contains("UPDATE inventory_balance"), any(Object[].class));
+        when(jdbcTemplate.queryForObject(contains("SELECT reserved_loose_qty"), eq(BigDecimal.class), anyLong()))
+                .thenReturn(BigDecimal.valueOf(30));
+        assertThat(service.allocateFromReceiving("DB2026060800001", "R1", null))
+                .containsEntry("allocatedQty", BigDecimal.TEN);
+        verifyReserved(201L, 10);
+    }
+
+    @Test
+    void missingLotsCannotCombineDifferentSystemBatches() {
+        mockTemplate();
+        mockWarehouse();
+        mockLoose(List.of(stock(200L, "", 5), stock(201L, "", 5)));
+        assertThatThrownBy(() -> service.createTask(new PackingTaskRequest("TP001", "MAIN", BigDecimal.ONE, null)))
+                .hasMessageContaining("生产批号");
+    }
+
+    @Test
+    void rejectsOldMixedLotReservationsBeforeConsumption() {
+        mockPackingTask("pending_confirm");
+        var second = new java.util.HashMap<>(reservation(2L, 51L, 201L, BigDecimal.valueOf(15)));
+        second.put("productionBatchNo", "B");
+        when(jdbcTemplate.queryForList(contains("FROM quota_packing_task_reservation"), anyLong()))
+                .thenReturn(List.of(reservation(1L, 50L, 200L, BigDecimal.valueOf(5)), second));
+        assertThatThrownBy(() -> service.confirmTask("DB2026060800001")).hasMessageContaining("生产批号");
+        verify(support, never()).consumeLocked(anyLong(), anyLong(), anyLong(), anyLong(), any(BigDecimal.class),
+                anyString(), anyString(), anyLong(), anyString());
+    }
+
+    @Test
+    void confirmsSameProductionLotAcrossDifferentSystemBatches() throws Exception {
         mockPackingTask("pending_confirm");
         when(jdbcTemplate.queryForList(contains("FROM quota_packing_task_reservation"), anyLong()))
                 .thenReturn(List.of(
@@ -364,16 +436,12 @@ class PackingTaskServiceTest {
     void recalculatesPendingTaskReservation() {
         mockPackingTask("pending_confirm");
         when(jdbcTemplate.queryForList(contains("FROM quota_packing_task_reservation"), anyLong())).thenReturn(List.of());
-        when(jdbcTemplate.queryForObject(contains("SELECT COALESCE(SUM(available_qty), 0)"),
-                eq(BigDecimal.class), anyLong(), anyLong())).thenReturn(BigDecimal.valueOf(100));
-        when(support.reserveAvailableFifo(anyLong(), anyLong(), any(BigDecimal.class)))
-                .thenReturn(List.of(new SupplyChainSupport.InventoryReservation(
-                        50L, 200L, BigDecimal.valueOf(20), BigDecimal.valueOf(5))));
+        mockLoose(List.of(stock(200L, "A", 100)));
 
         Map<String, Object> result = service.recalculateTask("DB2026060800001");
 
         assertThat(result).containsEntry("reservedLooseQty", BigDecimal.valueOf(20));
-        verify(support).reserveAvailableFifo(eq(1L), eq(100L), eq(BigDecimal.valueOf(20)));
+        verifyReserved(200L, 20);
         verify(support).writeAudit(eq("quota_package"), eq("recalculate_quota_pack_task"), anyLong(), anyString(), anyString());
     }
 
@@ -496,6 +564,27 @@ class PackingTaskServiceTest {
         verify(jdbcTemplate,never()).update(anyString(),any(Object[].class));
     }
 
+    private Map<String, Object> stock(long batchId, String lot, long quantity) {
+        var row = new java.util.HashMap<>(reservation(1L, batchId, batchId, BigDecimal.valueOf(quantity)));
+        row.put("productionBatchNo", lot);
+        row.put("availableQty", BigDecimal.valueOf(quantity));
+        row.put("productId", 100L);
+        row.put("warehouseId", 1L);
+        return row;
+    }
+
+    private void mockLoose(List<Map<String, Object>> rows) {
+        when(jdbcTemplate.queryForList(contains("FROM inventory_balance bal"), eq(1L), eq(100L))).thenReturn(rows);
+        when(jdbcTemplate.queryForList(contains("FROM receiving_order ro"), eq("R1"))).thenReturn(rows);
+        when(jdbcTemplate.update(contains("UPDATE inventory_balance"), any(Object[].class))).thenReturn(1);
+    }
+
+    private void verifyReserved(long batchId, long quantity) {
+        BigDecimal qty = BigDecimal.valueOf(quantity);
+        verify(jdbcTemplate).update(contains("UPDATE inventory_balance"), eq(qty), eq(qty), eq(batchId), eq(batchId), eq(qty));
+        verify(jdbcTemplate, times(1)).update(contains("INSERT INTO quota_packing_task_reservation"), any(Object[].class));
+    }
+
     private void mockTemplate() {
         when(jdbcTemplate.queryForList(contains("FROM quota_package_template"), anyString()))
                 .thenReturn(List.of(Map.of(
@@ -554,7 +643,7 @@ class PackingTaskServiceTest {
                 "batchId", batchId,
                 "reservedQty", qty,
                 "supplierId", 1L, "ownershipType", "hospital_owned", "settlementMode", "purchase_in",
-                "deductQty", qty,
+                "productionBatchNo", "A",
                 "lockedQty", lockedQty,
                 "unitPrice", BigDecimal.valueOf(5)
         );

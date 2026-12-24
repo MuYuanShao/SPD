@@ -40,7 +40,14 @@ public class QuotaPackageTraceCommandService {
         String status = String.valueOf(target.get("status"));
         String deliveryNo = String.valueOf(target.get("deliveryNo"));
         if ("delivered".equals(status)) {
-            deliveryModule.signDelivery(deliveryNo);
+            var handoff = new java.util.HashMap<String,Object>();
+            if (body.get("boxCode")!=null) handoff.put("boxCode",required(body,"boxCode"));
+            if (body.get("signature")!=null) handoff.put("signature",required(body,"signature"));
+            if (handoff.isEmpty()) deliveryModule.signDelivery(deliveryNo);
+            else {
+                handoff.put("signMode","all");
+                deliveryModule.signDelivery(deliveryNo,handoff);
+            }
         } else if (!"signed".equals(status)) {
             throw new IllegalArgumentException("只有已配送的定数包才能签收入库");
         }

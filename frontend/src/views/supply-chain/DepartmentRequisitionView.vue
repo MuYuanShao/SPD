@@ -577,6 +577,7 @@ async function submitSelectedRequisitions() {
     submittedCount.value += submittedItems.length
     requisitionType.value = ''
     const requisitionNo = (result as { requisitionNo?: string }).requisitionNo
+    if (result.warning) notify.warning(String(result.warning))
     notify.success(requisitionNo
       ? `已提交 ${submittedItems.length} 条科室申领明细，申请单号：${requisitionNo}`
       : `已提交 ${submittedItems.length} 条科室申领明细`)
@@ -651,6 +652,7 @@ async function generateSmartRequisitions() {
         selected: row.selected
       }))
     })
+    if (result.warnings?.length) notify.warning(result.warnings.join('；'))
     notify.success(`智能补货已生成 ${result.createdCount} 张申领单：${result.requisitionNos.join('、')}`)
     smartOpen.value = false
     await loadRequisitionOrders()

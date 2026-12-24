@@ -771,45 +771,27 @@ class PurchaseOrderServiceTest {
     }
 
     @Test
-    void finalDemandReviewCreatesOneOrderPerSupplier() {
+    void finalReviewWaitsForManualConversion() {
         String demandNo = "XQ202612090001";
         when(jdbcTemplate.queryForObject(contains("COUNT(*) FROM purchase_demand"), eq(Long.class), any(Object[].class)))
                 .thenReturn(2L);
         when(jdbcTemplate.queryForList(contains("demand_status AS demandStatus"), eq(demandNo)))
                 .thenReturn(List.of(Map.of("demandId", 10L, "demandStatus", "pending_review")));
-        when(jdbcTemplate.queryForList(contains("pd.approved_quantity AS quantity"), eq(demandNo)))
-                .thenReturn(List.of(demandLine(10L, 1L), demandLine(20L, 2L)));
-        when(support.nextNo(DocumentKind.PURCHASE_ORDER)).thenReturn("CG-A", "CG-B");
-        mockKeyHolderInsert(jdbcTemplate, 30L);
-        when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(2);
-
         var result = service.performDemandAction(demandNo, new PurchaseOrderActionRequest("approve", null));
-
-        assertThat(result).containsEntry("status", "ordered").containsEntry("orderNos", List.of("CG-A", "CG-B"));
-        verify(support, times(2)).nextNo(DocumentKind.PURCHASE_ORDER);
-        verify(jdbcTemplate, times(2)).update(any(org.springframework.jdbc.core.PreparedStatementCreator.class), any(KeyHolder.class));
-        verify(jdbcTemplate).update(contains("SET demand_status = 'ordered'"), eq(demandNo));
+        assertThat(result).containsEntry("status", "approved").doesNotContainKey("orderNos");
+        verify(support, never()).nextNo(any(DocumentKind.class));
     }
 
     @Test
-    void repeatedApprovalReturnsExistingOrderNumbersWithoutCreatingOrders() {
+    void repeatedApprovalDoesNotConvertAgain() {
         String demandNo = "XQ202612090001";
         when(jdbcTemplate.queryForObject(contains("COUNT(*) FROM purchase_demand"), eq(Long.class), any(Object[].class)))
                 .thenReturn(1L);
         when(jdbcTemplate.queryForList(contains("demand_status AS demandStatus"), eq(demandNo)))
                 .thenReturn(List.of(Map.of("demandId", 10L, "demandStatus", "ordered")));
-        when(jdbcTemplate.queryForList(contains("source_demand_no"), eq(String.class), eq(demandNo)))
-                .thenReturn(List.of("CG-A"));
-
         assertThat(service.performDemandAction(demandNo, new PurchaseOrderActionRequest("approve", null)))
-                .containsEntry("status", "ordered").containsEntry("orderNos", List.of("CG-A"));
+                .containsEntry("status", "ordered").doesNotContainKey("orderNos");
         verify(support, never()).nextNo(any(DocumentKind.class));
-    }
-
-    private Map<String, Object> demandLine(long productId, long supplierId) {
-        return Map.of("product_id", productId, "product_name", "测试商品", "supplier_id", supplierId,
-                "quantity", BigDecimal.TEN, "unit", "支", "purchase_price", BigDecimal.ONE,
-                "product_status", 1, "product_deleted", 0, "supplier_status", 1, "supplier_deleted", 0);
     }
 
     // ==================== 辅助方法 ====================

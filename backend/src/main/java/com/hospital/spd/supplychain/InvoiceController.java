@@ -37,6 +37,11 @@ public class InvoiceController {
         return ApiResponse.ok(invoiceService.options());
     }
 
+    @GetMapping("/payables")
+    public ApiResponse<List<Map<String,Object>>> payables(@RequestParam long supplierId) {
+        return ApiResponse.ok(invoiceService.payables(supplierId));
+    }
+
     @PostMapping
     public ApiResponse<Map<String, Object>> create(@RequestBody Map<String, Object> body) {
         return ApiResponse.ok(invoiceService.create(body));

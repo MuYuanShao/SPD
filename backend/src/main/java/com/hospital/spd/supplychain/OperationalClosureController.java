@@ -222,6 +222,11 @@ public class OperationalClosureController {
         return ApiResponse.ok(service.coldChainException(request));
     }
 
+    @PutMapping("/recalls/{no}/release/{action}")
+    public ApiResponse<Map<String,Object>> releaseFreeze(@PathVariable String no,@PathVariable String action) {
+        return ApiResponse.ok(service.releaseFreeze(no,action));
+    }
+
     @PostMapping("/recalls")
     public ApiResponse<Map<String, Object>> createRecall(@Valid @RequestBody RecallRequest request) {
         return ApiResponse.ok(service.createRecall(request));
@@ -267,4 +272,15 @@ public class OperationalClosureController {
     public ApiResponse<Map<String, Object>> highValueBillingCallback(@Valid @RequestBody HighValueBillingCallbackRequest request) {
         return ApiResponse.ok(service.receiveHighValueBillingCallback(request));
     }
+
+    @PostMapping("/high-value/refund-test")
+    public ApiResponse<Map<String,Object>> testRefund(@RequestBody Map<String,String> body) {
+        return ApiResponse.ok(service.testRefund(body.get("chargeNo")));
+    }
+
+    @PostMapping("/high-value/his-refunds")
+    public ApiResponse<Map<String,Object>> refund(@RequestBody Map<String,String> body) {
+        return ApiResponse.ok(service.refund(body.get("externalChargeNo"),body.get("refundNo")));
+    }
+
 }

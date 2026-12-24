@@ -29,6 +29,13 @@ export function useChargeDetailQuery() {
   let sequence = 0
   let request: AbortController | undefined
 
+  function refreshQuery(event: Event) {
+    event.preventDefault()
+    void loadData()
+  }
+  onMounted(() => window.addEventListener('spd:refresh-page', refreshQuery))
+  onBeforeUnmount(() => window.removeEventListener('spd:refresh-page', refreshQuery))
+
   async function loadData() {
     const ownSequence = ++sequence
     request?.abort()

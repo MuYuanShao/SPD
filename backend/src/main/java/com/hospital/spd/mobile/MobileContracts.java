@@ -48,7 +48,13 @@ public final class MobileContracts {
                                 @NotNull @Size(max = 1000) List<@NotNull @Positive Long> packageIds,
                                 @NotNull @Size(max = 1000) List<@NotNull @Positive Long> traceCodeIds,
                                 boolean looseConfirmed,
-                                @Size(max = 256) String reviewHash) implements Command {}
+                                @Size(max = 256) String reviewHash,
+                                @Size(max = 100) String boxCode, @Size(max = 50) String signature) implements Command {
+        public SignOperation(UUID operationId,String deviceId,String kind,Long taskId,Long deptId,Long warehouseId,
+                             List<Long> packageIds,List<Long> traceCodeIds,boolean looseConfirmed,String reviewHash) {
+            this(operationId,deviceId,kind,taskId,deptId,warehouseId,packageIds,traceCodeIds,looseConfirmed,reviewHash,null,null);
+        }
+    }
     public record Review(String reviewHash, Instant expiresAt, Detail summary) {}
     public record Recovery<T>(Result result, String reviewHash, Instant expiresAt, T summary) {}
     public record Result(UUID operationId, String kind, Long taskId, String documentNo,

@@ -79,6 +79,8 @@ public class OperationalConsumptionModule {
         Long warehouseId = ((Number) destination.get("warehouseId")).longValue();
         Long tertiaryWarehouseId = resolveTertiaryWarehouse(deptId, warehouseId,
                 String.valueOf(destination.get("warehouseType")), body.get("tertiaryWarehouseId"));
+        if (tertiaryWarehouseId!=null)
+            InstitutionTransferService.requireInternal(jdbcTemplate,warehouseId,tertiaryWarehouseId);
         new DepartmentRequisitionAccessService(jdbcTemplate, operatorContextProvider).requireDepartment(deptId);
         if (body.get("patientNo") instanceof String patient && !patient.isBlank()) {
             throw new IllegalArgumentException("患者标识不能代替计费回执，请通过高值患者绑定及计费流程办理");
@@ -248,7 +250,7 @@ public class OperationalConsumptionModule {
             throw new IllegalArgumentException("该消耗已确认结算，不能直接反消耗。请联系财务核对原结算单并处理");
         }
         for (Map<String, Object> bill : settlements) {
-            List<Long> invoices = jdbcTemplate.queryForList("SELECT invoice_id FROM supplier_invoice WHERE settlement_id = ? FOR UPDATE", Long.class, bill.get("settlementId"));
+            List<Long> invoices = jdbcTemplate.queryForList("SELECT i.invoice_id FROM supplier_invoice i LEFT JOIN invoice_settlement_allocation a ON a.invoice_id=i.invoice_id WHERE COALESCE(a.settlement_id,i.settlement_id) = ? FOR UPDATE", Long.class, bill.get("settlementId"));
             if (!invoices.isEmpty()) throw new IllegalArgumentException("该消耗结算单已关联发票，不能直接反消耗。请联系财务核对关联发票和结算单并处理");
             List<String> approvals = jdbcTemplate.queryForList(
                     "SELECT document_key FROM business_approval_run WHERE document_key = ? FOR UPDATE",

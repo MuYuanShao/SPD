@@ -118,9 +118,12 @@ final class PurchaseFlowCommandRunner {
                 UPDATE purchase_demand
                    SET demand_status = ?,
                        approved_quantity = CASE WHEN ? = 'approved' THEN quantity ELSE approved_quantity END,
-                       approve_time = CASE WHEN ? IN ('approved', 'rejected') THEN NOW() ELSE approve_time END
+                       approve_time = CASE WHEN ? IN ('approved', 'rejected') THEN NOW() ELSE approve_time END,
+                       approved_by = ?
                  WHERE demand_no = ? AND demand_status = ?
-                """, nextStatus, nextStatus, nextStatus, demandNo, rows.get(0).get("demandStatus"));
+                """, nextStatus, nextStatus, nextStatus,
+                "approved".equals(nextStatus) ? operatorContextProvider.current().userId() : null,
+                demandNo, rows.get(0).get("demandStatus"));
         writeAudit("purchase_demand", request.action(),
                 ((Number) rows.get(0).get("demandId")).longValue(), demandNo, request.opinion());
         return result("demandNo", demandNo, nextStatus);

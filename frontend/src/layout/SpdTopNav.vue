@@ -213,6 +213,7 @@ function handleSubmenuClick() {
 }
 
 function handleRefresh() {
+  if (!window.dispatchEvent(new Event('spd:refresh-page', { cancelable: true }))) return
   refreshing.value = true
   setTimeout(() => {
     refreshing.value = false

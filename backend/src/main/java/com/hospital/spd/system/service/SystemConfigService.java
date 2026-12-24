@@ -266,7 +266,7 @@ public class SystemConfigService {
     }
 
     private void ensureDefaultConfigs() {
-        Integer count = jdbcTemplate.queryForObject("SELECT COUNT(1) FROM system_config", Integer.class);
+        Integer count = jdbcTemplate.queryForObject("SELECT COUNT(1) FROM system_config WHERE config_key NOT IN ('inventory.issue_strategy','settlement.campus_basis','settlement.campus_grouping')", Integer.class);
         if (count != null && count > 0) {
             return;
         }
@@ -295,6 +295,21 @@ public class SystemConfigService {
         if (isBlank(request.configType()) || isBlank(request.scopeType()) || isBlank(request.scopeId()) ||
                 isBlank(request.configKey()) || isBlank(request.configValue())) {
             throw new IllegalArgumentException("配置类型、适用范围、适用对象、配置键、配置值为必填项");
+        }
+        if ("inventory.issue_strategy".equals(request.configKey().trim())
+                && !("parameter".equals(request.configType()) && "global".equals(request.scopeType())
+                     && "default".equals(request.scopeId()) && "realtime".equals(request.effectiveMode())
+                     && java.util.Set.of("FEFO","FIFO").contains(request.configValue().trim()))) {
+            throw new IllegalArgumentException("散货出库策略须为系统级实时参数，适用对象 default，值为 FEFO 或 FIFO");
+        }
+        String key = request.configKey().trim();
+        if ("settlement.campus_basis".equals(key) || "settlement.campus_grouping".equals(key)) {
+            var values = "settlement.campus_basis".equals(key) ? java.util.Set.of("purchase","receipt","trigger")
+                    : java.util.Set.of("campus","combined");
+            if (!"parameter".equals(request.configType()) || !"global".equals(request.scopeType())
+                    || !"default".equals(request.scopeId()) || !"realtime".equals(request.effectiveMode())
+                    || !values.contains(request.configValue().trim()))
+                throw new IllegalArgumentException("请核对结算院区参数值，使用系统级实时配置，适用对象 default");
         }
         normalizeJson(request.configValue());
     }
@@ -327,6 +342,9 @@ public class SystemConfigService {
             case "approval.product.admission" -> "商品准入审批流程";
             case "approval.purchase.order" -> "采购订单审批流程";
             case "permission.button.control" -> "按钮权限控制";
+            case "settlement.campus_basis" -> "结算院区归属";
+            case "settlement.campus_grouping" -> "院区结算出单方式";
+            case "inventory.issue_strategy" -> "散货出库策略";
             case "warning.stock.threshold" -> "预警参数";
             case "audit.retention.days" -> "日志留存策略";
             case "data.backup.policy" -> "数据备份策略";

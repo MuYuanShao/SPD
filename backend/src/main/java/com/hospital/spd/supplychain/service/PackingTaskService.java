@@ -114,13 +114,28 @@ public class PackingTaskService {
                    AND p.deleted = 0 AND p.status = 1
                    AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)
                    AND (bal.available_qty > 0 OR r.qty > 0)
-                """ + filters + " GROUP BY w.warehouse_id, p.product_id" + (summary ? "" : ", ib.batch_id");
+                """ + filters + " GROUP BY w.warehouse_id, p.product_id" + (summary ? """
+                       , CAST(TRIM(ib.production_batch_no) AS BINARY), ib.supplier_id,
+                         ib.ownership_type, ib.settlement_mode,
+                         CASE WHEN NULLIF(TRIM(ib.production_batch_no),'') IS NULL OR ib.supplier_id IS NULL
+                                   OR ib.ownership_type IS NULL OR ib.settlement_mode IS NULL THEN ib.batch_id END
+                """ : ", ib.batch_id");
+        String order = "p.product_name, w.warehouse_name, w.warehouse_id, p.product_id, ib.expire_date IS NULL, ib.expire_date, ib.batch_id";
+        if (summary) {
+            query = """
+                    SELECT warehouseId, warehouseName, productId, productCode, productName,
+                           SUM(availableQty) AS availableQty, SUM(reservedQty) AS reservedQty,
+                           SUM(batchCount) AS batchCount, MAX(packageQuantity) AS packageQuantity,
+                           SUM(packableCount) AS packableCount
+                      FROM (
+                    """ + query + ") lots GROUP BY warehouseId, warehouseName, productId, productCode, productName";
+            order = "productName, warehouseName, warehouseId, productId";
+        }
         Long total = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM (" + query + ") stock", Long.class, args.toArray());
         args.add(page.size());
         args.add(page.offset());
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(query
-                + " ORDER BY p.product_name, w.warehouse_name, w.warehouse_id, p.product_id"
-                + (summary ? "" : ", ib.expire_date IS NULL, ib.expire_date, ib.batch_id")
+                + " ORDER BY " + order
                 + " LIMIT ? OFFSET ?", args.toArray());
         return PageResponse.of(rows, total == null ? 0L : total, page);
     }
@@ -195,26 +210,23 @@ public class PackingTaskService {
         Long warehouseId = findWarehouseId(request.warehouseName());
         BigDecimal packageQuantity = com.hospital.spd.common.QuantityRules.positive((BigDecimal) template.get("quantity"), "包内数量");
         new com.hospital.spd.masterdata.service.ProductTraceabilityPolicy(jdbcTemplate).requirePackageProduct(productId, true);
-        BigDecimal availableQty = availableLoose(warehouseId, productId);
-        BigDecimal packableCount = availableQty
-                .divideToIntegralValue(packageQuantity)
-                .min(packageCount);
+        PackingPlan plan = packingPlan(looseStock(warehouseId, productId), packageQuantity);
+        BigDecimal packableCount = plan.packableQty().divideToIntegralValue(packageQuantity).min(packageCount);
         if (packableCount.compareTo(BigDecimal.ONE) < 0) {
-            throw new IllegalArgumentException("散货库存不足 1 包，无法创建打包任务");
+            throw new IllegalArgumentException("同生产批号散货库存不足 1 包，无法创建打包任务");
         }
-        if (packableCount.compareTo(packageCount) < 0) {
-            if (!request.allowPartial()
-                    || request.expectedPackableCount() == null
-                    || request.expectedPackableCount().compareTo(packableCount) != 0) {
-                Map<String, Object> preview = new LinkedHashMap<>();
-                preview.put("created", false);
-                preview.put("requiresConfirmation", true);
-                preview.put("requestedPackageCount", packageCount);
-                preview.put("packablePackageCount", packableCount);
-                preview.put("availableLooseQty", availableQty);
-                preview.put("shortagePackageCount", packageCount.subtract(packableCount));
-                return preview;
-            }
+        boolean requiresConfirmation = request.allowPartial()
+                ? request.expectedPackableCount() == null || request.expectedPackableCount().compareTo(packableCount) != 0
+                : packableCount.compareTo(packageCount) < 0;
+        if (requiresConfirmation) {
+            Map<String, Object> preview = new LinkedHashMap<>();
+            preview.put("created", false);
+            preview.put("requiresConfirmation", true);
+            preview.put("requestedPackageCount", packageCount);
+            preview.put("packablePackageCount", packableCount);
+            preview.put("availableLooseQty", plan.availableQty());
+            preview.put("shortagePackageCount", packageCount.subtract(packableCount));
+            return preview;
         }
         BigDecimal plannedLooseQty = packageQuantity.multiply(packableCount);
         String taskNo = support.nextNo(QUOTA_PACKING_TASK);
@@ -238,7 +250,7 @@ public class PackingTaskService {
             return ps;
         }, keyHolder);
         Long taskId = Objects.requireNonNull(keyHolder.getKey()).longValue();
-        reserveLooseFifo(taskId, warehouseId, productId, plannedLooseQty);
+        reservePlan(taskId, plan, plannedLooseQty, null);
         support.writeAudit("quota_package", "create_quota_pack_task", taskId, taskNo, "create packing task and reserve loose stock");
         return Map.of(
                 "created", true,
@@ -266,12 +278,13 @@ public class PackingTaskService {
         if (expected.signum() <= 0 || expected.compareTo(planned) != 0) {
             throw new IllegalStateException("计划散货数量与包数、包规不一致，请核对任务");
         }
-        validateLockedReservations(((Number) task.get("taskId")).longValue(), planned, (BigDecimal) task.get("packageQuantity"));
-        List<Map<String, Object>> consumed = consumeReservedLoose(((Number) task.get("taskId")).longValue());
+        long taskId = ((Number) task.get("taskId")).longValue();
+        List<Map<String, Object>> consumed = validateLockedReservations(taskId, planned, (BigDecimal) task.get("packageQuantity"));
+        consumeReservedLoose(taskId, consumed, warehouseId, ((Number) task.get("productId")).longValue());
         int packageCount = ((BigDecimal) task.get("packageCount")).intValueExact();
         List<BigDecimal> sourceRemaining = new ArrayList<>();
         for (Map<String, Object> row : consumed) {
-            sourceRemaining.add((BigDecimal) row.get("deductQty"));
+            sourceRemaining.add((BigDecimal) row.get("reservedQty"));
         }
         int sourceIndex = 0;
         List<String> labels = new ArrayList<>();
@@ -376,11 +389,12 @@ public class PackingTaskService {
         Long productId = ((Number) task.get("productId")).longValue();
         BigDecimal plannedLooseQty = (BigDecimal) task.get("plannedLooseQty");
         releaseReservations(taskId);
-        if (availableLoose(warehouseId, productId).compareTo(plannedLooseQty) < 0) {
+        PackingPlan plan = packingPlan(looseStock(warehouseId, productId), (BigDecimal) task.get("packageQuantity"));
+        if (plan.packableQty().compareTo(plannedLooseQty) < 0) {
             jdbcTemplate.update("UPDATE quota_packing_task SET status = 'need_recalculate', reserved_loose_qty = 0 WHERE task_id = ?", taskId);
             return Map.of("taskNo", taskNo, "status", "need_recalculate", "reservedLooseQty", BigDecimal.ZERO);
         }
-        reserveLooseFifo(taskId, warehouseId, productId, plannedLooseQty);
+        reservePlan(taskId, plan, plannedLooseQty, null);
         jdbcTemplate.update("UPDATE quota_packing_task SET status = 'pending_confirm', reserved_loose_qty = ? WHERE task_id = ?",
                 plannedLooseQty, taskId);
         support.writeAudit("quota_package", "recalculate_quota_pack_task", taskId, taskNo, "recalculate packing reservation");
@@ -607,11 +621,38 @@ public class PackingTaskService {
      * 按验收单号查询可分配的散货库存（该验收单合格收货后尚未打包的可用余额）。
      */
     public List<Map<String, Object>> receivingLooseStock(String receivingNo) {
+        return receivingLooseStock(receivingNo, false);
+    }
+
+    public List<Map<String, Object>> receivingLooseStock(String receivingNo, String taskNo) {
+        if (isBlank(taskNo)) return receivingLooseStock(receivingNo);
+        var task = findPackingTask(taskNo);
+        var rows = matchingReceivingStock(receivingNo, task, false).stream()
+                .<Map<String, Object>>map(LinkedHashMap::new).toList();
+        rows.forEach(row -> row.put("packableQty", BigDecimal.ZERO));
+        PackingPlan plan = packingPlan(rows, (BigDecimal) task.get("packageQuantity"));
+        for (var portion : plan.portions()) {
+            portion.source().put("packableQty", portion.quantity());
+        }
+        return rows;
+    }
+
+    private List<Map<String, Object>> matchingReceivingStock(String receivingNo, Map<String, Object> task, boolean lock) {
+        long productId = ((Number) task.get("productId")).longValue();
+        long warehouseId = ((Number) task.get("warehouseId")).longValue();
+        return receivingLooseStock(receivingNo, lock).stream()
+                .filter(row -> productId == ((Number) row.get("productId")).longValue())
+                .filter(row -> warehouseId == ((Number) row.get("warehouseId")).longValue())
+                .toList();
+    }
+
+    private List<Map<String, Object>> receivingLooseStock(String receivingNo, boolean lock) {
         if (isBlank(receivingNo)) {
             throw new IllegalArgumentException("验收单号为必填项");
         }
         return jdbcTemplate.queryForList("""
                 SELECT ro.receiving_no AS receivingNo, roi.item_id AS receivingItemId,
+                       ib.supplier_id AS supplierId, ib.ownership_type AS ownershipType, ib.settlement_mode AS settlementMode,
                        roi.product_id AS productId, ro.warehouse_id AS warehouseId,
                        p.product_code AS productCode, p.product_name AS productName,
                        ib.batch_id AS batchId, ib.system_batch_no AS systemBatchNo,
@@ -632,12 +673,12 @@ public class PackingTaskService {
                    AND p.is_quota_managed=1 AND p.is_high_value=0 AND p.is_cold_chain=0
                    AND ib.product_id=p.product_id AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)
                  ORDER BY ib.expire_date IS NULL, ib.expire_date, ib.batch_id
-                """, receivingNo.trim());
+                """ + (lock ? " FOR UPDATE" : ""), receivingNo.trim());
     }
 
     /**
      * 打包任务确认界面按验收单号分配散货库存：
-     * quantity 为空或小于等于 0 表示全部打包分配；部分分配后验收单剩余量保持散货库存。
+     * quantity 为空时按生产批号分配所有可成整包的数量，余量保持散货库存。
      */
     @Transactional
     public Map<String, Object> allocateFromReceiving(String taskNo, String receivingNo, BigDecimal quantity) {
@@ -649,15 +690,8 @@ public class PackingTaskService {
             throw new IllegalArgumentException("仅待确认或待重算的打包任务支持按验收单分配");
         }
         requirePackingEligibility(task);
-        Long warehouseId = ((Number) task.get("warehouseId")).longValue();
-        Long productId = ((Number) task.get("productId")).longValue();
         Long taskId = ((Number) task.get("taskId")).longValue();
-
-        // 仅分配与任务商品、库房一致的验收单散货；验收单内其它商品/库房散货保持不动
-        List<Map<String, Object>> rows = receivingLooseStock(receivingNo).stream()
-                .filter(row -> productId.equals(((Number) row.get("productId")).longValue()))
-                .filter(row -> warehouseId.equals(((Number) row.get("warehouseId")).longValue()))
-                .toList();
+        List<Map<String, Object>> rows = matchingReceivingStock(receivingNo, task, true);
         if (rows.isEmpty()) {
             throw new IllegalArgumentException("该验收单没有匹配当前打包任务商品与库房的散货库存");
         }
@@ -665,52 +699,16 @@ public class PackingTaskService {
             throw new IllegalArgumentException("分配数量必须大于零；留空表示分配全部可用数量");
         }
         boolean fullAllocation = quantity == null;
-        BigDecimal remaining = fullAllocation
-                ? rows.stream().map(row -> (BigDecimal) row.get("availableQty")).reduce(BigDecimal.ZERO, BigDecimal::add)
-                : quantity;
-        if (remaining.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new IllegalArgumentException("该验收单没有可分配的散货库存");
-        }
-
-        BigDecimal allocatedTotal = BigDecimal.ZERO;
-        List<Long> allocatedBalanceIds = new ArrayList<>();
-        for (Map<String, Object> row : rows) {
-            if (remaining.compareTo(BigDecimal.ZERO) <= 0) {
-                break;
-            }
-            BigDecimal available = (BigDecimal) row.get("availableQty");
-            BigDecimal allocate = available.min(remaining);
-            Long balanceId = ((Number) row.get("balanceId")).longValue();
-            int affected = jdbcTemplate.update("""
-                    UPDATE inventory_balance
-                       SET available_qty = available_qty - ?, locked_qty = locked_qty + ?
-                     WHERE balance_id = ? AND available_qty >= ?
-                       AND EXISTS (SELECT 1 FROM inventory_batch ib WHERE ib.batch_id=inventory_balance.batch_id
-                                   AND ib.product_id=inventory_balance.product_id
-                                   AND (ib.expire_date IS NULL OR ib.expire_date>=CURRENT_DATE))
-                    """, allocate, allocate, balanceId, allocate);
-            if (affected != 1) {
-                throw new IllegalArgumentException("验收单散货库存不足，分配失败");
-            }
-            jdbcTemplate.update("""
-                    INSERT INTO quota_packing_task_reservation (
-                      task_id, balance_id, batch_id, reserved_qty, unit_price, status,
-                      receiving_no, receiving_item_id
-                    ) VALUES (?, ?, ?, ?, ?, 'reserved', ?, ?)
-                    """, taskId, balanceId, row.get("batchId"), allocate,
-                    row.get("unitPrice"), receivingNo.trim(), row.get("receivingItemId"));
-            allocatedBalanceIds.add(balanceId);
-            allocatedTotal = allocatedTotal.add(allocate);
-            remaining = remaining.subtract(allocate);
-        }
-        if (remaining.compareTo(BigDecimal.ZERO) > 0) {
-            throw new IllegalArgumentException("验收单散货库存不足，仅可分配 " + allocatedTotal + "，剩余 " + remaining + " 无法满足");
-        }
-
         BigDecimal packageQuantity = (BigDecimal) task.get("packageQuantity");
-        if (allocatedTotal.remainder(packageQuantity).compareTo(BigDecimal.ZERO) != 0) {
+        PackingPlan plan = packingPlan(rows, packageQuantity);
+        BigDecimal allocatedTotal = fullAllocation ? plan.packableQty() : quantity;
+        if (allocatedTotal.signum() == 0 || allocatedTotal.compareTo(plan.packableQty()) > 0) {
+            throw new IllegalArgumentException("验收单按生产批号分组后仅可分配 " + plan.packableQty() + "，不能跨批凑包");
+        }
+        if (allocatedTotal.remainder(packageQuantity).signum() != 0) {
             throw new IllegalArgumentException("分配数量必须是每包数量的整数倍（每包 " + packageQuantity + "）");
         }
+        reservePlan(taskId, plan, allocatedTotal, receivingNo.trim());
         BigDecimal currentReserved = (BigDecimal) task.get("reservedLooseQty");
         BigDecimal newReserved = currentReserved.add(allocatedTotal);
         jdbcTemplate.update("""
@@ -792,14 +790,84 @@ public class PackingTaskService {
         if (valid == null || valid != 1) throw new IllegalArgumentException("打包库房已停用或不属于中心库");
     }
 
-    private BigDecimal availableLoose(Long warehouseId, Long productId) {
-        BigDecimal value = jdbcTemplate.queryForObject("""
-                SELECT COALESCE(SUM(available_qty), 0)
+    private List<Map<String, Object>> looseStock(Long warehouseId, Long productId) {
+        return jdbcTemplate.queryForList("""
+                SELECT bal.balance_id AS balanceId, ib.batch_id AS batchId, bal.available_qty AS availableQty,
+                       ib.production_batch_no AS productionBatchNo, ib.supplier_id AS supplierId,
+                       ib.ownership_type AS ownershipType, ib.settlement_mode AS settlementMode,
+                       ib.batch_unit_price AS unitPrice
                   FROM inventory_balance bal JOIN inventory_batch ib ON ib.batch_id=bal.batch_id AND ib.product_id=bal.product_id
                  WHERE bal.warehouse_id = ? AND bal.product_id = ? AND bal.available_qty > 0
                    AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)
-                """, BigDecimal.class, warehouseId, productId);
-        return value == null ? BigDecimal.ZERO : value;
+                 ORDER BY ib.expire_date IS NULL, ib.expire_date, ib.batch_id, bal.balance_id
+                 FOR UPDATE
+                """, warehouseId, productId);
+    }
+
+    // 与汇总查询的分组保持一致。旧数据缺少来源信息时只允许同一系统批次独立成包。
+    private record Lot(String productionBatchNo, Object supplier, Object ownership, Object settlement, Object isolatedBatch) {
+        static Lot of(Map<String, Object> row) {
+            String number = Objects.toString(row.get("productionBatchNo"), "").trim();
+            Object supplier = row.get("supplierId");
+            Object ownership = row.get("ownershipType");
+            Object settlement = row.get("settlementMode");
+            boolean isolate = number.isEmpty() || supplier == null || ownership == null || settlement == null;
+            return new Lot(number, supplier, ownership, settlement, isolate ? Objects.requireNonNull(row.get("batchId")) : null);
+        }
+    }
+
+    private record Portion(Map<String, Object> source, BigDecimal quantity) {}
+    private record PackingPlan(BigDecimal availableQty, BigDecimal packableQty, List<Portion> portions) {}
+
+    private static PackingPlan packingPlan(List<Map<String, Object>> rows, BigDecimal packageQuantity) {
+        Map<Lot, List<Map<String, Object>>> lots = new LinkedHashMap<>();
+        for (var row : rows) {
+            lots.computeIfAbsent(Lot.of(row), key -> new ArrayList<>()).add(row);
+        }
+        BigDecimal available = BigDecimal.ZERO;
+        BigDecimal packable = BigDecimal.ZERO;
+        List<Portion> portions = new ArrayList<>();
+        for (var lot : lots.values()) {
+            BigDecimal total = lot.stream().map(row -> (BigDecimal) row.get("availableQty"))
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            available = available.add(total);
+            BigDecimal remaining = total.subtract(total.remainder(packageQuantity));
+            packable = packable.add(remaining);
+            for (var row : lot) {
+                if (remaining.signum() == 0) break;
+                BigDecimal take = remaining.min((BigDecimal) row.get("availableQty"));
+                portions.add(new Portion(row, take));
+                remaining = remaining.subtract(take);
+            }
+        }
+        return new PackingPlan(available, packable, portions);
+    }
+
+    private void reservePlan(long taskId, PackingPlan plan, BigDecimal remaining, String receivingNo) {
+        for (Portion portion : plan.portions()) {
+            if (remaining.signum() == 0) break;
+            var row = portion.source();
+            BigDecimal allocate = portion.quantity().min(remaining);
+            int affected = jdbcTemplate.update("""
+                    UPDATE inventory_balance
+                       SET available_qty = available_qty - ?, locked_qty = locked_qty + ?
+                     WHERE balance_id = ? AND batch_id = ? AND available_qty >= ?
+                    """, allocate, allocate, row.get("balanceId"), row.get("batchId"), allocate);
+            if (affected != 1) {
+                throw new IllegalArgumentException("散货库存已变化，请重新分配");
+            }
+            jdbcTemplate.update("""
+                    INSERT INTO quota_packing_task_reservation (
+                      task_id, balance_id, batch_id, reserved_qty, unit_price, status,
+                      receiving_no, receiving_item_id
+                    ) VALUES (?, ?, ?, ?, ?, 'reserved', ?, ?)
+                    """, taskId, row.get("balanceId"), row.get("batchId"), allocate,
+                    row.get("unitPrice"), receivingNo, row.get("receivingItemId"));
+            remaining = remaining.subtract(allocate);
+        }
+        if (remaining.signum() != 0) {
+            throw new IllegalArgumentException("同生产批号散货不足，请重新分配");
+        }
     }
 
     private Map<String, Object> findPackingTask(String taskNo) {
@@ -825,9 +893,11 @@ public class PackingTaskService {
         return tasks.get(0);
     }
 
-    private void validateLockedReservations(Long taskId, BigDecimal plannedLooseQty, BigDecimal packageQuantity) {
+    private List<Map<String, Object>> validateLockedReservations(Long taskId, BigDecimal plannedLooseQty, BigDecimal packageQuantity) {
         List<Map<String, Object>> reservations = jdbcTemplate.queryForList("""
                 SELECT qptr.reservation_id AS reservationId, qptr.reserved_qty AS reservedQty,
+                       qptr.batch_id AS batchId, qptr.balance_id AS balanceId, qptr.unit_price AS unitPrice,
+                       ib.production_batch_no AS productionBatchNo,
                        bal.locked_qty AS lockedQty, ib.supplier_id AS supplierId,
                        ib.ownership_type AS ownershipType, ib.settlement_mode AS settlementMode
                   FROM quota_packing_task_reservation qptr
@@ -849,62 +919,31 @@ public class PackingTaskService {
             }
             reservedTotal = reservedTotal.add(reservedQty);
         }
-        requireCompatiblePackageSources(reservations, packageQuantity);
         if (reservedTotal.compareTo(plannedLooseQty) != 0) {
             throw new IllegalArgumentException("打包任务预占明细不完整，请先重算打包任务");
         }
+        requireCompatiblePackageSources(reservations, packageQuantity);
+        return reservations.stream().<Map<String, Object>>map(LinkedHashMap::new).toList();
     }
 
-    // 来源按预占序号分包。仅在同一包内检查一致性，允许不同整包来自不同供方。
     static void requireCompatiblePackageSources(List<Map<String, Object>> sources, BigDecimal packageQuantity) {
         BigDecimal filled = BigDecimal.ZERO;
-        Map<String, Object> previous = null;
+        Lot previous = null;
         for (var row : sources) {
-            if (filled.signum() != 0 && previous != null) {
-                for (String key : List.of("supplierId", "ownershipType", "settlementMode")) {
-                    if (row.get(key) == null || !java.util.Objects.equals(previous.get(key), row.get(key))) {
-                        throw new IllegalArgumentException("同一包来源的配送商、货权和结算模式必须明确且一致，请调整预占批次");
-                    }
-                }
+            Lot current = Lot.of(row);
+            if (filled.signum() != 0 && !current.equals(previous)) {
+                throw new IllegalArgumentException("同一包的生产批号、配送商、货权和结算模式必须一致，请先重算打包任务");
             }
             filled = filled.add((BigDecimal) row.get("reservedQty")).remainder(packageQuantity);
-            previous = row;
+            previous = current;
         }
     }
 
-    private void reserveLooseFifo(Long taskId, Long warehouseId, Long productId, BigDecimal requiredQty) {
-        List<SupplyChainSupport.InventoryReservation> reservations =
-                support.reserveAvailableFifo(warehouseId, productId, requiredQty);
-        for (SupplyChainSupport.InventoryReservation reservation : reservations) {
-            jdbcTemplate.update("""
-                    INSERT INTO quota_packing_task_reservation (task_id, balance_id, batch_id, reserved_qty, unit_price, status)
-                    VALUES (?, ?, ?, ?, ?, 'reserved')
-                    """, taskId, reservation.balanceId(), reservation.batchId(),
-                    reservation.quantity(), reservation.unitPrice());
-        }
-    }
-
-    private List<Map<String, Object>> consumeReservedLoose(Long taskId) {
-        List<Map<String, Object>> reservations = jdbcTemplate.queryForList("""
-                SELECT reservation_id AS reservationId, balance_id AS balanceId, batch_id AS batchId,
-                       reserved_qty AS deductQty, unit_price AS unitPrice
-                  FROM quota_packing_task_reservation
-                 WHERE task_id = ? AND status = 'reserved'
-                 ORDER BY reservation_id
-                """, taskId).stream().map(row -> (Map<String, Object>) new java.util.LinkedHashMap<>(row)).toList();
-        if (reservations.isEmpty()) {
-            throw new IllegalArgumentException("打包任务没有可用的预占散货");
-        }
+    private void consumeReservedLoose(Long taskId, List<Map<String, Object>> reservations, Long warehouseId, Long productId) {
         for (Map<String, Object> reservation : reservations) {
-            BigDecimal deductQty = (BigDecimal) reservation.get("deductQty");
+            BigDecimal deductQty = (BigDecimal) reservation.get("reservedQty");
             Long balanceId = ((Number) reservation.get("balanceId")).longValue();
-            Map<String, Object> task = jdbcTemplate.queryForMap("""
-                    SELECT warehouse_id AS warehouseId, product_id AS productId
-                      FROM quota_packing_task
-                     WHERE task_id = ?
-                    """, taskId);
-            Long inventoryEventId = support.consumeLocked(balanceId,
-                    ((Number) task.get("warehouseId")).longValue(), ((Number) task.get("productId")).longValue(),
+            Long inventoryEventId = support.consumeLocked(balanceId, warehouseId, productId,
                     ((Number) reservation.get("batchId")).longValue(), deductQty,
                     "quota_pack_out", "quota_packing_task", taskId,
                     "confirm packing from reserved loose stock");
@@ -912,7 +951,6 @@ public class PackingTaskService {
             jdbcTemplate.update("UPDATE quota_packing_task_reservation SET status = 'consumed' WHERE reservation_id = ?",
                     reservation.get("reservationId"));
         }
-        return reservations;
     }
 
     private int insertLabelSources(Long labelId, List<Map<String, Object>> consumed,

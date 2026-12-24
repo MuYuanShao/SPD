@@ -346,6 +346,7 @@ public class FoundationService {
     }
 
     private void assignUserRoles(Long userId, List<Long> roleIds) {
+        EmergencyGrantService.checkAssignment(jdbcTemplate,userId,roleIds);
         jdbcTemplate.update("DELETE FROM sys_user_role WHERE user_id = ?", userId);
         for (Long roleId : roleIds == null ? List.<Long>of() : roleIds) {
             jdbcTemplate.update("INSERT IGNORE INTO sys_user_role (user_id, role_id) VALUES (?, ?)", userId, roleId);

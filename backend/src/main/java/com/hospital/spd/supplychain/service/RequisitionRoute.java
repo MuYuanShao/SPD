@@ -22,8 +22,22 @@ public final class RequisitionRoute {
             """;
 
     private static final String SAVED_TARGET = """
-              JOIN warehouse target ON target.warehouse_id = dr.warehouse_id AND target.dept_id = dr.dept_id
-            """ + TARGET + SOURCE_JOIN + " AND source.warehouse_id = dr.source_warehouse_id ";
+              JOIN warehouse target ON target.warehouse_id = dr.warehouse_id
+              JOIN sys_dept recipient ON recipient.dept_id=dr.dept_id AND recipient.status=1 AND recipient.deleted=0
+               AND recipient.campus_name=target.campus_name
+            """ + TARGET + SOURCE_JOIN + """
+               AND source.warehouse_id = dr.source_warehouse_id
+               AND (target.dept_id=dr.dept_id OR (
+                    source.campus_name=target.campus_name
+                    AND EXISTS (SELECT 1 FROM department_requisition_item line WHERE line.requisition_id=dr.requisition_id)
+                    AND NOT EXISTS (
+                        SELECT 1 FROM department_requisition_item line
+                         WHERE line.requisition_id=dr.requisition_id AND NOT EXISTS (
+                            SELECT 1 FROM department_warehouse_catalog binding
+                             WHERE binding.dept_id=dr.dept_id AND binding.warehouse_id=target.warehouse_id
+                               AND binding.product_id=line.product_id AND binding.status=1 AND binding.deleted=0
+                               AND binding.source_type='manual'))))
+            """;
     static final String JOINS = SAVED_TARGET + CampusSupplyPolicy.allowed(false);
 
     /** Mobile task queries use r for the outer requisition and retain completed history. */

@@ -20,7 +20,7 @@ public class MobilePickingRepository {
     private static final String PICKED = """
             ((SELECT COALESCE(SUM(b.package_quantity),0) FROM spd_delivery_package_binding b WHERE b.requisition_item_id=i.item_id AND b.recalled=0 AND b.returned=0)
              + (SELECT COUNT(*) FROM department_requisition_trace_code rt JOIN spd_delivery_trace_code dt ON dt.trace_code_id=rt.trace_code_id WHERE rt.requisition_item_id=i.item_id AND dt.recalled=0)
-             + (SELECT COALESCE(SUM(d.quantity),0) FROM spd_delivery_order d WHERE d.requisition_item_id=i.item_id AND d.delivery_type='loose'))
+             + (SELECT COALESCE(SUM(d.quantity),0) FROM spd_delivery_order d WHERE d.requisition_item_id=i.item_id AND d.delivery_type='loose' AND d.status<>'released'))
             """;
     private static final String BASE = """
             SELECT i.item_id AS id,r.requisition_id AS requisitionId,r.requisition_no AS documentNo,r.status,
@@ -142,7 +142,8 @@ public class MobilePickingRepository {
                     WHERE ib.product_id=? AND bt.current_warehouse_id=? AND bt.lifecycle_status='in_stock'
                       AND tc.current_status='in_stock' AND (tc.unique_code=? OR tc.udi_code=?)
                       AND (ib.expire_date IS NULL OR ib.expire_date>=CURRENT_DATE)
-                      AND NOT EXISTS(SELECT 1 FROM spd_delivery_trace_code dt WHERE dt.trace_code_id=tc.trace_code_id)
+                      AND NOT EXISTS(SELECT 1 FROM spd_delivery_trace_code dt JOIN spd_delivery_order old ON old.delivery_id=dt.delivery_id
+                          WHERE dt.trace_code_id=tc.trace_code_id AND old.status<>'released')
                     ORDER BY tc.trace_code_id
                     """+(lock?" FOR UPDATE":""),(rs,n)->new PickUnit("trace",rs.getLong(1),rs.getString(2),rs.getString(3),BigDecimal.ONE),
                     task.productId(),task.sourceWarehouseId(),code,code);

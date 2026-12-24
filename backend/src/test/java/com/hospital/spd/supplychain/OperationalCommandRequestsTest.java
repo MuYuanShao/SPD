@@ -34,7 +34,7 @@ class OperationalCommandRequestsTest {
     void billingCallbackRequiresIdempotencyAndTraceIdentifiers() {
         HighValueBillingCallbackRequest request = new HighValueBillingCallbackRequest(
                 null, null, null, null, null, null, "P-1", BigDecimal.ONE,
-                null, "手术室", "PAT-1", null, null, null, null);
+                null, "手术室", "PAT-1", null, null, null, null, null, null, null, null);
 
         assertThat(validator.validate(request))
                 .extracting(violation -> violation.getPropertyPath().toString())

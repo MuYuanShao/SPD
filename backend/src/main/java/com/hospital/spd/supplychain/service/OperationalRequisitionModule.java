@@ -153,6 +153,9 @@ public class OperationalRequisitionModule {
             return ps;
         }, keyHolder);
         Long requisitionId = Objects.requireNonNull(keyHolder.getKey()).longValue();
+        String warning=DepartmentPolicyService.checkLimit(jdbcTemplate,deptId,requisitionId,
+                items.stream().map(PreparedRequisitionItem::quantity).reduce(BigDecimal.ZERO,BigDecimal::add),
+                items.stream().map(PreparedRequisitionItem::amount).reduce(BigDecimal.ZERO,BigDecimal::add));
         for (PreparedRequisitionItem item : items) {
             jdbcTemplate.update("""
                     INSERT INTO department_requisition_item (
@@ -172,6 +175,7 @@ public class OperationalRequisitionModule {
                 deptId, operator.userId());
         support.writeAudit("department_requisition", "create", requisitionId, requisitionNo,
                 "创建科室申领，明细数：" + items.size());
+        if (warning!=null) return Map.of("requisitionNo",requisitionNo,"status","pending_approval","itemCount",items.size(),"warning",warning);
         return Map.of("requisitionNo", requisitionNo, "status", "pending_approval", "itemCount", items.size());
     }
 
@@ -222,14 +226,33 @@ public class OperationalRequisitionModule {
         }
         boolean approved = "approve".equals(action);
         if (approved) RequisitionRoute.lock(jdbcTemplate, requisitionNo);
-        boolean completed = approvalFlowGuard.recordDecision("department-requisition", "requisition-approval", requisitionNo,
-                ((Number) requisition.get("deptId")).longValue(), requisition.get("applicantId") instanceof Number owner ? owner.longValue() : null,
-                approved);
         long requisitionId = ((Number) requisition.get("requisitionId")).longValue();
         if (body.get("edits") instanceof List<?> edits && !edits.isEmpty()) {
             if (!approved) throw new IllegalArgumentException("仅审批通过时可以调整申领数量");
             applyApprovalEdits(requisitionId, requisitionNo, edits);
+            var totals=jdbcTemplate.queryForList("SELECT SUM(quantity) qty,SUM(amount) amount FROM department_requisition_item WHERE requisition_id=?",requisitionId);
+            if (!totals.isEmpty() && jdbcTemplate.queryForList("SELECT 1 FROM spd_req_limit WHERE requisition_id=?",requisitionId).isEmpty())
+                DepartmentPolicyService.checkLimit(jdbcTemplate,((Number)requisition.get("deptId")).longValue(),requisitionId,
+                        (BigDecimal)totals.get(0).get("qty"),(BigDecimal)totals.get(0).get("amount"));
         }
+        if (approved) {
+            var extra=jdbcTemplate.queryForList("SELECT first_reviewer FROM spd_req_limit WHERE requisition_id=? AND limit_mode='review' FOR UPDATE",requisitionId);
+            if (!extra.isEmpty()) {
+                Long actor=operatorContextProvider.current().userId();
+                if (extra.get(0).get("first_reviewer") instanceof Number first) {
+                    if (actor==first.longValue()) throw new IllegalArgumentException("超限申领须由另一名审批人复核");
+                } else {
+                    if (requisition.get("applicantId") instanceof Number applicant && actor==applicant.longValue())
+                        throw new IllegalArgumentException("超限申领人不能审批本单");
+                    jdbcTemplate.update("UPDATE spd_req_limit SET first_reviewer=?,reviewed_at=NOW() WHERE requisition_id=?",actor,requisitionId);
+                    support.writeAudit("department_requisition","limit_review",requisitionId,requisitionNo,"超限追加审批");
+                    return Map.of("requisitionNo",requisitionNo,"status","pending_approval","approvalRecorded",true);
+                }
+            }
+        }
+        boolean completed = approvalFlowGuard.recordDecision("department-requisition", "requisition-approval", requisitionNo,
+                ((Number) requisition.get("deptId")).longValue(), requisition.get("applicantId") instanceof Number owner ? owner.longValue() : null,
+                approved);
         if (!completed) return Map.of("requisitionNo", requisitionNo, "status", "pending_approval", "approvalRecorded", true);
         String nextStatus = approved ? "approved" : "rejected";
         OperatorContext operator = operatorContextProvider.current();

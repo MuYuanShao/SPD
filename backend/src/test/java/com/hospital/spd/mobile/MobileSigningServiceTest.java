@@ -80,6 +80,21 @@ class MobileSigningServiceTest {
         order.verify(business).signDelivery("PS-test");
         order.verify(receipts).complete(eq(1L), eq(checked), any(Result.class), anyString());
     }
+    @Test void verifiedHandoffIsBoundToReviewAndReceipt() {
+        Detail detail = detail("loose","picked",List.of());
+        String hash = reviews.issue(1L,handoff("BOX",null),detail).reviewHash();
+        SignOperation checked = handoff("BOX",hash);
+        assertThat(reviews.payloadHash(checked)).isNotEqualTo(reviews.payloadHash(handoff("OTHER",hash)));
+        when(access.operator()).thenReturn(OperatorContext.system());
+        when(receipts.acquire(eq(1L),eq(checked),anyString())).thenReturn(
+                new MobileReceiptRepository.Receipt(reviews.payloadHash(checked),2L,3L,null));
+        when(deliveries.detail(10L,2L,3L,true)).thenReturn(detail);
+        service.submit(checked);
+        org.mockito.Mockito.verify(business).signDelivery("PS-test",java.util.Map.of("signMode","all","boxCode","BOX","signature","user"));
+    }
+    private SignOperation handoff(String box,String hash) {
+        return new SignOperation(operationId,"device","SIGN_DELIVERY",10L,2L,3L,List.of(),List.of(),true,hash,box,"user");
+    }
     private SignOperation op(List<Long> packages, List<Long> traces, boolean loose, String hash) {
         return new SignOperation(operationId, "device", "SIGN_DELIVERY", 10L, 2L, 3L, packages, traces, loose, hash);
     }

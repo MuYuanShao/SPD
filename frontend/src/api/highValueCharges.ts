@@ -1,10 +1,19 @@
-import { getServerPage, type PageResult } from './http'
+import { getServerPage, postData, type PageResult } from './http'
 
 /** Fields projected by the charge-detail read model; amounts are never recomputed in the UI. */
 export interface HighValueChargeDetail {
   bizNo: string
+  sourceSystem?: string
+  status?: string
+  refundTestEnabled?: boolean
   externalChargeNo?: string | null
   deptName?: string | null
+  patientDept?: string
+  orderingDept?: string
+  executingDept?: string
+  actualDept?: string
+  costDept?: string
+  deductionWarehouse?: string
   patientNo?: string | null
   patientName?: string | null
   productCode?: string | null
@@ -40,4 +49,8 @@ export interface ChargeDetailFilters {
 
 export function fetchHighValueCharges(params: ChargeDetailFilters & { page: number; size: number }, signal?: AbortSignal) {
   return getServerPage<PageResult<HighValueChargeDetail>>('/operational-closure/lists/high-value', { params, signal })
+}
+
+export function refundTestCharge(chargeNo: string) {
+  return postData<{ status: 'refunded'; idempotent: boolean }>('/operational-closure/high-value/refund-test', { chargeNo })
 }

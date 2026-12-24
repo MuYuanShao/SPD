@@ -35,6 +35,24 @@ import static org.mockito.Mockito.*;
 @DisplayName("ReceivingOrderService 单元测试")
 class ReceivingOrderServiceTest {
 
+    @Test
+    void consignmentUsesLatestCatalogPriceWithoutOrderFallback() {
+        var item = Map.<String, Object>of("initialOrderPrice", BigDecimal.TEN,
+                "receiptUnitPrice", new BigDecimal("12.3456"));
+        assertThat(ReceivingOrderService.receiptPrice(item, false)).isEqualByComparingTo("12.3456");
+        assertThat(ReceivingOrderService.receiptPrice(item, true)).isEqualByComparingTo("10");
+        assertThatThrownBy(() -> ReceivingOrderService.receiptPrice(Map.of("initialOrderPrice", BigDecimal.TEN), false))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("目录采购价缺失");
+    }
+
+    @Test
+    void onlyNonInitialLooseStockUsesDepartmentReceipt() {
+        assertThat(ReceivingOrderService.settlementPoint(Map.of("quotaManaged", 0), false)).isEqualTo("department_receipt");
+        assertThat(ReceivingOrderService.settlementPoint(Map.of("quotaManaged", false), true)).isEqualTo("purchase_in");
+        assertThat(ReceivingOrderService.settlementPoint(Map.of("quotaManaged", true), false)).isEqualTo("department_consumption");
+        assertThat(ReceivingOrderService.settlementPoint(Map.of("quotaManaged", 1, "highValue", true), false)).isEqualTo("actual_sale");
+    }
+
     @Mock
     private JdbcTemplate jdbcTemplate;
     @Mock
@@ -503,7 +521,7 @@ class ReceivingOrderServiceTest {
                     .thenReturn(List.of(Map.of(
                             "itemId", 1L, "productId", 20L, "highValue", 0,
                             "qualifiedQuantity", BigDecimal.ZERO,
-                            "unqualifiedQuantity", BigDecimal.TEN)));
+                            "quantity", BigDecimal.TEN, "unqualifiedQuantity", BigDecimal.TEN)));
             doReturn(1).when(jdbcTemplate).update(contains("receiving_status = 'rejected'"), any(Object[].class));
 
             Map<String, Object> result = service.action("RK001",

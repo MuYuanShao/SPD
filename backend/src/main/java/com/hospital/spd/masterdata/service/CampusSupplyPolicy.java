@@ -16,6 +16,7 @@ public final class CampusSupplyPolicy {
     // ca identifies the current receiving campus. A warehouse grant also pins the department.
     public static String allowed(boolean lock) {
         return """
+                AND sc.institution_code=ca.institution_code
                 AND (sc.campus_id=ca.campus_id OR (
                     (target.warehouse_type='department' OR target.warehouse_type LIKE '%二级%'
                      OR target.warehouse_type LIKE '%三级%' OR target.warehouse_type LIKE '%科室库%')

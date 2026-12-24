@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test'
 const envelope = (data: unknown) => ({ code: 0, message: 'ok', data, timestamp: '' })
 
 test.beforeEach(async ({ page }) => {
+  await page.route(url => url.pathname.startsWith('/api/'), route => route.fulfill({ json: envelope({ rows: [], total: 0 }) }))
   await page.route('**/api/auth/me', (route) => route.fulfill({
     json: envelope({ userId: 1, username: 'admin', status: 1, roles: ['ROLE_ADMIN'],
       permissionCodes: ['*'], menuCodes: ['*'], dataScope: 1 })

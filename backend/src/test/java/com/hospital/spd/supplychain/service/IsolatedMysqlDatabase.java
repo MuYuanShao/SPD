@@ -24,6 +24,8 @@ final class IsolatedMysqlDatabase implements AutoCloseable {
     }
 
     void register(DynamicPropertyRegistry properties) {
+        // These tests drive jobs explicitly. Cached contexts outlive their disposable schemas.
+        properties.add("spd.jobs.enabled", () -> false);
         try (Connection connection = DriverManager.getConnection(baseUrl, user, password);
              Statement sql = connection.createStatement()) {
             try (var rows = sql.executeQuery("SELECT @@GLOBAL.log_bin, @@GLOBAL.log_bin_trust_function_creators")) {

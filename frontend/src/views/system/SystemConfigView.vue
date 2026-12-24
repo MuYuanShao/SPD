@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ChargeCostDialog from './ChargeCostDialog.vue'
+import JobWatchDialog from '../system/JobWatchDialog.vue'
+import DepartmentPolicyDialog from '../../components/supply-chain/DepartmentPolicyDialog.vue'
 /**
  * 系统配置（系统管理 / 系统配置）
  * ---------------------------------------------------------------------
@@ -248,7 +251,7 @@ async function saveConfig() {
   actionMessage.value = ''
 
   try {
-    JSON.parse(form.value.configValue)
+    if (!['inventory.issue_strategy','settlement.campus_basis','settlement.campus_grouping'].includes(form.value.configKey)) JSON.parse(form.value.configValue)
     if (dialogMode.value === 'create') {
       await createSystemConfig(form.value)
       actionMessage.value = '系统配置已新增'
@@ -326,7 +329,10 @@ onMounted(loadConfigs)
     <!-- 配置表 -->
     <MdDataTableCard :loading="loading">
       <template #toolbar>
-        <SpdButton label="新增配置" tone="primary" @click="openCreate">
+        <JobWatchDialog />
+        <ChargeCostDialog />
+        <DepartmentPolicyDialog />
+          <SpdButton label="新增配置" tone="primary" @click="openCreate">
           <template #icon><Plus :size="16" /></template>
         </SpdButton>
         <div class="ulc-col-settings">
@@ -590,7 +596,27 @@ onMounted(loadConfigs)
               <el-option label="停用" :value="0" />
             </el-select>
           </label>
-          <label class="wide"><span>配置值 JSON</span><textarea v-model.trim="form.configValue" class="md-textarea" rows="3" /></label>
+          <label v-if="form.configKey === 'inventory.issue_strategy'" class="wide"><span>散货出库策略</span>
+            <el-select v-model="form.configValue" placeholder="请选择出库策略">
+              <el-option label="近效期先出（默认）" value="FEFO" />
+              <el-option label="先进先出" value="FIFO" />
+            </el-select>
+          </label>
+          <label v-else-if="form.configKey === 'settlement.campus_basis'" class="wide"><span>结算院区归属</span>
+            <el-select v-model="form.configValue">
+              <el-option label="采购院区（采购订单归属科室）" value="purchase" />
+              <el-option label="原入库院区（验收仓库）" value="receipt" />
+              <el-option label="触发院区（签收、消耗或计费仓库）" value="trigger" />
+            </el-select>
+            <small>仅影响新出单的明细。无法追溯的院区显示为未归属。</small>
+          </label>
+          <label v-else-if="form.configKey === 'settlement.campus_grouping'" class="wide"><span>院区结算出单方式</span>
+            <el-select v-model="form.configValue">
+              <el-option label="按归属院区拆单" value="campus" />
+              <el-option label="合并出单，保留明细院区" value="combined" />
+            </el-select>
+          </label>
+          <label v-else class="wide"><span>配置值 JSON</span><textarea v-model.trim="form.configValue" class="md-textarea" rows="3" /></label>
         </div>
       </template>
       <template #footer>

@@ -39,9 +39,14 @@ public class MobileReviewService {
         }
         SignOperation op = (SignOperation) command;
         // Lists are sets for business identity, but duplicates are rejected before hashing.
-        return hash(encode(List.of(op.operationId(), op.deviceId(), op.kind(), op.taskId(), op.deptId(),
+        var fields = new java.util.ArrayList<Object>(List.of(op.operationId(), op.deviceId(), op.kind(), op.taskId(), op.deptId(),
                 op.warehouseId(), op.packageIds().stream().sorted().toList(),
-                op.traceCodeIds().stream().sorted().toList(), op.looseConfirmed())));
+                op.traceCodeIds().stream().sorted().toList(), op.looseConfirmed()));
+        if (op.boxCode()!=null || op.signature()!=null) {
+            fields.add(op.boxCode());
+            fields.add(op.signature());
+        }
+        return hash(encode(fields));
     }
 
     public Review issue(Long userId, SignOperation op, Detail detail) {

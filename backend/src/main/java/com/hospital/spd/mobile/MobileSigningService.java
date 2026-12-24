@@ -84,7 +84,15 @@ public class MobileSigningService {
         Detail detail = deliveries.detail(op.taskId(), op.deptId(), op.warehouseId(), true);
         requireComplete(op, detail);
         reviews.verify(userId, op, detail);
-        business.signDelivery(detail.task().documentNo());
+        if (op.boxCode()==null && op.signature()==null) {
+            business.signDelivery(detail.task().documentNo());
+        } else {
+            var handoff = new java.util.HashMap<String,Object>();
+            handoff.put("signMode","all");
+            if (op.boxCode()!=null) handoff.put("boxCode",op.boxCode());
+            if (op.signature()!=null) handoff.put("signature",op.signature());
+            business.signDelivery(detail.task().documentNo(),handoff);
+        }
         Result result = new Result(op.operationId(), op.kind(), op.taskId(), detail.task().documentNo(),
                 "succeeded", userId, op.deviceId(), Instant.now(), "配送整单签收成功");
         receipts.complete(userId, op, result, reviews.encode(result));

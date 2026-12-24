@@ -386,7 +386,9 @@ public class QuotaPackageTraceFlowService {
     /** A supplier confirmation is partial until every source's snapshotted settlement point is confirmed. */
     private boolean allPackageSourcesConfirmed(long labelId, long traceId, Map<String, Object> label) {
         List<Map<String, Object>> sources = jdbcTemplate.queryForList("""
-                SELECT src.batch_id AS batchId, src.source_qty AS quantity, b.settlement_mode AS mode,
+                SELECT src.batch_id AS batchId, src.source_qty AS quantity,
+                       CASE WHEN b.ownership_type='consignment' AND b.settlement_mode='department_receipt'
+                            THEN 'department_consumption' ELSE b.settlement_mode END AS mode,
                        b.receiving_item_id AS receivingItemId
                   FROM quota_package_label_source src JOIN inventory_batch b ON b.batch_id = src.batch_id
                  WHERE src.label_id = ? ORDER BY src.source_id FOR SHARE
@@ -455,12 +457,18 @@ public class QuotaPackageTraceFlowService {
                        qpt.template_name AS templateName, p.product_code AS productCode,
                        p.product_name AS productName, p.spec_model AS specModel, p.unit,
                        m.manufacturer_name AS manufacturerName, s.supplier_name AS supplierName,
-                       w.warehouse_name AS warehouseName, w.dept_id AS deptId, d.dept_name AS deptName
+                       w.warehouse_name AS warehouseName, COALESCE(recipient.dept_id,w.dept_id) AS deptId, d.dept_name AS deptName
                   FROM quota_package_label qpl
                   JOIN quota_package_template qpt ON qpt.template_id = qpl.template_id
                   JOIN product p ON p.product_id = qpl.product_id
                   JOIN warehouse w ON w.warehouse_id = qpl.warehouse_id
-                  LEFT JOIN sys_dept d ON d.dept_id = w.dept_id
+                  LEFT JOIN spd_delivery_package_binding binding ON binding.active_label_id=qpl.label_id
+                  LEFT JOIN spd_delivery_order delivery ON delivery.delivery_id=binding.delivery_id
+                       AND ((delivery.status='signed' AND delivery.destination_warehouse_id=w.warehouse_id)
+                            OR (delivery.status='picked' AND qpl.status='signed'))
+                  LEFT JOIN department_requisition recipient ON recipient.requisition_no=delivery.requisition_no
+                       AND recipient.warehouse_id=w.warehouse_id AND recipient.requisition_id=binding.requisition_id
+                  LEFT JOIN sys_dept d ON d.dept_id = COALESCE(recipient.dept_id,w.dept_id)
                   LEFT JOIN manufacturer m ON m.manufacturer_id = p.manufacturer_id
                   LEFT JOIN supplier s ON s.supplier_id = p.supplier_id
                  WHERE qpl.label_id = ?

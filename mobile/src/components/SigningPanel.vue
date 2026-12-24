@@ -6,6 +6,16 @@ import AppIcon from './AppIcon.vue'
 const props = defineProps<{ flow: SigningFlow; initial: SigningRecord }>()
 const emit = defineEmits<{ closed: [] }>()
 const record = ref(props.initial)
+const boxCode = ref(props.initial.operation.boxCode ?? '')
+const signature = ref(props.initial.operation.signature ?? '')
+const handoffChanged = computed(() => boxCode.value.trim() !== (record.value.operation.boxCode ?? '')
+  || signature.value.trim() !== (record.value.operation.signature ?? ''))
+async function reviewHandoff() {
+  await run(async () => {
+    if (handoffChanged.value) await props.flow.setHandoff(boxCode.value, signature.value)
+    await props.flow.review()
+  })
+}
 const loading = ref(false)
 const code = ref('')
 const feedback = ref('')
@@ -74,6 +84,8 @@ async function clear() {
       <dt>配送数量</dt><dd class="quantity-strong">{{task.quantity}} {{task.unit}}</dd>
     </dl>
     <template v-if="canEdit">
+      <label>配送箱码（选填）<input v-model="boxCode" :disabled="loading" maxlength="100" autocomplete="off" placeholder="已装箱时请扫描配送箱码" /></label>
+      <label>电子签名（选填）<input v-model="signature" :disabled="loading" maxlength="50" autocomplete="off" autocapitalize="none" placeholder="电子签名模式请填写当前登录账号" /></label>
       <h3 class="detail-section-title">实物核对</h3>
       <label v-if="record.detail.task.deliveryType === 'loose'" class="checkline">
         <input type="checkbox" :checked="record.operation.looseConfirmed" :disabled="loading" @change="loose" />
@@ -92,9 +104,9 @@ async function clear() {
       <div v-if="record.state === 'ready'" class="review-box">
         <p>已通过服务器校验，请再次核对上述商品、数量与目标库房。</p>
         <p class="hint">确认后将执行真实入库。校验摘要有时效，过期后需重新校验。</p>
-        <button class="secondary" :disabled="loading" @click="run(() => flow.review())">重新校验</button>
+        <button class="secondary" :disabled="loading" @click="reviewHandoff">重新校验</button>
       </div>
-      <div class="actions action-dock"><button class="secondary" :disabled="loading" @click="clear">返回待签收列表</button><button v-if="record.state==='draft'" :disabled="loading||!complete" @click="run(()=>flow.review())">校验本次签收</button><button v-else :disabled="loading" @click="run(()=>flow.submit())">确认整单签收</button></div>
+      <div class="actions action-dock"><button class="secondary" :disabled="loading" @click="clear">返回待签收列表</button><button v-if="record.state==='draft'||handoffChanged" :disabled="loading||!complete" @click="reviewHandoff">校验本次签收</button><button v-else :disabled="loading" @click="run(()=>flow.submit())">确认整单签收</button></div>
     </template>
     <template v-else-if="unresolved">
       <p class="notice">提交结果尚未确认。原操作已保留，请先查询，勿另建签收记录。</p>

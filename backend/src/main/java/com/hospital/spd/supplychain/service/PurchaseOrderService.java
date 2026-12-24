@@ -8,6 +8,7 @@ import com.hospital.spd.common.OperatorContext;
 import com.hospital.spd.common.OperatorContextProvider;
 import com.hospital.spd.common.service.AuditLogService;
 import com.hospital.spd.supplychain.PurchaseOrderActionRequest;
+import com.hospital.spd.supplychain.PurchaseDemandConversion;
 import com.hospital.spd.supplychain.PurchaseOrderItemRequest;
 import com.hospital.spd.supplychain.PurchaseOrderRequest;
 import com.hospital.spd.supplychain.SupplyChainSupport;
@@ -39,6 +40,8 @@ import java.util.Objects;
  */
 @Service
 public class PurchaseOrderService {
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ProcurementControlService controls;
     private static final List<Integer> SMART_REPLENISHMENT_PERIOD_DAYS = List.of(5, 15, 30, 45, 60);
 
     private final JdbcTemplate jdbcTemplate;
@@ -85,7 +88,12 @@ public class PurchaseOrderService {
                 """);
         appendLike(where, args, "po.order_no", params.get("orderNo"));
         if (!isBlank(params.get("demandNo"))) {
-            where.append(" AND po.source_demand_no = ?");
+            where.append("""
+                     AND (po.source_demand_no = ? OR EXISTS (
+                         SELECT 1 FROM purchase_demand_conversion c JOIN purchase_demand pd ON pd.demand_id=c.demand_id
+                          WHERE c.purchase_order_id=po.purchase_order_id AND pd.demand_no=?))
+                    """);
+            args.add(params.get("demandNo").trim());
             args.add(params.get("demandNo").trim());
         }
         appendLike(where, args, "s.supplier_name", params.get("supplierName"));
@@ -127,6 +135,7 @@ public class PurchaseOrderService {
                        po.order_status AS orderStatus, po.total_amount AS totalAmount,
                        po.purchase_type AS purchaseType, po.close_reason AS closeReason,
                        po.dept_id AS deptId, d.dept_name AS deptName,
+                       (SELECT w.warehouse_name FROM warehouse w WHERE w.warehouse_id=po.receiving_warehouse_id) AS receivingWarehouseName,
                        DATE_FORMAT(po.expected_arrival_date, '%Y-%m-%d') AS expectedArrivalDate,
                        DATE_FORMAT(po.update_time, '%Y-%m-%d %H:%i:%s') AS updateTime,
                        DATE_FORMAT(po.create_time, '%Y-%m-%d %H:%i') AS createTime,
@@ -180,6 +189,7 @@ public class PurchaseOrderService {
                        po.order_status AS orderStatus, po.total_amount AS totalAmount,
                        po.purchase_type AS purchaseType, po.close_reason AS closeReason,
                        po.dept_id AS deptId, d.dept_name AS deptName,
+                       (SELECT w.warehouse_name FROM warehouse w WHERE w.warehouse_id=po.receiving_warehouse_id) AS receivingWarehouseName,
                        DATE_FORMAT(po.expected_arrival_date, '%Y-%m-%d') AS expectedArrivalDate,
                        DATE_FORMAT(po.update_time, '%Y-%m-%d %H:%i:%s') AS updateTime,
                        DATE_FORMAT(po.create_time, '%Y-%m-%d %H:%i') AS createTime,
@@ -233,6 +243,8 @@ public class PurchaseOrderService {
         String normalizedPurchaseType = normalizePurchaseType(request.purchaseType(), request.orderSource());
         Long supplierId = findSupplierId(request.supplierName());
         Long deptId = resolveOrderDepartment(request.deptId());
+        List<String> warnings = new ArrayList<>();
+        if (controls!=null) request.items().forEach(i->warnings.addAll(controls.check(i.productCode(),i.quantity(),null)));
         String orderNo = support.nextNo(PURCHASE_ORDER);
         BigDecimal totalAmount = request.items().stream()
                 .map(item -> defaultDecimal(item.quantity(), BigDecimal.ZERO).multiply(defaultDecimal(item.estimatedUnitPrice(), BigDecimal.ZERO)))
@@ -260,7 +272,7 @@ public class PurchaseOrderService {
         insertItems(orderId, request.items());
         appendTracking(orderId, "created", "订单已创建", "采购订单保存为草稿");
         writeAudit("create", orderId, orderNo, "create purchase order");
-        return Map.of("orderNo", orderNo, "totalAmount", totalAmount, "deptId", deptId);
+        return Map.of("orderNo", orderNo, "totalAmount", totalAmount, "deptId", deptId,"warnings",warnings);
     }
 
     @Transactional
@@ -344,7 +356,9 @@ public class PurchaseOrderService {
                        pd.demand_status AS demandStatus, pd.urgent_level AS urgentLevel,
                        d.dept_name AS deptName, p.product_code AS productCode, p.product_name AS productName,
                        p.spec_model AS specModel, pd.quantity, pd.approved_quantity AS approvedQuantity,
-                       pd.suggested_purchase_qty AS suggestedPurchaseQty,
+                       pd.suggested_purchase_qty AS suggestedPurchaseQty, pd.converted_qty AS convertedQty,
+                       p.supplier_id AS supplierId, p.min_purchase_qty AS minPurchaseQty,
+                       (SELECT s.supplier_name FROM supplier s WHERE s.supplier_id=p.supplier_id) AS supplierName,
                        p.purchase_price AS unitPrice, p.registration_no AS registrationNo,
                        ROUND(COALESCE(p.purchase_price, 0) * pd.quantity, 2) AS lineAmount,
                        SUM(ROUND(COALESCE(p.purchase_price, 0) * pd.quantity, 2))
@@ -426,6 +440,7 @@ public class PurchaseOrderService {
         }
 
         Long deptId = resolveDemandDepartment(request);
+        List<String> warnings = new ArrayList<>();
         List<Map<String, Object>> validatedItems = new ArrayList<>();
         BigDecimal totalSuggested = BigDecimal.ZERO;
         String source = defaultText(request.get("demandSource"), "manual");
@@ -446,6 +461,7 @@ public class PurchaseOrderService {
             }
             Map<String, Object> product = findProduct(productCode);
             QuantityRules.positiveMultipleOf(quantity, (BigDecimal) product.get("minPurchaseQty"), "采购数量");
+            if (controls!=null) warnings.addAll(controls.check(productCode,quantity,null));
             BigDecimal suggested = suggestedPurchaseQty(quantity, product);
             totalSuggested = totalSuggested.add(suggested);
             validatedItems.add(Map.of("product", product, "quantity", quantity, "suggested", suggested));
@@ -487,6 +503,7 @@ public class PurchaseOrderService {
         writeAudit("create_demand", taskNoNumeric(demandNo), demandNo, "create purchase demand");
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("demandNo", demandNo);
+        result.put("warnings",warnings);
         result.put("suggestedPurchaseQty", totalSuggested);
         if (analysisId != null) {
             result.put("analysisId", analysisId);
@@ -512,95 +529,141 @@ public class PurchaseOrderService {
             throw new IllegalArgumentException("采购需求不存在或无权访问");
         }
 
-        Map<String, Object> result = purchaseFlow.runDemandAction(demandNo, request);
-        if (!"approve".equals(request.action().trim())) return result;
-        if ("approved".equals(result.get("status"))) {
-            result.put("orderNos", createOrdersFromDemand(demandNo));
-            result.put("status", "ordered");
-        } else if ("ordered".equals(result.get("status"))) {
-            result.put("orderNos", jdbcTemplate.queryForList(
-                    "SELECT order_no FROM purchase_order WHERE source_demand_no = ? ORDER BY purchase_order_id FOR SHARE",
-                    String.class, demandNo));
-        }
-        return result;
+        return purchaseFlow.runDemandAction(demandNo, request);
     }
 
-    private List<String> createOrdersFromDemand(String demandNo) {
-        var lines = jdbcTemplate.queryForList("""
-                SELECT pd.product_id, pd.approved_quantity AS quantity, pd.create_by, pd.dept_id,
-                       p.product_name, p.unit, p.purchase_price, p.supplier_id,
-                       p.min_purchase_qty AS minPurchaseQty,
-                       p.status AS product_status, p.deleted AS product_deleted,
-                       s.status AS supplier_status, s.deleted AS supplier_deleted
-                  FROM purchase_demand pd
-                  JOIN product p ON p.product_id = pd.product_id
-                  LEFT JOIN supplier s ON s.supplier_id = p.supplier_id
-                 WHERE pd.demand_no = ? AND pd.demand_status = 'approved'
-                 ORDER BY pd.demand_id FOR UPDATE
-                """, demandNo);
-        if (lines.isEmpty()) throw new IllegalArgumentException("采购需求没有可转订单的明细");
+    private static final String RECEIVING_WAREHOUSES = """
+            SELECT warehouse_id AS warehouseId, warehouse_name AS warehouseName, campus_name AS campusName
+              FROM warehouse WHERE status=1 AND deleted=0 AND receiving_enabled=1
+            """;
 
-        var groups = new LinkedHashMap<Long, List<Map<String, Object>>>();
+    public List<Map<String, Object>> conversionWarehouses() {
+        permissionGuard.require("purchase-order:create");
+        return jdbcTemplate.queryForList(RECEIVING_WAREHOUSES + " ORDER BY campus_name, warehouse_name, warehouse_id");
+    }
+
+    private record Destination(long supplier, long warehouse, Object department) {}
+
+    @Transactional
+    public Map<String,Object> convertDemands(List<PurchaseDemandConversion> items) {
+        permissionGuard.require("purchase-order:create");
+        if (items == null || items.isEmpty() || items.stream().anyMatch(Objects::isNull))
+            throw new IllegalArgumentException("请选择已审核的采购需求明细");
+        var requests = new java.util.TreeMap<Long, PurchaseDemandConversion>();
+        var warehouses = new java.util.TreeSet<Long>();
+        for (var item : items) {
+            if (requests.put(item.demandId(), item) != null)
+                throw new IllegalArgumentException("同一需求明细不可重复转单");
+            warehouses.add(item.warehouseId());
+        }
+        for (Long warehouse : warehouses) {
+            if (jdbcTemplate.queryForList(RECEIVING_WAREHOUSES + " AND warehouse_id=? FOR SHARE", warehouse).isEmpty())
+                throw new IllegalArgumentException("收货仓不存在、已停用或不支持验收入库");
+        }
+        // Lock all siblings before computing header completion, including concurrent partial requests.
+        List<Object> args = new ArrayList<>(requests.keySet());
+        String ids = String.join(",", java.util.Collections.nCopies(args.size(), "?"));
+        var scope = new StringBuilder(" WHERE pd.demand_no IN (SELECT demand_no FROM purchase_demand WHERE demand_id IN (" + ids + "))");
+        dataScopeService.appendScope(scope, args, "pd.dept_id", "pd.create_by");
+        var rows = jdbcTemplate.queryForList("""
+                SELECT pd.demand_id, pd.demand_no, pd.demand_status, pd.approved_quantity, pd.converted_qty,
+                       pd.approved_by, pd.approve_time, pd.dept_id, pd.product_id, p.unit, p.purchase_price,
+                       p.min_purchase_qty, p.supplier_id, p.product_name, p.status AS product_status,
+                       p.deleted AS product_deleted, s.status AS supplier_status, s.deleted AS supplier_deleted
+                  FROM purchase_demand pd JOIN product p ON p.product_id=pd.product_id
+                  LEFT JOIN supplier s ON s.supplier_id=p.supplier_id
+                """ + scope + " ORDER BY pd.demand_id FOR UPDATE", args.toArray());
+        var groups = new LinkedHashMap<Destination, List<Map<String,Object>>>();
+        var sources = new java.util.LinkedHashSet<String>();
+        int selected = 0;
+        for (var row : rows) {
+            var item = requests.get(((Number) row.get("demand_id")).longValue());
+            if (item == null) continue;
+            selected++;
+            if (!"approved".equals(row.get("demand_status")))
+                throw new IllegalArgumentException("仅已审核且未完成转单的需求可转单");
+            BigDecimal converted = (BigDecimal) row.get("converted_qty");
+            if (item.expectedConvertedQty() == null || converted.compareTo(item.expectedConvertedQty()) != 0)
+                throw new IllegalArgumentException("已转数量发生变化，请刷新后重试");
+            BigDecimal qty = QuantityRules.positiveMultipleOf(item.quantity(), (BigDecimal) row.get("min_purchase_qty"), "转单数量");
+            if (converted.add(qty).compareTo((BigDecimal) row.get("approved_quantity")) > 0)
+                throw new IllegalArgumentException("超出剩余审核数量，请将增量另建需求重新审批");
+            if (!asEnabled(row.get("product_status")) || asEnabled(row.get("product_deleted"))
+                    || !(row.get("supplier_id") instanceof Number supplier) || supplier.longValue()!=item.supplierId()
+                    || !asEnabled(row.get("supplier_status")) || asEnabled(row.get("supplier_deleted"))
+                    || isBlank(stringValue(row.get("unit"))) || !(row.get("purchase_price") instanceof BigDecimal price)
+                    || price.signum()<0)
+                throw new IllegalArgumentException(row.get("product_name")+"的供应商、商品状态或采购信息已变更，请刷新后重试");
+            row.put("quantity", qty);
+            sources.add((String)row.get("demand_no"));
+            var destination = new Destination(item.supplierId(), item.warehouseId(), row.get("dept_id"));
+            groups.computeIfAbsent(destination, k -> new ArrayList<>()).add(row);
+        }
+        if (selected != requests.size()) throw new IllegalArgumentException("存在无权访问或不存在的需求明细");
+        var orderNos = new ArrayList<String>();
+        for (var group : groups.entrySet()) orderNos.add(convertGroup(group.getKey(), group.getValue()));
+        for (String no : sources) {
+            Long remaining = jdbcTemplate.queryForObject("""
+                    SELECT COUNT(*) FROM purchase_demand WHERE demand_no=? AND converted_qty < approved_quantity FOR UPDATE
+                    """, Long.class, no);
+            if (Long.valueOf(0).equals(remaining))
+                jdbcTemplate.update("UPDATE purchase_demand SET demand_status='ordered' WHERE demand_no=? AND demand_status='approved'", no);
+        }
+        return Map.of("orderNos",orderNos);
+    }
+
+    private static boolean asEnabled(Object value) {
+        return Boolean.TRUE.equals(value) || value instanceof Number n && n.intValue()==1;
+    }
+
+    private String convertGroup(Destination dest, List<Map<String,Object>> lines) {
+        Long operator = operatorContextProvider.current().userId();
+        String orderNo = support.nextNo(PURCHASE_ORDER);
+        var sources = lines.stream().map(row -> (String)row.get("demand_no")).distinct().toList();
+        var total = lines.stream().map(PurchaseOrderService::demandLineAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        var key = new GeneratedKeyHolder();
+        jdbcTemplate.update(connection -> {
+            var statement = connection.prepareStatement("""
+                    INSERT INTO purchase_order (order_no, supplier_id, order_source, order_status, total_amount,
+                        expected_arrival_date, create_by, approve_by, approve_time, purchase_type, source_demand_no,
+                        dept_id, receiving_warehouse_id)
+                    VALUES (?, ?, 'demand', 'approved', ?, DATE_ADD(CURRENT_DATE, INTERVAL 7 DAY), ?, ?, ?, 'regular', ?, ?, ?)
+                    """, Statement.RETURN_GENERATED_KEYS);
+            statement.setString(1,orderNo);
+            statement.setLong(2,dest.supplier());
+            statement.setBigDecimal(3,total);
+            statement.setObject(4,operator);
+            statement.setObject(5,sources.size()==1 ? lines.get(0).get("approved_by") : null);
+            statement.setObject(6,sources.size()==1 ? lines.get(0).get("approve_time") : null);
+            statement.setString(7,sources.size()==1 ? sources.get(0) : null);
+            statement.setObject(8,dest.department());
+            statement.setLong(9,dest.warehouse());
+            return statement;
+        }, key);
+        long orderId = Objects.requireNonNull(key.getKey()).longValue();
         for (var line : lines) {
-            String name = String.valueOf(line.get("product_name"));
-            if (!Objects.equals(line.get("product_status"), 1) || !Objects.equals(line.get("product_deleted"), 0)
-                    || !(line.get("supplier_id") instanceof Number supplierId)
-                    || !Objects.equals(line.get("supplier_status"), 1) || !Objects.equals(line.get("supplier_deleted"), 0)) {
-                throw new IllegalArgumentException(name + "的商品或供应商无效，请维护医院目录后重试");
-            }
-            QuantityRules.positiveMultipleOf((BigDecimal) line.get("quantity"),
-                    (BigDecimal) line.get("minPurchaseQty"), "审核数量");
-            if (isBlank(stringValue(line.get("unit"))) || !(line.get("purchase_price") instanceof BigDecimal price)
-                    || price.signum() < 0) {
-                throw new IllegalArgumentException(name + "缺少有效的采购单价或单位");
-            }
-            groups.computeIfAbsent(supplierId.longValue(), id -> new ArrayList<>()).add(line);
+            int updated = jdbcTemplate.update("""
+                    UPDATE purchase_demand SET converted_qty=converted_qty+?
+                     WHERE demand_id=? AND demand_status='approved' AND converted_qty=? AND converted_qty+?<=approved_quantity
+                    """,line.get("quantity"),line.get("demand_id"),line.get("converted_qty"),line.get("quantity"));
+            if (updated != 1) throw new IllegalStateException("需求数量已变更，请刷新重试");
+            jdbcTemplate.update("""
+                    INSERT INTO purchase_demand_conversion(demand_id,purchase_order_id,quantity,converted_by) VALUES(?,?,?,?)
+                    """,line.get("demand_id"),orderId,line.get("quantity"),operator);
         }
-
-        Long approver = operatorContextProvider.current().userId();
-        Object owner = lines.get(0).get("create_by");
-        Object deptId = lines.get(0).get("dept_id");
-        List<String> orderNos = new ArrayList<>();
-        for (var group : groups.entrySet()) {
-            String orderNo = support.nextNo(PURCHASE_ORDER);
-            BigDecimal total = group.getValue().stream().map(PurchaseOrderService::demandLineAmount)
-                    .reduce(BigDecimal.ZERO, BigDecimal::add);
-            KeyHolder key = new GeneratedKeyHolder();
-            jdbcTemplate.update(connection -> {
-                var statement = connection.prepareStatement("""
-                        INSERT INTO purchase_order (order_no, supplier_id, order_source, order_status, total_amount,
-                            expected_arrival_date, create_by, approve_by, approve_time, purchase_type, source_demand_no, dept_id)
-                        VALUES (?, ?, 'demand', 'approved', ?, DATE_ADD(CURRENT_DATE, INTERVAL 7 DAY), ?, ?, NOW(), 'regular', ?, ?)
-                        """, Statement.RETURN_GENERATED_KEYS);
-                statement.setString(1, orderNo);
-                statement.setLong(2, group.getKey());
-                statement.setBigDecimal(3, total);
-                statement.setObject(4, owner == null ? approver : owner);
-                statement.setObject(5, approver);
-                statement.setString(6, demandNo);
-                statement.setObject(7, deptId);
-                return statement;
-            }, key);
-            long orderId = Objects.requireNonNull(key.getKey()).longValue();
-            for (var line : group.getValue()) {
-                jdbcTemplate.update("""
-                        INSERT INTO purchase_order_item (purchase_order_id, product_id, quantity, unit,
-                            estimated_unit_price, amount, received_quantity)
-                        VALUES (?, ?, ?, ?, ?, ?, 0)
-                        """, orderId, line.get("product_id"), line.get("quantity"), line.get("unit"),
-                        line.get("purchase_price"), demandLineAmount(line));
-            }
-            appendTracking(orderId, "approved_from_demand", "approved", "来源采购需求：" + demandNo);
-            writeAudit("approved_from_demand", orderId, orderNo, "来源采购需求：" + demandNo);
-            orderNos.add(orderNo);
+        jdbcTemplate.update("""
+                INSERT INTO purchase_order_item(purchase_order_id,product_id,quantity,unit,estimated_unit_price,amount,received_quantity)
+                SELECT c.purchase_order_id,p.product_id,SUM(c.quantity),p.unit,p.purchase_price,SUM(c.quantity)*p.purchase_price,0
+                  FROM purchase_demand_conversion c JOIN purchase_demand pd ON pd.demand_id=c.demand_id
+                  JOIN product p ON p.product_id=pd.product_id WHERE c.purchase_order_id=?
+                 GROUP BY c.purchase_order_id,p.product_id,p.unit,p.purchase_price
+                """,orderId);
+        for (String no : sources) {
+            appendTracking(orderId,"approved_from_demand","approved","来源采购需求："+no);
+            writeAudit("demand_to_order",taskNoNumeric(no),no,orderNo);
         }
-        int changed = jdbcTemplate.update("""
-                UPDATE purchase_demand SET demand_status = 'ordered'
-                 WHERE demand_no = ? AND demand_status = 'approved'
-                """, demandNo);
-        if (changed != lines.size()) throw new IllegalStateException("采购需求状态已变化，请刷新重试");
-        writeAudit("demand_to_order", taskNoNumeric(demandNo), demandNo, String.join("、", orderNos));
-        return orderNos;
+        writeAudit("purchase_order","approved_from_demand",orderId,orderNo,"人工转单，收货仓ID "+dest.warehouse());
+        return orderNo;
     }
 
     private static BigDecimal demandLineAmount(Map<String, Object> line) {
@@ -659,7 +722,7 @@ public class PurchaseOrderService {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
                 SELECT p.product_code AS productCode, p.product_name AS productName,
                        p.spec_model AS specModel, m.manufacturer_name AS manufacturerName,
-                       p.unit, p.purchase_price AS purchasePrice
+                       p.unit, p.purchase_price AS purchasePrice, p.min_purchase_qty AS minPurchaseQty, p.purchase_package_qty AS purchasePackageQty
                   FROM product p
                   LEFT JOIN manufacturer m ON m.manufacturer_id = p.manufacturer_id
                 """ + where + " ORDER BY p.product_code, p.product_id LIMIT ? OFFSET ?", rowArgs.toArray());
@@ -680,7 +743,7 @@ public class PurchaseOrderService {
                 """);
         List<Map<String, Object>> products = jdbcTemplate.queryForList("""
                 SELECT product_code AS productCode, product_name AS productName, spec_model AS specModel,
-                       unit, purchase_price AS purchasePrice
+                       unit, purchase_price AS purchasePrice, min_purchase_qty AS minPurchaseQty, purchase_package_qty AS purchasePackageQty
                   FROM product
                  WHERE deleted = 0 AND status = 1
                  ORDER BY product_id DESC

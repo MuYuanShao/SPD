@@ -419,7 +419,7 @@ export function usePurchaseManagement() {
         return
       }
       const result = await createPurchaseOrder({ ...form, deptId, items })
-      notify.success(`采购订单已创建：${result.orderNo}`)
+      notify.success([`采购订单已创建：${result.orderNo}`, ...(result.warnings || [])].join('；'))
       showCreateModal.value = false
       activeTab.value = 'orders'
       await loadData()
@@ -464,7 +464,7 @@ export function usePurchaseManagement() {
         remark: demandForm.remark,
         items: mergedItems
       })
-      notify.success(`采购申请已保存，需求编号：${result.demandNo}`)
+      notify.success([`采购申请已保存，需求编号：${result.demandNo}`, ...(result.warnings || [])].join('；'))
       if (continueAfterSave) {
         resetDemandForm()
       } else {
@@ -565,7 +565,7 @@ export function usePurchaseManagement() {
           quantity: Number(row.recommendedQty || 0)
         }))
       })
-      notify.success(`已根据智能补货分析生成采购需求：${result.demandNo}`)
+      notify.success([`已根据智能补货分析生成采购需求：${result.demandNo}`, ...(result.warnings || [])].join('；'))
       showSmartAnalysisDialog.value = false
       activeTab.value = 'demands'
       await loadData()

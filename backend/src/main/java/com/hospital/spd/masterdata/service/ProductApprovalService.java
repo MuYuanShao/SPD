@@ -767,6 +767,11 @@ public class ProductApprovalService {
                     new ProductTraceabilityPolicy(jdbcTemplate).requireSafeTransition(detail.productCode(), detail.highValue());
                     syncToHospitalCatalog(applicationNo, detail.applicationType());
                     quotaPricing.afterCatalogApproval(applicationNo, oldCatalogPrice, operator.userId());
+                    if (oldCatalogPrice != null) {
+                        com.hospital.spd.supplychain.service.ConsignmentPricing.revalue(jdbcTemplate,
+                                new com.hospital.spd.common.service.InventoryEventService(
+                                        jdbcTemplate, documentNumberService, operatorContextProvider), applicationNo);
+                    }
                 }
             }
         } else {

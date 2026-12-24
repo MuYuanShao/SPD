@@ -42,6 +42,8 @@ class OperationalShortageModuleTest {
     void generatesShortageFromExplicitValues() {
         when(jdbcTemplate.queryForList(contains("ORDER BY w.warehouse_id"), eq(String.class), eq("Surgery")))
                 .thenReturn(List.of("Main Warehouse"));
+        when(jdbcTemplate.queryForList(contains("r.fixed_qty"), any(Object[].class)))
+                .thenReturn(List.of(Map.of("dept_id",1L,"warehouse_id",2L,"linked",1)));
         when(jdbcTemplate.queryForObject(contains("FROM inventory_balance"), eq(BigDecimal.class),
                 eq("Surgery"), eq("Main Warehouse"), eq(100L))).thenReturn(BigDecimal.valueOf(3));
         when(jdbcTemplate.queryForMap(contains("FROM product WHERE product_code = ?"), anyString()))
@@ -76,8 +78,14 @@ class OperationalShortageModuleTest {
 
     @Test
     void defaultsReplenishQuantityFromPeriodIssueAndCurrentStock() {
+        org.mockito.Mockito.doReturn(List.of()).when(jdbcTemplate).queryForList(
+                contains("SELECT 1 FROM (SELECT ? AS dept_id"), eq(1L), eq(2L));
+        org.mockito.Mockito.doReturn(List.of()).when(jdbcTemplate).queryForList(
+                contains("SELECT replenish_qty-fulfilled_qty"), eq(BigDecimal.class), eq(1L), eq("Internal Medicine"), eq(2L), eq(100L));
         when(jdbcTemplate.queryForList(contains("ORDER BY w.warehouse_id"), eq(String.class), eq("Internal Medicine")))
                 .thenReturn(List.of("Main Warehouse"));
+        when(jdbcTemplate.queryForList(contains("r.fixed_qty"), any(Object[].class)))
+                .thenReturn(List.of(Map.of("dept_id",1L,"warehouse_id",2L,"linked",1)));
         when(jdbcTemplate.queryForObject(contains("FROM inventory_balance"), eq(BigDecimal.class),
                 eq("Internal Medicine"), eq("Main Warehouse"), eq(100L))).thenReturn(BigDecimal.valueOf(0));
         when(jdbcTemplate.queryForMap(contains("FROM product WHERE product_code = ?"), anyString()))

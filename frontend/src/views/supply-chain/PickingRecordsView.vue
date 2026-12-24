@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import DepartmentPolicyDialog from '../../components/supply-chain/DepartmentPolicyDialog.vue'
+import { getData, postData, putData } from '../../api/http'
 import { onMounted, reactive, ref, watch, computed } from 'vue'
 import { Check, Eye } from '@lucide/vue'
 import BaseModal from '../../components/common/BaseModal.vue'
@@ -29,6 +31,32 @@ const auth = useAuthStore()
 const loading = ref(false)
 const message = ref('')
 const signingNo = ref('')
+const canCancelPick = computed(() => auth.supports('pick-cancel') && auth.hasPermission('department-requisition:pick'))
+const cancelPickForm = reactive({ open: false, busy: false, deliveryNo: '', scanned: '', quantity: '', reason: '', expected: 0 })
+function openCancelPick(row: PickingRecord) {
+  if (!canCancelPick.value || row.status !== 'picked' || row.handoffBy || row.handoffRoute || !row.bizNo) return
+  Object.assign(cancelPickForm, { open: true, deliveryNo: String(row.bizNo), scanned: '', quantity: '', reason: '', expected: Number(row.quantity) })
+}
+async function cancelPick() {
+  if (!canCancelPick.value || cancelPickForm.busy) return
+  const { deliveryNo, scanned, reason, expected } = cancelPickForm
+  const quantity = Number(cancelPickForm.quantity)
+  if (scanned !== deliveryNo) return notify.error('扫描单号与当前配送单不一致')
+  if (!/^\d+$/.test(cancelPickForm.quantity) || !Number.isSafeInteger(quantity) || quantity <= 0 || quantity !== expected)
+    return notify.error('核实数量必须为正整数且与整单配送数量一致')
+  if (!reason.trim() || reason.length > 200) return notify.error('请填写 200 字以内的取消原因')
+  cancelPickForm.busy = true
+  try {
+    await postData('/operational-closure/picking-cancel', { deliveryNo, scanned, quantity, reason: reason.trim() })
+    cancelPickForm.open = false
+    notify.success('已取消整单拣货')
+    await loadRecords()
+  } catch (e) {
+    notify.error(e instanceof Error ? e.message : '取消拣货失败，请刷新后重试')
+  } finally {
+    cancelPickForm.busy = false
+  }
+}
 const returnForm = reactive({ open: false, no: '', code: '', quantity: 1, busy: false })
 async function verifyPhysicalReturn() {
   if (returnForm.busy || !returnForm.code.trim() || !Number.isSafeInteger(returnForm.quantity) || returnForm.quantity < 1) return
@@ -154,9 +182,26 @@ function showLabelDetail(row: PickingRecord) {
   labelDetailOpen.value = true
 }
 
+interface Handoff { mode: string; sender?: number; proxyName?: string; grantUntil?: string; route?: string; box?: string; canConfigure?: boolean }
+const handoff = ref<Handoff>({ mode: 'single' })
+const initialForm = () => ({ route: '', box: '', boxCode: '', username: '', reason: '', signature: '', refusalReason: '', refusalAction: '', mode: 'single' })
+const transfer = reactive(initialForm())
+const pathFor = (no: string) => '/operational-closure/deliveries/' + encodeURIComponent(no) + '/handoff'
+async function updateHandoff(action: string) {
+  signSubmitting.value = true
+  try {
+    handoff.value = await putData<Handoff>(pathFor(String(signRow.value?.bizNo)), { ...transfer, action })
+    notify.success('交接信息已更新')
+  } catch (e) { notify.error(e instanceof Error ? e.message : '交接操作失败') }
+  finally { signSubmitting.value = false }
+}
 async function confirmReceipt(row: PickingRecord) {
   const deliveryNo = String(row.bizNo || '')
   if (!deliveryNo || row.status !== 'picked' || signingNo.value || !auth.canWrite('picking-delivery')) return
+  try {
+    handoff.value = auth.supports('delivery-handoff') ? await getData<Handoff>(pathFor(deliveryNo)) : { mode: 'single' }
+    Object.assign(transfer, initialForm(), { mode: handoff.value.mode })
+  } catch (e) { notify.error(e instanceof Error ? e.message : '交接资料读取失败'); return }
   signRow.value = row
   signQuantity.value = Number(row.quantity || 1)
   signLabelNos.value = [...(row.labelCodes || [])]
@@ -171,7 +216,11 @@ async function submitSign() {
   if (!deliveryNo) return
   const type = String(row.deliveryType || '')
   const payload: Record<string, unknown> = { operationId: 'delivery:' + deliveryNo }
-  if (type === 'loose') {
+  if (handoff.value.box) payload.boxCode = transfer.boxCode
+  if (handoff.value.mode === 'electronic') payload.signature = transfer.signature
+  if (transfer.refusalAction) {
+    Object.assign(payload, { signMode: 'refuse', refusalAction: transfer.refusalAction, refusalReason: transfer.refusalReason })
+  } else if (type === 'loose') {
     const quantity = Number(signQuantity.value)
     if (!Number.isInteger(quantity) || quantity <= 0 || quantity > Number(row.quantity || 0)) {
       notify.error('签收数量必须为正整数，且不能超过配送数量')
@@ -198,7 +247,7 @@ async function submitSign() {
     const result = await signDelivery(deliveryNo, payload)
     signDialogOpen.value = false
     await loadRecords()
-    notify.success(`配送已签收：${result.deliveryNo}${result.signedQuantity ? `，签收数量 ${result.signedQuantity}` : ''}`)
+    notify.success(transfer.refusalAction ? '已拒收，请返仓核验实物' : `配送已签收 ${result.deliveryNo}，数量 ${result.signedQuantity}`)
   } catch (error) {
     notify.error(error instanceof Error ? error.message : '配送签收失败，请重试')
   } finally {
@@ -294,6 +343,8 @@ const pickingRecordsColSettingsPop = useColSettingsPopover({
             <el-option label="全部状态" value="" />
             <el-option label="待签收" value="picked" />
             <el-option label="已签收" value="signed" />
+            <el-option label="拒收" value="refused" />
+            <el-option label="已释放（含拒收补送）" value="released" />
           </el-select>
         </label>
         <label><span>开始日期</span><el-date-picker v-model="query.dateFrom" class="md-input" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" placeholder="请选择开始日期" clearable :disabled-date="(d: Date) => query.dateTo ? d.getTime() > new Date(query.dateTo).getTime() : false" popper-class="spd-select-popper" /></label>
@@ -314,6 +365,7 @@ const pickingRecordsColSettingsPop = useColSettingsPopover({
 
       <MdDataTableCard>
         <template #toolbar>
+        <DepartmentPolicyDialog picking />
         <div class="ulc-col-settings">
           <SpdButton label="列设置" tone="neutral" variant="ghost" ref="pickingRecordsColSettingsAnchorRef"
            
@@ -485,8 +537,11 @@ ref="pickingRecordsColSettingsPopRef"
               <template #default="{ row }">
                 <SpdStatusChip
                   :tone="row.status === 'signed' ? 'success' : 'warning'"
-                  :label="formatStatusText(row.status)"
+                  :label="row.refusalAction ? (row.verifiedAt ? (row.refusalAction === 'close' ? '拒收关闭' : '已退待补送') : '拒收待返仓') : row.status === 'released' ? '已释放' : formatStatusText(row.status)"
                 />
+                <div v-if="row.refusalReason">{{ row.refusalReason }}</div>
+                <div v-if="row.actualSigner">经办人 #{{ row.actualSigner }}</div>
+                <div v-if="row.handoffRoute">{{ row.handoffRoute }} / {{ row.handoffBox }}</div>
               </template>
             </el-table-column>
             <el-table-column
@@ -553,7 +608,10 @@ ref="pickingRecordsColSettingsPopRef"
                 <span class="ulc-th-text">操作</span>
               </template>
               <template #default="{ row }">
-              <div class="ulc-actions">
+              <div class="ulc-actions" style="flex-wrap: wrap">
+                <SpdButton v-if="canCancelPick && row.status === 'picked' && !row.handoffBy && !row.handoffRoute"
+                  label="取消拣货" tone="neutral" :disabled="loading || Boolean(signingNo) || cancelPickForm.busy"
+                  @click="openCancelPick(row)" />
                 <SpdButton v-if="Number(row.returnPending) && auth.canWrite('picking-delivery')"
                   label="返仓核验" tone="neutral" :disabled="returnForm.busy"
                   @click="Object.assign(returnForm, { open: true, no: row.bizNo, code: '', quantity: 1 })" />
@@ -582,6 +640,18 @@ ref="pickingRecordsColSettingsPopRef"
       </MdDataTableCard>
     </section>
 
+    <BaseModal :open="cancelPickForm.open" title="取消整单拣货" width="480px"
+      :loading="cancelPickForm.busy" :close-on-overlay="false" @close="!cancelPickForm.busy && (cancelPickForm.open = false)">
+      <p class="label-detail-summary">配送单 {{ cancelPickForm.deliveryNo }} · 请核对全部实物仍在来源库，取消后将释放整单占用。</p>
+      <label class="sign-field">扫描配送单号<el-input v-model.trim="cancelPickForm.scanned" :disabled="cancelPickForm.busy" @keydown.enter.prevent /></label>
+      <label class="sign-field">核实件数（整包填包内件数）<el-input v-model.trim="cancelPickForm.quantity" inputmode="numeric" placeholder="手动输入实际清点数量" :disabled="cancelPickForm.busy" /></label>
+      <label class="sign-field">取消原因（必填）<el-input v-model="cancelPickForm.reason" type="textarea" maxlength="200" show-word-limit :rows="3" :disabled="cancelPickForm.busy" /></label>
+      <template #footer>
+        <SpdButton label="返回" tone="neutral" :disabled="cancelPickForm.busy" @click="cancelPickForm.open = false" />
+        <SpdButton label="确认取消拣货" tone="primary" :loading="cancelPickForm.busy"
+          :disabled="!cancelPickForm.scanned || !cancelPickForm.quantity || !cancelPickForm.reason.trim()" @click="cancelPick" />
+      </template>
+    </BaseModal>
     <BaseModal :open="returnForm.open" title="返仓实物核验" width="480px"
       :loading="returnForm.busy" :close-on-overlay="false" @close="!returnForm.busy && (returnForm.open = false)">
       <p class="label-detail-summary">配送单 {{ returnForm.no }} · 仅在实物已回到来源库后核验。</p>
@@ -596,7 +666,32 @@ ref="pickingRecordsColSettingsPopRef"
       :loading="signSubmitting" :close-on-overlay="false" @close="!signSubmitting && (signDialogOpen = false)">
       <template v-if="signRow">
         <p class="label-detail-summary">配送单 {{ signRow.bizNo }} · {{ signRow.productName || '' }} · 配送数量 {{ signRow.quantity }}</p>
-        <label v-if="signRow.deliveryType === 'loose'" class="sign-field">
+        <p v-if="auth.supports('delivery-handoff')">当前模式 {{ handoff.mode === 'dual' ? '双人交接' : handoff.mode === 'electronic' ? '电子签名' : '单方签收' }}</p>
+        <details v-if="auth.supports('delivery-handoff')">
+          <summary>路线、装箱及授权代签</summary>
+          <el-space wrap v-if="handoff.canConfigure && auth.canWrite('system-config')">
+            <el-select v-model="transfer.mode" style="width:150px">
+              <el-option label="单方签收" value="single" /><el-option label="双人交接" value="dual" /><el-option label="电子签名" value="electronic" />
+            </el-select>
+            <el-button @click="updateHandoff('policy')">保存收货库签收模式</el-button>
+          </el-space>
+          <div v-if="!handoff.sender">
+            <el-input v-model="transfer.route" placeholder="配送路线" /><el-input v-model="transfer.box" placeholder="配送箱码" />
+            <el-button @click="updateHandoff('send')">登记交接</el-button>
+          </div>
+          <el-input v-model="transfer.username" placeholder="代签人账号" /><el-input v-model="transfer.reason" placeholder="代签原因" />
+          <el-button @click="updateHandoff('grant')">授权本单代签 24 小时</el-button>
+          <el-button v-if="handoff.proxyName" @click="updateHandoff('revoke')">撤销授权</el-button>
+        </details>
+        <p v-if="handoff.proxyName">授权 {{ handoff.proxyName }} 至 {{ handoff.grantUntil }}</p>
+        <p v-if="handoff.sender">配送路线 {{ handoff.route }}，交接人 #{{ handoff.sender }}</p>
+        <el-input v-if="handoff.box" v-model="transfer.boxCode" placeholder="请扫描配送箱码" />
+        <el-input v-if="handoff.mode === 'electronic'" v-model="transfer.signature" placeholder="电子签名，请输入当前登录账号" />
+        <el-select v-if="auth.supports('delivery-handoff')" v-model="transfer.refusalAction" placeholder="正常签收">
+          <el-option label="正常签收" value="" /><el-option label="整单拒收，核验后补送" value="resend" /><el-option label="整单拒收，核验后关闭" value="close" />
+        </el-select>
+        <el-input v-if="transfer.refusalAction" v-model="transfer.refusalReason" placeholder="填写拒收原因" />
+        <label v-else-if="signRow.deliveryType === 'loose'" class="sign-field">
           <span>本次签收数量</span>
           <input class="md-input" v-model.number="signQuantity" type="number" min="1" step="1" />
         </label>
@@ -616,7 +711,7 @@ ref="pickingRecordsColSettingsPopRef"
       <template #footer>
         <div class="sign-footer">
           <SpdButton label="取消" tone="neutral" :disabled="signSubmitting" @click="signDialogOpen = false"></SpdButton>
-          <SpdButton label="确认签收" tone="primary" :disabled="signSubmitting" @click="submitSign"></SpdButton>
+          <SpdButton :label="transfer.refusalAction ? '确认拒收' : '确认签收'" tone="primary" :disabled="signSubmitting" @click="submitSign"></SpdButton>
         </div>
       </template>
     </BaseModal>

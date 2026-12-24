@@ -110,8 +110,9 @@ public class QuotaPackageController {
     }
 
     @GetMapping("/receiving-loose-stock")
-    public ApiResponse<List<Map<String, Object>>> receivingLooseStock(@RequestParam String receivingNo) {
-        return ApiResponse.ok(packingTaskService.receivingLooseStock(receivingNo));
+    public ApiResponse<List<Map<String, Object>>> receivingLooseStock(@RequestParam String receivingNo,
+                                                                      @RequestParam(required = false) String taskNo) {
+        return ApiResponse.ok(packingTaskService.receivingLooseStock(receivingNo, taskNo));
     }
 
     @GetMapping("/packing-tasks/{taskNo}/allocations")

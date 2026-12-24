@@ -117,6 +117,7 @@ public class AuthController {
                 : stringList(request.getAttribute("currentPermissions"));
         result.put("roles", roles);
         result.put("permissionCodes", permissions);
+        result.put("capabilities", List.of("surgery","reagents","supplier-performance","report-subscriptions","delivery-ocr","charge-cost","delivery-handoff","replenish-rule","pick-cancel"));
         result.put("menuCodes", permissions.stream().filter(code -> !code.contains(":")).toList());
         result.put("dataScope", request.getAttribute("currentDataScope"));
         return ApiResponse.ok(result);

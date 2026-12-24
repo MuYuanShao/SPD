@@ -159,7 +159,8 @@ public class DailyInventorySummaryService {
                   SELECT warehouse_id, product_id, batch_id,
                 """ + movementColumns("event_time >= ? AND event_time < ?") + """
                          ,
-                         SUM(CASE WHEN event_time >= ? AND event_type <> 'recall_isolate' THEN qty_change ELSE 0 END) AS net_after_end
+                         SUM(CASE WHEN event_time >= ? AND event_type NOT IN ('recall_isolate','management_release')
+                                  THEN qty_change ELSE 0 END) AS net_after_end
                     FROM inventory_event
                    GROUP BY warehouse_id, product_id, batch_id
                 ), current_balance AS (

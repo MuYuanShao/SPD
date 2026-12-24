@@ -32,12 +32,14 @@ import {
 import StatusMessage from '../../components/common/StatusMessage.vue'
 import type { SpdStatusChipTone } from '../../components/common/SpdStatusChip.vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
+import ProcurementControlPanel from './ProcurementControlPanel.vue'
+import DeliveryOcr from './DeliveryOcr.vue'
 import { useAuthStore } from '../../stores/auth'
 import { useReceivingOrderCreateActions } from '../../composables/useReceivingOrderCreateActions'
 import { useReceivingOrderDetail } from '../../composables/useReceivingOrderDetail'
 import { useReceivingOrderForm } from '../../composables/useReceivingOrderForm'
 import { useReceivingOrderPagination } from '../../composables/useReceivingOrderPagination'
-import { formatStatusText } from '../../utils/chineseDisplay'
+import { batchOwnershipLabel, formatStatusText, settlementPointLabel } from '../../utils/chineseDisplay'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
 import { useActionColumnFix } from '../../composables/useActionColumnFix'
 import { useColSettingsPopover } from '../../composables/useColSettingsPopover'
@@ -504,6 +506,17 @@ function deleteSelectedItems() {
   form.items = form.items.filter((_, index) => !selected.has(index))
 }
 
+function splitLot() {
+  const index = selectedItemIndexes.value[0]
+  if (index === undefined) return
+  const item = form.items[index]
+  if (!item || item.qualifiedQuantity < 2) return
+  item.quantity -= 1
+  syncQualifiedQuantity(index)
+  form.items.splice(index + 1, 0, { ...createEmptyItemDraft(), productCode: item.productCode, purchaseOrderItemId: item.purchaseOrderItemId })
+  selectedItemIndexes.value = []
+}
+
 function copySelectedItems() {
   const firstIndex = selectedItemIndexes.value[0]
   if (typeof firstIndex !== 'number') return
@@ -718,6 +731,7 @@ const receivingListColSettingsPop = useColSettingsPopover({
         :aria-busy="loading"
       >
         <template #toolbar>
+          <ProcurementControlPanel shelf />
           <SpdButton v-if="canCreate" label="新增收货" tone="primary" :disabled="optionsLoading" @click="openCreateModal">
             <template #icon><PackagePlus :size="18" /></template>
           </SpdButton>
@@ -1032,6 +1046,10 @@ ref="receivingListColSettingsPopRef"
               </el-select>
             </label>
             <label class="required">
+              <span>备注或紧急凭证</span>
+              <el-input v-model="form.remark" placeholder="紧急配送#发货凭证号" />
+            </label>
+            <label class="required">
               <span>期初库存</span>
               <el-select v-model="form.initialStock" aria-label="期初库存">
                 <el-option label="否" :value="false" />
@@ -1072,6 +1090,10 @@ ref="receivingListColSettingsPopRef"
             <SpdButton label="删除勾选" tone="danger" :disabled="!selectedItemIndexes.length" title="请先勾选明细" @click="deleteSelectedItems">
               <template #icon><Trash2 :size="16" /></template>
             </SpdButton>
+            <DeliveryOcr v-if="canCreate && !editingReceivingNo && authStore.supports('delivery-ocr')" :items="form.items" :selected="selectedItemIndexes" @applied="syncQualifiedQuantity" />
+            <SpdButton label="拆分批次" tone="neutral" variant="ghost"
+              :disabled="selectedItemIndexes.length !== 1 || !(form.items[selectedItemIndexes[0]]?.qualifiedQuantity >= 2)"
+              title="勾选一行，将一件合格品拆到新批次，再填写批号和数量" @click="splitLot" />
             <SpdButton label="复制细单" tone="neutral" variant="ghost" :disabled="!selectedItemIndexes.length" title="请先勾选明细" @click="copySelectedItems">
               <template #icon><CopyPlus :size="16" /></template>
             </SpdButton>
@@ -1306,9 +1328,17 @@ ref="receivingListColSettingsPopRef"
                 <template #header><span class="ulc-th-text">不合格数量</span></template>
                 <template #default="{ row }"><span class="ulc-number receiving-detail-nowrap" :class="{ 'receiving-detail-num--bad': Number(row.unqualifiedQuantity || 0) > 0 }">{{ row.unqualifiedQuantity }}</span></template>
               </el-table-column>
-              <el-table-column prop="batchUnitPrice" label="批次单价" min-width="84" align="right">
-                <template #header><span class="ulc-th-text">批次单价</span></template>
-                <template #default="{ row }"><span class="ulc-number receiving-detail-nowrap">¥ {{ Number(row.batchUnitPrice).toFixed(2) }}</span></template>
+              <el-table-column prop="orderUnitPrice" label="原订单单价" min-width="112" align="right">
+                <template #default="{ row }">{{ row.orderUnitPrice == null ? '—' : '¥ ' + Number(row.orderUnitPrice).toFixed(4) }}</template>
+              </el-table-column>
+              <el-table-column prop="batchUnitPrice" :label="detail.order.receivingStatus === 'approved' ? '验收入库单价' : '收货预览单价'" min-width="126" align="right">
+                <template #default="{ row }"><span class="ulc-number receiving-detail-nowrap">{{ row.batchUnitPrice == null ? '—' : '¥ ' + Number(row.batchUnitPrice).toFixed(4) }}</span></template>
+              </el-table-column>
+              <el-table-column prop="ownershipType" label="批次货权来源" min-width="124">
+                <template #default="{ row }">{{ batchOwnershipLabel(row.ownershipType) }}</template>
+              </el-table-column>
+              <el-table-column prop="settlementMode" label="结算节点" min-width="110">
+                <template #default="{ row }">{{ settlementPointLabel(row.settlementMode) }}</template>
               </el-table-column>
               <el-table-column prop="amount" label="金额" min-width="84" align="right">
                 <template #header><span class="ulc-th-text">金额</span></template>

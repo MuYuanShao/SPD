@@ -14,6 +14,7 @@ import {
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
 import HighValueOperationsPanel from '../../components/supply-chain/HighValueOperationsPanel.vue'
+import SurgeryPanel from '../../components/supply-chain/SurgeryPanel.vue'
 import { useChargeDetailQuery } from '../../composables/useChargeDetailQuery'
 import { notifyError } from '../../composables/useNotify'
 import { useAuthStore } from '../../stores/auth'
@@ -25,20 +26,22 @@ import BaseModal from '../../components/common/BaseModal.vue'
 import { Eye, ClipboardCheck } from '@lucide/vue'
 
 import { Columns3 } from '@lucide/vue'
-import type { HighValueChargeDetail } from '../../api/highValueCharges'
+import { refundTestCharge, type HighValueChargeDetail } from '../../api/highValueCharges'
+import BaseConfirmModal from '../../components/common/BaseConfirmModal.vue'
 import { useFillHeightTable } from '../../composables/useFillHeightTable'
 
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
-/** Tab 切换：detail（计费明细查询）/ operations（高值耗材计费操作） */
-type ChargeTab = 'detail' | 'operations'
-const isOperationsTab = computed<boolean>(() => String(route.query.tab || '') === 'operations')
-const activeTab = computed<ChargeTab>(() => (auth.canWrite('high-value-consumables') && isOperationsTab.value) ? 'operations' : 'detail')
+type ChargeTab = 'detail' | 'operations' | 'surgery'
+const activeTab = computed<ChargeTab>(() => {
+  if (auth.supports('surgery') && route.query.tab === 'surgery') return 'surgery'
+  return auth.canWrite('high-value-consumables') && route.query.tab === 'operations' ? 'operations' : 'detail'
+})
 
 function switchTab(tab: ChargeTab) {
   if (tab === activeTab.value) return
-  router.replace({ path: route.path, query: tab === 'operations' ? { tab: 'operations' } : {} })
+  router.replace({ path: route.path, query: tab === 'detail' ? {} : { tab } })
 }
 
 /** 默认只展示常用条件，UDI/供应商/厂家/注册证折叠 */
@@ -87,35 +90,30 @@ async function copyText(text?: string | null, key = '') {
 const { filters, rows, loading, currentPage, pageSize, totalItems, summary: chargeSummary,
   loadData, search, reset, changePage, changePageSize, notify, confirm } = useChargeDetailQuery()
 
-/* ---------------------------------------------------------------------
- * 收费明细日期区间约束：开始日期不能晚于结束日期
- * ---------------------------------------------------------------------
- * 两层保障：
- *   1) disabled-date —— 日历面板里把非法日期置灰；
- *   2) 提交前的显式校验 —— 即便绕过置灰，也要拦下来并提示，绝不发请求。
- * 绑定值是 value-format="YYYY-MM-DD" 的纯字符串，可直接按字典序比较。
- * ------------------------------------------------------------------- */
-function chargeToDayStart(value: string) {
-  if (!value) return null
-  const parsed = new Date(`${value}T00:00:00`)
-  return Number.isNaN(parsed.getTime()) ? null : parsed
+const refundRow = ref<HighValueChargeDetail>()
+const refundOpen = ref(false)
+const refundBusy = ref(false)
+function canRefund(row: HighValueChargeDetail) {
+  return row.refundTestEnabled === true && row.status === 'charged' && row.sourceSystem?.toUpperCase() === 'HIS'
+    && !!row.bizNo?.trim() && auth.canWrite('high-value-consumables')
+}
+async function confirmRefund() {
+  const row = refundRow.value
+  if (!row || refundBusy.value || !canRefund(row) || !rows.value.includes(row)) return
+  refundBusy.value = true
+  try {
+    const result = await refundTestCharge(row.bizNo)
+    notify('success', result.idempotent ? '该单已退费，未重复处理' : '退费成功')
+    await loadData()
+  } catch (error) {
+    notifyError(error instanceof Error ? error.message : '退费请求失败，请刷新核对单据状态')
+  } finally {
+    refundBusy.value = false
+    refundOpen.value = false
+    refundRow.value = undefined
+  }
 }
 
-/** 开始日期：禁用晚于结束日期的日期 */
-function chargeDisableAfterEnd(date: Date) {
-  const end = chargeToDayStart(filters.dateTo)
-  if (!end) return false
-  const target = new Date(date.getFullYear(), date.getMonth(), date.getDate())
-  return target.getTime() > end.getTime()
-}
-
-/** 结束日期：禁用早于开始日期的日期 */
-function chargeDisableBeforeStart(date: Date) {
-  const start = chargeToDayStart(filters.dateFrom)
-  if (!start) return false
-  const target = new Date(date.getFullYear(), date.getMonth(), date.getDate())
-  return target.getTime() < start.getTime()
-}
 
 /**
  * 提交收费明细查询。
@@ -200,7 +198,7 @@ const HVCHARGEDETAIL_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'unitPrice', label: '单价', width: 110, visible: true, weight: 3, minWidth: 95, maxWidth: 170 },
   { key: 'amount', label: '金额', width: 120, visible: true, weight: 4, minWidth: 100, maxWidth: 180 },
   { key: 'chargeTime', label: '计费时间', width: 170, visible: true, weight: 4, minWidth: 140, maxWidth: 240 },
-  { key: 'actions', label: '操作', width: 110, visible: true, weight: 3, minWidth: 90, maxWidth: 160, fill: true }
+  { key: 'actions', label: '操作', width: 168, visible: true, weight: 3, minWidth: 156, maxWidth: 210, fill: true }
 ]
 
 const hvChargeDetailCols = useListColumns({
@@ -236,7 +234,7 @@ const hvChargeDetailColSettingsPop = useColSettingsPopover({
       @refresh="loadData"
     />
 
-    <div v-if="auth.canWrite('high-value-consumables')" class="charge-tab-strip" role="tablist" aria-label="高值耗材计费模块">
+    <div class="charge-tab-strip" role="tablist" aria-label="高值耗材计费模块">
       <button
         type="button"
         role="tab"
@@ -250,6 +248,7 @@ const hvChargeDetailColSettingsPop = useColSettingsPopover({
       <button
         type="button"
         role="tab"
+        v-if="auth.canWrite('high-value-consumables')"
         :aria-selected="activeTab === 'operations'"
         :class="['charge-tab', { 'is-active': activeTab === 'operations' }]"
         @click="switchTab('operations')"
@@ -257,9 +256,12 @@ const hvChargeDetailColSettingsPop = useColSettingsPopover({
         <ClipboardCheck :size="16" />
         高值耗材计费操作
       </button>
+      <button v-if="auth.supports('surgery')" type="button" role="tab" :aria-selected="activeTab === 'surgery'"
+        :class="['charge-tab', { 'is-active': activeTab === 'surgery' }]" @click="switchTab('surgery')">手术跟台</button>
     </div>
 
-    <HighValueOperationsPanel v-if="activeTab === 'operations'" />
+    <SurgeryPanel v-if="activeTab === 'surgery'" :can-write="auth.canWrite('high-value-consumables')" />
+    <HighValueOperationsPanel v-else-if="activeTab === 'operations'" />
 
     <template v-else>
       <!-- ============ 工作台：常用条件 + 更多条件 + 操作 ============ -->
@@ -300,7 +302,6 @@ const hvChargeDetailColSettingsPop = useColSettingsPopover({
               placeholder="开始日期"
               clearable
               class="charge-date-picker"
-              :disabled-date="chargeDisableAfterEnd"
             />
           </label>
           <label class="charge-filter-primary">
@@ -313,7 +314,6 @@ const hvChargeDetailColSettingsPop = useColSettingsPopover({
               placeholder="结束日期"
               clearable
               class="charge-date-picker"
-              :disabled-date="chargeDisableBeforeStart"
             />
           </label>
           <label class="charge-filter-primary">
@@ -563,7 +563,11 @@ ref="hvChargeDetailColSettingsPopRef"
               <el-table-column column-key="actions" v-if="isHvChargeDetailColVisible('actions')" label="操作" v-bind="hvChargeDetailColBinding('actions')" align="center">
                 <template #header><span class="ulc-th-text">操作</span></template>
                 <template #default="{ row }">
-                  <div class="ulc-actions"><button @click.stop="openDetail(row)" class="ulc-action is-info" type="button"><Eye :size="14" />详情</button></div>
+                  <div class="ulc-actions">
+                    <button @click.stop="openDetail(row)" class="ulc-action is-info" type="button"><Eye :size="14" />详情</button>
+                    <button v-if="canRefund(row)" class="ulc-action is-danger" type="button" :disabled="refundBusy || loading"
+                      @click.stop="refundRow = row; refundOpen = true">退费测试</button>
+                  </div>
                 </template>
               </el-table-column>
               <template #empty><MdEmptyState text="暂无计费明细" /></template>
@@ -582,6 +586,9 @@ ref="hvChargeDetailColSettingsPopRef"
           </template>
         </MdDataTableCard>
       </section>
+    <BaseConfirmModal v-model:open="refundOpen" title="确认退费测试" tone="danger" confirm-text="确认退费"
+      :description="`HIS 计费单 ${refundRow?.bizNo} · ${refundRow?.productName || refundRow?.productCode || ''}\n此操作会真实恢复库存并调整相关结算数据，确认继续？`"
+      :loading="refundBusy" @cancel="refundRow = undefined" @confirm="confirmRefund" />
     <BaseModal :open="detailOpen" title="收费耗材明细" width="920px" @close="detailOpen = false">
       <template #body>
         <div v-if="detailRow" class="charge-detail-sections">
@@ -590,6 +597,12 @@ ref="hvChargeDetailColSettingsPopRef"
             <dl class="charge-detail-modal-grid">
               <div><dt>计费单号</dt><dd>{{ detailRow.bizNo || '-' }}<small v-if="detailRow.externalChargeNo">外单 {{ detailRow.externalChargeNo }}</small></dd></div>
               <div><dt>患者</dt><dd>{{ detailRow.patientName || '-' }}<small>{{ detailRow.patientNo || '-' }} · {{ detailRow.deptName || '-' }}</small></dd></div>
+              <div><dt>患者所属科室</dt><dd>{{ detailRow.patientDept || '-' }}</dd></div>
+              <div><dt>开单科室</dt><dd>{{ detailRow.orderingDept || '-' }}</dd></div>
+              <div><dt>执行科室</dt><dd>{{ detailRow.executingDept || '-' }}</dd></div>
+              <div><dt>实际使用科室</dt><dd>{{ detailRow.actualDept || '-' }}</dd></div>
+              <div><dt>成本归属</dt><dd>{{ detailRow.costDept || '-' }}</dd></div>
+              <div><dt>扣减仓库</dt><dd>{{ detailRow.deductionWarehouse || '-' }}</dd></div>
               <div><dt>计费时间</dt><dd>{{ detailRow.chargeTime || detailRow.createTime || '-' }}</dd></div>
             </dl>
           </section>

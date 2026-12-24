@@ -27,9 +27,16 @@ public class DailyQuotaStatisticsJob {
         this.historyMonths = Math.max(1, historyMonths);
     }
 
+    @org.springframework.beans.factory.annotation.Autowired private JobWatch watch;
+
     @Scheduled(cron = "${spd.jobs.daily-quota.cron:0 5 0 * * *}", zone = "${spd.jobs.zone:Asia/Shanghai}")
     public void runNightly() {
-        YearMonth current = YearMonth.now();
+        var date=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        watch.run("quota",date,()->execute(date));
+    }
+
+    public void execute(java.time.LocalDate date) {
+        YearMonth current = YearMonth.from(date);
         operationCockpitService.refreshSnapshot(current.minusMonths(1));
         operationCockpitService.refreshSnapshot(current);
         log.info("Daily quota statistics completed; cockpit snapshots refreshed for {} and {}",

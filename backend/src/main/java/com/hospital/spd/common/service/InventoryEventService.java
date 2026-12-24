@@ -134,12 +134,18 @@ public class InventoryEventService {
                 HAVING affectedQty <> 0
                  ORDER BY bal.warehouse_id
                 """, batchId);
-        return warehouses.stream().map(row -> recordValuationEvent(adjustmentId, batchId,
+        return warehouses.stream().map(row -> recordValuationEvent("batch_price_adjustment", adjustmentId, batchId,
                 ((Number) row.get("warehouseId")).longValue(), (BigDecimal) row.get("availableQty"),
                 (BigDecimal) row.get("affectedQty"), oldPrice, newPrice, remark)).toList();
     }
 
-    private Long recordValuationEvent(Long adjustmentId, Long batchId, Long warehouseId, BigDecimal qtyAfter,
+    public void recordCatalogValuation(long changeId, long batchId, long warehouseId, BigDecimal available,
+                                       BigDecimal affected, BigDecimal oldPrice, BigDecimal newPrice, String applicationNo) {
+        recordValuationEvent("catalog_price_change", changeId, batchId, warehouseId, available,
+                affected, oldPrice, newPrice, "寄售库存目录调价：" + applicationNo);
+    }
+
+    private Long recordValuationEvent(String source, Long adjustmentId, Long batchId, Long warehouseId, BigDecimal qtyAfter,
                                       BigDecimal affectedQty, BigDecimal oldPrice, BigDecimal newPrice, String remark) {
         OperatorContext operator = operatorContextProvider.current();
         Long productId = jdbcTemplate.queryForObject(
@@ -151,7 +157,7 @@ public class InventoryEventService {
             PreparedStatement ps = connection.prepareStatement("""
                     INSERT INTO inventory_event (
                       event_no, event_type, transaction_type_code, event_category,
-                      source_biz_type, source_biz_id, dept_id_snapshot, dept_name_snapshot,
+                      source_biz_id, dept_id_snapshot, dept_name_snapshot,
                       warehouse_id, warehouse_code_snapshot, warehouse_name_snapshot,
                       product_id, product_code_snapshot, product_name_snapshot, spec_model_snapshot,
                       registration_no_snapshot, unit_snapshot, manufacturer_name_snapshot,
@@ -159,10 +165,10 @@ public class InventoryEventService {
                       batch_id, system_batch_no_snapshot, production_batch_no_snapshot,
                       qty_change, qty_after, unit_price_snapshot, amount_snapshot,
                       old_unit_price, new_unit_price, affected_qty_snapshot, value_change,
-                      snapshot_origin, operator_id, remark
+                      snapshot_origin, operator_id, remark, source_biz_type
                     ) VALUES (?, 'batch_price_adjustment', 'batch_price_adjustment', 'valuation',
-                      'batch_price_adjustment', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                      0, ?, ?, 0, ?, ?, ?, ?, 'captured', ?, ?)
+                      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                      0, ?, ?, 0, ?, ?, ?, ?, 'captured', ?, ?, ?)
                     """, Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, documentNumberService.next("KC", 5, "inventory_event", "event_no"));
             ps.setLong(2, adjustmentId);
@@ -191,6 +197,7 @@ public class InventoryEventService {
             ps.setBigDecimal(25, valueChange);
             ps.setLong(26, operator.userId());
             ps.setString(27, remark);
+            ps.setString(28, source);
             return ps;
         }, keyHolder);
         return Objects.requireNonNull(keyHolder.getKey()).longValue();

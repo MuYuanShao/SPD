@@ -3,13 +3,11 @@ package com.hospital.spd;
 import com.hospital.spd.deployment.DeploymentDatabaseCommand;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
-import org.springframework.scheduling.annotation.EnableScheduling;
 
 import java.util.Arrays;
 import java.util.Optional;
 
 @SpringBootApplication
-@EnableScheduling
 public class SpdApplication {
 
     public static void main(String[] args) {

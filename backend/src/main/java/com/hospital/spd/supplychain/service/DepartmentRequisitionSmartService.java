@@ -54,6 +54,7 @@ public class DepartmentRequisitionSmartService {
         List<Long> targets = resolveTargets(deptId, request.destinationWarehouseId(), request.destinationWarehouseName());
         List<Map<String, Object>> suggestions = new ArrayList<>();
         for (Long targetId : targets) {
+            DepartmentPolicyService.requireSmart(jdbcTemplate,deptId,targetId);
             Long sourceId = RequisitionRoute.resolveSource(jdbcTemplate, targetId, request.sourceWarehouseId());
             suggestions.addAll(analyzeWarehouse(deptId, targetId, sourceId, days));
         }
@@ -128,6 +129,12 @@ public class DepartmentRequisitionSmartService {
             Long sourceId = number(row, "sourceWarehouseId");
             accessService.requireDepartment(deptId);
             accessService.requireDestinationWarehouse(deptId, warehouseId);
+            DepartmentPolicyService.requireSmart(jdbcTemplate,deptId,warehouseId);
+            if(!jdbcTemplate.queryForList("""
+                    SELECT r.method FROM replenish_rule r JOIN product p ON p.product_id=r.product_id
+                     WHERE r.dept_id=? AND r.warehouse_id=? AND p.product_code=? AND r.method IN ('manual','fixed') FOR SHARE
+                    """,deptId,warehouseId,row.get("productCode")).isEmpty())
+                throw new IllegalArgumentException("补货方式已调整，请重新分析");
             String key = deptId + ":" + warehouseId + ":" + sourceId;
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("productCode", row.get("productCode"));
@@ -148,6 +155,7 @@ public class DepartmentRequisitionSmartService {
         if (groups.isEmpty()) throw new IllegalArgumentException("请至少选择一条建议并填写大于零的申领数量");
 
         List<String> requisitionNos = new ArrayList<>();
+        List<String> warnings = new ArrayList<>();
         for (Map.Entry<String, List<Map<String, Object>>> entry : groups.entrySet()) {
             String[] ids = entry.getKey().split(":");
             Long deptId = Long.valueOf(ids[0]);
@@ -161,6 +169,7 @@ public class DepartmentRequisitionSmartService {
             Map<String, Object> result = requisitionModule.createRequisition(requisition);
             String no = String.valueOf(result.get("requisitionNo"));
             requisitionNos.add(no);
+            if (result.get("warning") instanceof String warning) warnings.add(no + " " + warning);
             Long requisitionId = jdbcTemplate.queryForObject(
                     "SELECT requisition_id FROM department_requisition WHERE requisition_no = ?", Long.class, no);
             jdbcTemplate.update("INSERT INTO replenishment_analysis_requisition (analysis_id, requisition_id) VALUES (?, ?)",
@@ -170,7 +179,7 @@ public class DepartmentRequisitionSmartService {
                 request.analysisId());
         support.writeAudit("department_requisition_analysis", "generate", request.analysisId(),
                 String.valueOf(request.analysisId()), "智能补货生成申领单：" + String.join(",", requisitionNos));
-        return Map.of("createdCount", requisitionNos.size(), "requisitionNos", requisitionNos, "status", "generated");
+        return Map.of("createdCount", requisitionNos.size(), "requisitionNos", requisitionNos, "status", "generated", "warnings", warnings);
     }
 
     private List<Long> resolveTargets(Long deptId, Long requestedId, String requestedName) {
@@ -229,6 +238,8 @@ public class DepartmentRequisitionSmartService {
                   LEFT JOIN quota_package_template_item qpti ON qpti.template_id = qpt.template_id
                        AND qpti.product_id = p.product_id AND qpti.deleted = 0
                  WHERE dwc.dept_id = ? AND dwc.warehouse_id = ? AND dwc.status = 1 AND dwc.deleted = 0
+                   AND NOT EXISTS (SELECT 1 FROM replenish_rule rr WHERE rr.dept_id=dwc.dept_id AND rr.warehouse_id=dwc.warehouse_id
+                        AND rr.product_id=dwc.product_id AND rr.method IN ('manual','fixed'))
                  ORDER BY p.product_name, p.product_id
                 """.formatted(interval), sourceId, sourceId, deptId, warehouseId);
         List<Map<String, Object>> result = new ArrayList<>();

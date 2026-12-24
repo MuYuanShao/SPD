@@ -167,6 +167,22 @@ const ERROR_TEXT: Record<string, string> = {
   'inventory adjustment quantity must not be zero': '库存调整数量不能为零'
 }
 
+const batchOwnershipLabels: Record<string, string> = { hospital_owned: '医院自有', consignment: '寄售' }
+const settlementPointLabels: Record<string, string> = {
+  purchase_in: '采购入库',
+  department_receipt: '二级库签收',
+  department_consumption: '科室消耗',
+  actual_sale: '实际使用'
+}
+
+export function batchOwnershipLabel(value: unknown) {
+  return batchOwnershipLabels[String(value)] ?? '—'
+}
+
+export function settlementPointLabel(value: unknown) {
+  return settlementPointLabels[String(value)] ?? '—'
+}
+
 export function formatApiErrorText(value: unknown, fallback = '操作失败，请重试') {
   const text = normalized(value)
   if (!text) return fallback

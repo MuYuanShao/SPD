@@ -23,7 +23,7 @@ public class QuotaPermissionGuard {
                 || "ROLE_ADMIN".equalsIgnoreCase(role) || "ROLE_SYSTEM".equalsIgnoreCase(role))) return;
         Long count = jdbcTemplate.queryForObject("""
                 SELECT COUNT(DISTINCT p.perm_id)
-                  FROM sys_user_role ur
+                  FROM sys_user_role_effective ur
                   JOIN sys_role r ON r.role_id = ur.role_id AND r.deleted = 0 AND r.status = 1
                   JOIN sys_role_perm rp ON rp.role_id = r.role_id
                   JOIN sys_permission p ON p.perm_id = rp.perm_id AND p.deleted = 0 AND p.status = 1

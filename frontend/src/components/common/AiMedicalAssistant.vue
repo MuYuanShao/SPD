@@ -728,6 +728,7 @@ onBeforeUnmount(() => {
 }
 
 /* Leave room for the fixed receiving actions (up to 300px) and page gutters. */
+:global(body:has(.charge-table-panel) .ai-medical-fab),
 :global(body:has(.receiving-page) .ai-medical-fab) {
   right: min(340px, 50vw);
 }

@@ -299,6 +299,11 @@ public class OperationalClosureService {
         return riskModule.pendingRecallReceipts();
     }
 
+    public Map<String,Object> releaseFreeze(String no,String action) {
+        return riskModule.releaseFreeze(no,action);
+    }
+
+    @Transactional
     public Map<String, Object> receiveRecall(String recallNo) {
         return riskModule.receiveRecall(recallNo);
     }
@@ -331,4 +336,15 @@ public class OperationalClosureService {
     public Map<String, Object> receiveHighValueBillingCallback(Map<String, Object> body) {
         return highValueModule.receiveBillingCallback(body);
     }
+
+    @Transactional
+    public Map<String,Object> testRefund(String chargeNo) {
+        String external = readModel.scopedTestCharge(chargeNo);
+        return highValueModule.refund(external,"SPD-TEST-" + chargeNo);
+    }
+
+    public Map<String,Object> refund(String charge, String no) {
+        return highValueModule.refund(charge,no);
+    }
+
 }

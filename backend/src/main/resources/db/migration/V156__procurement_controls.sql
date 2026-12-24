@@ -1,0 +1,33 @@
+CREATE TABLE procurement_rule (
+ warehouse_id BIGINT UNSIGNED NOT NULL, product_id BIGINT UNSIGNED NOT NULL,
+ low_qty BIGINT UNSIGNED NOT NULL, high_qty BIGINT UNSIGNED NOT NULL,
+ idle_days INT NOT NULL, risk_level VARCHAR(16) NOT NULL, policy VARCHAR(16) NOT NULL,
+ PRIMARY KEY(warehouse_id,product_id), CHECK(high_qty>=low_qty AND idle_days>0)
+) ENGINE=InnoDB;
+CREATE TABLE procurement_scan (
+ run_day DATE NOT NULL, warehouse_id BIGINT UNSIGNED NOT NULL, product_id BIGINT UNSIGNED NOT NULL,
+ demand_no VARCHAR(50), result VARCHAR(80) NOT NULL,
+ PRIMARY KEY(run_day,warehouse_id,product_id)
+) ENGINE=InnoDB;
+CREATE TABLE procurement_clearance (
+ id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT, kind VARCHAR(16) NOT NULL, warehouse_id BIGINT UNSIGNED NOT NULL,
+ product_id BIGINT UNSIGNED NOT NULL, supplier_id BIGINT UNSIGNED NOT NULL, quantity BIGINT NOT NULL,
+ shipped BIGINT NOT NULL DEFAULT 0, received BIGINT NOT NULL DEFAULT 0, state VARCHAR(16) NOT NULL DEFAULT 'pending',
+ applicant BIGINT UNSIGNED NOT NULL, reviewer BIGINT UNSIGNED, reason VARCHAR(500) NOT NULL,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ CHECK(quantity>0 AND received>=0 AND shipped>=received AND quantity>=shipped)
+) ENGINE=InnoDB;
+CREATE TABLE procurement_dispatch (
+ id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT, clearance_id BIGINT UNSIGNED NOT NULL,
+ reference_no VARCHAR(80) NOT NULL UNIQUE, quantity BIGINT NOT NULL, received BIGINT NOT NULL DEFAULT 0, dispatched_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+CREATE TABLE procurement_receipt (
+ batch_id BIGINT UNSIGNED PRIMARY KEY, clearance_id BIGINT UNSIGNED NOT NULL, dispatch_id BIGINT UNSIGNED NOT NULL, quantity BIGINT NOT NULL
+) ENGINE=InnoDB;
+CREATE TABLE warehouse_putaway_rule (
+ warehouse_id BIGINT UNSIGNED PRIMARY KEY, mode VARCHAR(16) NOT NULL, location_id BIGINT UNSIGNED NULL
+) ENGINE=InnoDB;
+CREATE TABLE warehouse_putaway (
+ batch_id BIGINT UNSIGNED PRIMARY KEY, warehouse_id BIGINT UNSIGNED NOT NULL, balance_id BIGINT UNSIGNED NOT NULL,
+ quantity BIGINT NOT NULL, location_id BIGINT UNSIGNED NULL, completed_at DATETIME NULL
+) ENGINE=InnoDB;

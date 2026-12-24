@@ -53,6 +53,7 @@ class OperationalRiskModuleTest {
 
     @Test
     void isolationKeepsStockInOriginalWarehouse() {
+        org.mockito.Mockito.doReturn(java.util.List.of()).when(jdbcTemplate).queryForList(contains("SELECT e.event_id eventId"), any(Object[].class));
         when(jdbcTemplate.queryForMap(contains("FROM product WHERE product_code = ?"), anyString()))
                 .thenReturn(Map.of("productId", 100L, "productCode", "PC001", "productName", "耗材"));
         when(jdbcTemplate.queryForList(contains("converted_stock"), any(Object[].class)))
@@ -135,6 +136,7 @@ class OperationalRiskModuleTest {
 
     @Test
     void unpacksQuotaPackageBeforePrimaryWarehouseIsolation() {
+        org.mockito.Mockito.doReturn(java.util.List.of()).when(jdbcTemplate).queryForList(contains("SELECT e.event_id eventId"), any(Object[].class));
         when(jdbcTemplate.queryForMap(contains("FROM product WHERE product_code = ?"), anyString()))
                 .thenReturn(Map.of("productId", 100L, "productCode", "PC001", "productName", "耗材"));
         when(jdbcTemplate.queryForList(contains("converted_stock"), any(Object[].class)))

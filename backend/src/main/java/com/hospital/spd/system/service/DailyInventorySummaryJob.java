@@ -20,9 +20,16 @@ public class DailyInventorySummaryJob {
         this.summaryService = summaryService;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired private JobWatch watch;
+
     @Scheduled(cron = "${spd.jobs.inventory-summary.cron:0 0 0 * * *}", zone = "${spd.jobs.zone:Asia/Shanghai}")
     public void runAtMidnight() {
-        generateMissingDays("midnight");
+        var date=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        watch.run("summary",date,()->execute(date));
+    }
+
+    public void execute(java.time.LocalDate date) {
+        summaryService.generateThrough(date.minusDays(1));
     }
 
     @EventListener(ApplicationReadyEvent.class)

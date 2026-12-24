@@ -144,6 +144,28 @@ class StockReturnServiceTest {
     }
 
     @Test
+    void consignedLooseStockCannotSkipDepartmentCredit() {
+        var request = submission("supplier","batch");
+        when(db.queryForList(contains("AS hasTraces"), eq(5L), eq(1L))).thenReturn(List.of(
+                Map.of("productId",3L,"batchId",4L,"available",ONE,"supplierId",8L,
+                        "ownership","consignment","settlementMode","department_consumption")));
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> service.submit(request))
+                .getMessage().contains("先退回一级库"));
+        verify(db, never()).update(contains("UPDATE inventory_balance"), any(Object[].class));
+    }
+
+    @Test
+    void departmentCreditReducesRemainingInvoiceCapacity() {
+        when(db.queryForObject(contains("SELECT total_amount"),eq(BigDecimal.class),eq(9L))).thenReturn(TEN);
+        when(db.queryForList(contains("FROM department_return_credit_line"),eq(BigDecimal.class),eq(9L)))
+                .thenReturn(List.of(valueOf(3)));
+        when(db.queryForList(contains("FROM supplier_invoice"),eq(BigDecimal.class),eq(9L)))
+                .thenReturn(List.of(valueOf(6)));
+        InvoiceService.requireNetPayable(db,9L,ONE);
+        assertThrows(IllegalArgumentException.class, () -> InvoiceService.requireNetPayable(db,9L,valueOf(2)));
+    }
+
+    @Test
     void settledBatchWaitsForFinanceWithoutDeduction() {
         var request = submission("supplier","batch");
         loose(8L, false, ZERO);

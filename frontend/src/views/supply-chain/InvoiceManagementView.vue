@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { CheckCircle2, Columns3, Plus, RefreshCw } from '@lucide/vue'
 import BaseModal from '../../components/common/BaseModal.vue'
 import BaseConfirmModal from '../../components/common/BaseConfirmModal.vue'
+import InvoiceFinanceDialog from '../../components/supply-chain/InvoiceFinanceDialog.vue'
 import SpdButton from '../../components/common/SpdButton.vue'
 import SpdStatusChip from '../../components/common/SpdStatusChip.vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
@@ -11,6 +12,8 @@ import type { SpdStatusChipTone } from '../../components/common/SpdStatusChip.vu
 import {
   createInvoice,
   fetchInvoiceOptions,
+  fetchInvoicePayables,
+  type InvoicePayable,
   fetchInvoices,
   verifyInvoice,
   type InvoiceRow,
@@ -46,6 +49,10 @@ const size = ref(20)
 const total = ref(0)
 const query = reactive({ keyword: '', status: '' })
 const form = reactive({
+  confirmRounding: false,
+  groupingMode: 'campus' as 'campus' | 'combined',
+  supplierConfirmation: '',
+  confirmationDate: '',
   supplierId: 0,
   invoiceCode: '',
   invoiceNumber: '',
@@ -53,6 +60,41 @@ const form = reactive({
   amount: 0,
   taxAmount: 0,
   remark: '',
+})
+
+const payables = ref<Array<InvoicePayable & { amount?: number }>>([])
+const campus = ref('')
+const online = computed(() => !!payables.value[0]?.collaborationEnabled)
+const periodStart = ref('')
+const periodEnd = ref('')
+const campuses = computed(() => [...new Set(payables.value.map(line => line.campus))])
+const visiblePayables = computed(() => payables.value.filter(line =>
+  (form.groupingMode === 'combined' || line.campus === campus.value) &&
+  (!periodStart.value || line.period >= periodStart.value) && (!periodEnd.value || line.period <= periodEnd.value)))
+const allocated = computed(() => visiblePayables.value.reduce((sum, line) => sum + Math.round(Number(line.amount || 0) * 10000), 0) / 10000)
+const fetchingPayables = ref(false)
+let payableVersion = 0
+watch([registerDialogOpen, () => form.supplierId], async ([open, supplier]) => {
+  const version = ++payableVersion
+  payables.value = []
+  form.supplierConfirmation = ''
+  form.confirmationDate = ''
+  if (!open || !supplier) return
+  fetchingPayables.value = true
+  try {
+    const data = await fetchInvoicePayables(supplier)
+    if (version !== payableVersion) return
+    payables.value = data
+    campus.value = data[0]?.campus || ''
+  } catch (error) {
+    if (version === payableVersion) flash(error instanceof Error ? error.message : '读取结算余额失败', 'error')
+  } finally {
+    if (version === payableVersion) fetchingPayables.value = false
+  }
+})
+watch([allocated, () => form.amount, () => form.supplierConfirmation], () => { form.confirmRounding = false })
+watch([campus, periodStart, periodEnd, () => form.groupingMode], () => {
+  payables.value.forEach(row => { row.amount = undefined })
 })
 
 
@@ -99,10 +141,27 @@ async function submit() {
     flash('请完整填写供应商、发票代码、号码和日期', 'error')
     return
   }
+  if (online.value && visiblePayables.value.some(row => row.amount && (!row.confirmedOn || row.confirmedOn > form.invoiceDate))) {
+    flash('请选择已由供应商确认且确认日期不晚于开票日期的结算单', 'error')
+    return
+  }
+  if (!online.value && (!form.supplierConfirmation.trim() || !form.confirmationDate || form.confirmationDate > form.invoiceDate)) {
+    flash('请填写供应商确认凭据，确认日期不得晚于开票日期', 'error')
+    return
+  }
+  const rounding = allocated.value !== form.amount
+  if (!form.amount || (rounding && (!form.confirmRounding || Math.floor((Math.round(allocated.value * 10000) + 50) / 100) !== Math.round(form.amount * 100))) ||
+      visiblePayables.value.some(row => Number(row.amount) > row.remaining || Number(row.amount) < 0 || (rounding && row.amount && row.amount !== Number(row.remaining)))) {
+    flash('请核对分配金额，合计应等于含税金额且各行不得超过余额', 'error')
+    return
+  }
   saving.value = true
   try {
     const result = await createInvoice({
       ...form,
+      allocations: visiblePayables.value.filter(row => row.amount).map(row => ({
+        settlementId: row.settlementId, campus: row.campus, amount: Number(row.amount),
+      })),
       invoiceCode: form.invoiceCode.trim(),
       invoiceNumber: form.invoiceNumber.trim(),
     })
@@ -163,10 +222,15 @@ function openRegisterDialog() {
   form.amount = 0
   form.taxAmount = 0
   form.remark = ''
+  periodStart.value = ''
+  periodEnd.value = ''
   registerDialogOpen.value = true
 }
 
 function resetForm() {
+  form.supplierConfirmation = ''
+  form.confirmationDate = ''
+  payables.value.forEach(row => { row.amount = undefined })
   form.invoiceCode = ''
   form.invoiceNumber = ''
   form.amount = 0
@@ -259,11 +323,40 @@ const invoiceDetailColSettingsPop = useColSettingsPopover({
               <el-option v-for="item in suppliers" :key="item.supplierId" :label="item.supplierName" :value="item.supplierId" />
             </el-select>
           </label>
+          <label><span>结算范围</span><el-select v-model="form.groupingMode">
+            <el-option label="分院区" value="campus" /><el-option label="汇总" value="combined" />
+          </el-select></label>
+          <label v-if="form.groupingMode === 'campus'" class="wide"><span>结算归属院区</span>
+            <el-select v-model="campus"><el-option v-for="name in campuses" :key="name" :value="name" :label="name" /></el-select>
+          </label>
+          <div v-if="online" class="wide">协同确认已启用。仅供应商已确认的当前版本结算单可分配。</div>
+          <template v-else>
+            <label><span>供应商确认凭据<b class="req-mark">*</b></span><input v-model.trim="form.supplierConfirmation" maxlength="120" placeholder="填写供应商对账确认单号" /></label>
+            <label><span>供应商确认日期<b class="req-mark">*</b></span><input v-model="form.confirmationDate" type="date" :max="form.invoiceDate" /></label>
+          </template>
           <label><span>发票代码<b class="req-mark">*</b></span><input v-model="form.invoiceCode" placeholder="如 011002100311" /></label>
           <label><span>发票号码<b class="req-mark">*</b></span><input v-model="form.invoiceNumber" placeholder="8 位 / 20 位数字" /></label>
           <label><span>开票日期<b class="req-mark">*</b></span><el-date-picker v-model="form.invoiceDate" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" placeholder="请选择开票日期" popper-class="spd-select-popper" /></label>
           <label><span>含税金额（元）</span><input v-model.number="form.amount" type="number" min="0" step="0.01" /></label>
           <label><span>税额（元）</span><input v-model.number="form.taxAmount" type="number" min="0" step="0.01" /></label>
+          <label><span>起始期间（选填）</span><input v-model="periodStart" type="month" :max="periodEnd" /></label>
+          <label><span>截止期间（选填）</span><input v-model="periodEnd" type="month" :min="periodStart" /></label>
+          <div class="wide">
+            <div>结算分配（元）　合计 {{ allocated.toFixed(4) }}　差额 {{ (form.amount - allocated).toFixed(4) }}</div>
+            <el-checkbox v-if="allocated && allocated !== form.amount" v-model="form.confirmRounding">已核对分位舍入尾差（仅限所选行全部结清）</el-checkbox>
+            <el-table v-loading="fetchingPayables" :data="visiblePayables" max-height="200" empty-text="当前供应商暂无可分配结算单">
+              <el-table-column prop="settlementNo" label="结算单号" min-width="160" />
+              <el-table-column prop="period" label="期间" width="86" />
+              <el-table-column v-if="online" label="供应商确认" width="110">
+                <template #default="{ row }">{{ row.confirmedOn || '待确认' }}</template>
+              </el-table-column>
+              <el-table-column prop="campus" label="结算归属院区" min-width="110" />
+              <el-table-column prop="remaining" label="院区余额" align="right" min-width="100" />
+              <el-table-column label="本票分配" width="145">
+                <template #default="{ row }"><input v-model.number="row.amount" :disabled="online && !row.confirmationMessage" type="number" min="0" step="0.0001" :max="row.remaining" :aria-label="row.settlementNo + row.campus + '分配金额'" /></template>
+              </el-table-column>
+            </el-table>
+          </div>
           <label class="wide"><span>备注</span><input v-model="form.remark" placeholder="选填，可记录业务背景" /></label>
         </form>
       </template>
@@ -282,7 +375,7 @@ const invoiceDetailColSettingsPop = useColSettingsPopover({
       v-model:open="verifyConfirmOpen"
       title="核验供应商发票"
       subtitle="核验后将标记为已核验"
-      :description="`确认核验发票 ${pendingVerifyRow?.invoiceNo || ''}？\n核验后该发票将计入财务对账数据。`"
+      :description="`确认核验发票 ${pendingVerifyRow?.invoiceNo || ''}，金额 ${pendingVerifyRow?.amount} 元，尾差 ${pendingVerifyRow?.roundingDifference || 0} 元？\n${pendingVerifyRow?.settlementNo || '未绑定结算单'}`"
       tone="primary"
       confirm-text="确认核验"
       :loading="verifying"
@@ -308,6 +401,7 @@ const invoiceDetailColSettingsPop = useColSettingsPopover({
         </template>
         <template #toolbar>
         <div class="invoice-table-actions">
+          <InvoiceFinanceDialog @changed="load" />
           <SpdButton v-if="canWrite" label="登记发票" tone="primary" :disabled="loading" @click="openRegisterDialog">
             <template #icon><Plus :size="16" /></template>
           </SpdButton>

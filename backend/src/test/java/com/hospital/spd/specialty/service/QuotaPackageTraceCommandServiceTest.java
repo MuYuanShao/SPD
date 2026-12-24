@@ -20,6 +20,13 @@ class QuotaPackageTraceCommandServiceTest {
             new QuotaPackageTraceCommandService(traceFlowService, deliveryModule);
 
     @Test
+    void forwardsOnlyHandoffFieldsForWholeDelivery() {
+        when(traceFlowService.signTarget("QP")).thenReturn(Map.of("status","delivered","deliveryNo","DEL","labelId",7L));
+        service.sign(Map.of("code","QP","boxCode","BOX","signature","user","signMode","refuse","signedQuantity",1));
+        verify(deliveryModule).signDelivery("DEL",Map.of("boxCode","BOX","signature","user","signMode","all"));
+    }
+
+    @Test
     void signsDeliveredPackageBeforeCompletingTraceState() {
         when(traceFlowService.signTarget("QP-001")).thenReturn(Map.of(
                 "status", "delivered",

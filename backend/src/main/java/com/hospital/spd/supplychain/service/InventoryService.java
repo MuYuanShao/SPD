@@ -344,6 +344,7 @@ public class InventoryService {
                        p.product_code AS productCode, p.product_name AS productName,
                        p.spec_model AS specModel, COALESCE(p.registration_no, '-') AS registrationNo,
                        ib.system_batch_no AS batchNo, ib.initial_stock AS initialStock, COALESCE(ib.production_batch_no, '-') AS productionBatchNo,
+                       ib.ownership_type AS ownershipType, ib.settlement_mode AS settlementMode,
                        ib.batch_unit_price AS unitPrice, p.unit AS unit,
                        1 AS qty,
                        ROUND(COALESCE(ib.batch_unit_price, 0), 2) AS amount,
@@ -456,7 +457,7 @@ public class InventoryService {
             throw new IllegalArgumentException("请至少选择一个盘点商品范围");
         long operator = operatorContextProvider.current().userId();
         String scope = warehouseId + ":" + location.id() + ":" + request.includeZeroStock() + ":"
-                + request.scopes().stream().map(InventoryService::checkedScope).distinct().sorted().toList();
+                + request.scopes().stream().map(InventoryService::checkedScope).distinct().sorted().toList() + (request.blind() ? ":blind" : "");
         // Serialise only retries by this operator. Both the key and sheet roll back on failure.
         jdbcTemplate.update("""
                 INSERT INTO stocktaking_create_request(operator_id, request_key, request_scope) VALUES (?,?,?)
@@ -479,13 +480,14 @@ public class InventoryService {
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcTemplate.update(connection -> {
             PreparedStatement ps = connection.prepareStatement("""
-                    INSERT INTO inventory_stocktaking (stocktaking_no, warehouse_id, dept_name, dept_id, stocktaking_type, status, reason)
-                    VALUES (?, ?, ?, ?, '范围盘点', 'draft', NULL)
+                    INSERT INTO inventory_stocktaking (stocktaking_no, warehouse_id, dept_name, dept_id, stocktaking_type, status, reason, blind_count)
+                    VALUES (?, ?, ?, ?, '范围盘点', 'draft', NULL, ?)
                     """, Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, stocktakingNo);
             ps.setLong(2, warehouseId);
             ps.setString(3, location.name());
             ps.setObject(4, location.id());
+            ps.setBoolean(5, request.blind());
             return ps;
         }, keyHolder);
         Long stocktakingId = Objects.requireNonNull(keyHolder.getKey()).longValue();
@@ -510,7 +512,25 @@ public class InventoryService {
     /** 选择盘点范围时预览当前库房库存，不创建盘点单。 */
     public Map<String, Object> previewStocktakingSheet(StocktakingSheetRequest request) {
         stocktakingLocation(request);
-        return Map.of("rows", loadStocktakingSheetBalances(request));
+        var rows = loadStocktakingSheetBalances(request);
+        return Map.of("rows", request.blind() ? rows.stream().map(InventoryService::blindRow).toList() : rows);
+    }
+
+    static Map<String, Object> blindRow(Map<String, Object> row) {
+        var result = new java.util.LinkedHashMap<String, Object>();
+        for (String key : List.of("warehouseId", "itemId", "productId", "productCode", "productName", "specModel",
+                "manufacturerName", "unit", "scanMode", "actualQty", "status", "reviewRound", "missingSnapshot",
+                "rejectionReason", "stocktakingNo", "warehouseName", "deptName", "deptId", "deptCode",
+                "stocktakingType", "reason", "createTime")) {
+            if (row.containsKey(key)) result.put(key, row.get(key));
+        }
+        result.put("blind", true);
+        return result;
+    }
+
+    private static Map<String, Object> visibleStocktakingRow(Map<String, Object> row) {
+        Object flag = row.get("blind");
+        return Boolean.TRUE.equals(flag) || (flag instanceof Number n && n.intValue() == 1) ? blindRow(row) : row;
     }
 
     private static String checkedScope(String scope) {
@@ -654,11 +674,11 @@ public class InventoryService {
     public Map<String, Object> stocktakingItems(String stocktakingNo) {
         requireStocktakingScope(null, stocktakingNo);
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
-                SELECT st.warehouse_id AS warehouseId, si.initial_qty AS initialQty, si.prior_actual_qty AS priorActualQty, si.snapshot_event_id IS NULL AS missingSnapshot, st.status, st.review_round AS reviewRound, st.rejection_reason AS rejectionReason, si.item_id AS itemId, p.product_code AS productCode, p.product_name AS productName,
+                SELECT st.blind_count AS blind, st.warehouse_id AS warehouseId, si.initial_qty AS initialQty, si.prior_actual_qty AS priorActualQty, si.snapshot_event_id IS NULL AS missingSnapshot, st.status, st.review_round AS reviewRound, st.rejection_reason AS rejectionReason, si.item_id AS itemId, p.product_code AS productCode, p.product_name AS productName,
                        p.spec_model AS specModel, COALESCE(m.manufacturer_name, '-') AS manufacturerName,
                        p.unit, si.system_qty AS systemQty, si.scan_mode AS scanMode,
                        CASE WHEN st.status = 'draft' AND si.scan_mode <> 'manual'
-                            THEN COALESCE((SELECT SUM(quantity) FROM inventory_stocktaking_scan sc WHERE sc.item_id = si.item_id AND sc.revoked_at IS NULL), IF(si.system_qty = 0, 0, NULL))
+                            THEN COALESCE((SELECT SUM(quantity) FROM inventory_stocktaking_scan sc WHERE sc.item_id = si.item_id AND sc.revoked_at IS NULL), IF(st.blind_count = 1 OR si.system_qty = 0, 0, NULL))
                             ELSE si.actual_qty END AS actualQty,
                        si.diff_qty AS diffQty
                   FROM inventory_stocktaking st
@@ -678,7 +698,7 @@ public class InventoryService {
                   FROM inventory_stocktaking_scan sc JOIN inventory_stocktaking st ON st.stocktaking_id = sc.stocktaking_id
                  WHERE st.stocktaking_no = ? ORDER BY sc.scan_id DESC
                 """, stocktakingNo);
-        return Map.of("rows", rows, "scans", scans);
+        return Map.of("rows", rows.stream().map(InventoryService::visibleStocktakingRow).toList(), "scans", scans);
     }
 
     private Map<String, Object> lockStocktakingDraft(String stocktakingNo) {
@@ -699,9 +719,10 @@ public class InventoryService {
     public Map<String, Object> missingStocktaking(String no) {
         requireStocktakingScope(null, no);
         Long id = jdbcTemplate.queryForObject("""
-                SELECT stocktaking_id FROM inventory_stocktaking
+                SELECT IF(blind_count = 1, NULL, stocktaking_id) FROM inventory_stocktaking
                  WHERE stocktaking_no = ? AND status IN ('draft','pending')
                 """, Long.class, no.trim());
+        if (id == null) throw new IllegalArgumentException("盲盘不提供未扫描实例清单");
         return Map.of("rows", new StocktakingScanner(jdbcTemplate).missing(id));
     }
 
@@ -755,7 +776,7 @@ public class InventoryService {
         }
         var scanTotals = new HashMap<Long, BigDecimal>();
         jdbcTemplate.queryForList("""
-                SELECT i.item_id AS itemId, i.system_qty AS systemQty, COALESCE(SUM(sc.quantity), IF(i.system_qty = 0, 0, NULL)) AS counted
+                SELECT i.item_id AS itemId, i.system_qty AS systemQty, COALESCE(SUM(sc.quantity), IF(i.system_qty = 0 OR (SELECT blind_count FROM inventory_stocktaking WHERE stocktaking_id=i.stocktaking_id)=1, 0, NULL)) AS counted
                   FROM inventory_stocktaking_item i LEFT JOIN inventory_stocktaking_scan sc ON sc.item_id = i.item_id AND sc.revoked_at IS NULL
                  WHERE i.stocktaking_id = ? AND i.scan_mode <> 'manual' GROUP BY i.item_id
                 """, doc.get("stocktakingId")).forEach(r -> {
@@ -992,7 +1013,7 @@ public class InventoryService {
                 SELECT st.stocktaking_no AS stocktakingNo, w.warehouse_name AS warehouseName,
                        st.dept_name AS deptName, st.dept_id AS deptId,
                        (SELECT dept_code FROM sys_dept WHERE dept_id = st.dept_id) AS deptCode,
-                       st.stocktaking_type AS stocktakingType, st.status, COALESCE(st.rejection_reason, st.reason) AS reason,
+                       st.blind_count AS blind, st.stocktaking_type AS stocktakingType, st.status, COALESCE(st.rejection_reason, st.reason) AS reason,
                        DATE_FORMAT(st.create_time, '%Y-%m-%d %H:%i') AS createTime,
                        COALESCE(SUM(si.diff_qty), 0) AS diffQty
                 """ + fromClause + where + """
@@ -1000,7 +1021,7 @@ public class InventoryService {
                  ORDER BY st.create_time DESC
                  LIMIT ? OFFSET ?
                 """, args.toArray());
-        return PageResponse.of(rows, total == null ? 0 : total, pageReq);
+        return PageResponse.of(rows.stream().map(InventoryService::visibleStocktakingRow).toList(), total == null ? 0 : total, pageReq);
     }
 
     // ===== 私有辅助方法 =====

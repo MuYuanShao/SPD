@@ -60,18 +60,63 @@ public class OperationalShortageModule {
                 SELECT COALESCE(SUM(b.available_qty), 0)
                   FROM inventory_balance b
                   JOIN warehouse w ON w.warehouse_id = b.warehouse_id
-                  JOIN sys_dept sd ON sd.dept_id = w.dept_id
+                  JOIN sys_dept sd ON sd.dept_id = w.dept_id OR EXISTS (
+                          SELECT 1 FROM department_warehouse_catalog binding WHERE binding.dept_id=sd.dept_id
+                           AND binding.warehouse_id=w.warehouse_id AND binding.status=1 AND binding.deleted=0)
                  WHERE sd.dept_name = ? AND w.warehouse_name = ? AND b.product_id = ?
                    AND w.deleted = 0 AND w.status = 1 AND sd.deleted = 0 AND sd.status = 1
+                 FOR UPDATE OF b
                 """, BigDecimal.class, deptName, warehouseName, product.get("productId"));
         BigDecimal periodIssueQty = periodIssueQty(deptName, warehouseName, productCode, periodDays);
         BigDecimal avgDailyIssueQty = periodIssueQty
                 .divide(BigDecimal.valueOf(periodDays), 4, RoundingMode.HALF_UP);
         BigDecimal formulaReplenishQty = periodIssueQty.subtract(currentQty).max(BigDecimal.ZERO);
         boolean manualAdjusted = hasValue(body, "replenishQty");
-        BigDecimal replenishQty = manualAdjusted
+        var targets=jdbcTemplate.queryForList("""
+                SELECT d.dept_id,w.warehouse_id,r.method,r.confirmation,r.fixed_qty,
+                       (r.last_generated IS NULL OR DATEDIFF(CURRENT_DATE,r.last_generated)>=r.interval_days) due,
+                       (w.dept_id=d.dept_id OR EXISTS (SELECT 1 FROM department_warehouse_catalog c
+                          WHERE c.dept_id=d.dept_id AND c.warehouse_id=w.warehouse_id AND c.product_id=?
+                            AND c.deleted=0 AND c.status=1)) linked
+                  FROM warehouse w JOIN sys_dept d ON d.dept_name=?
+                  LEFT JOIN replenish_rule r ON r.dept_id=d.dept_id AND r.warehouse_id=w.warehouse_id AND r.product_id=?
+                 WHERE w.warehouse_name=? AND w.deleted=0 AND w.status=1 AND d.deleted=0 AND d.status=1 FOR UPDATE
+                """,product.get("productId"),deptName,product.get("productId"),warehouseName);
+        if(targets.size()!=1 || !"1".equals(String.valueOf(targets.get(0).get("linked"))))
+            throw new IllegalArgumentException("请核对科室与共享库耗材关联");
+        var target=targets.get(0);
+        String mode=java.util.Objects.toString(target.get("method"),"inherit");
+        boolean fixed="fixed".equals(mode);
+        if("manual".equals(mode) && !manualAdjusted) throw new IllegalArgumentException("该耗材仅允许人工补货");
+        if(fixed && !"1".equals(String.valueOf(target.get("due")))) throw new IllegalArgumentException("定期补货尚未到期");
+        if(!fixed && (!manualAdjusted || "smart".equals(mode)))
+            DepartmentPolicyService.requireSmart(jdbcTemplate,((Number)target.get("dept_id")).longValue(),
+                    ((Number)target.get("warehouse_id")).longValue());
+        BigDecimal outstanding = BigDecimal.ZERO;
+        boolean smart = "smart".equals(mode) || ("inherit".equals(mode) && !manualAdjusted);
+        if (smart) {
+            outstanding = jdbcTemplate.queryForList("""
+                    SELECT replenish_qty-fulfilled_qty FROM shortage_replenishment_task
+                     WHERE (target_dept_id=? OR (target_dept_id IS NULL AND dept_name=?))
+                       AND target_warehouse_id=? AND product_id=?
+                       AND status IN ('pending_confirm','pending_replenish') AND replenish_qty>fulfilled_qty
+                     ORDER BY task_id FOR UPDATE
+                    """, BigDecimal.class, target.get("dept_id"), deptName, target.get("warehouse_id"), product.get("productId"))
+                    .stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+            formulaReplenishQty = formulaReplenishQty.subtract(outstanding).max(BigDecimal.ZERO);
+            if (formulaReplenishQty.signum()==0 && (outstanding.signum()>0 || "smart".equals(mode)))
+                throw new IllegalArgumentException("当前库存与未完成补货已覆盖需求");
+            manualAdjusted = false;
+        }
+        BigDecimal replenishQty = fixed ? new BigDecimal(target.get("fixed_qty").toString()) : manualAdjusted
                 ? decimal(body, "replenishQty", formulaReplenishQty)
                 : formulaReplenishQty;
+        if(fixed && manualAdjusted && replenishQty.compareTo(decimal(body,"replenishQty",null))!=0)
+            throw new IllegalArgumentException("定期补货数量应与规则一致");
+        String taskStatus=replenishQty.signum()==0?"closed":"manual".equals(target.get("confirmation"))?"pending_confirm":"pending_replenish";
+        String method=fixed?"fixed":manualAdjusted && !"smart".equals(mode)?"manual":"smart";
+        if(fixed) jdbcTemplate.update("UPDATE replenish_rule SET last_generated=CURRENT_DATE WHERE dept_id=? AND warehouse_id=? AND product_id=?",
+                target.get("dept_id"),target.get("warehouse_id"),product.get("productId"));
         if (replenishQty.signum() < 0) {
             throw new IllegalArgumentException("replenishQty must not be negative");
         }
@@ -80,6 +125,8 @@ public class OperationalShortageModule {
         com.hospital.spd.common.QuantityRules.nonNegative(replenishQty, "补货数量");
         String formulaText = "近" + periodDays + "天出库量(" + periodIssueQty.stripTrailingZeros().toPlainString()
                 + ") - 当前库存(" + currentQty.stripTrailingZeros().toPlainString() + ")";
+        if (smart) formulaText += " - 未完成补货(" + outstanding.toPlainString() + ")";
+        if(fixed) formulaText="定期定量补货，按配置数量生成";
         String taskNo = support.nextNo(SHORTAGE_REPLENISHMENT_TASK);
         jdbcTemplate.update("""
                 INSERT INTO shortage_replenishment_task (
@@ -90,16 +137,13 @@ public class OperationalShortageModule {
                 """, taskNo, deptName, productCode, product.get("productName"), minQty, currentQty, replenishQty,
                 periodDays, periodIssueQty, avgDailyIssueQty, formulaReplenishQty, manualAdjusted ? 1 : 0, formulaText);
         jdbcTemplate.update("""
-                UPDATE shortage_replenishment_task SET target_warehouse_id=(
-                    SELECT w.warehouse_id FROM warehouse w JOIN sys_dept d ON d.dept_id=w.dept_id
-                    WHERE w.warehouse_name=? AND d.dept_name=? AND w.deleted=0 AND w.status=1
-                      AND d.deleted=0 AND d.status=1
-                ), product_id=?, status=IF(replenish_qty=0,'closed','pending_replenish')
-                WHERE task_no=?
-                """,warehouseName,deptName,product.get("productId"),taskNo);
+                UPDATE shortage_replenishment_task SET target_warehouse_id=?,target_dept_id=?,product_id=?,status=?,
+                    rule_method=?,source_type=? WHERE task_no=?
+                """,target.get("warehouse_id"),target.get("dept_id"),product.get("productId"),taskStatus,method,
+                fixed?"fixed":"period_issue",taskNo);
         return Map.of(
                 "taskNo", taskNo,
-                "status", replenishQty.signum()==0 ? "closed" : "pending_replenish",
+                "status", taskStatus,
                 "periodDays", periodDays,
                 "periodIssueQty", periodIssueQty,
                 "avgDailyIssueQty", avgDailyIssueQty,
@@ -157,11 +201,17 @@ public class OperationalShortageModule {
         List<Object> args = new ArrayList<>();
         StringBuilder where = new StringBuilder("""
                  WHERE dc.status = 'confirmed' AND dci.tertiary_warehouse_id IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM (SELECT 1) seed
+                     LEFT JOIN spd_warehouse_rule wr ON wr.warehouse_id=dc.warehouse_id
+                     LEFT JOIN spd_dept_rule dr ON dr.dept_id=dc.dept_id
+                     LEFT JOIN spd_dept_kind k ON k.kind_name=dr.kind_name
+                     WHERE wr.consume_mode='receipt' OR (COALESCE(wr.consume_mode,'inherit')='inherit' AND k.receipt_consume=1))
                    AND dc.consume_time >= DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 30 DAY)
                    AND dc.consume_time <= CURRENT_TIMESTAMP
                    AND w.status = 1 AND d.status = 1
                    AND w.deleted = 0
-                   AND w.dept_id IS NOT NULL
+                   AND NOT EXISTS(SELECT 1 FROM replenish_rule r WHERE r.dept_id=dc.dept_id AND r.warehouse_id=dc.warehouse_id
+                       AND r.product_id=dci.product_id AND r.method IN ('manual','fixed'))
                 """);
         if (!isBlank(deptName)) {
             where.append(" AND d.dept_name = ?");
@@ -186,8 +236,8 @@ public class OperationalShortageModule {
                        ), 0) AS currentQty
                   FROM department_consumption dc
                   JOIN department_consumption_item dci ON dci.consumption_id = dc.consumption_id
-                  JOIN warehouse w ON w.warehouse_id = dc.warehouse_id AND w.dept_id = dc.dept_id
-                  LEFT JOIN sys_dept d ON d.dept_id = w.dept_id AND d.deleted = 0
+                  JOIN warehouse w ON w.warehouse_id = dc.warehouse_id
+                  JOIN sys_dept d ON d.dept_id = dc.dept_id AND d.deleted = 0
                   JOIN product p ON p.product_id = dci.product_id
                 """ + where + """
                  GROUP BY d.dept_name, w.warehouse_id, w.warehouse_name, p.product_id, p.product_code, p.product_name
@@ -265,7 +315,9 @@ public class OperationalShortageModule {
             linkedWarehouses = jdbcTemplate.queryForList("""
                     SELECT w.warehouse_name
                       FROM warehouse w
-                      JOIN sys_dept sd ON sd.dept_id = w.dept_id
+                      JOIN sys_dept sd ON sd.dept_id = w.dept_id OR EXISTS (
+                          SELECT 1 FROM department_warehouse_catalog binding WHERE binding.dept_id=sd.dept_id
+                           AND binding.warehouse_id=w.warehouse_id AND binding.status=1 AND binding.deleted=0)
                      WHERE sd.dept_name = ?
                        AND sd.deleted = 0 AND sd.status = 1
                        AND w.deleted = 0 AND w.status = 1
@@ -276,7 +328,9 @@ public class OperationalShortageModule {
             linkedWarehouses = jdbcTemplate.queryForList("""
                     SELECT w.warehouse_name
                       FROM warehouse w
-                      JOIN sys_dept sd ON sd.dept_id = w.dept_id
+                      JOIN sys_dept sd ON sd.dept_id = w.dept_id OR EXISTS (
+                          SELECT 1 FROM department_warehouse_catalog binding WHERE binding.dept_id=sd.dept_id
+                           AND binding.warehouse_id=w.warehouse_id AND binding.status=1 AND binding.deleted=0)
                      WHERE sd.dept_name = ?
                        AND w.warehouse_name = ?
                        AND sd.deleted = 0 AND sd.status = 1
@@ -306,7 +360,7 @@ public class OperationalShortageModule {
                    AND p.product_code = ?
                    AND dc.status = 'confirmed' AND dci.tertiary_warehouse_id IS NULL
                    AND EXISTS (SELECT 1 FROM warehouse w WHERE w.warehouse_id = dc.warehouse_id
-                               AND w.dept_id = dc.dept_id AND w.warehouse_name = ? AND w.status = 1 AND w.deleted = 0)
+                               AND w.warehouse_name = ? AND w.status = 1 AND w.deleted = 0)
                    AND dc.consume_time <= CURRENT_TIMESTAMP AND dc.consume_time >= DATE_SUB(CURRENT_TIMESTAMP, INTERVAL ? DAY)
                 """, BigDecimal.class, deptName, productCode, warehouseName, periodDays);
         return value == null ? BigDecimal.ZERO : value;

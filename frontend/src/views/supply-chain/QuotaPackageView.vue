@@ -189,10 +189,9 @@ const allocPacks = ref<number | null>(null)
 const selectedAllocateTask = computed(() => tasks.value.find((t: any) => t.taskNo === allocateTaskNo.value) as any)
 /** 仅待确认 / 待重算任务可分配（与后端 allocateFromReceiving 的状态校验一致） */
 const allocatableTasks = computed(() => tasks.value.filter((t: any) => t.status === 'pending_confirm' || t.status === 'need_recalculate'))
-const totalAvailableQty = computed(() => looseStockRows.value.reduce((sum: number, r: any) => sum + Number(r.availableQty || 0), 0))
 const allocPackageQty = computed(() => Number(selectedAllocateTask.value?.packageQuantity || 0))
-/** “全部”实际可分配量：向下取整到整包倍数，避免后端因非整包倍数拒绝 */
-const effectiveFullQty = computed(() => allocPackageQty.value ? Math.floor(totalAvailableQty.value / allocPackageQty.value) * allocPackageQty.value : 0)
+// 服务端已按生产批号和包规分摊至各库存行，跨批余量不能合并。
+const effectiveFullQty = computed(() => looseStockRows.value.reduce((sum, row) => sum + Number(row.packableQty ?? 0), 0))
 const allocQtyPreview = computed(() => allocMode.value === 'all' ? effectiveFullQty.value : (allocPacks.value ? allocPacks.value * allocPackageQty.value : 0))
 const allocStep = computed(() => {
   if (!allocateTaskNo.value) return 1
@@ -204,7 +203,7 @@ const canAllocateReceivingStock = computed(() => Boolean(
   allocateTaskNo.value && searchedReceivingNo.value && searchedReceivingNo.value === receivingNo.value.trim()
   && looseStockRows.value.length && allocPackageQty.value && effectiveFullQty.value > 0
   && !receivingStockLoading.value && !allocatingReceivingStock.value
-  && (allocMode.value === 'all' || (allocPacks.value != null && allocPacks.value > 0 && allocQtyPreview.value <= totalAvailableQty.value))
+  && (allocMode.value === 'all' || (allocPacks.value != null && Number.isInteger(allocPacks.value) && allocPacks.value > 0 && allocQtyPreview.value <= effectiveFullQty.value))
 ))
 function resetAllocationQuery() {
   allocateTaskNo.value = ''
@@ -228,7 +227,7 @@ async function searchReceivingLooseStock() {
   searchedReceivingNo.value = ''
   allocPacks.value = null
   try {
-    const rows = await fetchReceivingLooseStock(no)
+    const rows = await fetchReceivingLooseStock(no, allocateTaskNo.value)
     if (request !== stockRequest || no !== receivingNo.value.trim()) return
     const task: any = selectedAllocateTask.value
     const matched = task ? rows.filter((r: any) => Number(r.productId) === Number(task.productId ?? task.productCode) || String(r.productCode) === String(task.productCode)).filter((r: any) => !task.warehouseId || !r.warehouseId || Number(r.warehouseId) === Number(task.warehouseId)) : rows
@@ -1201,6 +1200,7 @@ const QUOTALOOSESTOCK_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'systemBatch', label: '系统批号', width: 150, visible: true, weight: 4, minWidth: 110, maxWidth: 240 },
   { key: 'productionBatch', label: '生产批次', width: 140, visible: true, weight: 4, minWidth: 110, maxWidth: 230 },
   { key: 'availableQty', label: '可用散货', width: 120, visible: true, weight: 2, minWidth: 90, maxWidth: 160 },
+  { key: 'packableQty', label: '可分配数量', width: 120, visible: true, weight: 2, minWidth: 100, maxWidth: 160 },
   { key: 'batchPrice', label: '批次单价', width: 120, visible: true, weight: 2, minWidth: 90, maxWidth: 160 },
   { key: 'unit', label: '单位', width: 90, visible: true, weight: 1, minWidth: 70, maxWidth: 120, fill: true }
 ]
@@ -1919,6 +1919,10 @@ ref="quotaLooseStockColSettingsPopRef"
                     <template #default="{ row }">
                       <span class="ulc-wrap-text">{{ row.availableQty }}</span>
                     </template>
+                  </el-table-column>
+                  <el-table-column v-if="isQuotaLooseStockColVisible('packableQty')" column-key="packableQty"
+                    label="可分配数量" v-bind="quotaLooseStockColBinding('packableQty')">
+                    <template #default="{ row }">{{ row.packableQty ?? '—' }}</template>
                   </el-table-column>
                   <el-table-column
                     column-key="batchPrice"

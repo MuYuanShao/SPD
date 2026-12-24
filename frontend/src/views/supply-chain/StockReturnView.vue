@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PeerStockDialog from '../../components/master-data/PeerStockDialog.vue'
 import { ElMessageBox } from 'element-plus'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import EmptyState from '../../components/common/EmptyState.vue'
@@ -451,6 +452,7 @@ const stockReturnItemsColSettingsPop = useColSettingsPopover({
         <label><span>批号</span><input v-model.trim="batchNo" class="md-input" placeholder="系统批号或生产批号" :disabled="submitting" /></label>
         <label><span>关键词</span><input v-model.trim="keyword" class="md-input" placeholder="商品或追溯码" :disabled="submitting" /></label>
         <template #actions>
+          <PeerStockDialog v-if="auth.canWrite('stock-return')" exchange />
           <SpdButton label="重置" tone="neutral" :disabled="submitting" @click="resetReturnSearch">
             <template #icon><RefreshCw :size="16" /></template>
           </SpdButton>

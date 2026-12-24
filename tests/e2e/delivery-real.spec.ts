@@ -96,3 +96,21 @@ test('无效目标库拒绝签收并展示原因、保留原单', async ({ page 
   await expect(row.getByRole('button', { name: '确认签收', exact: true })).toBeVisible()
   await page.screenshot({ path: 'output/playwright/delivery-error.png', animations: 'disabled' })
 })
+
+test('HIS 退费测试按钮回补原库房库存', async ({ page }) => {
+  const product = process.env.SPD_REFUND_PRODUCT
+  if (!product) throw new Error('缺少隔离库退费样本')
+  await page.goto('/features/high-value-consumables')
+  const filter = page.getByPlaceholder('医院目录编码')
+  await filter.fill(product)
+  const query = page.getByRole('button', { name: '查询', exact: true })
+  await expect(query).toBeEnabled()
+  await query.click()
+  const button = page.getByRole('button', { name: '退费测试', exact: true })
+  await expect(button).toHaveCount(1)
+  await button.click()
+  const result = page.waitForResponse(r => r.url().endsWith('/high-value/refund-test') && r.request().method() === 'POST')
+  await page.getByRole('button', { name: '确认退费', exact: true }).click()
+  expect((await (await result).json()).data.status).toBe('refunded')
+  await expect(button).toHaveCount(0)
+})

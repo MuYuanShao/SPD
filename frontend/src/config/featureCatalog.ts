@@ -547,6 +547,7 @@ export const featureCatalog = [
       'operation-cockpit',
       'spd-his-reconciliation-report',
       'supplier-delivery-ledger-report',
+      'supplier-performance',
       'centralized-procurement-progress-report',
       'inventory-movement-summary-report',
       'inventory-product-detail-report'
@@ -565,6 +566,15 @@ export const featureCatalog = [
     title: 'SPD-HIS收费核对',
     icon: 'book-open-text',
     routeTarget: '/features/spd-his-reconciliation-report',
+    viewFamily: 'report-center',
+    nodeKind: 'business',
+    chunkFamily: 'system'
+  },
+  {
+    code: 'supplier-performance',
+    title: '供应商绩效',
+    icon: 'file-check-2',
+    routeTarget: '/features/supplier-performance',
     viewFamily: 'report-center',
     nodeKind: 'business',
     chunkFamily: 'system'

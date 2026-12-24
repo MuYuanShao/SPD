@@ -7,6 +7,7 @@ export function fetchPurchaseSourceOptions() {
 
 
 export interface PurchaseOrderRow {
+  receivingWarehouseName?: string
   updateTime?: string
   orderId: number
   orderNo: string
@@ -69,6 +70,10 @@ export interface PurchaseOrderDetail {
 }
 
 export interface PurchaseDemandRow {
+  supplierId?: number
+  supplierName?: string
+  convertedQty: number
+  minPurchaseQty: number
   demandId: number
   demandNo: string
   demandSource: string
@@ -94,6 +99,8 @@ export async function fetchPurchaseSelectableProducts(params: Record<string, str
 }
 
 export interface PurchaseProductOption {
+  minPurchaseQty?: number
+  purchasePackageQty?: number
   productCode: string
   productName: string
   specModel: string
@@ -104,6 +111,14 @@ export interface PurchaseProductOption {
 
 export interface PurchaseSupplierOption {
   supplierName: string
+}
+
+export interface ConversionWarehouse { warehouseId: number; warehouseName: string; campusName?: string }
+export function conversionWarehouses() {
+  return getData<ConversionWarehouse[]>('/purchase-orders/conversion-warehouses')
+}
+export function convertDemands(lines: { demandId: number; warehouseId: number; supplierId: number; quantity: number; expectedConvertedQty: number }[]) {
+  return postData<{ orderNos: string[] }>('/purchase-orders/demand-conversions', lines)
 }
 
 export interface PurchaseDepartmentOption {
@@ -208,7 +223,7 @@ export async function fetchPurchaseOrderAttachmentBlob(attachmentId: number) {
  * @returns 创建的订单编号和总金额
  */
 export async function createPurchaseOrder(payload: PurchaseOrderPayload) {
-  return postData<{ orderNo: string; totalAmount: number }>('/purchase-orders', payload)
+  return postData<{ orderNo: string; totalAmount: number; warnings?: string[] }>('/purchase-orders', payload)
 }
 
 /**
@@ -254,7 +269,7 @@ export async function fetchPurchaseDemands(params: Record<string, string>) {
  * @returns 需求编号及建议采购量
  */
 export async function createPurchaseDemand(payload: Record<string, unknown>) {
-  return postData<{ demandNo: string; suggestedPurchaseQty: number }>(
+  return postData<{ demandNo: string; suggestedPurchaseQty: number; warnings?: string[] }>(
     '/purchase-orders/demands',
     payload
   )

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import { conversionWarehouses, convertDemands, type ConversionWarehouse, type PurchaseDemandRow } from '../../api/purchaseOrders'
 import { fetchPurchaseSourceOptions, fetchPurchaseSelectableProducts, type PurchaseProductOption } from '../../api/purchaseOrders'
 import {
   Ban,
@@ -33,6 +34,7 @@ import { useAuthStore } from '../../stores/auth'
 import EmptyState from '../../components/common/EmptyState.vue'
 import SpdStatusChip from '../../components/common/SpdStatusChip.vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
+import ProcurementControlPanel from './ProcurementControlPanel.vue'
 import BaseModal from '../../components/common/BaseModal.vue'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
 import { useActionColumnFix } from '../../composables/useActionColumnFix'
@@ -106,7 +108,6 @@ const {
   remainingQty,
   canCloseOrder,
   orderVoidBlockedReason,
-  fillProduct,
   removeItem,
   resetOrderForm,
   resetDemandForm,
@@ -140,6 +141,62 @@ const {
 } = usePurchaseManagement()
 const authStore = useAuthStore()
 const notify = useNotify()
+const warehouseOptions = ref<ConversionWarehouse[]>([])
+const conversionLines = ref<(PurchaseDemandRow & { warehouseId: number; remaining: number; amountToOrder: number })[]>([])
+const selectedDemands = ref<string[]>([])
+const hasConvertedItems = (rows: PurchaseDemandRow[]) => rows.some(row => Number(row.convertedQty) > 0)
+const converting = ref(false)
+watch(demandGroups, () => { selectedDemands.value = [] })
+
+function roundPackage(item: { productCode: string; quantity: number }) {
+  const product = productByCode(item.productCode)
+  const minimum = Number(product?.minPurchaseQty || 1)
+  const pack = Number(product?.purchasePackageQty || 1)
+  const gcd = (a: number, b: number): number => b ? gcd(b, a % b) : a
+  const step = minimum / gcd(minimum, pack) * pack
+  item.quantity = Math.ceil(Math.max(1, item.quantity || 1) / step) * step
+}
+
+async function prepareConversion(numbers: string[]) {
+  if (converting.value) return
+  converting.value = true
+  try {
+    warehouseOptions.value = await conversionWarehouses()
+    if (!warehouseOptions.value.length) return notify.warning('没有启用收货的仓库')
+    conversionLines.value = demandGroups.value
+      .filter(group => group.demandStatus === 'approved' && numbers.includes(group.demandNo))
+      .flatMap(group => group.items).map(item => {
+        const remaining = Number(item.approvedQuantity) - Number(item.convertedQty)
+        return { ...item, remaining, warehouseId: 0, amountToOrder: remaining }
+      }).filter(item => item.remaining > 0)
+    if (!conversionLines.value.length) notify.warning('没有剩余可转数量，请刷新需求池')
+  } catch (error) {
+    notify.error(error instanceof Error ? error.message : '收货仓加载失败')
+  } finally { converting.value = false }
+}
+
+async function submitConversion() {
+  if (converting.value) return
+  const selected = conversionLines.value.filter(line => line.amountToOrder !== 0)
+  if (!selected.length || selected.some(line => !line.supplierId || !line.warehouseId ||
+    !Number.isInteger(line.amountToOrder) || line.amountToOrder < 1 || line.amountToOrder > line.remaining ||
+    line.amountToOrder % Number(line.minPurchaseQty || 1) !== 0)) {
+    notify.warning('请核对供应商、收货仓、剩余数量及最小采购量倍数')
+    return
+  }
+  converting.value = true
+  try {
+    const result = await convertDemands(selected.map(line => ({
+      demandId: line.demandId, warehouseId: line.warehouseId, supplierId: Number(line.supplierId),
+      quantity: line.amountToOrder, expectedConvertedQty: Number(line.convertedQty)
+    })))
+    conversionLines.value = []
+    notify.success('已生成采购订单 ' + result.orderNos.join('、'))
+    await loadData()
+  } catch (error) {
+    notify.error(error instanceof Error ? error.message : '转单失败，请刷新后重试')
+  } finally { converting.value = false }
+}
 
 const orderItemCount = computed(() => new Set(form.items.map(item => item.productCode).filter(Boolean)).size)
 const orderTotalQuantity = computed(() => form.items.reduce((sum, item) => sum + (item.productCode ? Number(item.quantity || 0) : 0), 0))
@@ -298,8 +355,7 @@ function addSelectedProducts() {
     if (!productByCode(product.productCode)) products.value.push(product)
     if (pickerAddedItems.value.some(item => item.productCode === product.productCode)) continue
     if (pickerScope.value === 'order') {
-      form.items.push({ productCode: product.productCode, quantity: 1, unit: product.unit, estimatedUnitPrice: 0 })
-      fillProduct(form.items.length - 1)
+      form.items.push({ productCode: product.productCode, quantity: 1, unit: product.unit, estimatedUnitPrice: Number(product.purchasePrice) })
     } else {
       demandForm.items.push({ productCode: product.productCode, quantity: 1 })
     }
@@ -562,7 +618,9 @@ function exportOrderDetail() {
       <MdDataTableCard v-if="activeTab === 'demands'" class="purchase-demand-list">
         <template #toolbar>
           <div class="purchase-demand-buttons">
+            <ProcurementControlPanel />
             <span class="purchase-demand-summary md-chip primary">共 {{ purchasePagination.demands.total }} 条</span>
+            <SpdButton v-if="authStore.hasPermission('purchase-order:create')" label="合并转单" :disabled="converting || !selectedDemands.length" @click="prepareConversion(selectedDemands)" />
         <SpdButton label="新增采购" tone="primary" v-if="authStore.hasPermission('purchase-demand:create')" @click="resetDemandForm(); showDemandModal = true">
           <template #icon><PackagePlus :size="18" /></template>
         </SpdButton>
@@ -610,6 +668,7 @@ ref="purchaseDemandColSettingsPopRef"
               </template>
               <template #default="{ row }">
                 <span class="purchase-demand-inline">
+                  <input v-if="row.demandStatus === 'approved' && authStore.hasPermission('purchase-order:create')" v-model="selectedDemands" type="checkbox" :value="row.demandNo" :aria-label="'选择需求 ' + row.demandNo" />
                   <span class="ulc-mono">{{ row.demandNo }}</span>
                   <span class="purchase-demand-item-count">{{ row.itemCount }} 项</span>
                 </span>
@@ -754,7 +813,8 @@ ref="purchaseDemandColSettingsPopRef"
                 <button type="button" class="ulc-action is-info" @click="openDemandDetail(row)"><Eye :size="14" />查看</button>
                 <button v-if="row.demandStatus === 'draft' && authStore.hasPermission('purchase-demand:submit')" @click="runDemandAction(row, 'submit')" class="ulc-action" type="button"><Send :size="14" />提交</button>
                 <button v-if="row.demandStatus === 'pending_review' && authStore.hasPermission('purchase-demand:review')" :disabled="pendingDemandActions.has(row.demandNo)" @click="runDemandAction(row, 'approve')" class="ulc-action is-success" type="button"><CheckCircle2 :size="14" />审核通过</button>
-                <button v-if="row.demandStatus === 'approved' && authStore.hasPermission('purchase-demand:review')" :disabled="pendingDemandActions.has(row.demandNo)" @click="runDemandAction(row, 'approve')" class="ulc-action is-success" type="button"><ShoppingCart :size="14" />生成采购订单</button>
+                <button v-if="row.demandStatus === 'approved' && authStore.hasPermission('purchase-order:create')" :disabled="converting" @click="prepareConversion([row.demandNo])" class="ulc-action is-success" type="button"><ShoppingCart :size="14" />转单</button>
+                <button v-if="row.demandStatus === 'approved' && hasConvertedItems(row.items)" @click="showOrdersForDemand(row.demandNo)" class="ulc-action is-info" type="button">已转订单</button>
                 <button v-if="row.demandStatus === 'ordered'" @click="showOrdersForDemand(row.demandNo)" class="ulc-action is-info" type="button"><List :size="14" />查看订单</button>
                 <button v-if="row.demandStatus === 'pending_review' && authStore.hasPermission('purchase-demand:reject')" @click="runDemandAction(row, 'reject')" class="ulc-action is-danger" type="button"><Ban :size="14" />驳回</button>
               </div>
@@ -1216,6 +1276,36 @@ ref="purchaseOrderColSettingsPopRef"
     </BaseModal>
 
     <!-- 需求明细弹窗 -->
+    <BaseModal :open="conversionLines.length > 0" title="确认采购转单" width="1100px" @close="!converting && (conversionLines = [])">
+      <template #body>
+        <p>同科室、同供应商、同收货仓合并下单。填 0 跳过本行，超出核准量的增量须另提需求审批。</p>
+        <el-table :data="conversionLines" max-height="420" border>
+          <el-table-column prop="demandNo" label="需求编号" width="175" />
+          <el-table-column prop="deptName" label="科室" />
+          <el-table-column prop="productName" label="耗材" />
+          <el-table-column prop="productCode" label="编码" />
+          <el-table-column prop="supplierName" label="供应商" />
+          <el-table-column prop="remaining" label="可转" width="72" />
+          <el-table-column prop="minPurchaseQty" label="最小量" width="75" />
+          <el-table-column label="本次转单" width="110">
+            <template #default="{ row }"><input v-integer-quantity v-model.number="row.amountToOrder" type="number" min="0" :max="row.remaining" :step="row.minPurchaseQty" class="md-input" style="width: 100%" /></template>
+          </el-table-column>
+          <el-table-column label="收货仓" width="205">
+            <template #default="{ row }">
+              <el-select v-model="row.warehouseId" filterable>
+                <el-option label="请选择" :value="0" />
+                <el-option v-for="w in warehouseOptions" :key="w.warehouseId" :value="w.warehouseId" :label="[w.campusName, w.warehouseName].filter(Boolean).join(' / ')" />
+              </el-select>
+            </template>
+          </el-table-column>
+        </el-table>
+      </template>
+      <template #footer>
+        <SpdButton label="取消" :disabled="converting" @click="conversionLines = []" />
+        <SpdButton label="确认生成订单" tone="primary" :disabled="converting" @click="submitConversion" />
+      </template>
+    </BaseModal>
+
     <BaseModal :open="showDemandDetailDialog" :title="`需求明细 - ${selectedDemandGroup?.demandNo ?? ''}`" width="900px" @close="showDemandDetailDialog = false">
       <template #body>
         <div class="detail-summary-bar">
@@ -1263,6 +1353,7 @@ ref="purchaseOrderColSettingsPopRef"
         <div v-if="detail" class="order-detail-body">
           <section class="purchase-detail-summary order-detail-summary">
             <span>供应商：<strong>{{ detail.order.supplierName }}</strong></span>
+            <span>指定收货仓：<strong>{{ detail.order.receivingWarehouseName || '未指定' }}</strong></span>
             <span>归属部门：<strong>{{ detail.order.deptName || '-' }}</strong></span>
             <span>状态：<strong>{{ statusLabel(detail.order.orderStatus) }}</strong></span>
             <span>订单金额：<strong>¥ {{ Number(detail.order.totalAmount || 0).toFixed(2) }}</strong></span>
@@ -1474,6 +1565,7 @@ ref="purchaseOrderColSettingsPopRef"
                     <td>{{ productByCode(item.productCode)?.unit || '-' }}</td>
                     <td class="purchase-quantity-cell">
                       <input v-integer-quantity v-model.number="item.quantity" type="number" min="1" step="1" :aria-label="`第 ${index + 1} 行采购数量`" />
+                      <button class="ulc-action" type="button" @click="roundPackage(item)">整包取整</button>
                     </td>
                     <td>¥ {{ Number(productByCode(item.productCode)?.purchasePrice || 0).toFixed(2) }}</td>
                     <td class="purchase-amount-cell">

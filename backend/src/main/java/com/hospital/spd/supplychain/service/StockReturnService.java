@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -30,6 +31,8 @@ public class StockReturnService {
     private final DepartmentRequisitionAccessService access;
     private final QuotaPackageTraceFlowService packages;
     private final QuotaPackagePricingService pricing;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.hospital.spd.integration.McpPhase3Outbox phase3Outbox;
 
     public StockReturnService(JdbcTemplate jdbc, SupplyChainSupport stock, OperatorContextProvider operators,
                               DepartmentRequisitionAccessService access, QuotaPackageTraceFlowService packages,
@@ -57,7 +60,8 @@ public class StockReturnService {
                 """ + filter + " ORDER BY w.warehouse_name,w.warehouse_id", args.toArray());
         var centers = jdbc.queryForList("""
                 SELECT warehouse_id AS id, warehouse_name AS name, campus_name AS campus FROM warehouse
-                 WHERE deleted=0 AND status=1 AND (warehouse_type LIKE '%一级%' OR warehouse_type LIKE '%中心%')
+                 WHERE deleted=0 AND status=1 AND (warehouse_type LIKE '%一级%' OR warehouse_type LIKE '%中心%' OR warehouse_type='central')
+                   AND warehouse_type NOT LIKE '%三级%' AND warehouse_type NOT LIKE '%二级%' AND warehouse_type NOT LIKE '%科室库%'
                  ORDER BY warehouse_name,warehouse_id
                 """);
         var suppliers = jdbc.queryForList("""
@@ -199,7 +203,7 @@ public class StockReturnService {
         }
         var source = sourceWarehouse(request.sourceWarehouseId());
         if (department) {
-            if (!String.valueOf(source.get("type")).contains("二级")) throw new IllegalArgumentException("科室退库须从二级库发起");
+            if (!isDepartmentWarehouse(String.valueOf(source.get("type")))) throw new IllegalArgumentException("科室退库须从二级库发起");
             if (source.get("deptId") == null) throw new IllegalArgumentException("请选择已关联科室的二级库");
             requireCenter(request.destinationWarehouseId(), source.get("campus"));
         } else {
@@ -231,7 +235,7 @@ public class StockReturnService {
         if (!no.equals(persisted.get("return_no"))) return submittedResult(persisted, operatorId);
         for (Selection selection : request.items()) {
             switch (request.selectionType()) {
-                case "batch" -> reserveLoose(request, returnId, selection);
+                case "batch" -> reserveLoose(request, returnId, selection, isDepartmentWarehouse(String.valueOf(source.get("type"))));
                 case "trace" -> reserveTrace(request, returnId, selection, department);
                 case "package" -> reservePackage(request, returnId, selection, no, department);
                 default -> throw new IllegalStateException("Invalid selection type");
@@ -307,10 +311,11 @@ public class StockReturnService {
         return Map.of("returnNo", no, "status", "cancelled");
     }
 
-    private void reserveLoose(ReturnRequest request, long returnId, Selection selection) {
+    private void reserveLoose(ReturnRequest request, long returnId, Selection selection, boolean fromDepartment) {
         var row = requireRow("""
                 SELECT bal.balance_id AS balanceId, bal.product_id AS productId, bal.batch_id AS batchId,
                        b.supplier_id AS supplierId, bal.available_qty AS available,
+                       b.ownership_type AS ownership, b.settlement_mode AS settlementMode,
                        COALESCE(p.is_high_value,0) AS highValue,
                        EXISTS(SELECT 1 FROM inventory_batch_trace_code tc WHERE tc.batch_id=b.batch_id) AS hasTraces
                   FROM inventory_balance bal JOIN inventory_batch b ON b.batch_id=bal.batch_id
@@ -318,6 +323,10 @@ public class StockReturnService {
                  WHERE bal.balance_id=? AND bal.warehouse_id=? AND bal.location_id IS NULL FOR UPDATE
                 """, selection.id(), request.sourceWarehouseId());
         requireSupplier(request, row.get("supplierId"));
+        if (fromDepartment && "supplier".equals(request.kind()) && "consignment".equals(row.get("ownership"))
+                && ("department_receipt".equals(row.get("settlementMode")) || "department_consumption".equals(row.get("settlementMode")))) {
+            throw new IllegalArgumentException("科室寄售散货请先退回一级库冲销签收结算，再办理供应商退货");
+        }
         if (affirmative(row.get("highValue")) || affirmative(row.get("hasTraces"))) {
             throw new IllegalArgumentException("高值耗材请按唯一码选择退货");
         }
@@ -470,6 +479,7 @@ public class StockReturnService {
                     INSERT INTO settlement_bill_item(settlement_id,source_biz_type,source_biz_id,product_id,batch_id,quantity,unit_price,amount,goods_type)
                     VALUES (?,'supplier_return_credit',?,?,?,?,?,?,?)
                     """,billId,item.get("item_id"),item.get("product_id"),item.get("batch_id"),quantity.negate(),price,amount.negate(),original.get("goods_type"));
+            copySettlementCampus(billId,number(original,"item_id"),"supplier_return_credit",number(item,"item_id"));
             total=total.add(amount);
         }
         jdbc.update("UPDATE settlement_bill SET total_amount=? WHERE settlement_id=?",total.negate(),billId);
@@ -478,10 +488,92 @@ public class StockReturnService {
         return Map.of("returnNo",no,"settlementNo",bill,"status","confirmed");
     }
 
+    // 按最近签收优先分摊。同批多次签收可有不同原价，不能使用当前批次价冲销。
+    private void creditDepartmentReceipts(List<Map<String,Object>> items, long source, String no) {
+        Map<Long, Long> bills = new LinkedHashMap<>();
+        for (var item : items) {
+            if (item.get("trace_code_id") != null || item.get("label_id") != null) continue;
+            var batches = jdbc.queryForList("""
+                    SELECT ib.supplier_id FROM inventory_batch ib JOIN product p ON p.product_id=ib.product_id
+                     WHERE ib.batch_id=? AND ib.product_id=? AND ib.ownership_type='consignment'
+                       AND ib.settlement_mode IN ('department_receipt','department_consumption')
+                       AND COALESCE(p.is_high_value,0)=0 FOR UPDATE
+                    """, item.get("batch_id"), item.get("product_id"));
+            if (batches.isEmpty()) continue;
+            if (!(batches.get(0).get("supplier_id") instanceof Number supplier)) {
+                throw new IllegalArgumentException("寄售批次缺少供应商，无法冲销签收结算");
+            }
+            var originals = jdbc.queryForList("""
+                    SELECT i.item_id,i.settlement_id,i.quantity,i.amount,i.unit_price,i.goods_type,i.requisition_type
+                      FROM settlement_bill_item i
+                      JOIN settlement_bill b ON b.settlement_id=i.settlement_id
+                      JOIN inventory_event e ON e.event_id=i.source_biz_id AND e.batch_id=i.batch_id AND e.product_id=i.product_id
+                     WHERE i.source_biz_type='department_receipt' AND i.batch_id=? AND i.product_id=?
+                       AND e.warehouse_id=? AND e.qty_change>0 AND b.supplier_id=?
+                       AND b.status IN ('pending_confirm','confirmed')
+                     ORDER BY e.event_time DESC,e.event_id DESC FOR UPDATE
+                    """, item.get("batch_id"), item.get("product_id"), source, supplier.longValue());
+            BigDecimal remaining = (BigDecimal) item.get("quantity");
+            for (var original : originals) {
+                if (remaining.signum() == 0) break;
+                var used = jdbc.queryForMap("""
+                        SELECT COALESCE(SUM(quantity),0) qty,COALESCE(SUM(amount),0) amt
+                          FROM department_return_credit_line WHERE original_item_id=? FOR UPDATE
+                        """, original.get("item_id"));
+                BigDecimal available = ((BigDecimal) original.get("quantity")).subtract((BigDecimal) used.get("qty"));
+                if (available.signum() == 0) continue;
+                BigDecimal quantity = remaining.min(available);
+                BigDecimal price = (BigDecimal) original.get("unit_price");
+                BigDecimal amount = quantity.multiply(price).setScale(4, java.math.RoundingMode.HALF_UP);
+                if (quantity.signum() <= 0 || amount.add((BigDecimal) used.get("amt")).compareTo((BigDecimal) original.get("amount")) > 0) {
+                    throw new IllegalArgumentException("累计退库数量或金额超出原签收结算行");
+                }
+                InvoiceService.requireNetPayable(jdbc, number(original, "settlement_id"), amount);
+                long bill = bills.computeIfAbsent(supplier.longValue(), this::newDepartmentCreditBill);
+                jdbc.update("""
+                        INSERT INTO department_return_credit_line(return_item_id,original_item_id,settlement_id,quantity,amount)
+                        VALUES (?,?,?,?,?)
+                        """, item.get("item_id"), original.get("item_id"), bill, quantity, amount);
+                long line = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
+                jdbc.update("""
+                        INSERT INTO settlement_bill_item(settlement_id,source_biz_type,source_biz_id,product_id,batch_id,
+                                                         quantity,unit_price,amount,goods_type,requisition_type)
+                        VALUES (?,'department_return_credit',?,?,?,?,?,?,?,?)
+                        """, bill, line, item.get("product_id"), item.get("batch_id"), quantity.negate(), price,
+                        amount.negate(), original.get("goods_type"), original.get("requisition_type"));
+                copySettlementCampus(bill,number(original,"item_id"),"department_return_credit",line);
+                jdbc.update("UPDATE settlement_bill SET total_amount=total_amount-? WHERE settlement_id=?", amount, bill);
+                remaining = remaining.subtract(quantity);
+            }
+            if (remaining.signum() > 0) throw new IllegalArgumentException("该库房同批次原签收结算可冲数量不足，请核对签收记录");
+        }
+        for (long bill : bills.values()) {
+            if (phase3Outbox != null) phase3Outbox.captureSettlement(bill);
+            stock.writeAudit("settlement_bill", "department_return_credit", bill, no, "科室退库冲销签收结算：" + no);
+        }
+    }
+
+    private void copySettlementCampus(long bill,long original,String type,long source) {
+        jdbc.update("""
+                UPDATE settlement_bill_item credit JOIN settlement_bill_item origin ON origin.item_id=?
+                   SET credit.attribution_basis=origin.attribution_basis, credit.settlement_campus=origin.settlement_campus
+                 WHERE credit.settlement_id=? AND credit.source_biz_type=? AND credit.source_biz_id=?
+                """,original,bill,type,source);
+    }
+
+    private long newDepartmentCreditBill(long supplier) {
+        jdbc.update("""
+                INSERT INTO settlement_bill(settlement_no,supplier_id,settlement_period,settlement_mode,total_amount,status)
+                VALUES (?,?,DATE_FORMAT(CURRENT_DATE,'%Y-%m'),'department_receipt',0,'pending_confirm')
+                """, stock.nextNo(DocumentKind.SETTLEMENT_BILL), supplier);
+        return jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
+    }
+
     private void finalizeOrder(long id, String no, long source, Long destination, boolean department) {
         var items = items(id);
         if (items.isEmpty()) throw new IllegalArgumentException("退货单缺少库存明细");
         pricing.lockProducts(items.stream().map(row -> number(row, "product_id")).toList());
+        if (department) creditDepartmentReceipts(items, source, no);
         var transferredLabels = new HashSet<Long>();
         for (var item : items) {
             long product = number(item, "product_id");
@@ -582,13 +674,17 @@ public class StockReturnService {
         }
     }
 
+    private static boolean isDepartmentWarehouse(String type) {
+        return !type.contains("三级") && (type.contains("二级") || type.contains("科室库"));
+    }
+
     private Map<String, Object> sourceWarehouse(long id) {
         var warehouse = requireRow("""
                 SELECT warehouse_type AS type,dept_id AS deptId,campus_name AS campus
                   FROM warehouse WHERE warehouse_id=? AND status=1 AND deleted=0
                 """, id);
         String type = String.valueOf(warehouse.get("type"));
-        if (!type.contains("一级") && !type.contains("中心") && !type.contains("二级")) {
+        if (type.contains("三级") || !type.contains("一级") && !type.contains("中心") && !"central".equals(type) && !isDepartmentWarehouse(type)) {
             throw new IllegalArgumentException("请选择一级库或二级库");
         }
         if (warehouse.get("deptId") instanceof Number dept) access.requireDepartment(dept.longValue());
@@ -599,7 +695,8 @@ public class StockReturnService {
     private void requireCenter(Long id, Object campus) {
         if (id == null || jdbc.queryForList("""
                 SELECT warehouse_id FROM warehouse WHERE warehouse_id=? AND campus_name=? AND status=1 AND deleted=0
-                   AND (warehouse_type LIKE '%一级%' OR warehouse_type LIKE '%中心%')
+                   AND (warehouse_type LIKE '%一级%' OR warehouse_type LIKE '%中心%' OR warehouse_type='central')
+                   AND warehouse_type NOT LIKE '%三级%' AND warehouse_type NOT LIKE '%二级%' AND warehouse_type NOT LIKE '%科室库%'
                 """, Long.class, id, campus).isEmpty()) {
             throw new IllegalArgumentException("请选择同院区的启用中心库");
         }

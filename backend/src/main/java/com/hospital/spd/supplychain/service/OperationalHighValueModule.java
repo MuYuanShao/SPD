@@ -36,6 +36,7 @@ public class OperationalHighValueModule {
     private final SupplyChainSupport support;
     private final HighValueTraceFlowService traceFlowService;
     private final SettlementPointService settlementPointService;
+    @Autowired private SurgeryService surgery;
 
     public OperationalHighValueModule(JdbcTemplate jdbcTemplate, SupplyChainSupport support) {
         this(jdbcTemplate, support, new HighValueTraceFlowService(jdbcTemplate, support, OperatorContext::system),
@@ -91,17 +92,23 @@ public class OperationalHighValueModule {
             return idempotentResult(existing.get(0), body);
         }
 
+        SurgeryService.BillingUnit pending = surgery == null ? null : surgery.prepareBilling(body);
         Map<String, Object> initialTrace = findTrace(body);
         String productCode = text(body, "productCode", text(initialTrace, "productCode", ""));
         if (productCode.isBlank()) throw new IllegalArgumentException("productCode is required");
         if (!initialTrace.isEmpty() && !productCode.equals(String.valueOf(initialTrace.get("productCode")))) {
             throw new IllegalArgumentException("商品编码与高值耗材追溯记录不一致");
         }
-        Map<String, Object> product = findProduct(productCode);
+        Map<String, Object> product = pending == null ? findProduct(productCode) : pending.product();
         // Product -> trace is the shared lock order. Re-read after waiting; the discovery read can be stale.
         List<Map<String, Object>> concurrentCharge = findExistingCharge(text(body, "sourceSystem", "AIMS"), externalChargeNo);
-        if (!concurrentCharge.isEmpty()) return idempotentResult(concurrentCharge.get(0), body);
+        if (!concurrentCharge.isEmpty()) {
+            if (pending != null) throw new IllegalArgumentException("计费单已处理，请核对跟台码");
+            return idempotentResult(concurrentCharge.get(0), body);
+        }
         Map<String, Object> trace = findTrace(body, true);
+        if (pending!=null && (trace.isEmpty() || pending.trace()!=((Number)trace.get("traceCodeId")).longValue()))
+            throw new IllegalArgumentException("计费唯一码与跟台明细不一致");
         BigDecimal quantity = requiredPositive(body, "quantity");
         if (trace.isEmpty() || quantity.compareTo(BigDecimal.ONE) != 0) {
             throw new IllegalArgumentException("高值耗材计费回传必须提供一个唯一码，且数量必须为 1");
@@ -160,6 +167,7 @@ public class OperationalHighValueModule {
                 return ps;
             }, keyHolder);
         } catch (DuplicateKeyException ex) {
+            if (pending!=null) throw ex;
             List<Map<String, Object>> concurrent = findExistingCharge(text(body, "sourceSystem", "AIMS"), externalChargeNo);
             if (!concurrent.isEmpty()) {
                 return idempotentResult(concurrent.get(0), body);
@@ -167,6 +175,12 @@ public class OperationalHighValueModule {
             throw ex;
         }
         Long chargeId = Objects.requireNonNull(keyHolder.getKey()).longValue();
+        if(costs!=null) costs.capture(chargeId,warehouseId,deptName,operationNo,body);
+        if (pending!=null && jdbcTemplate.update("""
+                UPDATE surgery_unit SET state='used',charge_id=?,trace_code_id=?,resolved_at=NOW(),resolved_by=?
+                 WHERE unit_id=? AND state='pending'
+                """,chargeId,pending.trace(),support.operatorId(),pending.unit())!=1)
+            throw new IllegalArgumentException("跟台状态已变化");
 
         if (!bound) {
             SupplyChainSupport.InventoryDeductionEvent deductionEvent = support.consumeSpecificBatchEvent(
@@ -277,7 +291,7 @@ public class OperationalHighValueModule {
                        ib.settlement_mode AS settlementMode,
                        EXISTS(SELECT 1 FROM settlement_bill_item settled
                               WHERE settled.trace_code_id=tc.trace_code_id
-                                AND settled.source_biz_type='high_value_binding') AS bindingPosted
+                                AND settled.source_biz_type='high_value_binding' AND NOT EXISTS (SELECT 1 FROM his_refund hr WHERE hr.original_item_id=settled.item_id)) AS bindingPosted
                   FROM udi_trace_code tc
                   JOIN inventory_batch_trace_code ibtc ON ibtc.trace_code_id = tc.trace_code_id
                  JOIN inventory_batch ib ON ib.batch_id=ibtc.batch_id
@@ -291,6 +305,7 @@ public class OperationalHighValueModule {
                 SELECT charge_no AS chargeNo, status, source_system AS sourceSystem,
                        unique_code AS uniqueCode, udi_code AS udiCode, product_code AS productCode,
                        patient_no AS patientNo, dept_name AS deptName, operation_no AS operationNo,
+                       patient_dept AS patientDept,ordering_dept AS orderingDept,executing_dept AS executingDept,actual_dept AS actualDept,
                        quantity, amount
                   FROM high_value_charge
                  WHERE source_system = ? AND external_charge_no = ?
@@ -300,10 +315,11 @@ public class OperationalHighValueModule {
 
     @Autowired
     private BillingReceiptConflictService conflicts;
+    @Autowired private ChargeCostService costs;
 
     private Map<String, Object> idempotentResult(Map<String, Object> existing, Map<String, Object> body) {
         boolean matches = text(body, "sourceSystem", "AIMS").equals(text(existing, "sourceSystem", "AIMS"));
-        for (String field : List.of("uniqueCode", "udiCode", "productCode", "patientNo", "deptName", "operationNo")) {
+        for (String field : List.of("uniqueCode", "udiCode", "productCode", "patientNo", "deptName", "operationNo","patientDept","orderingDept","executingDept","actualDept")) {
             String provided = text(body, field, "");
             if (!provided.isBlank() && !provided.equals(text(existing, field, ""))) matches = false;
         }
@@ -395,4 +411,65 @@ public class OperationalHighValueModule {
         if (value.compareTo(BigDecimal.ZERO) <= 0) throw new IllegalArgumentException(key + " must be greater than zero");
         return com.hospital.spd.common.QuantityRules.positive(value, "数量");
     }
+
+    @Transactional
+    public Map<String,Object> refund(String charge,String no) {
+        if (charge==null || charge.isBlank() || no==null || no.isBlank() || no.length()>100)
+            throw new IllegalArgumentException("请提供原HIS计费流水和退费流水");
+        var rows=jdbcTemplate.queryForList("""
+            SELECT h.charge_id,h.status,h.trace_code_id,t.batch_id,t.current_warehouse_id,b.product_id,t.lifecycle_status
+              FROM high_value_charge h JOIN inventory_batch_trace_code t USING(trace_code_id)
+              JOIN inventory_batch b ON b.batch_id=t.batch_id
+             WHERE h.source_system='HIS' AND h.external_charge_no=? AND h.quantity=1 FOR UPDATE
+            """,charge);
+        if (rows.size()!=1) throw new IllegalArgumentException("未匹配唯一的HIS单件计费记录");
+        var row=rows.get(0);
+        long id=((Number)row.get("charge_id")).longValue();
+        long trace=((Number)row.get("trace_code_id")).longValue();
+        var prior=jdbcTemplate.queryForList("SELECT refund_no FROM his_refund WHERE charge_id=? FOR UPDATE",String.class,id);
+        if (prior.contains(no)) return Map.of("status","refunded","idempotent",true);
+        if (!prior.isEmpty() || !"charged".equals(row.get("status")) ||
+            !java.util.Set.of("consumed","settled").contains(row.get("lifecycle_status")))
+            throw new IllegalArgumentException("计费或实物状态冲突，请核实原退费流水");
+        jdbcTemplate.update("INSERT INTO his_refund(charge_id,refund_no) VALUES (?,?)",id,no);
+        long warehouse=((Number)row.get("current_warehouse_id")).longValue();
+        Long event=support.receiveAvailable(warehouse,((Number)row.get("product_id")).longValue(),
+                ((Number)row.get("batch_id")).longValue(),BigDecimal.ONE,"his_refund_in","his_refund",id,"HIS退费自动恢复");
+        support.linkInventoryEventTraceCodes(event,List.of(new InventoryEventCommand.TraceLink(trace,"high_value_unit",BigDecimal.ONE)));
+        jdbcTemplate.update("UPDATE his_refund SET restored_event_id=? WHERE charge_id=?",event,id);
+        jdbcTemplate.update("UPDATE inventory_batch_trace_code SET lifecycle_status='signed' WHERE trace_code_id=?",trace);
+        jdbcTemplate.update("""
+            UPDATE udi_trace_code u JOIN warehouse w ON w.warehouse_id=?
+            SET u.current_status='signed',u.current_location=w.warehouse_name,u.patient_no=NULL,u.patient_name_masked=NULL,
+                u.last_event_name='HIS退费自动恢复',u.last_event_time=NOW() WHERE u.trace_code_id=?
+            """,warehouse,trace);
+        jdbcTemplate.update("UPDATE high_value_charge SET status='refunded' WHERE charge_id=?",id);
+        var bills=jdbcTemplate.queryForList("""
+            SELECT i.item_id,i.amount,b.supplier_id,b.settlement_mode
+              FROM settlement_bill_item i JOIN settlement_bill b USING(settlement_id)
+             WHERE (i.source_biz_type='high_value_charge' AND i.source_biz_id=?)
+                OR (i.source_biz_type='high_value_binding' AND i.trace_code_id=?
+                    AND NOT EXISTS(SELECT 1 FROM his_refund r WHERE r.original_item_id=i.item_id))
+             FOR UPDATE
+            """,id,trace);
+        if (bills.size()>1) throw new IllegalArgumentException("原结算来源不唯一");
+        for (var line:bills) {
+            jdbcTemplate.update("UPDATE his_refund SET original_item_id=?,amount=? WHERE charge_id=?",line.get("item_id"),line.get("amount"),id);
+            String bill=support.nextNo(com.hospital.spd.common.service.DocumentKind.SETTLEMENT_BILL);
+            jdbcTemplate.update("""
+                INSERT INTO settlement_bill(settlement_no,supplier_id,settlement_period,settlement_mode,total_amount,status)
+                VALUES (?,?,DATE_FORMAT(CURRENT_DATE,'%Y-%m'),?,?,'pending_confirm')
+                """,bill,line.get("supplier_id"),line.get("settlement_mode"),((BigDecimal)line.get("amount")).negate());
+            jdbcTemplate.update("""
+                INSERT INTO settlement_bill_item(settlement_id,source_biz_type,source_biz_id,product_id,batch_id,
+                  quantity,unit_price,amount,goods_type,requisition_type,attribution_basis,settlement_campus)
+                SELECT b.settlement_id,'his_refund',?,i.product_id,i.batch_id,-i.quantity,i.unit_price,-i.amount,
+                       i.goods_type,i.requisition_type,i.attribution_basis,i.settlement_campus
+                  FROM settlement_bill_item i JOIN settlement_bill b ON b.settlement_no=? WHERE i.item_id=?
+                """,id,bill,line.get("item_id"));
+        }
+        support.writeAudit("high_value_charge","his_refund",id,no,"HIS退费自动恢复，请核对实物");
+        return Map.of("status","refunded","idempotent",false);
+    }
+
 }

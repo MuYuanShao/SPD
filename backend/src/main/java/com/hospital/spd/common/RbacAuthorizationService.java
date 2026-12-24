@@ -90,7 +90,7 @@ public class RbacAuthorizationService {
         }
         return jdbcTemplate.queryForList("""
                 SELECT DISTINCT p.perm_code
-                  FROM sys_user_role ur
+                  FROM sys_user_role_effective ur
                   JOIN sys_role r ON r.role_id = ur.role_id AND r.deleted = 0 AND r.status = 1
                   JOIN sys_role_perm rp ON rp.role_id = r.role_id
                   JOIN sys_permission p ON p.perm_id = rp.perm_id AND p.deleted = 0 AND p.status = 1
@@ -116,7 +116,7 @@ public class RbacAuthorizationService {
         args.addAll(required);
         return jdbcTemplate.query("""
                 SELECT DISTINCT r.role_id, r.data_scope
-                  FROM sys_user_role ur
+                  FROM sys_user_role_effective ur
                   JOIN sys_role r ON r.role_id = ur.role_id AND r.deleted = 0 AND r.status = 1
                   JOIN sys_role_perm rp ON rp.role_id = r.role_id
                   JOIN sys_permission p ON p.perm_id = rp.perm_id AND p.deleted = 0 AND p.status = 1
@@ -128,6 +128,17 @@ public class RbacAuthorizationService {
 
     private static String requiredPermission(String method, String path) {
         String verb = method == null ? "GET" : method.toUpperCase(Locale.ROOT);
+        if (path.equals("/surgery") || path.startsWith("/surgery/"))
+            return isRead(verb) ? "high-value-consumables" : "high-value-consumables:write";
+        if (path.startsWith("/receiving-orders/ocr/") || path.equals("/receiving-orders/ocr"))
+            return "receiving-order:create";
+        if (path.equals("/supplier-performance") || path.startsWith("/supplier-performance/")) {
+            if (isRead(verb) || path.equals("/supplier-performance/appeal")) return "supplier-performance";
+            if (path.equals("/supplier-performance/review")) return "supplier-performance:review";
+            return "supplier-performance:write";
+        }
+        if (path.matches("/report-center/(supplier-delivery-ledger|centralized-procurement-progress|inventory-movement-summary)/subscriptions(/.*)?"))
+            return path.split("/")[2] + "-report";
         if ("GET".equals(verb) && path.equals("/system/field-options/insurance/options")) return "insurance-dictionary:read";
         if (path.equals("/master-data/warehouses/supply-grants") || path.startsWith("/master-data/warehouses/supply-grants/")) {
             return "warehouse-location-management:authorize";
@@ -194,7 +205,9 @@ public class RbacAuthorizationService {
                     ? List.of("purchase-demand:create") : List.of("purchase-management");
         }
         if ("POST".equals(verb)) {
-            if (path.equals("/purchase-orders")) return List.of("purchase-order:create");
+            if (path.equals("/purchase-orders/control/approve")) return List.of("purchase-demand:review");
+            if (path.startsWith("/purchase-orders/control/")) return List.of("purchase-demand:create");
+            if (path.equals("/purchase-orders") || path.equals("/purchase-orders/demand-conversions")) return List.of("purchase-order:create");
             if (path.equals("/purchase-orders/demands")) return List.of("purchase-demand:create");
             if (path.matches("/purchase-orders/[^/]+/remarks")) return List.of("purchase-order:remark");
             if (path.matches("/purchase-orders/[^/]+/attachments")) return List.of("purchase-order:attachment");
@@ -212,6 +225,10 @@ public class RbacAuthorizationService {
     }
 
     private static String operationalClosurePermission(String verb, String path) {
+        if (path.equals("/operational-closure/department-policy") || path.startsWith("/operational-closure/department-policy/"))
+            return "system-config:write";
+        if (path.equals("/operational-closure/picking-cancel") || path.equals("/operational-closure/picking-timeouts") || path.startsWith("/operational-closure/picking-timeouts/"))
+            return "department-requisition:pick";
         if (path.startsWith("/operational-closure/requisitions/smart-analysis")
                 || path.startsWith("/operational-closure/requisitions/from-smart-analysis")) {
             return "department-requisition:smart-analysis";
@@ -291,6 +308,7 @@ public class RbacAuthorizationService {
 
     private static String receivingOrderPermission(String verb, String path) {
         if (isRead(verb)) return "receiving-order:read";
+        if ("POST".equals(verb) && path.startsWith("/receiving-orders/putaway/")) return "receiving-acceptance:write";
         if (path.endsWith("/approve")) return "receiving-order:approve";
         if (path.endsWith("/reject")) return "receiving-order:reject";
         if (path.endsWith("/action")) return "receiving-acceptance:write";
@@ -300,6 +318,7 @@ public class RbacAuthorizationService {
     }
 
     private static String userManagementPermission(String verb, String path) {
+        if (path.startsWith("/users/emergency-grants")) return "user:assign-role";
         if (path.equals("/users/assignment-options")) {
             return "GET".equals(verb) ? "user:assign-role" : null;
         }

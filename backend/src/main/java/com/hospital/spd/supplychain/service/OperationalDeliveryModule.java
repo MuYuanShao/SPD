@@ -27,12 +27,15 @@ import static com.hospital.spd.common.service.DocumentKind.DELIVERY_ORDER;
  */
 @Service
 public class OperationalDeliveryModule {
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private ReagentService reagents;
 
     private final JdbcTemplate jdbcTemplate;
     private final SupplyChainSupport support;
     private final HighValueTraceFlowService traceFlowService;
     private final QuotaPackageTraceFlowService quotaPackageTraceFlowService;
     private final DepartmentRequisitionAccessService accessService;
+    private final SettlementPointService settlements;
 
     public OperationalDeliveryModule(JdbcTemplate jdbcTemplate, SupplyChainSupport support) {
         this(jdbcTemplate, support,
@@ -49,11 +52,20 @@ public class OperationalDeliveryModule {
                 new DepartmentRequisitionAccessService(jdbcTemplate, OperatorContext::system));
     }
 
-    @Autowired
     public OperationalDeliveryModule(JdbcTemplate jdbcTemplate, SupplyChainSupport support,
                                      HighValueTraceFlowService traceFlowService,
                                      QuotaPackageTraceFlowService quotaPackageTraceFlowService,
                                      DepartmentRequisitionAccessService accessService) {
+        this(jdbcTemplate, support, traceFlowService, quotaPackageTraceFlowService, accessService,
+                new SettlementPointService(jdbcTemplate, support));
+    }
+
+    @Autowired
+    public OperationalDeliveryModule(JdbcTemplate jdbcTemplate, SupplyChainSupport support,
+                                     HighValueTraceFlowService traceFlowService,
+                                     QuotaPackageTraceFlowService quotaPackageTraceFlowService,
+                                     DepartmentRequisitionAccessService accessService, SettlementPointService settlements) {
+        this.settlements = settlements;
         this.jdbcTemplate = jdbcTemplate;
         this.support = support;
         this.traceFlowService = traceFlowService;
@@ -91,7 +103,8 @@ public class OperationalDeliveryModule {
                    AND dri.item_type IN ('high_value', 'unique_code')
                    AND utc.current_status = 'in_stock' AND ibtc.lifecycle_status = 'in_stock'
                    AND NOT EXISTS (
-                     SELECT 1 FROM spd_delivery_trace_code dt WHERE dt.trace_code_id = utc.trace_code_id
+                     SELECT 1 FROM spd_delivery_trace_code dt JOIN spd_delivery_order old ON old.delivery_id=dt.delivery_id
+                      WHERE dt.trace_code_id = utc.trace_code_id AND old.status<>'released'
                    )
                  ORDER BY ib.expire_date IS NULL, ib.expire_date, utc.trace_code_id
                 """, itemId);
@@ -260,7 +273,7 @@ public class OperationalDeliveryModule {
                                          Long itemId, String deliveryNo) {
         List<Map<String, Object>> balances = jdbcTemplate.queryForList("""
                 SELECT bal.batch_id AS batchId,
-                       GREATEST(bal.available_qty - COALESCE(packaged.package_qty, 0), 0) AS looseQty
+                       GREATEST(bal.available_qty - COALESCE(packaged.package_qty, 0), 0) AS looseQty, %s
                   FROM inventory_balance bal
                   LEFT JOIN (
                     SELECT qpl.warehouse_id, qpl.product_id, src.batch_id, SUM(src.source_qty) AS package_qty
@@ -274,9 +287,10 @@ public class OperationalDeliveryModule {
                  WHERE bal.warehouse_id = ? AND bal.product_id = ? AND bal.location_id IS NULL
                    AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)
                  HAVING looseQty > 0
-                 ORDER BY ib.expire_date IS NULL, ib.expire_date, ib.batch_id
+                 ORDER BY %s
                  FOR UPDATE
-                """, warehouseId, productId);
+                """.formatted(InventoryIssueOrder.PORTIONS, InventoryIssueOrder.SQL), warehouseId, productId);
+        balances = InventoryIssueOrder.portions(balances,"looseQty");
         var earlier = jdbcTemplate.queryForList("""
                 SELECT i.item_id,i.quantity FROM department_requisition_item i
                   JOIN department_requisition r ON r.requisition_id=i.requisition_id
@@ -293,7 +307,7 @@ public class OperationalDeliveryModule {
         for (var demand : earlier) {
             var issued = jdbcTemplate.queryForList("""
                     SELECT quantity FROM spd_delivery_order
-                     WHERE requisition_item_id=? AND delivery_type='loose' FOR UPDATE
+                     WHERE requisition_item_id=? AND delivery_type='loose' AND status<>'released' FOR UPDATE
                     """,BigDecimal.class,demand.get("item_id"));
             BigDecimal outstanding = ((BigDecimal)demand.get("quantity"))
                     .subtract(issued.stream().reduce(BigDecimal.ZERO,BigDecimal::add)).max(BigDecimal.ZERO);
@@ -383,7 +397,8 @@ public class OperationalDeliveryModule {
                         UNION ALL
                         SELECT requisition_item_id, SUM(quantity) AS picked_qty
                           FROM spd_delivery_order
-                         WHERE delivery_type = 'loose' AND requisition_item_id IS NOT NULL
+                         WHERE (delivery_type = 'loose' OR (refusal_action='close' AND verified_at IS NOT NULL))
+                           AND status<>'released' AND requisition_item_id IS NOT NULL
                          GROUP BY requisition_item_id
                       ) picked_sources
                      GROUP BY requisition_item_id
@@ -628,7 +643,7 @@ public class OperationalDeliveryModule {
                        requisition_no AS requisitionNo,
                        dept_name AS deptName, product_code AS productCode, quantity, status,
                        destination_warehouse_id AS destinationWarehouseId, signed_quantity AS signedQuantity,
-                       sign_operation_id AS signOperationId, sign_payload_hash AS signPayloadHash
+                       sign_operation_id AS signOperationId, sign_payload_hash AS signPayloadHash,actual_signer AS actualSigner
                   FROM spd_delivery_order WHERE delivery_no = ?
                  FOR UPDATE
                 """, deliveryNo);
@@ -637,11 +652,13 @@ public class OperationalDeliveryModule {
         String operation = body == null ? "" : Objects.toString(body.get("operationId"), "").trim();
         if (operation.isEmpty()) operation = "delivery:" + deliveryNo;
         if (operation.length() > 96) throw new IllegalArgumentException("签收操作号过长");
-        if ("signed".equals(deliveryStatus)) {
+        if ("signed".equals(deliveryStatus) || "refused".equals(deliveryStatus)) {
+            if (delivery.get("actualSigner") instanceof Number signer && signer.longValue()!=support.operatorId())
+                throw new IllegalArgumentException("只能由实际签收人重试");
             if (delivery.get("signPayloadHash") == null) {
                 return Map.of("deliveryNo", deliveryNo, "status", "signed", "legacyReceipt", true);
             }
-            var receipt = Map.<String, Object>of("deliveryNo", deliveryNo, "status", "signed",
+            var receipt = Map.<String, Object>of("deliveryNo", deliveryNo, "status", deliveryStatus,
                     "signedQuantity", delivery.get("signedQuantity"));
             if (!operation.equals(delivery.get("signOperationId")) ||
                     !delivery.get("signPayloadHash").equals(signDigest(body))) {
@@ -657,6 +674,27 @@ public class OperationalDeliveryModule {
         Long destinationWarehouseId = ((Number) route.get("destinationWarehouseId")).longValue();
         if (delivery.get("destinationWarehouseId") instanceof Number saved && saved.longValue() != destinationWarehouseId) {
             throw new IllegalArgumentException("配送目的库与申领收货库不一致，请核对原单");
+        }
+        var receipt = route.get("deptId")==null ? null :
+                DeliveryHandoffService.validateReceipt(jdbcTemplate,deliveryNo,support.operatorId(),body==null?Map.of():body);
+        if (body!=null && "refuse".equals(body.get("signMode"))) {
+            String action=DeliveryHandoffService.required(body.get("refusalAction"),16);
+            String reason=DeliveryHandoffService.required(body.get("refusalReason"),200);
+            if (!List.of("resend","close").contains(action)) throw new IllegalArgumentException("请选择补送或关闭");
+            int count=jdbcTemplate.update("""
+                UPDATE spd_delivery_package_binding b JOIN quota_package_label q ON q.label_id=b.label_id
+                   SET b.returned=1,q.status='return_pending',q.version=q.version+1
+                 WHERE b.delivery_id=? AND b.returned=0 AND b.recalled=0 AND q.status='delivered'
+                """,deliveryId);
+            count+=jdbcTemplate.update("UPDATE spd_delivery_reservation SET status='return_pending' WHERE delivery_id=? AND status='reserved'",deliveryId);
+            if (count==0) throw new IllegalArgumentException("无可返仓核验的预占记录");
+            jdbcTemplate.update("""
+                UPDATE spd_delivery_order SET status='refused',signed_quantity=0,sign_time=NOW(),refusal_reason=?,refusal_action=?,
+                       sign_operation_id=?,sign_payload_hash=? WHERE delivery_id=?
+                """,reason,action,operation,signDigest(body),deliveryId);
+            if (receipt!=null) receipt.save(jdbcTemplate);
+            support.writeAudit("delivery","refuse",deliveryId,deliveryNo,action+" "+reason);
+            return Map.of("deliveryNo",deliveryNo,"status","refused","signedQuantity",BigDecimal.ZERO);
         }
         Integer packageBindingCount = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM spd_delivery_package_binding WHERE delivery_id = ? AND recalled = 0 AND returned = 0", Integer.class, deliveryId);
@@ -721,6 +759,7 @@ public class OperationalDeliveryModule {
         if (updated != 1) {
             throw new IllegalArgumentException("配送单已被处理，请刷新后重试");
         }
+        if (receipt!=null) receipt.save(jdbcTemplate);
         if (packageBindingCount != null && packageBindingCount > 0
                 && signedTotal.compareTo((BigDecimal) delivery.get("quantity")) < 0) {
             jdbcTemplate.update("""
@@ -728,6 +767,14 @@ public class OperationalDeliveryModule {
                      WHERE requisition_no=? AND status='picked'
                     """, delivery.get("requisitionNo"));
         }
+        if (signedTotal.signum() > 0 && (packageBindingCount == null || packageBindingCount == 0)
+                && (traceBindingCount == null || traceBindingCount == 0)) {
+            if (reagents!=null) reagents.sign("spd_delivery_order",deliveryId);
+            settlements.generateForSignedLooseDelivery(deliveryId);
+        }
+        if (signedTotal.signum()>0 && route.get("deptId") instanceof Number dept)
+            DepartmentPolicyService.consumeSigned(jdbcTemplate,support,deliveryId,dept.longValue(),destinationWarehouseId,
+                    traceFlowService,quotaPackageTraceFlowService,settlements);
         allocateSignedStock(deliveryId, destinationWarehouseId, String.valueOf(delivery.get("productCode")), signedTotal);
         return Map.of("deliveryNo", deliveryNo, "status", "signed", "signedQuantity", signedTotal);
     }
@@ -738,8 +785,11 @@ public class OperationalDeliveryModule {
                 SELECT t.task_id, t.replenish_qty-t.fulfilled_qty AS remaining
                   FROM shortage_replenishment_task t JOIN product p ON p.product_id=t.product_id
                  WHERE t.target_warehouse_id=? AND p.product_code=? AND t.status='pending_replenish'
+                   AND (t.target_dept_id IS NULL OR t.target_dept_id=(
+                       SELECT r.dept_id FROM spd_delivery_order o JOIN department_requisition r ON r.requisition_no=o.requisition_no
+                        WHERE o.delivery_id=?))
                    AND t.fulfilled_qty<t.replenish_qty ORDER BY t.task_id FOR UPDATE
-                """,warehouse,product);
+                """,warehouse,product,delivery);
         BigDecimal left = signed;
         for (var task : tasks) {
             if (left.signum()==0) break;
@@ -754,8 +804,78 @@ public class OperationalDeliveryModule {
     }
 
     /** 只按来源库实际扫描的标识和清点数量释放。配送单锁串行化并发复核。 */
+    public List<Map<String,Object>> pickingTimeouts() {
+        accessService.requirePermission("department-requisition:pick");
+        return jdbcTemplate.queryForList("""
+            SELECT d.delivery_no AS deliveryNo,d.product_name AS productName,d.quantity,d.dept_name AS deptName,
+                   d.create_time AS pickedAt,d.timeout_notified_at AS notifiedAt
+              FROM spd_delivery_order d JOIN department_requisition r ON r.requisition_no=d.requisition_no
+              JOIN spd_warehouse_rule w ON w.warehouse_id=r.source_warehouse_id
+             WHERE d.status='picked' AND d.handoff_by IS NULL AND d.timeout_notified_at IS NOT NULL AND (? IN (d.picker_id,w.manager_id) OR ?)
+             ORDER BY d.create_time
+            """,support.operatorId(),accessService.isUnrestricted());
+    }
+
+    @Transactional
+    public Map<String,Object> releaseTimeout(String no,String scanned,BigDecimal quantity) {
+        return releasePick(no,scanned,quantity,null);
+    }
+
+    @Transactional
+    public Map<String,Object> cancelPick(String no,String scanned,BigDecimal quantity,String reason) {
+        return releasePick(no,scanned,quantity,DeliveryHandoffService.required(reason,200));
+    }
+
+    private Map<String,Object> releasePick(String no,String scanned,BigDecimal quantity,String reason) {
+        accessService.requirePermission("department-requisition:pick");
+        if (no==null || !no.equals(scanned) || quantity==null) throw new IllegalArgumentException("请核对配送单号和实物数量");
+        var orders=jdbcTemplate.queryForList("""
+            SELECT d.delivery_id,d.requisition_item_id,d.delivery_type,d.requisition_no
+              FROM spd_delivery_order d JOIN department_requisition r ON r.requisition_no=d.requisition_no
+              LEFT JOIN spd_warehouse_rule w ON w.warehouse_id=r.source_warehouse_id
+             WHERE d.delivery_no=? AND d.quantity=? AND d.status='picked' AND d.handoff_by IS NULL
+               AND (? OR d.timeout_notified_at IS NOT NULL)
+               AND (? IN (d.picker_id,w.manager_id) OR ?) FOR UPDATE
+            """,no,quantity,reason!=null,support.operatorId(),accessService.isUnrestricted());
+        if (orders.size()!=1) throw new IllegalArgumentException("配送状态、权限或实物数量不符");
+        var order=orders.get(0);
+        long id=((Number)order.get("delivery_id")).longValue();
+        var goods=jdbcTemplate.queryForList("""
+            SELECT q.label_no AS code,b.package_quantity AS qty FROM spd_delivery_package_binding b
+              JOIN quota_package_label q ON q.label_id=b.label_id AND q.status='delivered'
+             WHERE b.delivery_id=? AND b.returned=0 AND b.recalled=0
+            UNION ALL
+            SELECT IF(r.trace_code_id IS NULL,ib.system_batch_no,tc.unique_code),SUM(r.quantity)
+              FROM spd_delivery_reservation r JOIN inventory_batch ib ON ib.batch_id=r.batch_id
+              LEFT JOIN udi_trace_code tc ON tc.trace_code_id=r.trace_code_id
+             WHERE r.delivery_id=? AND r.status='reserved' GROUP BY 1
+            """,id,id);
+        if (goods.isEmpty() || quantity.compareTo(goods.stream().map(g->(BigDecimal)g.get("qty")).reduce(BigDecimal.ZERO,BigDecimal::add))!=0)
+            throw new IllegalArgumentException("拣货占用与实物数量不一致");
+        jdbcTemplate.update("""
+            UPDATE spd_delivery_package_binding b JOIN quota_package_label q ON q.label_id=b.label_id
+               SET b.returned=1,q.status='return_pending',q.version=q.version+1
+             WHERE b.delivery_id=? AND b.returned=0 AND b.recalled=0 AND q.status='delivered'
+            """,id);
+        jdbcTemplate.update("UPDATE spd_delivery_reservation SET status='return_pending' WHERE delivery_id=? AND status='reserved'",id);
+        jdbcTemplate.update("UPDATE spd_delivery_order SET status='released',released_at=NOW(),released_by=? WHERE delivery_id=?",support.operatorId(),id);
+        for (var g:goods) verifyReturn(no,(String)g.get("code"),(BigDecimal)g.get("qty"),true);
+        if ("unique_code".equals(order.get("delivery_type")) &&
+                jdbcTemplate.update("UPDATE department_requisition_item SET picked_quantity=picked_quantity-? WHERE item_id=? AND picked_quantity>=?",
+                        quantity,order.get("requisition_item_id"),quantity)!=1)
+            throw new IllegalArgumentException("高值申领已拣数量不符，无法释放");
+        jdbcTemplate.update("UPDATE department_requisition SET status='partial_picked' WHERE requisition_no=? AND status='picked'",order.get("requisition_no"));
+        support.writeAudit("delivery",reason==null?"timeout_release":"cancel_pick",id,no,
+                "核实整单实物后释放占用 "+quantity+(reason==null?"":"，取消原因 "+reason));
+        return Map.of("deliveryNo",no,"status","released");
+    }
+
     @Transactional
     public Map<String, Object> verifyReturn(String deliveryNo, String code, BigDecimal quantity) {
+        return verifyReturn(deliveryNo,code,quantity,false);
+    }
+
+    private Map<String, Object> verifyReturn(String deliveryNo, String code, BigDecimal quantity, boolean timeout) {
         quantity = com.hospital.spd.common.QuantityRules.positive(quantity, "实收退回数量");
         if (code == null || code.isBlank()) throw new IllegalArgumentException("请扫描返仓实物标识");
         code = code.trim();
@@ -765,11 +885,11 @@ public class OperationalDeliveryModule {
                   FROM spd_delivery_order d
                   JOIN department_requisition dr ON dr.requisition_no=d.requisition_no
                   JOIN warehouse w ON w.warehouse_id=dr.source_warehouse_id AND w.status=1 AND w.deleted=0
-                 WHERE d.delivery_no=? AND d.status='signed' FOR UPDATE
-                """, deliveryNo);
+                 WHERE d.delivery_no=? AND IF(d.status='refused','signed',d.status)=? FOR UPDATE
+                """, deliveryNo,timeout?"released":"signed");
         if (orders.size()!=1) throw new IllegalArgumentException("找不到可核验的原配送单");
         var order = orders.get(0);
-        if (!accessService.isUnrestricted()) {
+        if (!timeout && !accessService.isUnrestricted()) {
             if (!(order.get("deptId") instanceof Number dept))
                 throw new org.springframework.security.access.AccessDeniedException("无来源库权限");
             accessService.requireDepartment(dept.longValue());
@@ -822,6 +942,27 @@ public class OperationalDeliveryModule {
                 support.releaseLockedToAvailable(((Number)row.get("balanceId")).longValue(),(BigDecimal)row.get("quantity"));
             }
         }
+        if (!timeout && jdbcTemplate.update("""
+            UPDATE spd_delivery_order d SET verified_at=NOW()
+             WHERE d.delivery_id=? AND d.refusal_action IS NOT NULL AND d.verified_at IS NULL
+               AND NOT EXISTS(SELECT 1 FROM spd_delivery_reservation r WHERE r.delivery_id=d.delivery_id AND r.status='return_pending')
+               AND NOT EXISTS(SELECT 1 FROM spd_delivery_package_binding b JOIN quota_package_label q ON q.label_id=b.label_id
+                              WHERE b.delivery_id=d.delivery_id AND q.status='return_pending')
+            """,id)==1) {
+            jdbcTemplate.update("""
+                UPDATE spd_delivery_order SET status='released',released_at=NOW(),released_by=?
+                WHERE delivery_id=? AND refusal_action='resend'
+                """,support.operatorId(),id);
+            jdbcTemplate.update("""
+                UPDATE department_requisition r JOIN spd_delivery_order d ON d.requisition_no=r.requisition_no
+                SET r.status='partial_picked' WHERE d.delivery_id=? AND d.refusal_action='resend' AND r.status='picked'
+                """,id);
+            jdbcTemplate.update("""
+                UPDATE department_requisition_item i JOIN spd_delivery_order d ON d.requisition_item_id=i.item_id
+                   SET i.picked_quantity=GREATEST(0,i.picked_quantity-d.quantity)
+                 WHERE d.delivery_id=? AND d.refusal_action='resend' AND d.delivery_type='unique_code'
+                """,id);
+        }
         support.writeAudit("delivery","verify_return",id,deliveryNo,"实物返仓核验 "+code+" 数量 "+quantity);
         return Map.of("deliveryNo",deliveryNo,"verifiedQuantity",quantity);
     }
@@ -837,6 +978,10 @@ public class OperationalDeliveryModule {
     static String signDigest(Map<String, Object> body) {
         if (body == null) return "";
         StringBuilder canonical = new StringBuilder(Objects.toString(body.get("signMode"), "partial"));
+        for (String key:List.of("boxCode","signature","refusalAction","refusalReason")) if (body.containsKey(key)) {
+            String value=Objects.toString(body.get(key),"");
+            canonical.append('|').append(key).append(':').append(value.length()).append(':').append(value);
+        }
         for (String key : List.of("labelNos", "uniqueCodes", "traceCodeIds", "signedQuantity")) {
             if (!body.containsKey(key)) continue;
             canonical.append('|').append(key);
@@ -1228,6 +1373,10 @@ public class OperationalDeliveryModule {
     }
 
     private BigDecimal pickedQuantity(Long itemId) {
+        if (!jdbcTemplate.queryForList("""
+                SELECT delivery_id FROM spd_delivery_order WHERE requisition_item_id=?
+                 AND refusal_action IS NOT NULL AND verified_at IS NULL FOR UPDATE
+                """,Long.class,itemId).isEmpty()) throw new IllegalArgumentException("拒收实物尚未全部核验");
         BigDecimal picked = jdbcTemplate.queryForObject("""
                 SELECT (
                     SELECT COALESCE(SUM(package_quantity), 0)
@@ -1241,7 +1390,8 @@ public class OperationalDeliveryModule {
                   ) + (
                     SELECT COALESCE(SUM(quantity), 0)
                       FROM spd_delivery_order
-                     WHERE requisition_item_id = ? AND delivery_type = 'loose'
+                     WHERE requisition_item_id = ? AND (delivery_type = 'loose' OR (refusal_action='close' AND verified_at IS NOT NULL))
+                       AND status<>'released'
                   )
                 """, BigDecimal.class, itemId, itemId, itemId);
         return picked == null ? BigDecimal.ZERO : picked;
@@ -1299,10 +1449,10 @@ public class OperationalDeliveryModule {
             PreparedStatement ps = connection.prepareStatement("""
                     INSERT INTO spd_delivery_order (
                       delivery_no, requisition_no, requisition_item_id, delivery_type,
-                      dept_name, warehouse_name, product_code, product_name, quantity, status, requisition_type, destination_warehouse_id
+                      dept_name, warehouse_name, product_code, product_name, quantity, status, requisition_type, destination_warehouse_id,picker_id
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'picked',
                               (SELECT requisition_type FROM department_requisition WHERE requisition_no = ?),
-                              (SELECT warehouse_id FROM department_requisition WHERE requisition_no = ?))
+                              (SELECT warehouse_id FROM department_requisition WHERE requisition_no = ?),?)
                     """, Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, deliveryNo);
             ps.setString(2, requisitionNo);
@@ -1315,6 +1465,7 @@ public class OperationalDeliveryModule {
             ps.setBigDecimal(9, goods.quantity());
             ps.setString(10, requisitionNo);
             ps.setString(11, requisitionNo);
+            ps.setObject(12, support.operatorId());
             return ps;
         }, keyHolder);
         return Objects.requireNonNull(keyHolder.getKey()).longValue();
@@ -1345,7 +1496,8 @@ public class OperationalDeliveryModule {
                         UNION ALL
                         SELECT requisition_item_id, SUM(quantity) AS picked_qty
                           FROM spd_delivery_order
-                         WHERE delivery_type = 'loose'
+                         WHERE (delivery_type = 'loose' OR (refusal_action='close' AND verified_at IS NOT NULL))
+                           AND status<>'released'
                          GROUP BY requisition_item_id
                       ) picked_sources
                      GROUP BY requisition_item_id

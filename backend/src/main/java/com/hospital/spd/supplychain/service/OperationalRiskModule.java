@@ -85,6 +85,11 @@ public class OperationalRiskModule {
                 ((Number) product.get("productId")).longValue(),
                 normalizeScope(params.get("scope")),
                 params.getOrDefault("warehouseName", "").trim(), null);
+        if ("isolate".equals(params.get("businessType"))) {
+            var frozen=existingFreeze(((Number)product.get("productId")).longValue(),
+                    normalizeScope(params.get("scope")),params.getOrDefault("warehouseName","").trim(),"");
+            return Map.of("rows",rows,"frozen",frozen);
+        }
         return Map.of("rows", "recall".equals(params.get("businessType"))
                 ? rows.stream().filter(row -> !isCenterWarehouse(row)).toList() : rows);
     }
@@ -107,8 +112,9 @@ public class OperationalRiskModule {
         Long productId = ((Number) product.get("productId")).longValue();
         new QuotaPackagePricingService(jdbcTemplate).lockProduct(productId);
         List<Map<String, Object>> candidates = recallInventoryRows(productId, scope, warehouseName, batchNo);
-        if (candidates.isEmpty()) throw new IllegalArgumentException("所选范围内没有该商品批号的可召回库存");
-        Map<String, Object> primary = recall ? findRecallDestination() : candidates.get(0);
+        List<Map<String,Object>> prior=recall ? List.of() : existingFreeze(productId,scope,warehouseName,batchNo);
+        if (candidates.isEmpty() && prior.isEmpty()) throw new IllegalArgumentException("所选范围内没有该商品批号的可召回库存");
+        Map<String, Object> primary = recall ? findRecallDestination() : (candidates.isEmpty()?prior:candidates).get(0);
         Long primaryWarehouseId = ((Number) primary.get("warehouseId")).longValue();
         String primaryWarehouseName = String.valueOf(primary.get("warehouseName"));
         if (recall) {
@@ -117,12 +123,16 @@ public class OperationalRiskModule {
                     .filter(row -> !isCenterWarehouse(row))
                     .toList();
             if (candidates.isEmpty()) throw new IllegalArgumentException("当前范围无可退回中心库的库存");
+            candidates.stream().map(row -> ((Number)row.get("warehouseId")).longValue()).distinct()
+                    .forEach(source -> InstitutionTransferService.requireInternal(jdbcTemplate,source,primaryWarehouseId));
         }
         String status = recall ? "pending_receipt" : "isolated";
-        BigDecimal quantity = candidates.stream()
+        var covered = new ArrayList<>(candidates);
+        covered.addAll(prior);
+        BigDecimal quantity = covered.stream()
                 .map(row -> (BigDecimal) row.get("totalQty"))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        List<Long> batchIds = candidates.stream().map(row -> ((Number) row.get("batchId")).longValue()).distinct().toList();
+        List<Long> batchIds = covered.stream().map(row -> ((Number) row.get("batchId")).longValue()).distinct().toList();
         Long eventBatchId = batchIds.size() == 1 ? batchIds.get(0) : null;
         String recallNo = support.nextNo(RECALL_EVENT);
         KeyHolder keyHolder = new GeneratedKeyHolder();
@@ -150,12 +160,22 @@ public class OperationalRiskModule {
         }, keyHolder);
         Long recallId = Objects.requireNonNull(keyHolder.getKey()).longValue();
 
+        boolean management = !recall && "management".equals(body.get("freezeKind"));
+        if (management) jdbcTemplate.update("UPDATE recall_event SET freeze_kind='management' WHERE recall_id=?",recallId);
         releaseRecallReservations(candidates, productId);
         unpackRecallPackages(candidates, productId, recallId, reason);
         for (Map<String, Object> candidate : candidates) {
             Long sourceWarehouseId = ((Number) candidate.get("warehouseId")).longValue();
             Long batchId = ((Number) candidate.get("batchId")).longValue();
             BigDecimal totalQty = (BigDecimal) candidate.get("totalQty");
+            if (management) jdbcTemplate.update("""
+                    INSERT INTO management_freeze_trace
+                    SELECT ?,t.trace_code_id,t.lifecycle_status,u.current_status,u.risk_level
+                      FROM inventory_batch_trace_code t JOIN udi_trace_code u USING(trace_code_id)
+                     WHERE t.current_warehouse_id=? AND t.batch_id=? AND u.trace_scope='high_value'
+                       AND t.lifecycle_status NOT IN ('consumed','settled','void','cancelled','isolated','recall_in_transit',
+                            'return_reserved','bound_deducted','bound_settled') FOR UPDATE
+                    """, recallId,sourceWarehouseId,batchId);
             List<Long> traces = restrictTraceUnits(sourceWarehouseId, productId, batchId, recallNo, reason, recall);
             if (recall) {
                 if (product.get("highValue") instanceof Number flag && flag.intValue() == 1
@@ -169,10 +189,109 @@ public class OperationalRiskModule {
                 support.isolateSpecificBatch(sourceWarehouseId, productId, batchId, totalQty, "recall_event", recallId, reason);
             }
         }
+        if (!recall) {
+            jdbcTemplate.update("""
+                INSERT INTO freeze_event_hold(recall_id,event_id)
+                SELECT ?,event_id FROM inventory_event WHERE source_biz_type='recall_event'
+                 AND source_biz_id=? AND event_type='recall_isolate'
+                """,recallId,recallId);
+            for (var r:prior) jdbcTemplate.update("INSERT INTO freeze_event_hold VALUES (?,?)",recallId,r.get("eventId"));
+        }
         support.writeAudit("recall", recall ? "recall_return_dispatched" : "isolate_in_place", recallId, recallNo,
                 "scope=" + scope + ", batch=" + batchNo + ", quantity=" + quantity);
         return Map.of("recallNo", recallNo, "status", status, "affectedQty", quantity,
                 "primaryWarehouseName", primaryWarehouseName);
+    }
+
+    @Transactional
+    public Map<String,Object> releaseFreeze(String no, String action) {
+        // 同商品与冻结建单保持相同的锁顺序，串行判断最后一张有效冻结单。
+        jdbcTemplate.queryForList("""
+            SELECT p.product_id FROM product p JOIN recall_event r ON r.product_code=p.product_code
+            WHERE r.recall_no=? FOR UPDATE
+            """,no);
+        var docs=jdbcTemplate.queryForList("""
+            SELECT recall_id,release_requested_by,affected_qty FROM recall_event
+             WHERE recall_no=? AND business_type='isolate' AND freeze_kind='management'
+               AND status='isolated' FOR UPDATE
+            """,no);
+        if (docs.size()!=1) throw new IllegalArgumentException("仅管理冻结可申请解除，质量冻结及召回禁止绕过");
+        var doc=docs.get(0);
+        long id=((Number)doc.get("recall_id")).longValue();
+        Long user=support.operatorId();
+        if (user==null || user<=0) throw new AccessDeniedException("需要实名操作");
+        StringBuilder sql=new StringBuilder("""
+            SELECT e.warehouse_id,e.product_id,e.batch_id,-e.qty_change AS qty,e.event_id,e.source_biz_id
+              FROM freeze_event_hold h JOIN inventory_event e ON e.event_id=h.event_id
+              JOIN warehouse w ON w.warehouse_id=e.warehouse_id
+             WHERE h.recall_id=? AND e.source_biz_type='recall_event' AND e.event_type='recall_isolate'
+               AND w.deleted=0 AND w.status=1
+            """);
+        List<Object> args=new ArrayList<>();
+        args.add(id);
+        dataScope.appendScope(sql,args,"w.dept_id",null);
+        var rows=jdbcTemplate.queryForList(sql+" ORDER BY e.batch_id,e.warehouse_id FOR SHARE",args.toArray());
+        if (rows.isEmpty() || rows.stream().map(r->(BigDecimal)r.get("qty")).reduce(BigDecimal.ZERO,BigDecimal::add)
+                .compareTo((BigDecimal)doc.get("affected_qty"))!=0) throw new AccessDeniedException("须拥有全部冻结仓库权限");
+        Object applicant=doc.get("release_requested_by");
+        if ("request".equals(action) && applicant==null) {
+            jdbcTemplate.update("UPDATE recall_event SET release_requested_by=? WHERE recall_id=?",user,id);
+        } else if ("approve".equals(action) && applicant instanceof Number n && n.longValue()!=user.longValue()) {
+            for (var r:rows) {
+                if (!jdbcTemplate.queryForList("""
+                    SELECT h.recall_id FROM freeze_event_hold h JOIN recall_event a USING(recall_id)
+                    WHERE h.event_id=? AND h.recall_id<>? AND a.status='isolated' FOR UPDATE
+                    """,r.get("event_id"),id).isEmpty()) continue;
+                long warehouse=((Number)r.get("warehouse_id")).longValue();
+                long batch=((Number)r.get("batch_id")).longValue();
+                BigDecimal qty=(BigDecimal)r.get("qty");
+                if (jdbcTemplate.update("""
+                    UPDATE inventory_balance bal JOIN inventory_batch ib USING(batch_id)
+                       SET bal.isolated_qty=bal.isolated_qty-?
+                     WHERE bal.warehouse_id=? AND bal.batch_id=? AND bal.location_id IS NULL
+                       AND bal.isolated_qty>=? AND (ib.expire_date IS NULL OR ib.expire_date>=CURRENT_DATE)
+                    """,qty,warehouse,batch,qty)!=1) throw new IllegalArgumentException("隔离库存不足或已过期");
+                support.receiveAvailable(warehouse,((Number)r.get("product_id")).longValue(),batch,qty,
+                        "management_release","recall_event",id,"管理冻结审批解除");
+                jdbcTemplate.update("""
+                UPDATE management_freeze_trace s JOIN inventory_batch_trace_code t USING(trace_code_id)
+                  JOIN udi_trace_code u USING(trace_code_id)
+                   SET t.lifecycle_status=s.lifecycle,u.current_status=s.previous_status,u.risk_level=s.previous_risk,
+                       u.last_event_name='管理冻结审批解除',u.last_event_time=NOW()
+                 WHERE s.recall_id=? AND t.current_warehouse_id=? AND t.batch_id=?
+                   AND t.lifecycle_status='isolated' AND u.current_status='isolated'
+                """,r.get("source_biz_id"),warehouse,batch);
+            }
+            jdbcTemplate.update("UPDATE recall_event SET status='released',release_approved_by=?,release_time=NOW() WHERE recall_id=?",user,id);
+        } else throw new IllegalArgumentException("请先申请，由其他有权限人员审批，不可重复提交");
+        support.writeAudit("recall","release_"+action,id,no,"管理冻结解除");
+        return Map.of("recallNo",no,"action",action);
+    }
+
+    private List<Map<String,Object>> existingFreeze(Long product,String scope,String warehouse,String batch) {
+        var sql=new StringBuilder("""
+            SELECT e.event_id eventId,e.batch_id batchId,w.warehouse_id warehouseId,
+                   ib.system_batch_no systemBatchNo,ib.production_batch_no productionBatchNo,
+                   w.warehouse_name warehouseName,-e.qty_change totalQty
+              FROM inventory_event e JOIN inventory_batch ib USING(batch_id)
+              JOIN warehouse w ON w.warehouse_id=e.warehouse_id
+             WHERE e.product_id=? AND e.event_type='recall_isolate' AND w.status=1 AND w.deleted=0
+               AND (?='' OR ib.system_batch_no=? OR ib.production_batch_no=?)
+               AND EXISTS (SELECT 1 FROM freeze_event_hold h JOIN recall_event a USING(recall_id)
+                            WHERE h.event_id=e.event_id AND a.status='isolated' FOR SHARE)
+            """);
+        List<Object> args=new ArrayList<>(List.of(product,batch,batch,batch));
+        dataScope.appendScope(sql,args,"w.dept_id",null);
+        switch (scope) {
+            case "primary" -> sql.append(" AND (w.warehouse_type LIKE '%一级%' OR w.warehouse_type LIKE '%中心%')");
+            case "secondary" -> sql.append(" AND w.warehouse_type LIKE '%二级%'");
+            case "tertiary" -> sql.append(" AND w.warehouse_type LIKE '%三级%'");
+        }
+        if (!warehouse.isBlank()) {
+            sql.append(" AND w.warehouse_name=?");
+            args.add(warehouse);
+        }
+        return jdbcTemplate.queryForList(sql+" FOR SHARE",args.toArray());
     }
 
     private boolean isCenterWarehouse(Map<String, Object> row) {
@@ -255,6 +374,7 @@ public class OperationalRiskModule {
         new QuotaPackagePricingService(jdbcTemplate).lockProducts(outgoing.stream()
                 .map(row -> ((Number) row.get("productId")).longValue()).toList());
         for (var row : outgoing) {
+            InstitutionTransferService.requireInternal(jdbcTemplate,((Number)row.get("sourceId")).longValue(),destination);
             Long eventId = support.receiveAvailable(destination, ((Number) row.get("productId")).longValue(),
                     ((Number) row.get("batchId")).longValue(), (BigDecimal) row.get("quantity"),
                     "warehouse_transfer_in", "recall_event", recallId, "中心库签收召回退库：" + recallNo);

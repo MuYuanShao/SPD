@@ -75,6 +75,16 @@ public class PurchaseOrderController {
 
     // ==================== 采购需求 ====================
 
+    @GetMapping("/conversion-warehouses")
+    public ApiResponse<List<Map<String, Object>>> conversionWarehouses() {
+        return ApiResponse.ok(service.conversionWarehouses());
+    }
+
+    @PostMapping("/demand-conversions")
+    public ApiResponse<Map<String, Object>> convert(@RequestBody List<PurchaseDemandConversion> items) {
+        return ApiResponse.ok(service.convertDemands(items));
+    }
+
     @GetMapping("/demands")
     public ApiResponse<Map<String, Object>> demands(@RequestParam Map<String, String> params) {
         return ApiResponse.ok(service.listDemands(params));

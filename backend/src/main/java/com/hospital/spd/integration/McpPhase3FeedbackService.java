@@ -21,7 +21,7 @@ public class McpPhase3FeedbackService {
         JsonNode payload=request.path("payload");long id=Long.parseLong(payload.path("settlementId").asText());
         long revision=Long.parseLong(payload.path("settlementRevision").asText());
         String supplier=payload.path("supplierCode").asText(),type=payload.path("feedbackType").asText();
-        require(Set.of("received","disputed","withdrawn").contains(type),"反馈类型不合法");
+        require(Set.of("received","disputed","withdrawn","confirmed").contains(type),"反馈类型不合法");
         require(payload.path("reason").asText().length()<=1000 && payload.path("externalOperator").asText().length()<=100,"反馈内容过长");
         require(!type.equals("disputed") || !payload.path("reason").asText().isBlank(),"差异反馈必须填写原因");
         String hash=Phase3Json.hash(request);
@@ -43,6 +43,25 @@ public class McpPhase3FeedbackService {
             require(db.queryForObject("SELECT COUNT(*) FROM mcp_phase3_feedback WHERE feedback_type='withdrawn' AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.payload.withdrawsMessageId'))=?",Long.class,previous)==0,"原反馈已撤回");
         }
         db.update("INSERT INTO mcp_phase3_feedback(message_id,payload_hash,settlement_id,settlement_revision,supplier_code,feedback_type,payload) VALUES(?,?,?,?,?,?,CAST(? AS JSON))",key,hash,id,revision,supplier,type,Phase3Json.json(request));
+        if ("confirmed".equals(type)) {
+            require(!payload.path("externalOperatorId").asText().isBlank(),"确认结算须提供供应商操作人");
+            var amount = new java.math.BigDecimal(payload.path("confirmedAmount").asText());
+            var gross = db.queryForObject("SELECT total_amount FROM settlement_bill WHERE settlement_id=? FOR SHARE",java.math.BigDecimal.class,id);
+            require(amount.compareTo(gross)==0,"供应商确认金额与当前结算单不符");
+            require(db.queryForList("SELECT message_id FROM settlement_supplier_confirmation WHERE settlement_id=? AND revision=? AND active=1 FOR UPDATE",id,revision).isEmpty(),
+                    "当前结算版本已经确认");
+            db.update("""
+                    INSERT INTO settlement_supplier_confirmation(settlement_id,revision,message_id,confirmed_amount,confirmed_on)
+                    VALUES (?,?,?,?,CURRENT_DATE)
+                    ON DUPLICATE KEY UPDATE message_id=?,confirmed_amount=?,confirmed_on=CURRENT_DATE,active=1
+                    """,id,revision,key,amount,key,amount);
+        } else if ("disputed".equals(type) || "withdrawn".equals(type)) {
+            String previous = payload.path("withdrawsMessageId").asText();
+            db.update("""
+                    UPDATE settlement_supplier_confirmation SET active=0
+                     WHERE settlement_id=? AND (message_id=? OR (?='disputed' AND revision=?))
+                    """,id,previous,type,revision);
+        }
         audit.record("mcp_settlement_feedback","receive",id,key,"供应商协同反馈："+type);
         return Map.of("state","processed","messageId",key);
     }

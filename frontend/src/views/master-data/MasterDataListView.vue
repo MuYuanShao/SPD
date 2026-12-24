@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PeerStockDialog from '../../components/master-data/PeerStockDialog.vue'
 import { catalogAdditionalColumns, displayCatalogAdditionalField } from "../../config/catalogAdditionalFields"
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -57,6 +58,7 @@ import SpdConfirmDialog from '../../components/common/ConfirmDialog.vue'
 import SpdStatusChip, { type SpdStatusChipTone } from '../../components/common/SpdStatusChip.vue'
 import SupplierDialog from '../../components/master-data/SupplierDialog.vue'
 import CampusSupplyDialog from '../../components/master-data/CampusSupplyDialog.vue'
+import InstitutionTransferDialog from '../../components/master-data/InstitutionTransferDialog.vue'
 import WarehouseDialog from '../../components/master-data/WarehouseDialog.vue'
 import WarehouseLocationDialog from '../../components/master-data/WarehouseLocationDialog.vue'
 import '../../styles/master-data/supplier-management.css'
@@ -2953,6 +2955,8 @@ ref="catalogColSettingsPopRef"
           <template #icon><Trash2 :size="16" /></template>
         </SpdButton>
           <CampusSupplyDialog v-if="authStore.hasPermission('warehouse-location-management:authorize')" />
+          <PeerStockDialog v-if="authStore.hasPermission('warehouse-location-management:write')" />
+          <InstitutionTransferDialog v-if="authStore.hasPermission('warehouse-location-management:write')" />
           <details class="batch-edit-menu">
             <summary class="md-btn md-btn-success" aria-label="打开库房导入菜单">
               <Upload :size="16" />

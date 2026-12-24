@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import JobWatchDialog from '../system/JobWatchDialog.vue'
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Eye, Plus, CheckCircle2, Save } from '@lucide/vue'
@@ -40,7 +41,7 @@ import MdPagination from '../../components/master-data/MdPagination.vue'
 import {
   Columns3
 } from '@lucide/vue'
-import { formatRemarkText, formatStatusText } from '../../utils/chineseDisplay'
+import { batchOwnershipLabel, formatRemarkText, formatStatusText, settlementPointLabel } from '../../utils/chineseDisplay'
 import { useFillHeightTable } from '../../composables/useFillHeightTable'
 
 const notify = useNotify()
@@ -77,6 +78,7 @@ const stocktakingSheetOpen = ref(false)
 const stocktakingSheetForm = reactive({
   warehouseId: 0,
   deptId: undefined as number | undefined,
+  blind: false,
   includeZeroStock: false,
   scopes: [] as string[]
 })
@@ -114,6 +116,7 @@ const stocktakingPreviewLoading = ref(false)
 /** 盘点明细差异数量 = 实盘数量 - 账面数量 */
 function stocktakingRowDiff(row: StocktakingSheetItem) {
   if (row.actualQty == null || String(row.actualQty) === '') return null
+  if (row.blind || row.systemQty == null) return null
   return Number(row.actualQty) - Number(row.systemQty)
 }
 
@@ -139,6 +142,7 @@ async function loadStocktakingPreview() {
     const result = await previewStocktakingSheet({
       warehouseId: stocktakingSheetForm.warehouseId,
       deptId: stocktakingSheetForm.deptId || undefined,
+      blind: stocktakingSheetForm.blind,
       includeZeroStock: stocktakingSheetForm.includeZeroStock,
       scopes: stocktakingSheetForm.scopes
     })
@@ -164,6 +168,7 @@ async function openStocktakingSheet() {
     return
   }
   stocktakingSheetForm.warehouseId = stocktakingOptions.value.warehouses[0]?.warehouseId || 0
+  stocktakingSheetForm.blind = false
   stocktakingSheetForm.includeZeroStock = false
   stocktakingSheetForm.scopes = []
   changeStocktakingWarehouse()
@@ -188,6 +193,7 @@ async function submitStocktakingSheet() {
     const payload = {
       warehouseId: stocktakingSheetForm.warehouseId,
       deptId: stocktakingSheetForm.deptId || undefined,
+      blind: stocktakingSheetForm.blind,
       includeZeroStock: stocktakingSheetForm.includeZeroStock,
       scopes: [...stocktakingSheetForm.scopes].sort()
     }
@@ -355,6 +361,7 @@ async function enqueueScan() {
 
 const sheetLabel = (status: unknown) => status === 'draft' ? '草稿' : status === 'pending' ? '待复核' : status === 'approved' ? '已完成' : formatStatusText(String(status))
 const differenceSummary = computed(() => {
+  if (sheet.value?.blind) return '盲盘 · 不显示账面数量及差异'
   const profit = new Map<string, number>()
   const loss = new Map<string, number>()
   const summarize = (label: string, totals: Map<string, number>, rows: number) =>
@@ -385,11 +392,11 @@ async function processSheet(action: 'items' | 'submit' | 'approve' | 'reject') {
   const no = stocktakingDetailNo.value
   const round = sheet.value.reviewRound!
   const items = stocktakingDetailRows.value.map(row => ({
-    itemId: row.itemId, actualQty: stocktakingRowDiff(row) == null ? null : Number(row.actualQty)
+    itemId: row.itemId, actualQty: row.actualQty == null || String(row.actualQty) === '' ? null : Number(row.actualQty)
   }))
   if (items.some(i => i.actualQty != null && (!Number.isSafeInteger(i.actualQty) || i.actualQty < 0)))
     return notify.warning('盘点数量必须为非负整数')
-  if (action === 'submit' && stocktakingDetailRows.value.some(row => requiresScan(row) && stocktakingRowDiff(row) !== 0))
+  if (action === 'submit' && stocktakingDetailRows.value.some(row => !row.blind && requiresScan(row) && stocktakingRowDiff(row) !== 0))
     return notify.warning('扫码数量与账面不一致，请核对全部实例后再提交')
   if (action === 'submit' && items.some(i => i.actualQty == null))
     return notify.warning('请完成全部明细，扫码项请逐件或逐包扫码，手录项为零请填 0')
@@ -810,6 +817,8 @@ const INVLOOSESTOCK_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'unit', label: '单位', width: 80, visible: true, weight: 2, minWidth: 56, maxWidth: 110 },
   { key: 'unitPrice', label: '单价', width: 110, visible: true, weight: 2, minWidth: 90, maxWidth: 160 },
   { key: 'systemBatch', label: '系统批次', width: 140, visible: true, weight: 3, minWidth: 110, maxWidth: 220 },
+  { key: 'ownershipType', label: '批次货权来源', width: 132, visible: true, weight: 2, minWidth: 116, maxWidth: 180 },
+  { key: 'settlementMode', label: '结算节点', width: 132, visible: true, weight: 2, minWidth: 116, maxWidth: 180 },
   { key: 'productionBatch', label: '生产批号', width: 140, visible: true, weight: 3, minWidth: 110, maxWidth: 220 },
   { key: 'expireDate', label: '有效期', width: 130, visible: true, weight: 2, minWidth: 110, maxWidth: 190 },
   { key: 'availableQty', label: '可用数量', width: 110, visible: true, weight: 2, minWidth: 90, maxWidth: 160, fill: true }
@@ -852,6 +861,8 @@ const INVCODESTOCK_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'registrationNo', label: '注册证号', width: 170, visible: true, weight: 4, minWidth: 130, maxWidth: 260 },
   { key: 'batchNo', label: '批号', width: 130, visible: true, weight: 3, minWidth: 100, maxWidth: 210 },
   { key: 'systemBatch', label: '批次', width: 140, visible: true, weight: 3, minWidth: 110, maxWidth: 220 },
+  { key: 'ownershipType', label: '批次货权来源', width: 132, visible: true, weight: 2, minWidth: 116, maxWidth: 180 },
+  { key: 'settlementMode', label: '结算节点', width: 132, visible: true, weight: 2, minWidth: 116, maxWidth: 180 },
   { key: 'unitPrice', label: '单价', width: 110, visible: true, weight: 2, minWidth: 90, maxWidth: 160 },
   { key: 'unit', label: '单位', width: 80, visible: true, weight: 2, minWidth: 56, maxWidth: 110 },
   { key: 'quantity', label: '数量', width: 100, visible: true, weight: 2, minWidth: 80, maxWidth: 140 },
@@ -1707,6 +1718,12 @@ ref="invCodeStockColSettingsPopRef"
                   <span class="ulc-wrap-text">{{ row.productionBatchNo }}<small v-if="Number(row.initialStock) === 1"> · 期初</small></span>
                 </template>
               </el-table-column>
+              <el-table-column v-if="isInvCodeStockColVisible('ownershipType')" column-key="ownershipType" label="批次货权来源" v-bind="invCodeStockColBinding('ownershipType')">
+                <template #default="{ row }">{{ batchOwnershipLabel(row.ownershipType) }}</template>
+              </el-table-column>
+              <el-table-column v-if="isInvCodeStockColVisible('settlementMode')" column-key="settlementMode" label="结算节点" v-bind="invCodeStockColBinding('settlementMode')">
+                <template #default="{ row }">{{ settlementPointLabel(row.settlementMode) }}</template>
+              </el-table-column>
               <el-table-column
                 column-key="unitPrice"
                 v-if="isInvCodeStockColVisible('unitPrice')"
@@ -1975,6 +1992,12 @@ ref="invLooseStockColSettingsPopRef"
                   <span class="ulc-wrap-text">{{ row.systemBatchNo }}<small v-if="Number(row.initialStock) === 1"> · 期初</small></span>
                 </template>
               </el-table-column>
+              <el-table-column v-if="isInvLooseStockColVisible('ownershipType')" column-key="ownershipType" label="批次货权来源" v-bind="invLooseStockColBinding('ownershipType')">
+                <template #default="{ row }">{{ batchOwnershipLabel(row.ownershipType) }}</template>
+              </el-table-column>
+              <el-table-column v-if="isInvLooseStockColVisible('settlementMode')" column-key="settlementMode" label="结算节点" v-bind="invLooseStockColBinding('settlementMode')">
+                <template #default="{ row }">{{ settlementPointLabel(row.settlementMode) }}</template>
+              </el-table-column>
               <el-table-column
                 column-key="productionBatch"
                 v-if="isInvLooseStockColVisible('productionBatch')"
@@ -2037,6 +2060,7 @@ ref="invLooseStockColSettingsPopRef"
     <section v-if="mode === 'stocktaking'" class="hospital-catalog-panel stocktaking-workspace stocktaking-workspace-flat">
       <MdDataTableCard>
         <template #toolbar>
+          <JobWatchDialog loss />
           <SpdButton label="新增盘点表" tone="primary" class="stocktaking-create-btn" @click="openStocktakingSheet">
             <template #icon><Plus :size="16" /></template>
           </SpdButton>
@@ -2123,7 +2147,7 @@ ref="invStocktakingColSettingsPopRef"
                 <span class="ulc-th-text">类型</span>
               </template>
               <template #default="{ row }">
-                <SpdStatusChip tone="neutral" size="sm" :label="row.stocktakingType || '—'" />
+                <SpdStatusChip tone="neutral" size="sm" :label="row.blind ? '盲盘' : row.stocktakingType || '—'" />
               </template>
             </el-table-column>
             <el-table-column
@@ -2437,6 +2461,10 @@ ref="invPriceAdjustColSettingsPopRef"
           <div class="stocktaking-scope-picker">
             <div class="stocktaking-scope-head">
               <strong>选择商品范围（可多选）</strong>
+              <div role="radiogroup" aria-label="盘点方式">
+                <label><input v-model="stocktakingSheetForm.blind" type="radio" name="countMode" :value="false" @change="loadStocktakingPreview" />明盘</label>
+                <label><input v-model="stocktakingSheetForm.blind" type="radio" name="countMode" :value="true" @change="loadStocktakingPreview" />盲盘</label>
+              </div>
               <el-checkbox v-model="stocktakingSheetForm.includeZeroStock" @change="loadStocktakingPreview">
                 包含零库存耗材
               </el-checkbox>
@@ -2463,7 +2491,7 @@ ref="invPriceAdjustColSettingsPopRef"
             <table class="master-table stocktaking-detail-table">
               <thead>
                 <tr>
-                  <th>商品编码</th><th>商品名称</th><th>规格型号</th><th>厂家</th><th>单位</th><th>当前库存</th><th>其中期初</th>
+                  <th>商品编码</th><th>商品名称</th><th>规格型号</th><th>厂家</th><th>单位</th><th v-if="!stocktakingSheetForm.blind">当前库存</th><th v-if="!stocktakingSheetForm.blind">其中期初</th>
                 </tr>
               </thead>
               <tbody>
@@ -2475,8 +2503,8 @@ ref="invPriceAdjustColSettingsPopRef"
                 </tr>
                 <tr v-for="row in stocktakingPreviewRows" v-else :key="row.productCode">
                   <td class="stocktaking-code-cell">{{ row.productCode }}</td><td>{{ row.productName }}</td><td>{{ row.specModel || '-' }}</td>
-                  <td>{{ row.manufacturerName || '-' }}</td><td>{{ row.unit || '-' }}</td><td class="stocktaking-qty-cell">{{ row.systemQty }}</td>
-                  <td class="stocktaking-qty-cell">{{ row.initialQty ?? '—' }}</td>
+                  <td>{{ row.manufacturerName || '-' }}</td><td>{{ row.unit || '-' }}</td><td v-if="!stocktakingSheetForm.blind" class="stocktaking-qty-cell">{{ row.systemQty }}</td>
+                  <td v-if="!stocktakingSheetForm.blind" class="stocktaking-qty-cell">{{ row.initialQty ?? '—' }}</td>
                 </tr>
               </tbody>
             </table>
@@ -2523,7 +2551,7 @@ ref="invPriceAdjustColSettingsPopRef"
           <div v-if="sheetStatus === 'draft' || sheetStatus === 'pending'" class="scan-line">
             <span>待处理 {{ scanQueue.length + Number(scanning) }} 条</span>
             <button type="button" :disabled="detailBusy" @click="reconcileScans()">联网核对记录</button>
-            <button type="button" :disabled="detailBusy" @click="showMissing">未扫描实例</button>
+            <button v-if="!sheet?.blind" type="button" :disabled="detailBusy" @click="showMissing">未扫描实例</button>
             <a href="/features/high-value-consumables" target="_blank" rel="noopener">核对收费耗材</a>
           </div>
           <div v-if="missing" class="scan-log">
@@ -2558,10 +2586,10 @@ ref="invPriceAdjustColSettingsPopRef"
                 <th>规格型号</th>
                 <th>厂家</th>
                 <th>单位</th>
-                <th>库存数量</th>
-                <th>其中期初</th>
+                <th v-if="!sheet?.blind">库存数量</th>
+                <th v-if="!sheet?.blind">其中期初</th>
                 <th>盘点数量</th>
-                <th>差异数量</th>
+                <th v-if="!sheet?.blind">差异数量</th>
               </tr>
             </thead>
             <tbody>
@@ -2575,8 +2603,8 @@ ref="invPriceAdjustColSettingsPopRef"
                 <td>{{ row.specModel || '-' }}</td>
                 <td>{{ row.manufacturerName || '-' }}</td>
                 <td>{{ row.unit || '-' }}</td>
-                <td class="number-cell">{{ row.systemQty }}</td>
-                <td class="number-cell">{{ row.initialQty ?? '—' }}</td>
+                <td v-if="!row.blind" class="number-cell">{{ row.systemQty }}</td>
+                <td v-if="!row.blind" class="number-cell">{{ row.initialQty ?? '—' }}</td>
                 <td>
                   <span v-if="requiresScan(row)">
                     {{ row.scanMode === 'quota' ? '定数包' : '高值' }} · {{ row.actualQty ?? '待扫码' }}
@@ -2591,7 +2619,7 @@ ref="invPriceAdjustColSettingsPopRef"
                     placeholder="待盘点"
                   />
                 </td>
-                <td class="number-cell" :class="{ profit: stocktakingRowDiff(row) !== null && Number(stocktakingRowDiff(row)) > 0, loss: stocktakingRowDiff(row) !== null && Number(stocktakingRowDiff(row)) < 0 }">
+                <td v-if="!row.blind" class="number-cell" :class="{ profit: stocktakingRowDiff(row) !== null && Number(stocktakingRowDiff(row)) > 0, loss: stocktakingRowDiff(row) !== null && Number(stocktakingRowDiff(row)) < 0 }">
                   {{ stocktakingRowDiff(row) == null ? '-' : stocktakingRowDiff(row) }}
                 </td>
               </tr>

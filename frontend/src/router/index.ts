@@ -264,6 +264,12 @@ export const router = createRouter({
       meta: { requiresAuth: true }
     },
     {
+      path: featureRouteTarget('supplier-performance'),
+      name: 'supplier-performance',
+      component: () => import('../views/operations/SupplierPerformanceView.vue'),
+      meta: { requiresAuth: true }
+    },
+    {
       path: featureRouteTarget('supplier-delivery-ledger-report'),
       name: 'supplier-delivery-ledger-report',
       component: RegulatoryReportView,

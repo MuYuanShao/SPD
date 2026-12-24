@@ -45,6 +45,7 @@ import {
   type UserPayload
 } from '../../api/foundation'
 import { useAuthStore } from '../../stores/auth'
+import EmergencyGrantDialog from '../../components/system/EmergencyGrantDialog.vue'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
 import { useActionColumnFix } from '../../composables/useActionColumnFix'
 import { useColSettingsPopover } from '../../composables/useColSettingsPopover'
@@ -548,6 +549,7 @@ const roleListColSettingsPop = useColSettingsPopover({
       <!-- 用户列表 -->
       <MdDataTableCard v-if="pageMode === 'user'" class="master-table-card">
         <template #toolbar>
+          <EmergencyGrantDialog v-if="canAssignRoles" />
           <SpdButton label="新增用户" tone="primary" v-if="authStore.hasPermission('user:create')" @click="openUserCreate">
             <template #icon><Plus :size="16" /></template>
           </SpdButton>

@@ -1,0 +1,17 @@
+package com.hospital.spd.supplychain;
+import com.hospital.spd.common.ApiResponse;
+import com.hospital.spd.supplychain.service.ChargeCostService;
+import org.springframework.web.bind.annotation.*;
+import java.util.*;
+
+@RestController
+@RequestMapping("/system-config/charge-cost")
+public class ChargeCostController {
+    private final ChargeCostService service;
+    public ChargeCostController(ChargeCostService service){this.service=service;}
+    @GetMapping public ApiResponse<List<Map<String,Object>>> list(){return ApiResponse.ok(service.rules());}
+    @PostMapping public ApiResponse<Boolean> save(@RequestBody ChargeCostService.Rule rule){
+        service.save(rule);
+        return ApiResponse.ok(true);
+    }
+}

@@ -21,6 +21,14 @@ export class SigningFlow extends OnlineOperationFlow<DeliveryDetail, Operation> 
           deptId: detail.task.deptId, warehouseId: detail.task.warehouseId, packageIds: [], traceCodeIds: [], looseConfirmed: false } })
     })
   }
+  async setHandoff(boxCode: string, signature: string) {
+    await this.edit(({ operation }) => {
+      if (boxCode.trim()) operation.boxCode = boxCode.trim()
+      else delete operation.boxCode
+      if (signature.trim()) operation.signature = signature.trim()
+      else delete operation.signature
+    })
+  }
   async confirmLoose(confirmed: boolean) {
     return this.edit(record => {
       if (record.detail.task.deliveryType !== 'loose') throw new Error('只有散货需要实收确认')

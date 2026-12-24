@@ -28,6 +28,14 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 @DisplayName("InventoryService 单元测试")
 class InventoryServiceTest {
+    @org.junit.jupiter.api.Test
+    void blindResponseOnlyShowsCountedQuantities() {
+        var visible = InventoryService.blindRow(Map.of("systemQty", 17, "initialQty", 12, "diffQty", -4,
+                "priorActualQty", 18, "actualQty", 13, "productCode", "A", "futureBalance", 31));
+        assertThat(visible).containsOnlyKeys("actualQty", "productCode", "blind")
+                .containsEntry("actualQty", 13).containsEntry("blind", true);
+        assertThat(new StocktakingSheetRequest(10L, null, List.of("highValue"), true).blind()).isFalse();
+    }
 
     @Mock
     private JdbcTemplate jdbcTemplate;

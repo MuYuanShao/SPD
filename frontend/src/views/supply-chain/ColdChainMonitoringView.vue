@@ -6,6 +6,7 @@ import {
   Eye
 } from '@lucide/vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
+import ReagentDialog from './ReagentDialog.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
 import BaseModal from '../../components/common/BaseModal.vue'
 import type { SpdStatusChipTone } from '../../components/common/SpdStatusChip.vue'
@@ -364,6 +365,7 @@ const coldChainColSettingsPop = useColSettingsPopover({
 
             <MdDataTableCard>
         <template #toolbar>
+        <ReagentDialog v-if="auth.supports('reagents')" />
         <SpdButton v-if="auth.hasPermission('cold-chain-monitoring:write')" label="登记异常" tone="primary" class="cold-register-btn" @click="openExceptionDialog">
           <template #icon><Thermometer :size="16" /></template>
         </SpdButton>

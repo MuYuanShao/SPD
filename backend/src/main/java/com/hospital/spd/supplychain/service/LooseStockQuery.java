@@ -19,6 +19,7 @@ final class LooseStockQuery {
                        p.spec_model AS specModel, COALESCE(m.manufacturer_name, '-') AS manufacturerName,
                        w.warehouse_name AS warehouseName, p.unit,
                        ib.system_batch_no AS systemBatchNo, ib.initial_stock AS initialStock,
+                       ib.ownership_type AS ownershipType, ib.settlement_mode AS settlementMode,
                        ib.production_batch_no AS productionBatchNo,
                        DATE_FORMAT(ib.expire_date, '%Y-%m-%d') AS expireDate,
                        ib.batch_unit_price AS unitPrice,
@@ -41,7 +42,7 @@ final class LooseStockQuery {
                  WHERE bal.location_id IS NULL AND bal.available_qty > 0
                    AND (w.warehouse_type LIKE '%一级%' OR w.warehouse_type LIKE '%中心%')
                 """ + " AND " + AVAILABLE_QTY + " > 0";
-    private static final String ORDER_BY = " ORDER BY ib.expire_date IS NULL, ib.expire_date, ib.batch_id, bal.balance_id";
+    private static final String ORDER_BY = " ORDER BY " + InventoryIssueOrder.SQL;
 
     static PageResponse<Map<String, Object>> fetch(JdbcTemplate jdbc, PageRequest page,
             StringBuilder filters, List<Object> args) {

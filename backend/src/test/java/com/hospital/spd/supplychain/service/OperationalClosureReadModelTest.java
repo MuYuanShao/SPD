@@ -34,6 +34,13 @@ class OperationalClosureReadModelTest {
 
     private OperationalClosureReadModel readModel;
 
+    @Test
+    void refundTestDisabledByDefault() {
+        assertThatThrownBy(() -> readModel.scopedTestCharge("TEST"))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        org.mockito.Mockito.verifyNoInteractions(jdbcTemplate);
+    }
+
     @BeforeEach
     void setUp() {
         readModel = new OperationalClosureReadModel(jdbcTemplate);

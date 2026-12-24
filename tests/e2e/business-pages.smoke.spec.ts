@@ -1825,6 +1825,7 @@ test('拣配记录可签收并在弹窗逐条显示完整定数包码', async ({
     partialPickingCompletedAt: '2026-11-18 10:00:00', pickingCompletedAt: '2026-11-18 11:00:00'
   }
   let signed = false
+  await page.route('**/api/operational-closure/deliveries/PS-DETAIL-002/handoff', route => route.fulfill({ json: { code: 0, data: { mode: 'single' } } }))
   await page.route('**/api/operational-closure/deliveries/PS-DETAIL-002/sign', route => {
     expect(route.request().method()).toBe('PUT')
     signed = true
@@ -1846,6 +1847,14 @@ test('拣配记录可签收并在弹窗逐条显示完整定数包码', async ({
   }
   const withoutCodes = page.getByRole('row').filter({ hasText: 'PS-DETAIL-002' })
   await expect(withoutCodes).toBeVisible()
+  const cancelPick = withoutCodes.getByRole('button', { name: '取消拣货', exact: true })
+  if (await cancelPick.count()) {
+    await cancelPick.click()
+    const modal = page.getByRole('dialog', { name: '取消整单拣货' })
+    await expect(modal.getByRole('button', { name: '确认取消拣货' })).toBeDisabled()
+    await modal.getByRole('button', { name: '返回' }).click()
+    await expect(modal).toBeHidden()
+  }
   await expect(withoutCodes.getByRole('button', { name: /查看详情/ })).toHaveCount(0)
   await withoutCodes.getByRole('button', { name: '确认签收', exact: true }).click()
   const sign = page.getByRole('dialog', { name: '确认签收' })
@@ -2116,7 +2125,8 @@ test('结算对账支持组合查询和服务端科室排序', async ({ page }) 
   await query.getByRole('button', { name: '查询', exact: true }).click()
   await expect(page.getByText('JS-MATCH-1', { exact: true })).toBeVisible()
   const ownerHeader = listHeaders(page).filter({ hasText: /^结算归属$/ })
-  await expect(page.locator('.settlement-sortable-table .el-table__header .caret-wrapper')).toHaveCount(19)
+  await expect(listHeaders(page).filter({ hasText: '结算归属院区' }).locator('.caret-wrapper')).toHaveCount(1)
+  await expect(page.locator('.settlement-sortable-table .el-table__header .caret-wrapper')).toHaveCount(20)
   const request = page.waitForRequest(r => r.url().includes('/lists/settlement?') && r.url().includes('sortBy=settlementOwner'))
   await ownerHeader.locator('.caret-wrapper').press('Enter')
   expect(Object.fromEntries(new URL((await request).url()).searchParams)).toMatchObject({

@@ -225,7 +225,7 @@ export async function generateRequisitionsFromAnalysis(payload: {
   requisitionType?: string
   items: Array<{ analysisItemId: number; quantity: number; selected: boolean }>
 }) {
-  return postData<{ createdCount: number; requisitionNos: string[]; status: string }>(
+  return postData<{ createdCount: number; requisitionNos: string[]; status: string; warnings?: string[] }>(
     '/operational-closure/requisitions/from-smart-analysis', payload
   )
 }
@@ -303,7 +303,7 @@ export async function fetchRecallBatches(productCode: string, warehouseName: str
 }
 
 export async function fetchRecallInventory(params: Record<string, string>) {
-  return getData<{ rows: Array<Record<string, unknown>> }>('/operational-closure/recalls/inventory', { params })
+  return getData<{ rows: Array<Record<string, unknown>>; frozen?: Array<Record<string, unknown>> }>('/operational-closure/recalls/inventory', { params })
 }
 
 /**
@@ -350,6 +350,10 @@ export async function createColdChainException(payload: Record<string, unknown>)
  * @param payload - 召回信息
  * @returns 创建结果
  */
+export function releaseFreeze(no: string, action: string) {
+  return putData('/operational-closure/recalls/' + encodeURIComponent(no) + '/release/' + action, {})
+}
+
 export async function createRecall(payload: Record<string, unknown>) {
   return postData<Record<string, unknown>>('/operational-closure/recalls', payload)
 }

@@ -239,7 +239,8 @@ public class OperationalClosureReadModel {
                                  JOIN settlement_bill_item sbi ON sbi.source_biz_type = 'department_consumption_item'
                                    AND sbi.source_biz_id = original.item_id
                                  JOIN settlement_bill sb ON sb.settlement_id = sbi.settlement_id
-                                 LEFT JOIN supplier_invoice si ON si.settlement_id = sb.settlement_id
+                                 LEFT JOIN invoice_settlement_allocation allocation ON allocation.settlement_id = sb.settlement_id
+                                 LEFT JOIN supplier_invoice si ON si.settlement_id = sb.settlement_id OR si.invoice_id=allocation.invoice_id
                                  LEFT JOIN business_approval_run approval
                                    ON approval.document_key = CONCAT('settlement-reconciliation:settlement-confirm:', sb.settlement_no)
                                 WHERE original.consumption_id = dc.consumption_id
@@ -365,7 +366,7 @@ public class OperationalClosureReadModel {
                          GROUP BY rt.requisition_item_id
                         UNION ALL
                         SELECT requisition_item_id, SUM(quantity) AS pickedQty
-                          FROM spd_delivery_order WHERE delivery_type = 'loose'
+                          FROM spd_delivery_order WHERE delivery_type = 'loose' AND status<>'released'
                          GROUP BY requisition_item_id
                       ) sources GROUP BY requisition_item_id
                   ) picked ON picked.requisition_item_id = dri.item_id
@@ -621,7 +622,7 @@ public class OperationalClosureReadModel {
         args.add(pageReq.size());
         args.add(pageReq.offset());
         var rows = jdbcTemplate.queryForList("""
-                SELECT r.recall_no AS bizNo, r.business_type AS businessType, r.product_code AS productCode,
+                SELECT r.recall_no AS bizNo, r.business_type AS businessType, r.freeze_kind AS freezeKind, r.release_requested_by AS releaseApplicant, r.product_code AS productCode,
                        r.product_name AS productName, r.warehouse_name AS warehouseName,
                        r.affected_qty AS quantity, r.status, r.reason,
                        DATE_FORMAT(r.received_time, '%Y-%m-%d %H:%i:%s') AS receivedTime,
@@ -635,6 +636,7 @@ public class OperationalClosureReadModel {
     private Map<String, Object> deliveryRecords(Map<String, String> params, PageRequest pageReq) {
         StringBuilder where = new StringBuilder(" WHERE 1 = 1");
         List<Object> args = new ArrayList<>();
+        requisitionAccess.appendScope(where,args,"dr.dept_id","dr.applicant_id");
         appendLike(where, args, "d.delivery_no", params.get("deliveryNo"));
         appendLike(where, args, "d.requisition_no", params.get("requisitionNo"));
         appendLike(where, args, "d.dept_name", params.get("deptName"));
@@ -674,6 +676,8 @@ public class OperationalClosureReadModel {
                        COALESCE(requisition_option.option_label, d.requisition_type, dr.requisition_type) AS requisitionTypeLabel,
                        d.warehouse_name AS warehouseName, d.product_code AS productCode, d.product_name AS productName,
                        d.quantity, d.status, d.delivery_type AS deliveryType,
+                       d.handoff_by handoffBy,d.handoff_route handoffRoute,IF(d.status='picked',NULL,d.handoff_box) handoffBox,d.actual_signer actualSigner,
+                       d.refusal_action refusalAction,d.refusal_reason refusalReason,d.verified_at verifiedAt,
                        (EXISTS(SELECT 1 FROM spd_delivery_reservation r WHERE r.delivery_id=d.delivery_id AND r.status='return_pending')
                         OR EXISTS(SELECT 1 FROM spd_delivery_package_binding b JOIN quota_package_label q ON q.label_id=b.label_id
                            WHERE b.delivery_id=d.delivery_id AND b.returned=1 AND b.recalled=0 AND q.status='return_pending'
@@ -752,7 +756,7 @@ public class OperationalClosureReadModel {
             throw new IllegalArgumentException("不支持的结算货型");
         }
         String sql = """
-                SELECT sbi.item_id AS settlementItemId,
+                SELECT sbi.item_id AS settlementItemId, sbi.settlement_campus AS settlementCampus, sbi.attribution_basis AS attributionBasis,
                        sb.settlement_id AS settlementId,
                        sb.supplier_id AS settlementSupplierId,
                        sb.settlement_no AS settlementNo,
@@ -908,6 +912,26 @@ public class OperationalClosureReadModel {
         return PageResponse.of(rows, total, pageReq, summary);
     }
 
+    @org.springframework.beans.factory.annotation.Value("${SPD_REFUND_TEST_ENABLED:false}")
+    private boolean refundTestEnabled;
+
+    String scopedTestCharge(String no) {
+        if (!refundTestEnabled) throw new org.springframework.security.access.AccessDeniedException("退费测试未启用");
+        if (no == null || no.isBlank()) throw new IllegalArgumentException("请选择计费单");
+        StringBuilder where = new StringBuilder("""
+                SELECT hvc.external_charge_no FROM high_value_charge hvc
+                 WHERE hvc.charge_no=? AND hvc.source_system='HIS' AND hvc.quantity=1
+                   AND hvc.trace_code_id IS NOT NULL AND hvc.external_charge_no IS NOT NULL
+                   AND hvc.status IN ('charged','refunded')
+                """);
+        List<Object> args = new ArrayList<>();
+        args.add(no);
+        dataScope.appendDepartmentNameScope(where,args,"hvc.dept_name");
+        var charges = jdbcTemplate.queryForList(where.toString(),String.class,args.toArray());
+        if (charges.size()!=1) throw new IllegalArgumentException("未找到当前权限范围内可测试的HIS计费单");
+        return charges.get(0);
+    }
+
     private Map<String, Object> highValueChargeDetails(Map<String, String> params, PageRequest pageReq) {
         StringBuilder where = new StringBuilder("""
                  WHERE p.deleted = 0
@@ -947,7 +971,9 @@ public class OperationalClosureReadModel {
                        COALESCE(hvc.external_charge_no, '-') AS externalChargeNo,
                        COALESCE(hvc.source_system, '-') AS sourceSystem,
                        COALESCE(hvc.operation_no, '-') AS operationNo,
-                       hvc.dept_name AS deptName,
+                       hvc.dept_name AS deptName, hvc.patient_dept AS patientDept, hvc.ordering_dept AS orderingDept,
+                       hvc.executing_dept AS executingDept, hvc.actual_dept AS actualDept, hvc.cost_dept AS costDept,
+                       (SELECT w.warehouse_name FROM warehouse w WHERE w.warehouse_id=hvc.deduction_warehouse_id) AS deductionWarehouse,
                        hvc.patient_no AS patientNo,
                        COALESCE(utc.patient_name_masked, '-') AS patientName,
                        p.product_code AS productCode,
@@ -965,6 +991,8 @@ public class OperationalClosureReadModel {
                        CASE WHEN hvc.quantity = 0 THEN 0 ELSE ROUND(hvc.amount / hvc.quantity, 4) END AS unitPrice,
                        hvc.amount AS chargeAmount,
                        hvc.status,
+                       (hvc.trace_code_id IS NOT NULL AND hvc.quantity=1 AND hvc.source_system='HIS'
+                        AND hvc.status='charged' AND NULLIF(TRIM(hvc.external_charge_no),'') IS NOT NULL) AS testCandidate,
                        DATE_FORMAT(COALESCE(hvc.charge_time, hvc.create_time), '%Y-%m-%d %H:%i') AS chargeTime,
                        DATE_FORMAT(hvc.create_time, '%Y-%m-%d %H:%i') AS createTime
                   FROM high_value_charge hvc
@@ -975,6 +1003,13 @@ public class OperationalClosureReadModel {
                 """ + where + " ORDER BY COALESCE(hvc.charge_time, hvc.create_time) DESC LIMIT ? OFFSET ?",
                 queryArgs.toArray());
 
+        rows = rows.stream().map(row -> {
+            Map<String,Object> result = new java.util.LinkedHashMap<>(row);
+            Object candidate = result.remove("testCandidate");
+            result.put("refundTestEnabled",refundTestEnabled && (Boolean.TRUE.equals(candidate)
+                    || candidate instanceof Number flag && flag.intValue()==1));
+            return result;
+        }).toList();
         List<Map<String, Object>> summaryRows = jdbcTemplate.queryForList("""
                 SELECT COALESCE(SUM(hvc.quantity), 0) AS totalQuantity,
                        COALESCE(SUM(hvc.amount), 0) AS totalAmount

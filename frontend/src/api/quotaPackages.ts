@@ -203,9 +203,9 @@ export async function saveQuotaSafety(payload: {
 /**
  * 按验收单号查询可分配的散货库存
  */
-export async function fetchReceivingLooseStock(receivingNo: string) {
+export async function fetchReceivingLooseStock(receivingNo: string, taskNo: string) {
   return getData<Array<Record<string, unknown>>>('/quota-packages/receiving-loose-stock', {
-    params: { receivingNo }
+    params: { receivingNo, taskNo }
   })
 }
 
@@ -370,7 +370,8 @@ export async function fetchPackageLabels(params: Record<string, string>) {
 export async function unpackPackageLabel(labelNo: string, reason: string) {
   return putData<{ labelNo: string; status: string; restoredLooseQty: number }>(
     `/quota-packages/labels/${labelNo}/unpack`,
-    { reason }
+    { reason },
+    { freeTextFields: ['reason'] }
   )
 }
 

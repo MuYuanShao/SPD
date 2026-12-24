@@ -89,8 +89,12 @@ public final class OperationalCommandRequests {
 
     public record RecallRequest(String scope, String warehouseName, @NotBlank String productCode,
                                 @NotBlank String batchNo, @NotBlank String reason,
-                                @Pattern(regexp = "recall|isolate") String businessType) implements CompatibleRequest {
-        public Map<String, Object> toCompatibilityMap() { return map("scope", scope, "warehouseName", warehouseName, "productCode", productCode, "batchNo", batchNo, "reason", reason, "businessType", businessType == null ? "recall" : businessType); }
+                                @Pattern(regexp = "recall|isolate") String businessType,
+                                @Pattern(regexp="quality|management") String freezeKind) implements CompatibleRequest {
+        public RecallRequest(String scope,String warehouseName,String productCode,String batchNo,String reason,String businessType) {
+            this(scope,warehouseName,productCode,batchNo,reason,businessType,"quality");
+        }
+        public Map<String, Object> toCompatibilityMap() { return map("scope", scope, "warehouseName", warehouseName, "productCode", productCode, "batchNo", batchNo, "reason", reason, "freezeKind", freezeKind == null ? "quality" : freezeKind, "businessType", businessType == null ? "recall" : businessType); }
     }
 
     public record HighValueChargeRequest(@NotBlank String deptName, @NotBlank String patientNo,
@@ -111,7 +115,8 @@ public final class OperationalCommandRequests {
                                                   @Positive(message = "计费数量必须大于零") @com.hospital.spd.common.WholeQuantity BigDecimal quantity,
                                                   @PositiveOrZero(message = "计费金额不能为负数") BigDecimal amount, String deptName,
                                                   String patientNo, String patientNameMasked,
-                                                  String roomName, String warehouseName, String operatorName)
+                                                  String roomName, String warehouseName, String operatorName,
+                                                  String patientDept, String orderingDept, String executingDept, String actualDept)
             implements CompatibleRequest {
         @AssertTrue(message = "外部计费流水号或事件号不能为空")
         public boolean isSourceEventPresent() {
@@ -128,7 +133,8 @@ public final class OperationalCommandRequests {
                     "operationNo", operationNo, "udiCode", udiCode, "uniqueCode", uniqueCode,
                     "productCode", productCode, "quantity", quantity, "amount", amount, "deptName", deptName,
                     "patientNo", patientNo, "patientNameMasked", patientNameMasked, "roomName", roomName,
-                    "warehouseName", warehouseName, "operatorName", operatorName);
+                    "warehouseName", warehouseName, "operatorName", operatorName,
+                    "patientDept", patientDept, "orderingDept", orderingDept, "executingDept", executingDept, "actualDept", actualDept);
         }
     }
 

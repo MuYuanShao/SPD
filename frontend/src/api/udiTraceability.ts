@@ -83,10 +83,10 @@ export async function fetchUdiTraceOptions() {
   return getData<UdiTraceOptions>('/udi-traceability/options')
 }
 
-export async function signQuotaPackageByCode(code: string) {
+export async function signQuotaPackageByCode(code: string, boxCode = '', signature = '') {
   return postData<{ code: string; deliveryNo: string; status: string }>(
     '/udi-traceability/quota-packages/sign',
-    { code }
+    { code, ...(boxCode.trim() && { boxCode: boxCode.trim() }), ...(signature.trim() && { signature: signature.trim() }) }
   )
 }
 

@@ -47,7 +47,7 @@ class SystemConfigServiceTest {
     void should_return_configs_when_list_given_valid_filters() {
         // Arrange
         // ensureDefaultConfigs checks count first
-        when(jdbcTemplate.queryForObject(eq("SELECT COUNT(1) FROM system_config"), eq(Integer.class)))
+        when(jdbcTemplate.queryForObject(eq("SELECT COUNT(1) FROM system_config WHERE config_key NOT IN ('inventory.issue_strategy','settlement.campus_basis','settlement.campus_grouping')"), eq(Integer.class)))
                 .thenReturn(5);
 
         SystemConfigRow row1 = new SystemConfigRow(
@@ -77,7 +77,7 @@ class SystemConfigServiceTest {
     @DisplayName("list()：带全部过滤条件查询")
     void should_filter_when_list_given_all_filters() {
         // Arrange
-        when(jdbcTemplate.queryForObject(eq("SELECT COUNT(1) FROM system_config"), eq(Integer.class)))
+        when(jdbcTemplate.queryForObject(eq("SELECT COUNT(1) FROM system_config WHERE config_key NOT IN ('inventory.issue_strategy','settlement.campus_basis','settlement.campus_grouping')"), eq(Integer.class)))
                 .thenReturn(10);
 
         SystemConfigRow row = new SystemConfigRow(
@@ -102,7 +102,7 @@ class SystemConfigServiceTest {
     void should_initialize_defaults_when_list_given_empty_db() {
         // Arrange
         // First call to ensureDefaultConfigs: count = 0
-        when(jdbcTemplate.queryForObject(eq("SELECT COUNT(1) FROM system_config"), eq(Integer.class)))
+        when(jdbcTemplate.queryForObject(eq("SELECT COUNT(1) FROM system_config WHERE config_key NOT IN ('inventory.issue_strategy','settlement.campus_basis','settlement.campus_grouping')"), eq(Integer.class)))
                 .thenReturn(0);
         // After inserting defaults, the query proceeds
         when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
@@ -122,7 +122,7 @@ class SystemConfigServiceTest {
     @DisplayName("list()：状态参数为'停用'时传递 0")
     void should_pass_zero_when_list_given_disabled_status() {
         // Arrange
-        when(jdbcTemplate.queryForObject(eq("SELECT COUNT(1) FROM system_config"), eq(Integer.class)))
+        when(jdbcTemplate.queryForObject(eq("SELECT COUNT(1) FROM system_config WHERE config_key NOT IN ('inventory.issue_strategy','settlement.campus_basis','settlement.campus_grouping')"), eq(Integer.class)))
                 .thenReturn(3);
         when(jdbcTemplate.query(anyString(), any(RowMapper.class), any(Object[].class)))
                 .thenReturn(List.of());
@@ -139,7 +139,7 @@ class SystemConfigServiceTest {
     @DisplayName("list()：keyword 参数为 LIKE 拼接条件")
     void should_use_like_when_list_given_keyword() {
         // Arrange
-        when(jdbcTemplate.queryForObject(eq("SELECT COUNT(1) FROM system_config"), eq(Integer.class)))
+        when(jdbcTemplate.queryForObject(eq("SELECT COUNT(1) FROM system_config WHERE config_key NOT IN ('inventory.issue_strategy','settlement.campus_basis','settlement.campus_grouping')"), eq(Integer.class)))
                 .thenReturn(5);
         when(jdbcTemplate.query(anyString(), any(RowMapper.class), any(Object[].class)))
                 .thenReturn(List.of());

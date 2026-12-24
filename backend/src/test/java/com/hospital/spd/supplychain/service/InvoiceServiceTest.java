@@ -38,7 +38,9 @@ class InvoiceServiceTest {
         when(jdbcTemplate.queryForObject(contains("SELECT total_amount"),eq(BigDecimal.class),eq(9L)))
                 .thenReturn(BigDecimal.TEN);
         when(jdbcTemplate.queryForList(contains("supplier_return_credit_line"),eq(BigDecimal.class),eq(9L)))
-                .thenReturn(List.of(new BigDecimal("3.50")));
+                .thenReturn(List.of(new BigDecimal("2.50")));
+        when(jdbcTemplate.queryForList(contains("department_return_credit_line"),eq(BigDecimal.class),eq(9L)))
+                .thenReturn(List.of(BigDecimal.ONE));
         when(jdbcTemplate.queryForList(contains("supplier_invoice"),eq(BigDecimal.class),eq(9L)))
                 .thenReturn(List.of(new BigDecimal("5.50")));
         InvoiceService.requireNetPayable(jdbcTemplate,9L,BigDecimal.ONE);
@@ -62,14 +64,57 @@ class InvoiceServiceTest {
         when(documentNumberService.next(DocumentKind.SUPPLIER_INVOICE)).thenReturn("FP2026072200001");
         when(jdbcTemplate.queryForObject(contains("FROM supplier"), eq(Long.class), eq(1L))).thenReturn(1L);
         when(jdbcTemplate.queryForObject(contains("FROM supplier_invoice"), eq(Long.class), eq("FP2026072200001"))).thenReturn(9L);
+        for (long bill : List.of(11L,12L)) {
+            when(jdbcTemplate.queryForList(org.mockito.ArgumentMatchers.anyString(),eq(BigDecimal.class),eq(bill))).thenReturn(List.of());
+            when(jdbcTemplate.queryForList(contains("FROM settlement_bill"),eq(Long.class),eq(bill))).thenReturn(List.of(1L));
+            when(jdbcTemplate.queryForObject(contains("SELECT total_amount"),eq(BigDecimal.class),eq(bill))).thenReturn(new BigDecimal("100"));
+        }
+        when(jdbcTemplate.queryForList(contains("FROM invoice_campus_payable"),eq(1L))).thenReturn(List.of(
+                Map.of("settlementId",11L,"campus","东","remaining",new BigDecimal("60")),
+                Map.of("settlementId",12L,"campus","西","remaining",new BigDecimal("40"))));
         Map<String, Object> result = service.create(Map.of(
                 "supplierId", 1, "invoiceCode", "3100", "invoiceNumber", "000001",
+                "supplierConfirmation","RC1","confirmationDate","2026-07-21","groupingMode","combined",
+                "allocations",List.of(Map.of("settlementId",11,"campus","东","amount",60),Map.of("settlementId",12,"campus","西","amount",40)),
                 "invoiceDate", "2026-07-22", "amount", new BigDecimal("100.00"), "taxAmount", new BigDecimal("13.00")));
         assertThat(result).containsEntry("invoiceNo", "FP2026072200001");
         verify(jdbcTemplate).update(contains("INSERT INTO supplier_invoice"),
                 eq("FP2026072200001"), eq(1L), eq("3100"), eq("000001"), eq(java.sql.Date.valueOf("2026-07-22")),
                 eq(new BigDecimal("100.00")), eq(new BigDecimal("13.00")), eq(null), eq("pending_verification"), eq(null));
         verify(auditLogService).record("supplier_invoice", "create", 9L, "FP2026072200001", "supplier invoice created");
+        org.mockito.Mockito.verify(jdbcTemplate,org.mockito.Mockito.times(2)).update(contains("INSERT INTO invoice_settlement_allocation"),org.mockito.ArgumentMatchers.any(Object[].class));
+    }
+
+    @Test
+    void rejectsUnacknowledgedRoundingOrDuplicateOccupancyBeforeNumbering() {
+        when(jdbcTemplate.queryForObject(contains("FROM supplier"),eq(Long.class),eq(1L))).thenReturn(1L);
+        var row = Map.of("settlementId",11,"campus","东","amount","9.997");
+        var body = new java.util.HashMap<String,Object>(Map.of(
+                "supplierId",1,"invoiceCode","C1","invoiceNumber","N1","amount",10,"invoiceDate","2025-01-10",
+                "confirmationDate","2025-01-09","supplierConfirmation","RC","groupingMode","campus",
+                "allocations",List.of(row)));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.create(body)).hasMessageContaining("尾差");
+        body.put("confirmRounding",true);
+        body.put("amount",11);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.create(body)).hasMessageContaining("尾差");
+        body.put("allocations",List.of(row,row));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.create(body)).hasMessageContaining("重复结算行");
+        org.mockito.Mockito.verifyNoInteractions(documentNumberService,auditLogService);
+    }
+
+    @Test
+    void separateModeRejectsCrossCampusInvoiceAndMissingConfirmation() {
+        when(jdbcTemplate.queryForObject(contains("FROM supplier"),eq(Long.class),eq(1L))).thenReturn(1L);
+        var body = new java.util.HashMap<String,Object>(Map.of(
+                "supplierId",1,"invoiceCode","C1","invoiceNumber","N1","amount",10,"invoiceDate","2025-01-10",
+                "confirmationDate","2025-01-09","groupingMode","campus",
+                "allocations",List.of(Map.of("settlementId",11,"campus","东","amount",6),Map.of("settlementId",12,"campus","西","amount",4))));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.create(body)).hasMessageContaining("supplierConfirmation");
+        body.put("supplierConfirmation","RC");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.create(body)).hasMessageContaining("同一院区");
+        body.put("confirmationDate","2025-01-11");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.create(body)).hasMessageContaining("先确认");
+        org.mockito.Mockito.verifyNoInteractions(documentNumberService,auditLogService);
     }
     @Test
     void refusesAnotherSuppliersSettlementBeforeCreatingInvoice() {

@@ -140,6 +140,8 @@ public class SupplyChainSupport {
         return new InventoryDeduction(deduction.batchId(), deduction.quantity(), deduction.unitPrice());
     }
 
+    public Long operatorId() { return auditLogService.currentOperator().userId(); }
+
     public Long receiveAvailable(Long warehouseId, Long productId, Long batchId, BigDecimal quantity,
                                  String eventType, String sourceType, Long sourceId, String remark) {
         return inventoryMovementService.receiveAvailable(warehouseId, productId, batchId, quantity,

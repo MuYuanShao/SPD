@@ -4,6 +4,9 @@ import { useRoute } from 'vue-router'
 import { ElMessage, ElOption, ElSelect } from 'element-plus'
 import { Columns3, Download, Printer } from '@lucide/vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
+import ReportSubscription from './ReportSubscription.vue'
+import { useAuthStore } from '../../stores/auth'
+const auth = useAuthStore()
 import MdDataTableCard from '../../components/master-data/MdDataTableCard.vue'
 import MdPagination from '../../components/master-data/MdPagination.vue'
 import StatusMessage from '../../components/common/StatusMessage.vue'
@@ -457,6 +460,7 @@ onMounted(() => {
     <MdDataTableCard :loading="loading">
             <template #toolbar>
         <div class="report-table-actions">
+          <ReportSubscription v-if="auth.supports('report-subscriptions')" :key="config.code" :code="config.code" :title="config.title" />
           <SpdButton label="导出 Excel" tone="info" :disabled="loading || exporting" @click="exportExcel">
             <template #icon><Download :size="16" /></template>
           </SpdButton>

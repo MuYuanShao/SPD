@@ -7,7 +7,7 @@ if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.VITE_API_PROXY_TARGET || '')
 
 export default defineConfig({
   ...base,
-  testMatch: ['business-pages.smoke.spec.ts', 'packing-task-receiving-allocation.spec.ts', 'quota-regression.spec.ts'],
+  testMatch: ['business-pages.smoke.spec.ts', 'packing-task-receiving-allocation.spec.ts', 'quota-regression.spec.ts', 'p2-isolated.spec.ts'],
   outputDir: './output/playwright/quota-isolated',
   reporter: [['list']],
   workers: 1,

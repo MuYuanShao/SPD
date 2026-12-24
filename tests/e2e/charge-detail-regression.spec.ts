@@ -97,6 +97,7 @@ test('刷新先验证服务端权限，不用缓存权限发起业务请求', as
 
 
 test('日期校验、回车查询、空结果和失败重试', async ({ page }) => {
+  await page.route(url => url.pathname.startsWith('/api/'), route => route.fulfill({ json: envelope({ rows: [], total: 0 }) }))
   await prepare(page)
   let reads = 0
   let failed = true
@@ -108,26 +109,29 @@ test('日期校验、回车查询、空结果和失败重试', async ({ page }) 
     return route.fulfill({ json: pageResult(route, code || 'INITIAL') })
   })
   await page.goto('/features/high-value-consumables')
-  await expect(page.locator('tbody')).toContainText('INITIAL')
+  await expect(page.locator('.charge-table-panel .el-table__body-wrapper tbody')).toContainText('INITIAL')
   const validReads = reads
-  await page.getByLabel('开始日期').fill('2026-09-12')
-  await page.getByLabel('结束日期').fill('2026-09-11')
+  await page.getByPlaceholder('开始日期').fill('2026-09-12')
+  await page.getByPlaceholder('结束日期').fill('2026-09-11')
   await page.getByRole('button', { name: '查询', exact: true }).click()
-  await expect(page.getByRole('alert')).toHaveText('开始日期不能晚于结束日期')
+  await expect(page.getByText('开始日期不能晚于结束日期')).toBeVisible()
   const beforeInvalidQuery = reads
   expect(beforeInvalidQuery).toBe(validReads)
   await page.getByRole('button', { name: '重置', exact: true }).click()
   await expect(page.getByRole('alert')).toHaveCount(0)
-  const input = page.getByRole('textbox', { name: '商品编码', exact: true })
+  const input = page.getByPlaceholder('医院目录编码')
   await input.fill('EMPTY')
   await input.press('Enter')
-  await expect(page.locator('tbody .charge-state-cell.is-empty')).toBeVisible()
+  await expect(page.getByText(/显示 0-0 条，共 0 条/)).toBeVisible()
+  await expect(page.getByRole('button', { name: '查询', exact: true })).toBeEnabled()
+  const failedResponse = page.waitForResponse(response => response.status() === 503 && response.url().includes('productCode=RETRY'))
   await input.fill('RETRY')
   await input.press('Enter')
-  await expect(page.locator('tbody .charge-state-cell.is-empty')).toBeVisible()
+  await failedResponse
+  await expect(page.getByText(/显示 0-0 条，共 0 条/)).toBeVisible()
   failed = false
-  await page.getByRole('button', { name: '刷新', exact: true }).click()
-  await expect(page.locator('tbody')).toContainText('RETRY')
+  await page.getByRole('button', { name: '刷新数据', exact: true }).click()
+  await expect(page.locator('.charge-table-panel .el-table__body-wrapper tbody')).toContainText('RETRY')
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
 

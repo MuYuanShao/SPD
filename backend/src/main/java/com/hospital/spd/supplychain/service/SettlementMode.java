@@ -6,6 +6,7 @@ import com.fasterxml.jackson.annotation.JsonValue;
 /** Supported settlement points for automatic and manual catch-up generation. */
 public enum SettlementMode {
     PURCHASE_IN("purchase_in"),
+    DEPARTMENT_RECEIPT("department_receipt"),
     DEPARTMENT_CONSUMPTION("department_consumption"),
     ACTUAL_SALE("actual_sale");
 

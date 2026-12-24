@@ -22,7 +22,8 @@ class DeliverySigningRegressionTest {
         org.assertj.core.api.Assertions.assertThatThrownBy(
                 () -> new OperationalDeliveryModule(jdbc, support).signDelivery("PS003"))
                 .isInstanceOf(IllegalArgumentException.class);
-        verifyNoInteractions(support);
+        verify(support).operatorId();
+        verifyNoMoreInteractions(support);
         verify(jdbc, never()).update(anyString(), any(Object[].class));
     }
 

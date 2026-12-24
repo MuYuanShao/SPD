@@ -139,7 +139,7 @@ public class OperationalShortageModule {
                 periodDays, periodIssueQty, avgDailyIssueQty, formulaReplenishQty, manualAdjusted ? 1 : 0, formulaText);
         jdbcTemplate.update("""
                 UPDATE shortage_replenishment_task SET target_warehouse_id=?,target_dept_id=?,product_id=?,status=?,
-                    rule_method=?,source_type=? WHERE task_no=?
+                    rule_method=?,source_type=?,binding_required=1 WHERE task_no=?
                 """,target.get("warehouse_id"),target.get("dept_id"),product.get("productId"),taskStatus,method,
                 fixed?"fixed":"period_issue",taskNo);
         return Map.of(

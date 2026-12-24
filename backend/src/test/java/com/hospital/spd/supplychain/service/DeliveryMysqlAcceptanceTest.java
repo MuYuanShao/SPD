@@ -471,6 +471,28 @@ class DeliveryMysqlAcceptanceTest {
         assertThat(id("SELECT COUNT(*) FROM inventory_event_trace_code WHERE trace_code_id=?",unit)).isZero();
     }
 
+    @org.springframework.beans.factory.annotation.Autowired InventoryService counts;
+
+    @Test void consumeScannedPackageDuringCount() {
+        settleOnDepartmentConsumption();
+        var labels=packages();
+        String deliveryNo=delivery.confirmPicking(Map.of("requisitionNo",requisitionNo,"itemId",itemId,
+                "warehouseName",sourceName,"labelNos",labels)).get("deliveryNo").toString();
+        delivery.signDelivery(deliveryNo);
+        financeOperator();
+        jdbc.update("UPDATE product SET is_quota_managed=1,is_high_value=0 WHERE product_id=?",productId);
+        String sheet=counts.createStocktakingSheet(new com.hospital.spd.supplychain.StocktakingSheetRequest(
+                targetId,null,List.of("quotaPackage"),false,code,false)).get("stocktakingNo").toString();
+        for (var label:labels) counts.scanStocktaking(sheet,label,1);
+        trace.consumeByLabelId(id("SELECT label_id FROM quota_package_label WHERE label_no=?",labels.get(0)));
+        assertThat(id("""
+                SELECT COUNT(*) FROM inventory_stocktaking s JOIN inventory_stocktaking_item i USING(stocktaking_id)
+                JOIN stocktaking_consumption c USING(item_id) WHERE s.stocktaking_no=? AND i.system_qty=2
+                  AND i.actual_qty=2 AND i.diff_qty=0 AND c.quantity=2
+                """,sheet)).isOne();
+        assertThat(stock(targetId)).isEqualByComparingTo("2");
+    }
+
     @Test void packageToLooseOnce() throws Exception {
         settleOnDepartmentConsumption();
         long third = warehouse(code+"-3","三级库",deptId);

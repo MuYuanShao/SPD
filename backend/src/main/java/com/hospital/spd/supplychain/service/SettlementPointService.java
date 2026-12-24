@@ -307,6 +307,41 @@ public class SettlementPointService {
                         "delivery.destination_warehouse_id=e.warehouse_id")),batch,event,trace));
     }
 
+    void settleCount(long sheet) {
+        var events=jdbcTemplate.queryForList("""
+            SELECT e.event_id eventId,e.warehouse_id triggerWarehouse,e.product_id productId,e.batch_id batchId,
+                   b.supplier_id supplierId,b.batch_unit_price unitPrice,DATE_FORMAT(NOW(),'%Y-%m') settlementPeriod,
+                   i.responsibility,-e.qty_change lost,e.location_id locationId
+              FROM inventory_event e JOIN inventory_batch b ON b.batch_id=e.batch_id
+              JOIN inventory_stocktaking_item i ON i.stocktaking_id=e.source_biz_id AND i.product_id=e.product_id
+                    AND (i.batch_id IS NULL OR i.batch_id=e.batch_id)
+             WHERE e.source_biz_type='inventory_stocktaking' AND e.source_biz_id=? AND e.event_type='stocktaking_loss'
+               AND b.ownership_type='consignment' AND e.qty_change<0 ORDER BY e.event_id FOR UPDATE
+            """,sheet);
+        List<Map<String,Object>> due=new java.util.ArrayList<>();
+        for (var e:events) {
+            BigDecimal lost=(BigDecimal)e.get("lost");
+            BigDecimal paid=jdbcTemplate.queryForObject("""
+                SELECT COALESCE(SUM(qty),0) FROM loose_settled_delta
+                 WHERE warehouse_id=? AND batch_id=? AND location_id <=> ?
+                """,BigDecimal.class,e.get("triggerWarehouse"),e.get("batchId"),e.get("locationId")).max(BigDecimal.ZERO).min(lost);
+            jdbcTemplate.update("INSERT INTO loose_settled_issue(event_id,settled_qty) VALUES (?,?)",e.get("eventId"),paid);
+            BigDecimal qty=lost.subtract(paid);
+            if (qty.signum()==0 || "supplier".equals(e.get("responsibility"))) continue;
+            if (!List.of("hospital","department").contains(java.util.Objects.toString(e.get("responsibility"),"")))
+                throw new IllegalArgumentException("未结算寄售盘亏必须明确责任方");
+            if (e.get("supplierId")==null || !(e.get("unitPrice") instanceof BigDecimal price))
+                throw new IllegalArgumentException("盘亏批次缺少供应商或单价");
+            e.put("sourceBizType","stocktaking_loss");
+            e.put("sourceBizId",e.get("eventId"));
+            e.put("quantity",qty);
+            e.put("amount",qty.multiply(price));
+            due.add(e);
+        }
+        if (!due.isEmpty() && createBills("stocktaking_loss",due).isEmpty())
+            throw new IllegalStateException("散货盘亏结算未生成");
+    }
+
     List<String> settleLoss(long lossId) {
         var rows = jdbcTemplate.queryForList("""
                 SELECT b.supplier_id supplierId, DATE_FORMAT(h.loss_time,'%Y-%m') settlementPeriod,

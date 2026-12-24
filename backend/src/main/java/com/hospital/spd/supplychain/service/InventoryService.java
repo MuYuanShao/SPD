@@ -32,6 +32,7 @@ public class InventoryService {
 
     private static final String QUOTA_STOCK_STATUSES = "('pending_print', 'available', 'signed')";
 
+    @Autowired private SettlementPointService countSettlement;
     private final JdbcTemplate jdbcTemplate;
     private final SupplyChainSupport support;
     private final OperatorContextProvider operatorContextProvider;
@@ -456,7 +457,9 @@ public class InventoryService {
         if (request.scopes() == null || request.scopes().isEmpty())
             throw new IllegalArgumentException("请至少选择一个盘点商品范围");
         long operator = operatorContextProvider.current().userId();
-        String scope = warehouseId + ":" + location.id() + ":" + request.includeZeroStock() + ":"
+        String mode=Objects.requireNonNullElse(request.lockMode(),"dynamic");
+        if (!"dynamic".equals(mode)) throw new IllegalArgumentException("盘点锁定方式无效");
+        String scope = ("dynamic".equals(mode)?"":mode+":")+warehouseId + ":" + location.id() + ":" + request.includeZeroStock() + ":"
                 + request.scopes().stream().map(InventoryService::checkedScope).distinct().sorted().toList() + (request.blind() ? ":blind" : "");
         // Serialise only retries by this operator. Both the key and sheet roll back on failure.
         jdbcTemplate.update("""
@@ -480,14 +483,15 @@ public class InventoryService {
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcTemplate.update(connection -> {
             PreparedStatement ps = connection.prepareStatement("""
-                    INSERT INTO inventory_stocktaking (stocktaking_no, warehouse_id, dept_name, dept_id, stocktaking_type, status, reason, blind_count)
-                    VALUES (?, ?, ?, ?, '范围盘点', 'draft', NULL, ?)
+                    INSERT INTO inventory_stocktaking (stocktaking_no, warehouse_id, dept_name, dept_id, stocktaking_type, status, reason, blind_count, lock_mode)
+                    VALUES (?, ?, ?, ?, '范围盘点', 'draft', NULL, ?, ?)
                     """, Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, stocktakingNo);
             ps.setLong(2, warehouseId);
             ps.setString(3, location.name());
             ps.setObject(4, location.id());
             ps.setBoolean(5, request.blind());
+            ps.setString(6,mode);
             return ps;
         }, keyHolder);
         Long stocktakingId = Objects.requireNonNull(keyHolder.getKey()).longValue();
@@ -521,7 +525,7 @@ public class InventoryService {
         for (String key : List.of("warehouseId", "itemId", "productId", "productCode", "productName", "specModel",
                 "manufacturerName", "unit", "scanMode", "actualQty", "status", "reviewRound", "missingSnapshot",
                 "rejectionReason", "stocktakingNo", "warehouseName", "deptName", "deptId", "deptCode",
-                "stocktakingType", "reason", "createTime")) {
+                "stocktakingType", "reason", "createTime","lockMode","responsibility","varianceReason","profitType")) {
             if (row.containsKey(key)) result.put(key, row.get(key));
         }
         result.put("blind", true);
@@ -674,7 +678,7 @@ public class InventoryService {
     public Map<String, Object> stocktakingItems(String stocktakingNo) {
         requireStocktakingScope(null, stocktakingNo);
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
-                SELECT st.blind_count AS blind, st.warehouse_id AS warehouseId, si.initial_qty AS initialQty, si.prior_actual_qty AS priorActualQty, si.snapshot_event_id IS NULL AS missingSnapshot, st.status, st.review_round AS reviewRound, st.rejection_reason AS rejectionReason, si.item_id AS itemId, p.product_code AS productCode, p.product_name AS productName,
+                SELECT st.lock_mode AS lockMode,si.responsibility,si.variance_reason AS varianceReason,si.profit_type AS profitType,st.blind_count AS blind, st.warehouse_id AS warehouseId, si.initial_qty AS initialQty, si.prior_actual_qty AS priorActualQty, si.snapshot_event_id IS NULL AS missingSnapshot, st.status, st.review_round AS reviewRound, st.rejection_reason AS rejectionReason, si.item_id AS itemId, p.product_code AS productCode, p.product_name AS productName,
                        p.spec_model AS specModel, COALESCE(m.manufacturer_name, '-') AS manufacturerName,
                        p.unit, si.system_qty AS systemQty, si.scan_mode AS scanMode,
                        CASE WHEN st.status = 'draft' AND si.scan_mode <> 'manual'
@@ -699,6 +703,15 @@ public class InventoryService {
                  WHERE st.stocktaking_no = ? ORDER BY sc.scan_id DESC
                 """, stocktakingNo);
         return Map.of("rows", rows.stream().map(InventoryService::visibleStocktakingRow).toList(), "scans", scans);
+    }
+
+    @Transactional
+    public Map<String,Object> cancelCount(String no,int round) {
+        var doc=lockStocktakingDraft(no);
+        requireSingleStateChange(jdbcTemplate.update("UPDATE inventory_stocktaking SET status='cancelled' WHERE stocktaking_id=? AND status='draft' AND review_round=?",
+                doc.get("stocktakingId"),round),"盘点状态已变化");
+        writeAudit("cancel_stocktaking",((Number)doc.get("stocktakingId")).longValue(),no,"作废盘点草稿，解除锁定");
+        return Map.of("status","cancelled");
     }
 
     private Map<String, Object> lockStocktakingDraft(String stocktakingNo) {
@@ -791,6 +804,10 @@ public class InventoryService {
             if (item == null || item.itemId() == null || !seen.add(item.itemId())) {
                 throw new IllegalArgumentException("盘点明细缺失或重复");
             }
+            if (item.responsibility()!=null && !List.of("hospital","department","supplier").contains(item.responsibility())
+                    || item.profitType()!=null && !List.of("unknown","correction").contains(item.profitType())
+                    || item.varianceReason()!=null && item.varianceReason().length()>200)
+                throw new IllegalArgumentException("请核对盘点责任、盘盈类别和原因");
             BigDecimal actualQty = item.actualQty() == null ? null : com.hospital.spd.common.QuantityRules.nonNegative(item.actualQty(), "实盘数量");
             if (scanTotals.containsKey(item.itemId())) {
                 BigDecimal counted = scanTotals.get(item.itemId());
@@ -801,9 +818,9 @@ public class InventoryService {
             int changed = jdbcTemplate.update("""
                     UPDATE inventory_stocktaking_item si
                     JOIN inventory_stocktaking st ON st.stocktaking_id = si.stocktaking_id
-                       SET si.actual_qty = ?, si.diff_qty = ? - si.system_qty
+                       SET si.actual_qty = ?, si.diff_qty = ? - si.system_qty, si.responsibility=?, si.variance_reason=?, si.profit_type=?
                      WHERE st.stocktaking_no = ? AND si.item_id = ? AND st.status = 'draft'
-                    """, actualQty, actualQty, stocktakingNo.trim(), item.itemId());
+                    """, actualQty, actualQty, item.responsibility(),nullIfBlank(item.varianceReason()),item.profitType(),stocktakingNo.trim(), item.itemId());
             requireSingleStateChange(changed, "明细不存在或盘点状态已变化");
             updated += changed;
         }
@@ -831,7 +848,15 @@ public class InventoryService {
         jdbcTemplate.queryForList("SELECT balance_id FROM inventory_balance WHERE warehouse_id = ? AND product_id = ? ORDER BY balance_id FOR UPDATE", warehouseId, productId);
         List<Long> events = jdbcTemplate.queryForList("SELECT event_id FROM inventory_event WHERE warehouse_id = ? AND product_id = ? ORDER BY event_id DESC LIMIT 1 FOR SHARE", Long.class, warehouseId, productId);
         long current = events.isEmpty() ? 0 : events.get(0);
-        if (!(item.get("snapshotEventId") instanceof Number snapshot) || snapshot.longValue() != current) {
+        if (!(item.get("snapshotEventId") instanceof Number snapshot) || (snapshot.longValue() != current &&
+                (!Set.of("high","quota").contains(Objects.toString(item.get("scanMode"),"")) || current<snapshot.longValue()
+                || !jdbcTemplate.queryForList("""
+                    SELECT e.event_id FROM inventory_event e
+                     WHERE e.warehouse_id=? AND e.product_id=? AND e.event_id>?
+                       AND (e.qty_change>=0 OR -e.qty_change<>COALESCE((SELECT SUM(c.quantity)
+                           FROM stocktaking_consumption c WHERE c.item_id=? AND c.event_id=e.event_id),0))
+                     FOR SHARE
+                    """,warehouseId,productId,snapshot.longValue(),item.get("itemId")).isEmpty()))) {
             throw new IllegalArgumentException("盘点快照后库存已发生变化或历史快照缺失，请重新盘点");
         }
         requireNoReservations(warehouseId, productId);
@@ -872,7 +897,10 @@ public class InventoryService {
         saveStocktakingItems(no, request, true);
         Map<String, Object> doc = jdbcTemplate.queryForMap("""
                 SELECT st.stocktaking_id AS stocktakingId, COUNT(si.item_id) AS itemCount,
-                       COUNT(si.item_id) - COUNT(si.snapshot_event_id) AS missingSnapshots
+                       COUNT(si.item_id) - COUNT(si.snapshot_event_id) AS missingSnapshots,
+                       SUM(si.diff_qty<>0 AND (si.variance_reason IS NULL
+                         OR (si.diff_qty<0 AND si.responsibility IS NULL)
+                         OR (si.diff_qty>0 AND si.profit_type IS NULL))) AS incompleteVariance
                   FROM inventory_stocktaking st JOIN inventory_stocktaking_item si ON si.stocktaking_id = st.stocktaking_id
                  WHERE st.stocktaking_no = ? GROUP BY st.stocktaking_id
                 """, no);
@@ -880,6 +908,8 @@ public class InventoryService {
             throw new IllegalArgumentException("历史库存基准缺失，请重新创建盘点单");
         if (((Number) doc.get("itemCount")).intValue() != request.items().size())
             throw new IllegalArgumentException("请核对全部盘点明细后再提交");
+        if (doc.get("incompleteVariance") instanceof Number incomplete && incomplete.intValue()>0)
+            throw new IllegalArgumentException("请补充差异原因、盘亏责任或盘盈类别，盲盘请填写全部手录行的处理信息");
         requireSingleStateChange(jdbcTemplate.update("""
                 UPDATE inventory_stocktaking SET status = 'pending', rejection_reason = NULL, submitted_by = ?
                  WHERE stocktaking_no = ? AND status = 'draft'
@@ -929,7 +959,7 @@ public class InventoryService {
         OperatorContext operator = operatorContextProvider.current();
         List<Map<String, Object>> items = jdbcTemplate.queryForList("""
                 SELECT item_id AS itemId, scan_mode AS scanMode, balance_id AS balanceId, product_id AS productId,
-                       batch_id AS batchId, diff_qty AS diffQty, actual_qty AS actualQty, snapshot_event_id AS snapshotEventId
+                       batch_id AS batchId, diff_qty AS diffQty, actual_qty AS actualQty, snapshot_event_id AS snapshotEventId, responsibility,variance_reason AS varianceReason,profit_type AS profitType
                   FROM inventory_stocktaking_item
                  WHERE stocktaking_id = ?
                 """, doc.get("stocktakingId"));
@@ -955,6 +985,10 @@ public class InventoryService {
                 continue;
             }
             Long productId = ((Number) item.get("productId")).longValue();
+            if (diffQty.signum()>0 && "unknown".equals(item.get("profitType"))) {
+                jdbcTemplate.update("INSERT INTO stocktaking_quarantine(item_id,quantity) VALUES (?,?)",item.get("itemId"),diffQty);
+                continue;
+            }
             if (item.get("balanceId") == null) {
                 // 范围盘点按商品汇总，盘盈必须唯一确定本库房来源批次
                 if (diffQty.compareTo(BigDecimal.ZERO) < 0) {
@@ -986,6 +1020,8 @@ public class InventoryService {
                     "inventory_stocktaking", ((Number) doc.get("stocktakingId")).longValue(),
                     "stocktaking approval generated inventory adjustment");
         }
+        if (countSettlement!=null && items.stream().anyMatch(item -> ((BigDecimal)item.get("diffQty")).signum()<0))
+            countSettlement.settleCount(((Number)doc.get("stocktakingId")).longValue());
         int updated = jdbcTemplate.update("UPDATE inventory_stocktaking SET status = 'approved', approve_time = NOW(), approve_by = ? WHERE stocktaking_no = ? AND status = 'pending'",
                 operator.userId(), stocktakingNo);
         requireSingleStateChange(updated, "stocktaking document has already been processed");

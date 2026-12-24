@@ -8,8 +8,11 @@ public record StocktakingSheetRequest(
         List<String> scopes,
         boolean includeZeroStock,
         String requestKey,
-        boolean blind
+        boolean blind, String lockMode
 ) {
+    public StocktakingSheetRequest(Long warehouseId, Long deptId, List<String> scopes, boolean includeZeroStock, String requestKey, boolean blind) {
+        this(warehouseId,deptId,scopes,includeZeroStock,requestKey,blind,"dynamic");
+    }
     public StocktakingSheetRequest(Long warehouseId, Long deptId, List<String> scopes, boolean includeZeroStock, String requestKey) {
         this(warehouseId, deptId, scopes, includeZeroStock, requestKey, false);
     }

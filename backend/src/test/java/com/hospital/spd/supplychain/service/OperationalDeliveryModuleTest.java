@@ -161,9 +161,10 @@ class OperationalDeliveryModuleTest {
 
     @Test
     void listsOnlyLooseBalancesWithProductDisplayFields() {
-        when(jdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(Map.of(
+        when(jdbcTemplate.queryForList(contains("bal.location_id IS NULL"), any(Object[].class))).thenReturn(List.of(Map.of(
                 "balanceId", 1L, "productName", "注射器", "availableQty", BigDecimal.TEN)));
 
+        org.mockito.Mockito.doReturn(List.of()).when(jdbcTemplate).queryForList(contains("wave_no IS NOT NULL"), any(Object[].class));
         when(jdbcTemplate.queryForList(contains("SELECT dr.dept_id"), eq(Long.class), eq(4L))).thenReturn(List.of(3L));
         Map<String, Object> result = module.availableLooseStock(Map.of("itemId", "4", "warehouseName", "一级库"));
 

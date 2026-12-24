@@ -89,6 +89,7 @@ import {
   ChevronDown
 } from '@lucide/vue'
 import { confirmWarehouseReturn, fetchWarehouseReturnQueue, type ReturnRecord } from '../../api/stockReturns'
+import PickingWavesPanel from '../../components/supply-chain/PickingWaves.vue'
 import { useFillHeightTable } from '../../composables/useFillHeightTable'
 import { useSpdConfirm } from '../../composables/useSpdConfirm'
 
@@ -744,14 +745,20 @@ async function loadData() {
 
 const deliveryTabs = [
   { key: 'picking', label: '拣配管理' },
+  { key: 'waves', label: '补货与波次协同' },
   { key: 'returns', label: '科室退货确认' },
   { key: 'recalls', label: '召回确认' }
 ] as const
 type DeliveryTab = typeof deliveryTabs[number]['key']
 /** 拣配配送只保留待拣配申领单一张列表；拣配明细统一在选择后的弹窗中展示 */
 const canPick = computed(() => auth.hasPermission('department-requisition:pick'))
+const canManageWaves = computed(() => canPick.value && auth.supports('picking-wave'))
+const wavesPanel = ref<InstanceType<typeof PickingWavesPanel>>()
+function requiresClaim(row: Record<string, unknown>) {
+  return Boolean(row.waveNo) && Number(row.mine) !== 1
+}
 const visibleDeliveryTabs = computed(() => deliveryTabs.filter(tab =>
-  tab.key === 'picking' ? canPick.value : auth.canWrite('picking-delivery')
+  tab.key === 'waves' ? canManageWaves.value : tab.key === 'picking' ? canPick.value : auth.canWrite('picking-delivery')
 ))
 const deliveryTab = ref<DeliveryTab>(visibleDeliveryTabs.value[0]?.key ?? 'picking')
 function isPickingCompleted(row: Record<string, unknown>) {
@@ -806,6 +813,7 @@ function departmentReturnBadge(status: string) {
 }
 
 function refreshDeliveryTab() {
+  if (deliveryTab.value === 'waves') return wavesPanel.value?.load()
   if (deliveryTab.value === 'returns') return returnQueue.load()
   if (deliveryTab.value === 'recalls') return recallQueue.load()
   return loadData()
@@ -1031,8 +1039,30 @@ function itemTypeLabel(itemType: unknown) {
   }
 }
 
+async function pickWaveItem(itemId: number) {
+  if (!canManageWaves.value) return
+  deliveryTab.value = 'picking'
+  Object.assign(pickingFilters, { deptCode: '', dateFrom: '', dateTo: '' })
+  appliedPickingFilters.value = { ...pickingFilters }
+  selectedPickingItemId.value = ''
+  try {
+    await loadPickingRequisitions()
+    if (deliveryTab.value !== 'picking' || type.value !== 'delivery') return
+    const index = pickingRequisitionRows.value.findIndex(row => Number(row.itemId) === Number(itemId))
+    const row = pickingRequisitionRows.value[index]
+    if (!row || requiresClaim(row) || isPickingCompleted(row)) {
+      notifyWarning('待拣数量或认领状态已变更，请刷新波次明细')
+      return
+    }
+    pickingPage.value = Math.floor(index / pickingSize.value) + 1
+    await selectPickingRequisition(row)
+  } catch (cause) {
+    notifyError(apiErrorText(cause, '加载待拣明细失败'))
+  }
+}
+
 async function selectPickingRequisition(row: Record<string, unknown>) {
-  if (!canPick.value || isPickingCompleted(row)) return
+  if (!canPick.value || isPickingCompleted(row) || requiresClaim(row)) return
   selectedPickingRequisitionNo.value = String(row.requisitionNo || '')
   selectedPickingItemId.value = String(row.itemId || '')
   selectedPickingRequisition.value = row
@@ -2874,6 +2904,8 @@ ref="ocPickingRequisitionColSettingsPopRef"
                   <template #default="{ row }">
                     <span class="ulc-cell-stack">
                       <strong class="picking-single-line" :title="String(row.requisitionNo || '')">{{ row.requisitionNo }}</strong>
+                      <small v-if="row.taskNo">补货 {{ row.taskNo }}</small>
+                      <small v-if="row.waveNo">{{ row.waveNo }} · {{ row.claimant || '待认领' }}</small>
                       <SpdStatusChip
                         v-if="String(row.status || '') === 'partial_picked'"
                         tone="warning"
@@ -3026,13 +3058,13 @@ ref="ocPickingRequisitionColSettingsPopRef"
                   </template>
                   <template #default="{ row }">
           <div class="ulc-actions">
-            <button v-if="canPick" :disabled="isPickingCompleted(row)"
+            <button v-if="canPick" :disabled="isPickingCompleted(row) || requiresClaim(row)"
               :aria-pressed="selectedPickingItemId === String(row.itemId) && !isPickingCompleted(row)"
               @click="selectPickingRequisition(row)" class="ulc-action picking-select" type="button">
               <CheckCircle2 v-if="isPickingCompleted(row)" :size="14" aria-hidden="true" />
               <PackageCheck v-else :size="14" aria-hidden="true" />
-              {{ isPickingCompleted(row) ? '已完成' : '选择' }}</button>
-            <button v-if="canPick && selectedPickingItemId === String(row.itemId) && !isPickingCompleted(row)"
+              {{ isPickingCompleted(row) ? '已完成' : requiresClaim(row) ? (row.claimant ? '他人认领' : '待认领') : '选择' }}</button>
+            <button v-if="canPick && !requiresClaim(row) && selectedPickingItemId === String(row.itemId) && !isPickingCompleted(row)"
               @click="openSelectedPickingDialog" class="ulc-action picking-select" type="button">
               <PackageCheck :size="14" aria-hidden="true" />拣配明细</button>
           </div>
@@ -3475,6 +3507,7 @@ ref="ocPickingRequisitionColSettingsPopRef"
       </div>
       </template>
 
+    <PickingWavesPanel v-else-if="deliveryTab === 'waves' && canManageWaves" ref="wavesPanel" @pick="pickWaveItem" />
     <section v-else-if="deliveryTab === 'returns' && auth.canWrite('picking-delivery')"
       id="delivery-panel-returns" class="delivery-confirmation-panel" role="tabpanel" aria-labelledby="delivery-tab-returns">
       <div class="department-return-filter">

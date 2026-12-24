@@ -73,6 +73,11 @@ public class InventoryController {
         return ApiResponse.ok(service.stocktakingItems(stocktakingNo));
     }
 
+    @PostMapping("/stocktaking/{no}/cancel")
+    public ApiResponse<Map<String,Object>> cancelCount(@PathVariable String no,@RequestParam int round) {
+        return ApiResponse.ok(service.cancelCount(no,round));
+    }
+
     public record ScanRequest(String code, int round) {}
 
     public record RevokeScan(int round, String reason) {}

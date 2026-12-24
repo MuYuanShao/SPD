@@ -237,6 +237,10 @@ export function rejectStocktaking(no: string, round: number, reason: string) {
   return putData<{ status: string }>(`/inventory/stocktaking/${no}/reject?round=${round}`, { reason })
 }
 
+export function cancelStocktaking(no: string, round: number) {
+  return postData<{ status: string }>(`/inventory/stocktaking/${encodeURIComponent(no)}/cancel?round=${round}`)
+}
+
 export interface MissingInstance {
   itemId: number
   traceId: number
@@ -269,6 +273,10 @@ export function scanStocktaking(no: string, code: string, round: number) {
 }
 
 export interface StocktakingSheetItem {
+  lockMode?: 'dynamic'
+  responsibility?: 'hospital' | 'department' | 'supplier' | null
+  profitType?: 'unknown' | 'correction' | null
+  varianceReason?: string | null
   blind?: boolean
   initialQty?: number
   warehouseId?: number
@@ -308,6 +316,7 @@ export function fetchStocktakingOptions() {
  * 新增盘点表：按所选商品范围（高值/可收费/不可收费/定数包）生成盘点明细。
  */
 export async function createStocktakingSheet(payload: {
+  lockMode?: 'dynamic'
   blind?: boolean
   requestKey: string
   warehouseId: number
@@ -338,7 +347,7 @@ export async function fetchStocktakingItems(stocktakingNo: string) {
 /**
  * 保存盘点数量（写入实盘数量并计算差异）。
  */
-export async function updateStocktakingItems(stocktakingNo: string, items: Array<{ itemId: number; actualQty: number | null }>, action: 'items' | 'submit', round: number) {
+export async function updateStocktakingItems(stocktakingNo: string, items: Array<Pick<StocktakingSheetItem, 'itemId' | 'actualQty' | 'responsibility' | 'varianceReason' | 'profitType'>>, action: 'items' | 'submit', round: number) {
   return putData<{ stocktakingNo: string; updatedRows: number }>(
     `/inventory/stocktaking/${stocktakingNo}/${action}`,
     { items, round }

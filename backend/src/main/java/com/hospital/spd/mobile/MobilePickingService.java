@@ -46,6 +46,7 @@ public class MobilePickingService {
         List<PickOrderMatch> matches=new ArrayList<>();
         for(var row:data.orderItems(id,scan.deptId(),scan.warehouseId())) {
             try {
+                business.requireWaveClaim(row.task().id());
                 requireOpen(row.task());PickUnit unit=resolveUnit(row,scan.rawCode(),false);
                 if("package".equals(unit.type()))unit=packageById(row,unit.id(),false);
                 matches.add(new PickOrderMatch(row.task(),unit));
@@ -181,6 +182,7 @@ public class MobilePickingService {
         var row=data.detail(id,dept,warehouse,lock);var operator=access.operator();
         if(Integer.valueOf(OperatorContext.DATA_SCOPE_SELF).equals(operator.dataScope()) && !Objects.equals(operator.userId(),row.applicantId()))
             throw new AccessDeniedException("无权访问其他申请人的申领明细");
+        business.requireWaveClaim(id);
         return row;
     }
     private static void requireOpen(PickTask task) {

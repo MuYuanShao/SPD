@@ -89,6 +89,7 @@ public class OperationalDeliveryModule {
             return Map.of("rows", List.of());
         }
         requireItemAccess(itemId);
+        requireWaveClaim(itemId);
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
                 SELECT utc.trace_code_id AS traceCodeId, utc.unique_code AS uniqueCode,
                        COALESCE(utc.udi_code, '-') AS udiCode, ib.system_batch_no AS batchNo,
@@ -187,6 +188,7 @@ public class OperationalDeliveryModule {
             return Map.of("rows", List.of());
         }
         requireItemAccess(itemId);
+        requireWaveClaim(itemId);
         List<Object> args = new ArrayList<>();
         args.add(itemId);
         args.add(itemId);
@@ -356,6 +358,10 @@ public class OperationalDeliveryModule {
                        p.product_code AS productCode,
                        p.product_name AS productName,
                        dri.item_id AS itemId,
+                       dri.wave_no AS waveNo, wt.task_no AS taskNo,
+                       dr.source_warehouse_id AS sourceWarehouseId, dri.quota_template_id AS templateId,
+                       COALESCE(wu.username,CAST(dri.wave_owner AS CHAR)) AS claimant,
+                       dri.wave_owner AS waveOwner,
                        dri.quantity AS requisitionQty,
                        dri.quota_template_version AS templateVersion,
                        dri.quota_package_quantity AS packageQuantity, dri.quota_package_unit AS packageUnit,
@@ -381,6 +387,8 @@ public class OperationalDeliveryModule {
                   LEFT JOIN sys_field_option requisition_option ON requisition_option.field_key = 'requisition_type'
                     AND requisition_option.option_value = dr.requisition_type
                   JOIN department_requisition_item dri ON dri.requisition_id = dr.requisition_id
+                  LEFT JOIN shortage_replenishment_task wt ON wt.task_id=dri.shortage_task_id
+                  LEFT JOIN sys_user wu ON wu.user_id=dri.wave_owner
                   JOIN product p ON p.product_id = dri.product_id
                   LEFT JOIN (
                     SELECT requisition_item_id, SUM(picked_qty) AS picked_qty
@@ -406,11 +414,14 @@ public class OperationalDeliveryModule {
                 """ + scope + """
                  HAVING remainingQty > 0
                  ORDER BY dr.approve_time, dr.requisition_id, dri.item_id
-                 LIMIT 100
                 """;
         List<Map<String, Object>> rows = scopeArgs.isEmpty()
                 ? jdbcTemplate.queryForList(pickingSql)
                 : jdbcTemplate.queryForList(pickingSql, scopeArgs.toArray());
+        Long actor=support.operatorId();
+        rows.forEach(row->{
+            if(row.get("waveOwner") instanceof Number owner) row.put("mine",actor!=null && owner.longValue()==actor);
+        });
         return Map.of("rows", rows);
     }
 
@@ -445,6 +456,7 @@ public class OperationalDeliveryModule {
             return Map.of("rows", List.of());
         }
         requireItemAccess(itemId);
+        requireWaveClaim(itemId);
         List<Object> args = new ArrayList<>();
         args.add(requisitionNo);
         args.add(itemId);
@@ -787,7 +799,11 @@ public class OperationalDeliveryModule {
                   JOIN spd_delivery_order o ON o.delivery_id=?
                   JOIN department_requisition r ON r.requisition_no=o.requisition_no
                   JOIN sys_dept d ON d.dept_id=r.dept_id
-                 WHERE t.target_warehouse_id=? AND p.product_code=? AND t.status='pending_replenish'
+                  LEFT JOIN department_requisition_item mapped ON mapped.shortage_task_id=t.task_id
+                  LEFT JOIN department_requisition_item picked ON picked.item_id=o.requisition_item_id
+                 WHERE ((t.binding_required=0 AND mapped.item_id IS NULL AND picked.shortage_task_id IS NULL)
+                        OR mapped.item_id=picked.item_id)
+                   AND t.target_warehouse_id=? AND p.product_code=? AND t.status='pending_replenish'
                    AND (t.target_dept_id=r.dept_id OR
                        (t.target_dept_id IS NULL AND t.dept_name=d.dept_name AND d.deleted=0 AND d.status=1
                         AND NOT EXISTS (SELECT 1 FROM sys_dept other_dept
@@ -956,6 +972,14 @@ public class OperationalDeliveryModule {
                AND NOT EXISTS(SELECT 1 FROM spd_delivery_package_binding b JOIN quota_package_label q ON q.label_id=b.label_id
                               WHERE b.delivery_id=d.delivery_id AND q.status='return_pending')
             """,id)==1) {
+            // Close only the verified refused quantity. The bound line retains the original demand.
+            jdbcTemplate.update("""
+                UPDATE shortage_replenishment_task t JOIN department_requisition_item i ON i.shortage_task_id=t.task_id
+                  JOIN spd_delivery_order d ON d.requisition_item_id=i.item_id
+                   SET t.status=IF(t.replenish_qty-t.fulfilled_qty<=d.quantity,'closed','pending_replenish'),
+                       t.replenish_qty=GREATEST(t.fulfilled_qty,t.replenish_qty-d.quantity)
+                 WHERE d.delivery_id=? AND d.refusal_action='close' AND t.status='pending_replenish'
+                """,id);
             jdbcTemplate.update("""
                 UPDATE spd_delivery_order SET status='released',released_at=NOW(),released_by=?
                 WHERE delivery_id=? AND refusal_action='resend'
@@ -1449,8 +1473,21 @@ public class OperationalDeliveryModule {
 
     private record DeliveryGoods(String productCode, String productName, BigDecimal quantity) {}
 
+    public void requireWaveClaim(Long itemId) {
+        checkWaveClaim(itemId,false);
+    }
+
+    private void checkWaveClaim(Long itemId,boolean lock) {
+        if(!jdbcTemplate.queryForList("""
+                SELECT item_id FROM department_requisition_item
+                 WHERE item_id=? AND wave_no IS NOT NULL AND (wave_owner IS NULL OR NOT (wave_owner <=> ?))
+                """+(lock?" FOR UPDATE":""),itemId,support.operatorId()).isEmpty())
+            throw new IllegalArgumentException("请先本人认领波次明细");
+    }
+
     private Long insertDelivery(String deliveryType, String deliveryNo, String requisitionNo, Long requisitionItemId,
                                 DeliveryRouteNames route, DeliveryGoods goods) {
+        checkWaveClaim(requisitionItemId,true);
         var keyHolder = new org.springframework.jdbc.support.GeneratedKeyHolder();
         jdbcTemplate.update(connection -> {
             PreparedStatement ps = connection.prepareStatement("""

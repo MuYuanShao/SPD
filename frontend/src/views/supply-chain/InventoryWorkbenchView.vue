@@ -2,6 +2,7 @@
 import JobWatchDialog from '../system/JobWatchDialog.vue'
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { useAuthStore } from '../../stores/auth'
 import { Eye, Plus, CheckCircle2, Save } from '@lucide/vue'
 import InventoryEventLedger from '../../components/inventory/InventoryEventLedger.vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
@@ -10,6 +11,7 @@ import type { SpdStatusChipTone } from '../../components/common/SpdStatusChip.vu
 import {
   approveBatchPriceAdjustment,
   approveStocktaking,
+  cancelStocktaking,
   scanStocktaking, fetchMissingInstances, revokeStocktakingScan, type MissingInstance,
   type StocktakingScan,
   rejectStocktaking,
@@ -75,6 +77,10 @@ async function confirmLoss() {
   }
 }
 const stocktakingSheetOpen = ref(false)
+const auth = useAuthStore()
+const stocktakeControl = computed(() => auth.supports('stocktake-control'))
+const responsibilityLabels = { hospital: '医院', department: '科室', supplier: '供应商' }
+const profitLabels = { unknown: '来源不明', correction: '账务更正' }
 const stocktakingSheetForm = reactive({
   warehouseId: 0,
   deptId: undefined as number | undefined,
@@ -191,6 +197,7 @@ async function submitStocktakingSheet() {
   creatingSheet.value = true
   try {
     const payload = {
+      ...(stocktakeControl.value ? { lockMode: 'dynamic' as const } : {}),
       warehouseId: stocktakingSheetForm.warehouseId,
       deptId: stocktakingSheetForm.deptId || undefined,
       blind: stocktakingSheetForm.blind,
@@ -359,7 +366,22 @@ async function enqueueScan() {
   }
 }
 
-const sheetLabel = (status: unknown) => status === 'draft' ? '草稿' : status === 'pending' ? '待复核' : status === 'approved' ? '已完成' : formatStatusText(String(status))
+const sheetLabel = (status: unknown) => status === 'cancelled' ? '已作废' : status === 'draft' ? '草稿' : status === 'pending' ? '待复核' : status === 'approved' ? '已完成' : formatStatusText(String(status))
+const consumedScans = computed(() => scanHistory.value.filter(scan => scan.revokedAt && scan.revokeReason?.startsWith('盘中消耗')))
+async function cancelDraft() {
+  if (!stocktakeControl.value || detailBusy.value || sheet.value?.status !== 'draft') return
+  const no = stocktakingDetailNo.value
+  if (!window.confirm('确认作废盘点草稿 ' + no + '？未暂存的录入将丢失，作废后不能继续盘点。')) return
+  stocktakingDetailSaving.value = true
+  try {
+    await cancelStocktaking(no, sheet.value.reviewRound!)
+    stocktakingDetailOpen.value = false
+    notify.success('盘点草稿已作废')
+    await loadData()
+  } catch (error) {
+    notify.error(error instanceof Error ? error.message : '作废失败，请重新核对单据状态')
+  } finally { stocktakingDetailSaving.value = false }
+}
 const differenceSummary = computed(() => {
   if (sheet.value?.blind) return '盲盘 · 不显示账面数量及差异'
   const profit = new Map<string, number>()
@@ -392,6 +414,11 @@ async function processSheet(action: 'items' | 'submit' | 'approve' | 'reject') {
   const no = stocktakingDetailNo.value
   const round = sheet.value.reviewRound!
   const items = stocktakingDetailRows.value.map(row => ({
+    ...(stocktakeControl.value && !requiresScan(row) ? {
+      responsibility: row.responsibility || null,
+      profitType: row.profitType || null,
+      varianceReason: row.varianceReason?.trim() || null
+    } : {}),
     itemId: row.itemId, actualQty: row.actualQty == null || String(row.actualQty) === '' ? null : Number(row.actualQty)
   }))
   if (items.some(i => i.actualQty != null && (!Number.isSafeInteger(i.actualQty) || i.actualQty < 0)))
@@ -400,6 +427,17 @@ async function processSheet(action: 'items' | 'submit' | 'approve' | 'reject') {
     return notify.warning('扫码数量与账面不一致，请核对全部实例后再提交')
   if (action === 'submit' && items.some(i => i.actualQty == null))
     return notify.warning('请完成全部明细，扫码项请逐件或逐包扫码，手录项为零请填 0')
+  if (action === 'submit' && stocktakeControl.value) {
+    for (const row of stocktakingDetailRows.value) {
+      if (requiresScan(row)) continue
+      const diff = stocktakingRowDiff(row)
+      if (!row.blind && diff === 0) continue
+      if (!row.varianceReason?.trim() || row.varianceReason.length > 200 ||
+          ((row.blind || Number(diff) < 0) && !row.responsibility) ||
+          ((row.blind || Number(diff) > 0) && !row.profitType))
+        return notify.warning(row.productCode + (row.blind ? ' 请填写全部手录行的责任、分类及原因' : ' 请填写原因及对应的盘亏责任或盘盈分类'))
+    }
+  }
   if (action === 'approve' && !window.confirm(no + '  ' + differenceSummary.value + '\n最终复核通过将按差异调整库存，确认通过？')) return
   const reason = action === 'reject' ? window.prompt('请输入驳回原因，单据将退回草稿（最多500字）') : ''
   if (reason == null) return
@@ -2461,6 +2499,7 @@ ref="invPriceAdjustColSettingsPopRef"
           <div class="stocktaking-scope-picker">
             <div class="stocktaking-scope-head">
               <strong>选择商品范围（可多选）</strong>
+              <span v-if="stocktakeControl">动态盘点 · 不锁库存</span>
               <div role="radiogroup" aria-label="盘点方式">
                 <label><input v-model="stocktakingSheetForm.blind" type="radio" name="countMode" :value="false" @change="loadStocktakingPreview" />明盘</label>
                 <label><input v-model="stocktakingSheetForm.blind" type="radio" name="countMode" :value="true" @change="loadStocktakingPreview" />盲盘</label>
@@ -2534,6 +2573,9 @@ ref="invPriceAdjustColSettingsPopRef"
       :close-on-overlay="!detailBusy" @close="closeDetail()">
       <template #body>
             <p>盘点明细 · {{ sheetStatus ? sheetLabel(sheetStatus) : '加载中' }}</p>
+            <p v-if="stocktakeControl && sheetStatus === 'draft'">动态盘点不锁库存。已扫码的耗材发生消耗后，系统会自动撤销对应扫码记录，请在提交前联网核对。</p>
+            <p v-if="stocktakeControl && sheet?.blind && sheetStatus === 'draft'">盲盘请填写每条手录明细的责任、分类及原因。</p>
+            <p v-if="stocktakeControl && consumedScans.length" role="status">已因盘中消耗自动撤销 {{ consumedScans.length }} 条扫码记录。最近一条为 {{ consumedScans[0]?.code }}，{{ consumedScans[0]?.revokeReason }}。</p>
             <p v-if="sheet?.rejectionReason">驳回原因：{{ sheet.rejectionReason }}</p>
         <div v-if="sheetStatus !== 'approved' && (hasLegacyCounts || needsNewSheet)" role="alert">
           <span v-if="hasLegacyCounts">历史实盘值仅供参考，请重新扫码。待复核单请先驳回。</span>
@@ -2590,6 +2632,7 @@ ref="invPriceAdjustColSettingsPopRef"
                 <th v-if="!sheet?.blind">其中期初</th>
                 <th>盘点数量</th>
                 <th v-if="!sheet?.blind">差异数量</th>
+                <th v-if="stocktakeControl" style="min-width: 290px">手录处理信息</th>
               </tr>
             </thead>
             <tbody>
@@ -2622,6 +2665,26 @@ ref="invPriceAdjustColSettingsPopRef"
                 <td v-if="!row.blind" class="number-cell" :class="{ profit: stocktakingRowDiff(row) !== null && Number(stocktakingRowDiff(row)) > 0, loss: stocktakingRowDiff(row) !== null && Number(stocktakingRowDiff(row)) < 0 }">
                   {{ stocktakingRowDiff(row) == null ? '-' : stocktakingRowDiff(row) }}
                 </td>
+                <td v-if="stocktakeControl">
+                  <template v-if="!requiresScan(row) && sheetStatus === 'draft'">
+                    <div class="count-handling">
+                      <select v-model="row.responsibility" aria-label="盘亏责任" :disabled="detailBusy" @change="manualDirty = true">
+                        <option :value="null">盘亏责任</option>
+                        <option v-for="(label, key) in responsibilityLabels" :key="key" :value="key">{{ label }}</option>
+                      </select>
+                      <select v-model="row.profitType" aria-label="盘盈分类" :disabled="detailBusy" @change="manualDirty = true">
+                        <option :value="null">盘盈分类</option>
+                        <option v-for="(label, key) in profitLabels" :key="key" :value="key">{{ label }}</option>
+                      </select>
+                      <el-input v-model="row.varianceReason" aria-label="处理原因" placeholder="原因（200 字以内）" maxlength="200" :disabled="detailBusy" @input="manualDirty = true" />
+                    </div>
+                  </template>
+                  <div v-else-if="!requiresScan(row)" style="white-space: normal; overflow-wrap: anywhere">
+                    责任 {{ row.responsibility ? responsibilityLabels[row.responsibility] : '—' }} · 分类 {{ row.profitType ? profitLabels[row.profitType] : '—' }}
+                    <div>原因 {{ row.varianceReason || '—' }}</div>
+                  </div>
+                  <span v-else>扫码核对</span>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -2631,6 +2694,7 @@ ref="invPriceAdjustColSettingsPopRef"
           <span v-if="sheet" style="margin-right: auto">{{ differenceSummary }}</span>
           <SpdButton label="关闭" tone="neutral" :disabled="detailBusy" @click="closeDetail()" />
           <template v-if="sheetStatus === 'draft'">
+            <SpdButton v-if="stocktakeControl && auth.canWrite('stocktaking-management')" label="作废草稿" tone="neutral" :disabled="detailBusy" @click="cancelDraft" />
             <SpdButton label="暂存草稿" tone="neutral" :disabled="detailBusy" @click="processSheet('items')" />
             <SpdButton label="提交复核" tone="primary" :disabled="detailBusy || needsNewSheet" @click="processSheet('submit')" />
           </template>
@@ -2820,6 +2884,9 @@ ref="invPriceAdjustColSettingsPopRef"
 }
 
 .stocktaking-detail-table .last-counted td { background: var(--el-color-primary-light-9); }
+.count-handling { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; min-width: 260px; }
+.count-handling select { height: 32px; background: var(--el-bg-color); color: var(--el-text-color-primary); border: 1px solid var(--el-border-color); border-radius: 4px; }
+.count-handling .el-input { grid-column: 1 / -1; }
 .stocktake-scan button { color: var(--el-color-primary); cursor: pointer; background: transparent; border: 0; }
 .stocktake-scan button:disabled { opacity: .55; cursor: wait; }
 .stocktake-scan {

@@ -106,6 +106,14 @@ function resetOwner() {
   form.value.ownerId = null; form.value.ownerCode = ''; form.value.ownerName = ''
   ownerKeyword.value = ''; ownerOptions.value = []
 }
+/** 一键清除已选主体：不必手动删空输入框即可重新选择 */
+function clearOwner() {
+  resetOwner()
+  ownerPage.value = 1
+  ownerTotal.value = 0
+}
+const ownerLocked = computed(() => renewalMode.value && Boolean(form.value.ownerId))
+const canClearOwner = computed(() => !ownerLocked.value && Boolean(ownerKeyword.value || form.value.ownerId))
 async function openHistory(row: LicenseRow) {
   historyError.value = false
   historyLicenseId.value = row.id
@@ -870,10 +878,15 @@ ref="licenseColSettingsPopRef"
             <div class="lf-field wide lf-owner-picker">
               <label for="license-owner-search"><span>所属主体 <i class="lf-required" aria-hidden="true">*</i></span></label>
               <div class="lf-owner-search" :class="{ 'lf-invalid': ownerInvalid }">
-                <input id="license-owner-search" v-model="ownerKeyword" placeholder="搜索名称或编码后选择主体" :aria-invalid="ownerInvalid" :aria-describedby="ownerInvalid ? 'license-owner-feedback' : undefined" @input="onOwnerInput" :disabled="renewalMode && Boolean(form.ownerId)" @keydown.enter.prevent="searchOwners()" />
-                <SpdButton aria-label="搜索所属主体" type="button" variant="text" tone="primary" icon-only :disabled="ownerLoading || (renewalMode && Boolean(form.ownerId))" @click="searchOwners()">
-          <template #icon><Search :size="16" /></template>
-        </SpdButton>
+                <input id="license-owner-search" v-model="ownerKeyword" placeholder="搜索名称或编码后选择主体" :aria-invalid="ownerInvalid" :aria-describedby="ownerInvalid ? 'license-owner-feedback' : undefined" @input="onOwnerInput" :disabled="ownerLocked" @keydown.enter.prevent="searchOwners()" />
+                <div class="lf-owner-search-actions">
+                  <SpdButton v-if="canClearOwner" aria-label="清除已选所属主体" title="清除已选所属主体" type="button" variant="text" tone="neutral" icon-only @click="clearOwner">
+            <template #icon><X :size="16" /></template>
+          </SpdButton>
+                  <SpdButton aria-label="搜索所属主体" type="button" variant="text" tone="primary" icon-only :disabled="ownerLoading || ownerLocked" @click="searchOwners()">
+            <template #icon><Search :size="16" /></template>
+          </SpdButton>
+                </div>
               </div>
               <div v-if="ownerOptions.length" class="lf-owner-options">
                 <button v-for="owner in ownerOptions" :key="owner.id" type="button" class="lf-owner-option-btn" @click="selectOwner(owner)">
@@ -1923,10 +1936,20 @@ ref="licenseColSettingsPopRef"
 .lf-required, .lf-owner-error { color: var(--spd-p-danger-strong); }
 .lf-owner-error { margin: 0; font-size: var(--spd-font-size-sm); }
 .lf-owner-search { position: relative; }
-.lf-owner-search input { padding-inline-end: 48px !important; }
+/* 输入框右侧留出按钮组宽度，避免文字与按钮重叠 */
+.lf-owner-search input { padding-inline-end: 84px !important; }
 .lf-owner-search.lf-invalid input { border-color: var(--spd-p-danger-strong) !important; }
 .lf-field input[readonly] { background: var(--spd-p-bg-muted) !important; color: var(--spd-p-text-muted) !important; }
-.lf-owner-search > .spd-btn { position: absolute; inset-inline-end: 2px; }
+/* 右侧操作按钮组：清除 + 搜索并排贴右，不叠在输入框文字上 */
+.lf-owner-search-actions {
+  position: absolute;
+  inset-inline-end: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
 .lf-owner-search input:focus-visible { outline: 2px solid var(--spd-p-primary); outline-offset: 1px; }
 .lf-upload-copy { display: grid; gap: 4px; }
 .lf-upload-copy small { color: var(--spd-p-text-secondary); }

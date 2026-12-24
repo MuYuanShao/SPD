@@ -1,0 +1,591 @@
+/* 目录详情统一设计系统
+   覆盖：医院目录查看/编辑、待审批目录查看、待审批目录审批
+   只统一视觉规则（卡片、头部、分组、字段网格、侧栏、标签、导航），不改动业务逻辑。
+   置于 main.css 全部现有样式之后，以同一套 token 和布局参数覆盖旧样式差异。 */
+.spd-catalog-detail {
+  --cd-surface: var(--spd-p-bg, var(--el-bg-color));
+  --cd-subtle: var(--spd-p-bg-subtle, var(--spd-bg-page));
+  --cd-border: var(--spd-p-border-subtle, var(--spd-border-subtle));
+  --cd-primary: var(--spd-p-primary, var(--primary, #1f6f6d));
+  --cd-primary-bg: var(--spd-p-primary-bg, #eef5f4);
+  --cd-text: var(--spd-p-text, var(--spd-text-primary));
+  --cd-text-strong: var(--spd-p-text-strong, var(--spd-text-heading));
+  --cd-text-secondary: var(--spd-p-text-secondary, var(--spd-text-secondary));
+  --cd-text-muted: var(--spd-p-text-muted, var(--spd-text-tertiary));
+  --cd-radius: 10px;
+  --cd-shadow: 0 1px 2px rgba(31, 55, 63, 0.06), 0 4px 14px -4px rgba(31, 55, 63, 0.05);
+  display: flex !important;
+  flex-direction: column !important;
+  width: 100% !important;
+  max-width: none !important;
+  margin: 0 !important;
+  gap: 14px !important;
+  align-content: start;
+  padding: 8px 12px 24px !important;
+  background: var(--spd-bg-page-gradient, var(--spd-bg-page)) !important;
+  color: var(--cd-text);
+  font-family: inherit;
+  box-sizing: border-box;
+}
+
+/* 1. 页面头部：面包屑 / 标题 / 元信息 / 操作 ---------- */
+.spd-catalog-detail :is(.catalog-detail-header, .approval-detail-header) {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 10px !important;
+  padding: 14px 18px !important;
+  border: 1px solid var(--cd-border) !important;
+  border-radius: var(--cd-radius) !important;
+  background: var(--cd-surface) !important;
+  box-shadow: var(--cd-shadow) !important;
+  font-family: inherit;
+}
+
+.spd-catalog-detail :is(.catalog-detail-breadcrumb, .approval-detail-toolbar) {
+  display: flex !important;
+  align-items: center !important;
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--cd-text-secondary) !important;
+  font-size: var(--spd-font-size-sm) !important;
+  font-weight: 500 !important;
+}
+
+.spd-catalog-detail .catalog-detail-breadcrumb button {
+  color: var(--cd-primary);
+  text-decoration: none;
+}
+
+.spd-catalog-detail .catalog-detail-breadcrumb button:hover {
+  text-decoration: underline;
+}
+
+.spd-catalog-detail :is(.catalog-detail-hero, .approval-header-top-row, .catalog-detail-heading) {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  flex-wrap: wrap !important;
+  gap: 10px 16px !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  overflow: visible !important;
+}
+
+.spd-catalog-detail .catalog-detail-hero::after {
+  display: none !important;
+}
+
+.spd-catalog-detail :is(.catalog-detail-hero__main, .approval-heading, .catalog-detail-title) {
+  display: flex !important;
+  align-items: center !important;
+  flex-wrap: wrap !important;
+  gap: 8px 10px !important;
+  min-width: 0 !important;
+}
+
+.spd-catalog-detail :is(.catalog-detail-title h1, .approval-product-title, .approval-detail-header h2) {
+  margin: 0 !important;
+  color: var(--cd-text-strong) !important;
+  font-size: var(--spd-font-size-xl, 20px) !important;
+  font-weight: 700 !important;
+  line-height: 1.3 !important;
+  overflow-wrap: anywhere;
+}
+
+.spd-catalog-detail :is(.catalog-detail-code, .approval-type-badge) {
+  display: inline-flex !important;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--cd-primary) 24%, transparent);
+  border-radius: 6px;
+  background: var(--cd-primary-bg);
+  color: var(--cd-primary);
+  font-family: var(--spd-font-family-mono);
+  font-size: var(--spd-font-size-xs);
+  font-weight: 600;
+}
+
+.spd-catalog-detail :is(.catalog-detail-hero__eyebrow, .catalog-detail-hero__summary,
+  .approval-product-subtitle, .approval-current-node) {
+  display: none !important;
+}
+
+.spd-catalog-detail :is(.catalog-detail-code, .approval-type-badge) {
+  display: inline-flex !important;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--cd-primary) 24%, transparent);
+  border-radius: 6px;
+  background: var(--cd-primary-bg);
+  color: var(--cd-primary);
+  font-family: var(--spd-font-family-mono);
+  font-size: var(--spd-font-size-xs) !important;
+  font-weight: 600 !important;
+}
+
+.spd-catalog-detail :is(.catalog-detail-hero__metrics, .approval-header-meta) {
+  display: none !important;
+}
+
+.spd-catalog-detail :is(.catalog-detail-tags, .approval-heading-tags) {
+  display: flex !important;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px !important;
+  justify-content: flex-start !important;
+  padding: 0 !important;
+}
+
+.spd-catalog-detail :is(.catalog-detail-actions, .approval-actions) {
+  display: flex !important;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px !important;
+  justify-content: flex-end !important;
+  flex-shrink: 0;
+}
+
+.spd-catalog-detail .approval-detail-toolbar {
+  justify-content: space-between !important;
+}
+
+/* 2. 分节导航 ---------- */
+.spd-catalog-detail :is(.catalog-detail-section-nav, .approval-detail-section-nav) {
+  position: static !important;
+  display: flex !important;
+  align-items: center;
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  overflow: visible !important;
+}
+
+.spd-catalog-detail :is(.catalog-detail-section-nav button, .approval-detail-section-nav span) {
+  display: inline-flex !important;
+  align-items: center;
+  flex: 0 0 auto;
+  min-height: 28px;
+  padding: 0 10px !important;
+  border: 1px solid var(--cd-border) !important;
+  border-radius: 6px !important;
+  background: var(--cd-surface) !important;
+  color: var(--cd-text-secondary) !important;
+  font: inherit !important;
+  font-size: var(--spd-font-size-xs) !important;
+  font-weight: 500 !important;
+  line-height: 1.35 !important;
+  cursor: default;
+}
+
+.spd-catalog-detail .catalog-detail-section-nav button {
+  cursor: pointer;
+}
+
+.spd-catalog-detail :is(.catalog-detail-section-nav button:hover, .catalog-detail-section-nav button.is-active) {
+  border-color: color-mix(in srgb, var(--cd-primary) 32%, transparent) !important;
+  background: var(--cd-primary-bg) !important;
+  color: var(--cd-primary) !important;
+  font-weight: 650 !important;
+}
+
+/* 3. 主体两列：左侧档案记录 / 右侧辅助信息 ---------- */
+.spd-catalog-detail :is(.catalog-detail-layout, .approval-detail-workspace) {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) minmax(250px, 19%) !important;
+  gap: 14px !important;
+  align-items: start !important;
+}
+
+.spd-catalog-detail :is(.catalog-detail-record, .approval-detail-column, .catalog-detail-sidebar) {
+  display: grid !important;
+  gap: 12px !important;
+  min-width: 0 !important;
+}
+
+.spd-catalog-detail :is(.catalog-detail-record, .catalog-detail-record > section,
+  .approval-info-card, .approval-info-grid > .approval-info-card,
+  .catalog-detail-side-card, .approval-progress-card, .approval-opinion-card,
+  .approval-reason-card, .change-diff-section, .qualification-card,
+  .product-detail-section) {
+  border: 1px solid var(--cd-border) !important;
+  border-radius: var(--cd-radius) !important;
+  background: var(--cd-surface) !important;
+  box-shadow: var(--cd-shadow) !important;
+  font-family: inherit !important;
+}
+
+.spd-catalog-detail .catalog-detail-record {
+  overflow: visible !important;
+}
+
+.spd-catalog-detail .catalog-detail-record > section + section {
+  border-top: 1px solid var(--cd-border) !important;
+}
+
+/* 4. 分组标题：统一「标题 + 填充率 + 进度」 ---------- */
+.spd-catalog-detail :is(.catalog-detail-section-heading, .approval-info-card .info-card-header) {
+  display: grid !important;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto !important;
+  align-items: center !important;
+  gap: 10px 12px !important;
+  margin: 0 !important;
+  padding: 11px 16px !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--cd-border) !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.spd-catalog-detail :is(.catalog-detail-section-title, .approval-section-copy) {
+  display: flex !important;
+  align-items: center;
+  gap: 10px !important;
+  min-width: 0 !important;
+}
+
+.spd-catalog-detail :is(.catalog-detail-section-index, .approval-section-index) {
+  display: inline-grid !important;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  border: 1px solid color-mix(in srgb, var(--cd-primary) 22%, transparent) !important;
+  border-radius: 7px !important;
+  background: var(--cd-primary-bg) !important;
+  color: var(--cd-primary) !important;
+  font-family: var(--spd-font-family-mono);
+  font-size: var(--spd-font-size-xs) !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.02em;
+}
+
+.spd-catalog-detail :is(.catalog-detail-section-copy h2, .approval-section-copy h4,
+  .approval-section-copy h3, .approval-info-title h4, .catalog-detail-side-card h2) {
+  margin: 0 !important;
+  color: var(--cd-text-strong) !important;
+  font-size: var(--spd-font-size-base) !important;
+  font-weight: 700 !important;
+  line-height: 1.35 !important;
+  white-space: nowrap;
+}
+
+.spd-catalog-detail :is(.catalog-detail-section-copy p, .approval-section-copy p) {
+  margin: 2px 0 0 !important;
+  color: var(--cd-text-muted) !important;
+  font-size: var(--spd-font-size-xs) !important;
+  font-weight: 400 !important;
+  line-height: 1.4 !important;
+}
+
+.spd-catalog-detail :is(.catalog-detail-section-progress, .approval-section-progress) {
+  height: 4px !important;
+  border-radius: 999px !important;
+  background: var(--cd-subtle) !important;
+  overflow: hidden;
+}
+
+.spd-catalog-detail :is(.catalog-detail-section-progress > span, .approval-section-progress > span) {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--cd-primary) !important;
+}
+
+.spd-catalog-detail :is(.approval-info-card .info-card-header .icn,
+  .catalog-detail-section-heading .catalog-detail-tags) {
+  display: none !important;
+}
+
+.spd-catalog-detail :is(.approval-info-grid, .approval-detail-column > .qualification-card) {
+  display: grid !important;
+  gap: 12px !important;
+  min-width: 0 !important;
+}
+
+.spd-catalog-detail .approval-info-grid > .approval-info-card {
+  border: 0 !important;
+  border-bottom: 1px solid var(--cd-border) !important;
+  border-radius: 0 !important;
+  background: var(--cd-surface) !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  overflow: hidden;
+}
+
+.spd-catalog-detail .approval-info-grid > .approval-info-card:last-child {
+  border-bottom: 0 !important;
+}
+
+/* 5. 字段网格：统一两列「标签上 / 值下」的紧凑档案行 ---------- */
+.spd-catalog-detail :is(.catalog-detail-fields, .approval-info-fields) {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+}
+
+.spd-catalog-detail :is(.catalog-detail-field, .approval-info-fields .field) {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 4px !important;
+  min-width: 0 !important;
+  margin: 0 !important;
+  padding: 10px 16px !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--cd-border) !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  transition: background-color 0.15s ease;
+}
+
+.spd-catalog-detail :is(.catalog-detail-field, .approval-info-fields .field):hover {
+  background: color-mix(in srgb, var(--cd-primary) 3%, transparent) !important;
+}
+
+.spd-catalog-detail :is(.catalog-detail-field, .approval-info-fields .field):nth-child(2n + 1) {
+  border-right: 1px solid var(--cd-border) !important;
+}
+
+.spd-catalog-detail :is(.catalog-detail-field, .approval-info-fields .field):nth-last-child(-n + 2):nth-child(odd),
+.spd-catalog-detail :is(.catalog-detail-field, .approval-info-fields .field):last-child {
+  border-bottom: 0 !important;
+}
+
+.spd-catalog-detail :is(.catalog-detail-field dt, .approval-info-fields .field .flabel,
+  .approval-info-fields .field .qlabel) {
+  margin: 0 !important;
+  color: var(--cd-text-secondary) !important;
+  font-size: var(--spd-font-size-sm) !important;
+  font-weight: 500 !important;
+  line-height: 1.4 !important;
+}
+
+.spd-catalog-detail :is(.catalog-detail-field dd, .approval-info-fields .field .fvalue,
+  .approval-info-fields .field .qvalue, .approval-info-fields .field .edit-input) {
+  display: flex !important;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0 !important;
+  min-height: 20px;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--cd-text-strong) !important;
+  font-size: var(--spd-font-size-base) !important;
+  font-weight: 400 !important;
+  line-height: 1.5 !important;
+  text-align: left !important;
+  overflow-wrap: anywhere;
+}
+
+.spd-catalog-detail :is(.catalog-detail-empty, .approval-info-fields .field .fvalue.is-empty) {
+  color: var(--cd-text-muted) !important;
+  font-weight: 400 !important;
+}
+
+.spd-catalog-detail .catalog-detail-editor :is(input, select),
+.spd-catalog-detail .edit-input {
+  width: 100% !important;
+  min-width: 0 !important;
+  min-height: 30px !important;
+  padding: 4px 8px !important;
+  border: 1px solid var(--cd-border) !important;
+  border-radius: 6px !important;
+  background: var(--cd-surface) !important;
+  color: var(--cd-text-strong) !important;
+  font: inherit !important;
+  font-size: var(--spd-font-size-sm) !important;
+  font-weight: 400 !important;
+  text-align: left !important;
+  box-sizing: border-box;
+}
+
+.spd-catalog-detail .catalog-detail-editor :is(input, select):focus,
+.spd-catalog-detail .edit-input:focus {
+  outline: none;
+  border-color: var(--cd-primary) !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--cd-primary) 16%, transparent) !important;
+}
+
+.spd-catalog-detail :is(.catalog-detail-editor .el-select__wrapper,
+  .catalog-detail-editor .el-date-editor.el-input__wrapper) {
+  min-height: 30px !important;
+  border-radius: 6px !important;
+}
+
+/* 6. 侧栏与卡片 ---------- */
+.spd-catalog-detail :is(.catalog-detail-side-card, .approval-progress-card,
+  .approval-opinion-card, .approval-reason-card, .change-diff-section,
+  .qualification-card, .product-detail-section) {
+  padding: 14px 16px !important;
+}
+
+.spd-catalog-detail :is(.catalog-detail-side-card h2, .approval-info-title h4,
+  .product-detail-section-heading h3, .approval-reason-card h3) {
+  margin: 0 0 10px !important;
+  padding: 0 0 9px !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--cd-border) !important;
+  color: var(--cd-text-strong) !important;
+  font-size: var(--spd-font-size-base) !important;
+  font-weight: 700 !important;
+}
+
+.spd-catalog-detail :is(.catalog-detail-side-card dl, .catalog-detail-side-card dl > div) {
+  margin: 0 !important;
+}
+
+.spd-catalog-detail .catalog-detail-side-card dl > div {
+  display: flex !important;
+  align-items: baseline !important;
+  justify-content: space-between !important;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--cd-border) 60%, transparent);
+}
+
+.spd-catalog-detail .catalog-detail-side-card dl > div:last-child {
+  border-bottom: 0;
+}
+
+.spd-catalog-detail :is(.catalog-detail-side-card dt, .approval-header-meta strong,
+  .approval-reason-item .reason-label) {
+  color: var(--cd-text-secondary) !important;
+  font-size: var(--spd-font-size-sm) !important;
+  font-weight: 500 !important;
+}
+
+.spd-catalog-detail :is(.catalog-detail-side-card dd, .approval-header-meta > span) {
+  margin: 0 !important;
+  color: var(--cd-text-strong) !important;
+  font-size: var(--spd-font-size-sm) !important;
+  font-weight: 500 !important;
+}
+
+.spd-catalog-detail :is(.catalog-detail-shortcuts button, .catalog-detail-shortcuts a) {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--cd-border);
+  border-radius: 6px;
+  background: var(--cd-surface);
+  color: var(--cd-text);
+  font: inherit;
+  font-size: var(--spd-font-size-sm);
+  cursor: pointer;
+}
+
+.spd-catalog-detail :is(.catalog-detail-shortcuts button:hover, .catalog-detail-shortcuts a:hover) {
+  border-color: color-mix(in srgb, var(--cd-primary) 35%, transparent);
+  color: var(--cd-primary);
+}
+
+/* 7. 变更对比表与审批意见 ---------- */
+.spd-catalog-detail :is(.change-diff-table, .product-attachment-table) {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--spd-font-size-sm);
+}
+
+.spd-catalog-detail :is(.change-diff-table th, .change-diff-table td,
+  .product-attachment-table th, .product-attachment-table td) {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--cd-border);
+  text-align: left;
+  color: var(--cd-text);
+}
+
+.spd-catalog-detail :is(.change-diff-table th, .product-attachment-table th) {
+  background: var(--cd-subtle);
+  color: var(--cd-text-secondary);
+  font-weight: 600;
+}
+
+.spd-catalog-detail :is(.change-diff-table tr:last-child td,
+  .product-attachment-table tr:last-child td) {
+  border-bottom: 0;
+}
+
+.spd-catalog-detail .approval-reason-item {
+  margin-top: 8px !important;
+  padding: 9px 12px !important;
+  border: 1px solid var(--cd-border) !important;
+  border-radius: 7px !important;
+  background: var(--cd-subtle) !important;
+}
+
+.spd-catalog-detail .approval-reason-item .reason-text {
+  color: var(--cd-text) !important;
+  font-size: var(--spd-font-size-sm) !important;
+}
+
+@media (max-width: 900px) {
+  .spd-catalog-detail :is(.catalog-detail-layout, .approval-detail-workspace) {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+
+/* 结算对账 / 拣配管理列表表头圆角（统一在最后收口，避免被表格主题规则覆盖）
+   ---------------------------------------------------------------------
+   【为什么圆角要加在 .el-table__header-wrapper 上，而不是 th 上】
+   表头整行是同一个主色实底：th 自身是主色，外层的
+   .el-table__header-wrapper 也是主色（unified-list.css 的 is-sticky 规则）。
+   如果只给首/尾 th 加 border-radius，圆角露出的正是它背后
+   一模一样的颜色 → 视觉上完全没有变化（这也是此前「改了没效果」的原因）。
+   把圆角加在带底色的 wrapper 上，并靠它已有的 overflow:hidden
+   裁掉子元素，四角才会真正被切出来。
+
+   另外 th:last-child 并不可靠：表格纵向滚动时 Element Plus 会在末尾
+   补一个 0 宽度的 gutter th，:last-child 命中的是它而不是最后一列。 */
+/* 全站所有列表表头统一圆角（不再按页面逐个补） */
+.el-table .el-table__header-wrapper {
+  border-top-left-radius: 8px !important;
+  border-top-right-radius: 8px !important;
+  overflow: hidden;
+}
+/* 表头单元格自身也带底色时，同样把首/尾单元格切圆角，
+   否则 wrapper 圆角会被方形 th 盖住。 */
+.el-table .el-table__header-wrapper th.el-table__cell:first-child {
+  border-top-left-radius: 8px;
+}
+.el-table .el-table__header-wrapper th.el-table__cell:last-child {
+  border-top-right-radius: 8px;
+}
+
+/* 普通 HTML 表格（弹窗内明细表等）同样圆角：
+   统一命中所有表头的首/尾单元格，不按表格类名逐个补。 */
+table > thead > tr > th:first-child {
+  border-top-left-radius: 8px;
+}
+table > thead > tr > th:last-child {
+  border-top-right-radius: 8px;
+}
+
+/* 待审批目录列表：偶数行悬浮与奇数行一致（统一在最后收口） */
+.approval-wide-table tbody tr:nth-child(even):hover td,
+.approval-wide-table tbody tr:hover td {
+  background: var(--ulc-row-hover, var(--spd-p-primary-bg)) !important;
+}

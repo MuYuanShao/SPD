@@ -2149,7 +2149,7 @@ const ocClosureDocCols = useListColumns({
 })
 
 const ocClosureDocTableRef = ocClosureDocCols.tableRef
-const fillHeightOcClosureDoc = useFillHeightTable({ tableRef: ocClosureDocTableRef })
+const fillHeightOcClosureDoc = useFillHeightTable({ tableRef: ocClosureDocTableRef, paginationReserve: 76 })
 const isOcClosureDocColVisible = (key: string) => ocClosureDocCols.isColumnVisible(key)
 const ocClosureDocColBinding = (key: string) => ocClosureDocCols.columnBinding(key)
 
@@ -5467,6 +5467,16 @@ ref="ocClosureDocColSettingsPopRef"
   font-variant-numeric: tabular-nums;
 }
 
+/* 结算对账 / 拣配管理列表表头的圆角已统一收口在
+   styles/catalog/catalog-detail-unified.css：
+
+   此前这里给 thead th 加 border-radius，但
+   1) 本段是 scoped 样式，Element Plus 渲染的 th 上没有 data-v 标记，
+      选择器根本匹配不到；
+   2) 即使匹配到也看不出效果 —— 表头整行与 wrapper 都是同一主色，
+      只给 th 切角，露出的仍是同样的颜色。
+   因此改为在全局样式里给 .el-table__header-wrapper 加圆角并裁切。 */
+
 /* ---------- 【拣配配送改造】拣配出库弹窗 ----------
    标准弹窗形态：
      - align-center 居中于视口；
@@ -7075,19 +7085,58 @@ ref="ocClosureDocColSettingsPopRef"
   line-height: 1.3;
 }
 
-.shortage-task-page > .hospital-catalog-panel:is(.shortage-filter-panel, .shortage-list-panel),
-.shortage-list-panel :deep(.md-table-card),
-.shortage-list-panel :deep(.md-table-wrap) {
+.shortage-task-page > .hospital-catalog-panel.shortage-filter-panel {
   flex: 0 0 auto !important;
   min-height: 0 !important;
 }
 
+/* 列表卡片吃掉筛选区以下的剩余高度，分页条因此始终贴在卡片/视口右下角，
+   不需要滚动到页面底部才能看到；表格自身通过 :max-height 在卡片内滚动。 */
+.shortage-task-page > .hospital-catalog-panel.shortage-list-panel {
+  flex: 1 1 0% !important;
+  min-height: 0 !important;
+  display: flex;
+  flex-direction: column;
+}
+
+.shortage-list-panel :deep(.md-table-card) {
+  flex: 1 1 0% !important;
+  min-height: 0 !important;
+  display: flex;
+  flex-direction: column;
+}
+
+.shortage-list-panel :deep(.md-table-wrap) {
+  flex: 1 1 0% !important;
+  min-height: 0 !important;
+  display: flex;
+  flex-direction: column;
+}
+
+.shortage-list-panel :deep(.md-table-wrap > .ulc-table-wrap) {
+  flex: 1 1 0% !important;
+  min-height: 0 !important;
+  display: flex;
+  flex-direction: column;
+}
+
 .shortage-list-panel :deep(.md-table-toolbar) {
+  flex: 0 0 auto !important;
   padding: 10px 16px;
 }
 
 .shortage-list-panel :deep(.md-pagination) {
-  border-top: 1px solid var(--spd-p-border);
+  flex: 0 0 auto !important;
+  position: fixed;
+  right: 21px;
+  bottom: 25px;
+  z-index: 20;
+  width: 1538px;
+  max-width: calc(100vw - 42px);
+  border: 1px solid var(--spd-p-border);
+  border-radius: 0 0 var(--spd-p-radius-md, 10px) var(--spd-p-radius-md, 10px);
+  background: var(--md-bg-card, var(--spd-p-bg));
+  box-shadow: 0 -4px 12px rgba(15, 44, 56, 0.06);
   padding: 8px 16px;
 }
 

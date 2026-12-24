@@ -361,7 +361,7 @@ watch(() => route.query.edit, () => { void enterRequestedEdit() })
 </script>
 
 <template>
-  <main class="approval-detail-page product-detail-page">
+  <main class="approval-detail-page product-detail-page spd-catalog-detail">
     <p v-if="loading" class="approval-empty" role="status" aria-live="polite">
       正在加载商品详情...
     </p>

@@ -1007,18 +1007,25 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
 /* ---------- 异常 ---------- */
 .wb-alert-list { flex: 1; display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 0; list-style: none; }
 .wb-alert-list li {
-  display: grid; grid-template-columns: 52px minmax(0, 1fr) auto auto;
-  align-items: center; gap: 8px; padding: 6px 9px;
+  display: grid; grid-template-columns: 72px minmax(0, 1fr) auto auto;
+  align-items: center; gap: 8px; padding: 6px 9px; min-width: 0;
   border-radius: 6px;
   background: var(--spd-p-warning-bg);
   border: 1px solid var(--spd-p-warning-border);
 }
-.wb-alert-type { font-size: 11.5px; font-weight: 600; line-height: 1.2; color: var(--spd-p-warning-text); white-space: nowrap; }
-.wb-alert-reason {
-  font-size: 12px; line-height: 1.2; color: var(--spd-p-text-secondary);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.wb-alert-type {
+  font-size: var(--spd-list-font-size, 11.5px); font-weight: 600; line-height: 1.2; letter-spacing: -0.02em;
+  color: var(--spd-p-warning-text); white-space: nowrap;
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
 }
-.wb-alert-no { font-size: 10.5px; line-height: 1.2; color: var(--spd-p-text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wb-alert-reason {
+  font-size: var(--spd-list-font-size, 12px); line-height: 1.2; color: var(--spd-p-text-secondary);
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.wb-alert-no {
+  font-size: var(--spd-list-font-size, 10.5px); line-height: 1.2;
+  color: var(--spd-p-text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
 
 /* ---------- 科室 TOP5 ---------- */
 .wb-dept-list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }

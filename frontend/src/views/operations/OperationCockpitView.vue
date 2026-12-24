@@ -478,7 +478,7 @@ ref="cockpitColSettingsPopRef"
                 stripe
                 row-key="category"
                 class="ulc-table is-sticky"
-                max-height="220"
+                max-height="380"
                 style="width: 100%"
                 empty-text="暂无目录分类消耗数据"
                 @header-dragend="(width: number, oldWidth: number, column: any) => categoryCols.handleHeaderDragEnd(width, oldWidth, column)"
@@ -746,26 +746,49 @@ ref="cockpitColSettingsPopRef"
   position: relative;
   display: grid;
   place-items: center;
+  width: min(100%, 190px);
   aspect-ratio: 1;
-  max-width: 190px;
   margin: auto;
   border-radius: 50%;
 }
+/* 圆环中心文字区：
+   旧写法 62% 的圆孔 + 2xl 字号，金额位数一多（如 1,234.56）
+   文字宽度就超过圆孔直径，直接压到圆环上。
+   现在：圆孔略放大、金额字号收敛为 lg 并单行省略，
+   任何金额都不会溢出到环上。 */
 .category-donut > div {
-  display: grid;
-  place-items: center;
-  width: 62%;
-  height: 62%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 66%;
+  height: 66%;
+  min-width: 0;
+  padding: 0 4px;
+  box-sizing: border-box;
+  overflow: hidden;
   border-radius: 50%;
   background: var(--cockpit-panel-bg);
 }
 .category-donut strong {
-  font-size: var(--spd-font-size-2xl);
+  max-width: 100%;
+  font-size: var(--spd-font-size-lg);
+  line-height: 1.1;
   font-weight: 800;
   color: var(--cockpit-text-main);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.category-donut span { color: var(--cockpit-text-dim); font-size: var(--spd-font-size-xs); letter-spacing: .06em; }
+.category-donut span {
+  color: var(--cockpit-text-dim);
+  font-size: var(--spd-font-size-xs);
+  letter-spacing: .06em;
+  line-height: 1;
+  white-space: nowrap;
+}
 .category-legend { display: grid; gap: 8px; align-content: center; }
 .category-legend .legend-item {
   display: grid;
@@ -916,7 +939,7 @@ ref="cockpitColSettingsPopRef"
 
 /* 耗材分类对比 —— 通用表格外观由 unified-list.css 提供；
    这里只做驾驶舱面板内的表格容器适配。 */
-.compare-panel { grid-column: span 2; }
+.compare-panel { grid-column: span 2; min-height: 440px; }
 .cockpit-compare-card {
   display: flex;
   flex-direction: column;
@@ -928,6 +951,22 @@ ref="cockpitColSettingsPopRef"
   background: transparent;
   border: 0;
   box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+/* 分类对比面板整体加高后，表格区域跟随撑满，
+   让多行数据充分展示（超出时表格内部滚动）。 */
+.cockpit-compare-card :deep(.md-table-wrap) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.cockpit-compare-card :deep(.cockpit-table-wrap) {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 .cockpit-compare-card :deep(.md-table-toolbar) {
   background: transparent;

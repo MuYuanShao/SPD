@@ -146,6 +146,7 @@
 @import "./list/list-typography.css";
 @import "./theme/night-black.css";
 @import "./theme/calm-paper.css";
+@import "./catalog/catalog-detail-unified.css";
 
 /* 全局配色方案的浏览器原生控件策略：
    深色底需要把滚动条、表单控件、焦点环也切到深色，

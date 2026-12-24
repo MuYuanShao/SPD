@@ -190,6 +190,22 @@ function scopeName(value?: string) {
   return scopeOptions.find(s => s.value === value)?.label ?? value ?? '-'
 }
 
+/** 适用对象展示名：全局范围的存储值为 default，界面统一显示「全院」 */
+function scopeTargetName(scopeType?: string, scopeId?: string) {
+  if (!scopeId) return '-'
+  if (scopeType === 'global' && scopeId === 'default') return '全院'
+  return scopeId
+}
+
+/** 弹窗「适用对象」输入框：显示中文，写回时仍保存后端的标准值 */
+const scopeIdInput = computed({
+  get: () => scopeTargetName(dialogForm.scopeType, dialogForm.scopeId),
+  set: (value: string) => {
+    const text = value.trim()
+    dialogForm.scopeId = text === '全院' ? 'default' : text
+  }
+})
+
 function dataScopeName(value?: number) {
   return dataScopeOptions.find(s => s.value === value)?.label ?? '全部数据'
 }
@@ -499,7 +515,7 @@ onMounted(loadAll)
               :label="row.status === 1 ? '启用' : '停用'"
               size="sm"
             />
-            <span class="sys-tag is-scope">{{ scopeName(row.scopeType) }} · {{ row.scopeId }}</span>
+            <span class="sys-tag is-scope">{{ scopeName(row.scopeType) }} · {{ scopeTargetName(row.scopeType, row.scopeId) }}</span>
           </div>
           <div class="sys-flow-card-actions">
             <SpdButton v-if="row.status === 1" label="停用" @click="toggleStatus(row)">
@@ -547,7 +563,7 @@ onMounted(loadAll)
       :open="dialogOpen"
       :title="dialogMode === 'edit' ? '编辑审批流' : '新增审批流'"
       subtitle="系统管理"
-      width="960px"
+      width="1100px"
       body-flex
       @close="closeDialog"
     >
@@ -572,7 +588,7 @@ onMounted(loadAll)
             </el-select>
           </label>
           <label><span>适用对象</span>
-            <input v-model.trim="dialogForm.scopeId" class="md-input" placeholder="default" />
+            <input v-model.trim="scopeIdInput" class="md-input" placeholder="留空默认为全院" />
           </label>
           <label><span>流程数据隔离</span>
             <el-select v-model="dialogForm.dataScope" popper-class="spd-select-popper" placeholder="请选择数据隔离">
@@ -603,15 +619,15 @@ onMounted(loadAll)
             <table class="sys-table is-compact">
               <thead>
                 <tr>
-                  <th style="width:80px">顺序</th>
-                  <th>步骤名称</th>
-                  <th>角色参与</th>
-                  <th>人员参与</th>
-                  <th>部门参与</th>
-                  <th style="width:80px">最少通过</th>
-                  <th>数据隔离</th>
-                  <th style="width:80px">状态</th>
-                  <th style="width:150px">操作</th>
+                  <th style="width:90px; min-width:90px">顺序</th>
+                  <th style="min-width:200px">步骤名称</th>
+                  <th style="min-width:190px">角色参与</th>
+                  <th style="min-width:190px">人员参与</th>
+                  <th style="min-width:220px">部门参与</th>
+                  <th style="width:100px; min-width:100px">最少通过</th>
+                  <th style="min-width:150px">数据隔离</th>
+                  <th style="width:90px; min-width:90px">状态</th>
+                  <th style="width:180px; min-width:180px">操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -979,10 +995,24 @@ onMounted(loadAll)
 
 .sys-step-meta strong { color: var(--spd-p-primary); font-weight: 700; }
 
-.sys-table-scroll { overflow-x: auto; }
+/* 步骤表：列宽加大后横向滚动，避免弹窗内列被挤压 */
+.sys-table-scroll {
+  overflow-x: auto;
+  overflow-y: visible;
+  overscroll-behavior-x: contain;
+  padding-bottom: 4px;
+}
+
+.sys-table-scroll::-webkit-scrollbar { height: 10px; }
+.sys-table-scroll::-webkit-scrollbar-thumb {
+  background: var(--spd-p-border-strong);
+  border-radius: 999px;
+}
+.sys-table-scroll::-webkit-scrollbar-track { background: transparent; }
 
 .sys-table {
   width: 100%;
+  min-width: 1420px;
   border-collapse: collapse;
   font-size: var(--spd-font-size-base);
 }

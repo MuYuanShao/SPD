@@ -782,14 +782,18 @@ public class OperationalDeliveryModule {
     private void allocateSignedStock(Long delivery, Long warehouse, String product, BigDecimal signed) {
         if (signed.signum()<=0) return;
         var tasks = jdbcTemplate.queryForList("""
-                SELECT t.task_id, t.replenish_qty-t.fulfilled_qty AS remaining
+                SELECT t.task_id,t.task_no,o.delivery_no,r.requisition_no,r.dept_id,t.replenish_qty-t.fulfilled_qty AS remaining
                   FROM shortage_replenishment_task t JOIN product p ON p.product_id=t.product_id
+                  JOIN spd_delivery_order o ON o.delivery_id=?
+                  JOIN department_requisition r ON r.requisition_no=o.requisition_no
+                  JOIN sys_dept d ON d.dept_id=r.dept_id
                  WHERE t.target_warehouse_id=? AND p.product_code=? AND t.status='pending_replenish'
-                   AND (t.target_dept_id IS NULL OR t.target_dept_id=(
-                       SELECT r.dept_id FROM spd_delivery_order o JOIN department_requisition r ON r.requisition_no=o.requisition_no
-                        WHERE o.delivery_id=?))
+                   AND (t.target_dept_id=r.dept_id OR
+                       (t.target_dept_id IS NULL AND t.dept_name=d.dept_name AND d.deleted=0 AND d.status=1
+                        AND NOT EXISTS (SELECT 1 FROM sys_dept other_dept
+                            WHERE other_dept.dept_name=d.dept_name AND other_dept.dept_id<>d.dept_id)))
                    AND t.fulfilled_qty<t.replenish_qty ORDER BY t.task_id FOR UPDATE
-                """,warehouse,product,delivery);
+                """,delivery,warehouse,product);
         BigDecimal left = signed;
         for (var task : tasks) {
             if (left.signum()==0) break;
@@ -797,8 +801,11 @@ public class OperationalDeliveryModule {
             BigDecimal allocated = remaining.min(left);
             jdbcTemplate.update("INSERT INTO shortage_delivery_allocation(task_id,delivery_id,quantity) VALUES (?,?,?)",
                     task.get("task_id"),delivery,allocated);
-            jdbcTemplate.update("UPDATE shortage_replenishment_task SET status=?,fulfilled_qty=fulfilled_qty+? WHERE task_id=?",
-                    allocated.compareTo(remaining)==0?"closed":"pending_replenish",allocated,task.get("task_id"));
+            jdbcTemplate.update("UPDATE shortage_replenishment_task SET status=?,fulfilled_qty=fulfilled_qty+?,target_dept_id=COALESCE(target_dept_id,?) WHERE task_id=?",
+                    allocated.compareTo(remaining)==0?"closed":"pending_replenish",allocated,task.get("dept_id"),task.get("task_id"));
+            support.writeAudit("shortage_replenishment_task","allocate_signed",((Number)task.get("task_id")).longValue(),
+                    task.get("task_no").toString(),"申领单 "+task.get("requisition_no")+"，配送单 "+task.get("delivery_no")
+                            +"，本次核销 "+allocated.toPlainString());
             left = left.subtract(allocated);
         }
     }

@@ -239,14 +239,18 @@ class DeliveryMysqlAcceptanceTest {
     }
 
     @Test void signedStockFillsOldestShortageOnce() {
-        for (int n=0;n<2;n++) jdbc.update("""
+        jdbc.update("UPDATE sys_dept SET dept_name=? WHERE dept_id=?",code,deptId);
+        for (int n=-1;n<2;n++) jdbc.update("""
                 INSERT INTO shortage_replenishment_task(task_no,dept_name,product_code,product_name,min_qty,current_qty,
                     replenish_qty,status,target_warehouse_id,product_id)
-                VALUES (?, '验收科室', ?, '耗材',1,0,3,'pending_replenish',?,?)
-                """,code+n,code,targetId,productId);
+                VALUES (?, ?, ?, '耗材',1,0,3,'pending_replenish',?,?)
+                """,code+n,n<0?"其他科室":code,code,targetId,productId);
         String no = pickLoose(4);
         delivery.signDelivery(no);
         delivery.signDelivery(no);
+        assertThat(id("SELECT fulfilled_qty FROM shortage_replenishment_task WHERE task_no=?",code+"-1")).isZero();
+        assertThat(id("SELECT target_dept_id FROM shortage_replenishment_task WHERE task_no=?",code+1)).isEqualTo(deptId);
+        assertThat(id("SELECT COUNT(*) FROM audit_log WHERE operation_type='allocate_signed' AND remark LIKE ?","%"+no+"%")).isEqualTo(2);
         assertThat(id("SELECT fulfilled_qty FROM shortage_replenishment_task WHERE task_no=? AND status='closed'",code+0)).isEqualTo(3);
         assertThat(id("SELECT fulfilled_qty FROM shortage_replenishment_task WHERE task_no=? AND status='pending_replenish'",code+1)).isOne();
     }

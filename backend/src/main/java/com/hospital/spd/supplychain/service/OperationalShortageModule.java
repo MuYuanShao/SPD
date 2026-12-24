@@ -97,7 +97,8 @@ public class OperationalShortageModule {
         if (smart) {
             outstanding = jdbcTemplate.queryForList("""
                     SELECT replenish_qty-fulfilled_qty FROM shortage_replenishment_task
-                     WHERE (target_dept_id=? OR (target_dept_id IS NULL AND dept_name=?))
+                     WHERE (target_dept_id=? OR (target_dept_id IS NULL AND dept_name=?
+                            AND (SELECT COUNT(*) FROM sys_dept d WHERE d.dept_name=shortage_replenishment_task.dept_name)=1))
                        AND target_warehouse_id=? AND product_id=?
                        AND status IN ('pending_confirm','pending_replenish') AND replenish_qty>fulfilled_qty
                      ORDER BY task_id FOR UPDATE

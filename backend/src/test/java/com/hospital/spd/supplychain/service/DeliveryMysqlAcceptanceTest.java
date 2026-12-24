@@ -379,7 +379,7 @@ class DeliveryMysqlAcceptanceTest {
             financeOperator();
             try {
                 return first.getAndSet(false) ? highValue.bindPatient(Map.of("uniqueCode",code,"patientNo","fixture"))
-                        : returns.submit(request);
+                        : returns.handoff(returns.submit(request).get("returnNo").toString(),List.of(new StockReturnService.Scan(code,BigDecimal.ONE)));
             } finally { clearOperator(); }
         });
         assertThat(outcomes.stream().filter(Map.class::isInstance).count()).isOne();
@@ -577,11 +577,58 @@ class DeliveryMysqlAcceptanceTest {
         var request=new StockReturnService.ReturnRequest("supplier",sourceId,null,supplier,"batch","过期退货",
                 List.of(new StockReturnService.Selection(balance,BigDecimal.TEN)),code.substring(3));
         var result=returns.submit(request);
-        assertThat(result).containsEntry("status","confirmed");
+        assertThat(result).containsEntry("status","pending_handoff");
+        scanSupplierReturn(result.get("returnNo").toString(),BigDecimal.TEN);
         assertThat(returns.submit(request)).containsEntry("returnNo",result.get("returnNo"));
         assertThat(stock(sourceId)).isZero();
         assertThat(id("SELECT COUNT(*) FROM settlement_bill_item WHERE batch_id=?",batchId)).isZero();
         assertThat(id("SELECT COUNT(*) FROM settlement_bill WHERE supplier_id=?",supplier)).isZero();
+    }
+
+    void scanSupplierReturn(String no,BigDecimal qty) {
+        String batch=jdbc.queryForObject("SELECT system_batch_no FROM inventory_batch WHERE batch_id=?",String.class,batchId);
+        assertThatThrownBy(()->returns.handoff(no,List.of(new StockReturnService.Scan("wrong",qty))))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(id("SELECT SUM(available_qty+locked_qty) FROM inventory_balance WHERE warehouse_id=? AND batch_id=?",sourceId,batchId)).isEqualTo(10);
+        var scans=List.of(new StockReturnService.Scan(batch,qty));
+        assertThat(returns.handoff(no,scans)).containsEntry("status","confirmed");
+        assertThat(returns.handoff(no,scans)).containsEntry("status","confirmed");
+    }
+
+    @Test void splitCreditPreservesCentAndRejectsCancellationAfterApproval() {
+        settleOnDepartmentConsumption();
+        financeOperator();
+        long supplier=id("SELECT supplier_id FROM inventory_batch WHERE batch_id=?",batchId);
+        long balance=id("SELECT balance_id FROM inventory_balance WHERE batch_id=?",batchId);
+        String scan=jdbc.queryForObject("SELECT system_batch_no FROM inventory_batch WHERE batch_id=?",String.class,batchId);
+        jdbc.update("INSERT INTO settlement_bill(settlement_no,supplier_id,settlement_period,settlement_mode,total_amount,status) VALUES (?,?,'2025-11','purchase_in',0.01,'confirmed')",code,supplier);
+        long bill=id("SELECT settlement_id FROM settlement_bill WHERE settlement_no=?",code);
+        jdbc.update("""
+                INSERT INTO settlement_bill_item(settlement_id,source_biz_type,source_biz_id,product_id,batch_id,quantity,unit_price,amount,goods_type)
+                VALUES (?,'receiving_order_item',?,?,?,2,0.005000,0.01,'loose')
+                """,bill,batchId,productId,batchId);
+        returns.setPeriod("2026-01",true);
+        for(int i=0;i<2;i++) {
+            String no=returns.submit(new StockReturnService.ReturnRequest("supplier",sourceId,null,supplier,"batch","分批退货",
+                    List.of(new StockReturnService.Selection(balance,BigDecimal.ONE)),code.substring(4)+i)).get("returnNo").toString();
+            returns.approveCredit(no,"2026-01",code+i);
+            assertThatThrownBy(()->returns.cancelWarehouseReturn(no)).isInstanceOf(IllegalArgumentException.class);
+            returns.handoff(no,List.of(new StockReturnService.Scan(scan,BigDecimal.ONE)));
+        }
+        assertThat(stock(sourceId)).isEqualByComparingTo("8");
+        assertThat(jdbc.queryForObject("SELECT SUM(amount) FROM settlement_bill_item WHERE batch_id=?",BigDecimal.class,batchId)).isEqualByComparingTo("0");
+    }
+
+    @Test void cancelBeforeHandoffReleasesOriginalTrace() {
+        financeOperator();
+        long unit=highValueAt(targetId);
+        jdbc.update("UPDATE warehouse SET warehouse_type='二级库' WHERE warehouse_id=?",targetId);
+        String no=returns.submit(supplierReturn("trace",unit)).get("returnNo").toString();
+        returns.cancelWarehouseReturn(no);
+        assertThat(stock(targetId)).isEqualByComparingTo("2");
+        assertThat(id("SELECT COUNT(*) FROM inventory_batch_trace_code WHERE trace_code_id=? AND lifecycle_status='signed'",unit)).isOne();
+        assertThatThrownBy(()->returns.handoff(no,List.of(new StockReturnService.Scan(code,BigDecimal.ONE))))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test void financeCredit() {
@@ -604,10 +651,11 @@ class DeliveryMysqlAcceptanceTest {
         returns.setPeriod("2026-01",true);
         var credit = returns.approveCredit(no,"2026-01",code);
         assertThat(returns.approveCredit(no,"2026-01",code)).isEqualTo(credit);
+        scanSupplierReturn(no,BigDecimal.ONE);
         assertThat(stock(sourceId)).isEqualByComparingTo("9");
         assertThat(id("SELECT SUM(total_amount) FROM settlement_bill WHERE supplier_id=?",supplier)).isEqualTo(90);
         assertThatThrownBy(() -> jdbc.update("UPDATE settlement_bill_item SET quantity=-1,amount=-10 WHERE settlement_id=?",bill))
-                .hasStackTraceContaining("ck_settlement_item_values_v152");
+                .hasStackTraceContaining("ck_settlement_item_values_v175");
         assertThatThrownBy(()->returns.approveCredit(no,"2026-01",code+"-changed")).hasMessageContaining("回执或期间不一致");
     }
 

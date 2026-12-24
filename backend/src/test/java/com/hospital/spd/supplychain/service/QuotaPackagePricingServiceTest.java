@@ -117,7 +117,7 @@ class QuotaPackagePricingServiceTest {
         var rows = List.of(source(41,1,"2"),source(42,2,"3"));
         packageRows(rows);
         var priced = service.settlementRows(SettlementPointService.DEPARTMENT_CONSUMPTION,rows);
-        assertThat(priced).extracting(r->r.get("amount")).containsExactly(new BigDecimal("2.0000"),new BigDecimal("3.0000"));
+        assertThat(priced).extracting(r->r.get("amount")).containsExactly(new BigDecimal("2.00"),new BigDecimal("3.00"));
         assertThat(rows.get(0)).doesNotContainKey("amount");
     }
 
@@ -125,14 +125,14 @@ class QuotaPackagePricingServiceTest {
         var rows = List.of(source(41,1,"0"),source(42,1,"3"));
         packageRows(rows);
         var priced = service.settlementRows(SettlementPointService.DEPARTMENT_CONSUMPTION,rows);
-        assertThat(priced).extracting(r->r.get("amount")).containsExactly(new BigDecimal("0.0000"),new BigDecimal("3.0000"));
+        assertThat(priced).extracting(r->r.get("amount")).containsExactly(new BigDecimal("0.00"),new BigDecimal("3.00"));
     }
 
     @Test void supplierCatchupCannotRedistributeEarlierBills() {
         var first = source(41,1,"2");
         packageRows(List.of(first,source(42,2,"3")));
         var priced = service.settlementRows(SettlementPointService.DEPARTMENT_CONSUMPTION,List.of(first));
-        assertThat(priced).singleElement().satisfies(row->assertThat(row.get("amount")).isEqualTo(new BigDecimal("2.0000")));
+        assertThat(priced).singleElement().satisfies(row->assertThat(row.get("amount")).isEqualTo(new BigDecimal("2.00")));
     }
 
     @Test void sameTotalFromWrongBatchesRejected() {

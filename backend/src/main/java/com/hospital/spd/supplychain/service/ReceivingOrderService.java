@@ -763,7 +763,7 @@ public class ReceivingOrderService {
             boolean initialStock = asBoolean(order.get("initialStock"));
             BigDecimal latestPrice = receiptPrice(item, initialStock && purchaseOrderIdObject != null);
             BigDecimal previewPrice = (BigDecimal) item.get("previewUnitPrice");
-            jdbcTemplate.update("UPDATE receiving_order_item SET unit_price = ?, amount = qualified_quantity * ? WHERE item_id = ?",
+            jdbcTemplate.update("UPDATE receiving_order_item SET unit_price = ?, amount = ROUND(qualified_quantity * ?,2) WHERE item_id = ?",
                     latestPrice, latestPrice, itemId);
             if (qualifiedQty == null || qualifiedQty.compareTo(BigDecimal.ZERO) == 0) {
                 continue;
@@ -1047,7 +1047,7 @@ public class ReceivingOrderService {
                     """, receivingOrderId, productId, nullIfBlank(item.productionBatchNo()),
                     nullIfBlank(item.udiCode()),
                     parseDate(item.productionDate()), parseDate(item.expireDate()), quantity,
-                    latestPrice, qualified.multiply(latestPrice), qualified, unqualified,item.purchaseOrderItemId());
+                    latestPrice, qualified.multiply(latestPrice).setScale(2,java.math.RoundingMode.HALF_UP), qualified, unqualified,item.purchaseOrderItemId());
         }
     }
 

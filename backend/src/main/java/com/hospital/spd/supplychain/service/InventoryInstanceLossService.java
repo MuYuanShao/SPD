@@ -103,7 +103,7 @@ public class InventoryInstanceLossService {
             db.update("""
                     INSERT INTO inventory_instance_loss_line(loss_id,batch_id,quantity,unit_price,amount,existing_settlement_item_id)
                     VALUES (?,?,?,?,?,?)
-                    """,loss,part.getKey(),part.getValue(),price,price.multiply(part.getValue()).setScale(4,RoundingMode.HALF_UP),
+                    """,loss,part.getKey(),part.getValue(),price,price.multiply(part.getValue()).setScale(2,RoundingMode.HALF_UP),
                     existing.isEmpty()?null:existing.get(0));
         }
         var bills = settlement.settleLoss(loss);

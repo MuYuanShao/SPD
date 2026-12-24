@@ -1483,7 +1483,7 @@ test('供应商退货按批号批量选包且仅最终确认提交', async ({ pa
         items: [{ id: 8, quantity: 1 }, { id: 9, quantity: 1 }]
       })
       submissions++
-      return route.fulfill({ json: { code: 0, data: { returnNo: 'TH-SUP', status: 'confirmed' } } })
+      return route.fulfill({ json: { code: 0, data: { returnNo: 'TH-SUP', status: 'pending_handoff' } } })
     }
     return route.fulfill({ json: { code: 0, data: [] } })
   })
@@ -1510,8 +1510,8 @@ test('供应商退货按批号批量选包且仅最终确认提交', async ({ pa
   await confirm.getByRole('button', { name: '取消' }).click()
   expect(submissions).toBe(0)
   await submit.click()
-  await confirm.getByRole('button', { name: '确认供应商退货' }).click()
-  await expect(page.getByText('供应商退货已出库：TH-SUP', { exact: true }).first()).toBeVisible()
+  await confirm.getByRole('button', { name: '确认提交预占' }).click()
+  await expect(page.getByText('库存已预占，请在退货记录扫码交接 TH-SUP', { exact: true }).first()).toBeVisible()
   expect(submissions).toBe(1)
 })
 
@@ -2097,7 +2097,7 @@ test('反消耗确认使用选中原单并在红冲台账展示结果', async ({
   const detail = page.getByRole('dialog', { name: '红冲明细' })
   await expect(detail.getByText('B-01', { exact: true })).toBeVisible()
   await expect(detail.getByText('JS-01', { exact: true })).toBeVisible()
-  await expect(detail.getByText('20.0000', { exact: true })).toBeVisible()
+  await expect(detail.getByText('20.00', { exact: true })).toBeVisible()
 })
 
 test('结算对账支持组合查询和服务端科室排序', async ({ page }) => {

@@ -134,6 +134,16 @@ class StocktakeBoundaryMysqlTest {
             assertThat((BigDecimal)lines.get(0).get("amount")).isEqualByComparingTo("30");
         }
     }
+    @Test void sixPlacePriceRoundsOnlyTheLineAmount() {
+        db.update("UPDATE inventory_batch SET batch_unit_price=0.335555 WHERE batch_id=?",counted.batch);
+        create("nonChargeable");
+        submit(7,null,"hospital");
+        approve();
+        var line=db.queryForMap("SELECT unit_price,amount FROM settlement_bill_item WHERE product_id=? AND source_biz_type='stocktaking_loss'",counted.product);
+        assertThat((BigDecimal)line.get("unit_price")).isEqualByComparingTo("0.335555");
+        assertThat((BigDecimal)line.get("amount")).isEqualByComparingTo("1.01");
+    }
+
     @Test void unknownProfitQuarantinedOnce() {
         create("nonChargeable");
         submit(13,"unknown");

@@ -134,10 +134,10 @@ class OperationalHighValueModuleTest {
 
         assertThat(result)
                 .containsEntry("chargeNo", "GZ20260601001")
-                .containsEntry("amount", BigDecimal.valueOf(1000));
+                .containsEntry("amount", new BigDecimal("1000.00"));
         verify(jdbcTemplate).update(contains("INSERT INTO high_value_charge"),
                 eq("GZ20260601001"), eq("Surgery"), eq("MZ-1001"), eq("PC001"), eq("Stent"),
-                eq(BigDecimal.valueOf(2)), eq(BigDecimal.valueOf(1000)));
+                eq(BigDecimal.valueOf(2)), eq(new BigDecimal("1000.00")));
     }
 
     @Test

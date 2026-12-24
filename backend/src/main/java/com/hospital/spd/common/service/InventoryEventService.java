@@ -52,7 +52,7 @@ public class InventoryEventService {
         InventoryTransactionType transactionType = InventoryTransactionType.fromEvent(
                 command.eventType(), String.valueOf(snapshot.get("warehouseType")), command.quantityChange().signum());
         BigDecimal unitPrice = (BigDecimal) snapshot.get("unitPrice");
-        BigDecimal amount = command.quantityChange().multiply(unitPrice);
+        BigDecimal amount = command.quantityChange().multiply(unitPrice).setScale(2,java.math.RoundingMode.HALF_UP);
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcTemplate.update(connection -> {
             PreparedStatement ps = connection.prepareStatement("""
@@ -151,7 +151,7 @@ public class InventoryEventService {
         Long productId = jdbcTemplate.queryForObject(
                 "SELECT product_id FROM inventory_batch WHERE batch_id = ?", Long.class, batchId);
         Map<String, Object> snapshot = loadSnapshot(warehouseId, productId, batchId);
-        BigDecimal valueChange = newPrice.subtract(oldPrice).multiply(affectedQty);
+        BigDecimal valueChange = newPrice.subtract(oldPrice).multiply(affectedQty).setScale(2,java.math.RoundingMode.HALF_UP);
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcTemplate.update(connection -> {
             PreparedStatement ps = connection.prepareStatement("""

@@ -76,7 +76,7 @@ class SettlementPointServiceTest {
         verify(jdbcTemplate).update(contains("INSERT INTO settlement_bill_item"), eq(51L),
                 eq("receiving_order_item"), eq(41L), eq(101L), eq(201L),
                 org.mockito.ArgumentMatchers.isNull(), eq(BigDecimal.TEN), eq(BigDecimal.valueOf(2)),
-                eq(new BigDecimal("20.0000")), eq("loose"), org.mockito.ArgumentMatchers.isNull(), eq("receipt"), eq("未归属"));
+                eq(new BigDecimal("20.00")), eq("loose"), org.mockito.ArgumentMatchers.isNull(), eq("receipt"), eq("未归属"));
         verify(support).writeAudit("settlement_bill", "auto_generate", 51L,
                 "JS2026072400010", "settlement generated automatically at purchase_in");
     }
@@ -95,7 +95,7 @@ class SettlementPointServiceTest {
         assertThat(settlementNos).containsExactly("JS2026072400011");
         verify(jdbcTemplate).update(contains("INSERT INTO settlement_bill_item"), eq(52L),
                 eq("department_consumption_item"), eq(71L), eq(101L), eq(201L),
-                eq(301L), eq(BigDecimal.TEN), eq(BigDecimal.valueOf(2)), eq(new BigDecimal("20.0000")), eq("loose"), eq("urgent"), eq("receipt"), eq("未归属"));
+                eq(301L), eq(BigDecimal.TEN), eq(BigDecimal.valueOf(2)), eq(new BigDecimal("20.00")), eq("loose"), eq("urgent"), eq("receipt"), eq("未归属"));
     }
 
     @Test
@@ -110,7 +110,7 @@ class SettlementPointServiceTest {
         assertThat(service.generateForConsumption(61L)).containsExactly("JS-HISTORICAL-TYPE");
         verify(jdbcTemplate).update(contains("INSERT INTO settlement_bill_item"), eq(54L),
                 eq("department_consumption_item"), eq(71L), eq(101L), eq(201L), org.mockito.ArgumentMatchers.isNull(),
-                eq(BigDecimal.TEN), eq(BigDecimal.valueOf(2)), eq(new BigDecimal("20.0000")), eq("high_value"), org.mockito.ArgumentMatchers.isNull(), eq("receipt"), eq("未归属"));
+                eq(BigDecimal.TEN), eq(BigDecimal.valueOf(2)), eq(new BigDecimal("20.00")), eq("high_value"), org.mockito.ArgumentMatchers.isNull(), eq("receipt"), eq("未归属"));
     }
 
     @Test
@@ -126,7 +126,7 @@ class SettlementPointServiceTest {
         assertThat(service.generateForHighValueCharge(81L)).isEmpty();
         verify(jdbcTemplate).update(contains("INSERT INTO settlement_bill_item"), eq(53L),
                 eq("high_value_charge"), eq(81L), eq(101L), eq(201L), eq(301L), eq(BigDecimal.ONE),
-                eq(new BigDecimal("20")), eq(new BigDecimal("20.0000")), eq("high_value"), org.mockito.ArgumentMatchers.isNull(), eq("receipt"), eq("未归属"));
+                eq(new BigDecimal("20")), eq(new BigDecimal("20.00")), eq("high_value"), org.mockito.ArgumentMatchers.isNull(), eq("receipt"), eq("未归属"));
     }
 
     @Test
@@ -201,8 +201,8 @@ class SettlementPointServiceTest {
         List<String> settlementNos = service.generateForReceivingOrder(31L);
 
         assertThat(settlementNos).containsExactly("JS2026072400020", "JS2026072400021");
-        verify(statement).setBigDecimal(5, new BigDecimal("30.0000"));
-        verify(statement).setBigDecimal(5, new BigDecimal("20.0000"));
+        verify(statement).setBigDecimal(5, new BigDecimal("30.00"));
+        verify(statement).setBigDecimal(5, new BigDecimal("20.00"));
     }
 
     @Test

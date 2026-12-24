@@ -1587,7 +1587,7 @@ public class ProductApprovalService {
                          ELSE NULL END)
                      AND p.spec_model <=> JSON_UNQUOTE(JSON_EXTRACT(a.product_snapshot, '$.specModel'))
                      AND p.unit <=> JSON_UNQUOTE(JSON_EXTRACT(a.product_snapshot, '$.unit'))
-                     AND p.purchase_price <=> CAST(JSON_UNQUOTE(JSON_EXTRACT(a.product_snapshot, '$.purchasePrice')) AS DECIMAL(18,4))
+                     AND p.purchase_price <=> CAST(JSON_UNQUOTE(JSON_EXTRACT(a.product_snapshot, '$.purchasePrice')) AS DECIMAL(20,6))
                      AND p.category_id <=> CAST(JSON_UNQUOTE(JSON_EXTRACT(a.product_snapshot, '$.categoryId')) AS UNSIGNED)
                      AND p.status <=> CAST(JSON_UNQUOTE(JSON_EXTRACT(a.product_snapshot, '$.status')) AS UNSIGNED)
                    )

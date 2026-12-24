@@ -247,7 +247,7 @@ public class PurchaseOrderService {
         if (controls!=null) request.items().forEach(i->warnings.addAll(controls.check(i.productCode(),i.quantity(),null)));
         String orderNo = support.nextNo(PURCHASE_ORDER);
         BigDecimal totalAmount = request.items().stream()
-                .map(item -> defaultDecimal(item.quantity(), BigDecimal.ZERO).multiply(defaultDecimal(item.estimatedUnitPrice(), BigDecimal.ZERO)))
+                .map(item -> defaultDecimal(item.quantity(), BigDecimal.ZERO).multiply(defaultDecimal(item.estimatedUnitPrice(), BigDecimal.ZERO)).setScale(2,java.math.RoundingMode.HALF_UP))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         KeyHolder keyHolder = new GeneratedKeyHolder();
@@ -269,10 +269,12 @@ public class PurchaseOrderService {
             return ps;
         }, keyHolder);
         Long orderId = Objects.requireNonNull(keyHolder.getKey()).longValue();
-        insertItems(orderId, request.items());
+        BigDecimal persisted = insertItems(orderId, request.items());
+        if (totalAmount.compareTo(persisted)!=0)
+            jdbcTemplate.update("UPDATE purchase_order SET total_amount=? WHERE purchase_order_id=?",persisted,orderId);
         appendTracking(orderId, "created", "订单已创建", "采购订单保存为草稿");
         writeAudit("create", orderId, orderNo, "create purchase order");
-        return Map.of("orderNo", orderNo, "totalAmount", totalAmount, "deptId", deptId,"warnings",warnings);
+        return Map.of("orderNo", orderNo, "totalAmount", persisted, "deptId", deptId,"warnings",warnings);
     }
 
     @Transactional
@@ -653,11 +655,12 @@ public class PurchaseOrderService {
         }
         jdbcTemplate.update("""
                 INSERT INTO purchase_order_item(purchase_order_id,product_id,quantity,unit,estimated_unit_price,amount,received_quantity)
-                SELECT c.purchase_order_id,p.product_id,SUM(c.quantity),p.unit,p.purchase_price,SUM(c.quantity)*p.purchase_price,0
+                SELECT c.purchase_order_id,p.product_id,SUM(c.quantity),p.unit,p.purchase_price,ROUND(SUM(c.quantity)*p.purchase_price,2),0
                   FROM purchase_demand_conversion c JOIN purchase_demand pd ON pd.demand_id=c.demand_id
                   JOIN product p ON p.product_id=pd.product_id WHERE c.purchase_order_id=?
                  GROUP BY c.purchase_order_id,p.product_id,p.unit,p.purchase_price
                 """,orderId);
+        jdbcTemplate.update("UPDATE purchase_order SET total_amount=(SELECT SUM(amount) FROM purchase_order_item WHERE purchase_order_id=?) WHERE purchase_order_id=?",orderId,orderId);
         for (String no : sources) {
             appendTracking(orderId,"approved_from_demand","approved","来源采购需求："+no);
             writeAudit("demand_to_order",taskNoNumeric(no),no,orderNo);
@@ -876,7 +879,8 @@ public class PurchaseOrderService {
 
     // ==================== 私有辅助方法 ====================
 
-    private void insertItems(Long orderId, List<PurchaseOrderItemRequest> items) {
+    private BigDecimal insertItems(Long orderId, List<PurchaseOrderItemRequest> items) {
+        BigDecimal sum=BigDecimal.ZERO;
         for (PurchaseOrderItemRequest item : items) {
             Map<String, Object> product = findProduct(item.productCode());
             Long productId = ((Number) product.get("productId")).longValue();
@@ -891,8 +895,10 @@ public class PurchaseOrderService {
                     ) VALUES (?, ?, ?, ?, ?, ?, 0)
                     """, orderId, productId, quantity,
                     isBlank(item.unit()) ? String.valueOf(product.get("unit")) : item.unit().trim(),
-                    price, quantity.multiply(price));
+                    price, quantity.multiply(price).setScale(2,java.math.RoundingMode.HALF_UP));
+            sum=sum.add(quantity.multiply(price).setScale(2,java.math.RoundingMode.HALF_UP));
         }
+        return sum;
     }
 
     private BigDecimal suggestedPurchaseQty(BigDecimal demandQty, Map<String, Object> product) {

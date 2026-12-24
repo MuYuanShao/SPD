@@ -96,7 +96,14 @@ abstract class BusinessWriteScenarios {
             body.put("items",List.of(Map.of("id",id,"quantity",1)));
             var no=call("/stock-returns",body,true).get("returnNo").asText();
             assertEquals(no,call("/stock-returns",body,true).get("returnNo").asText());
-            if(!supplier){
+            if(supplier){
+                assertEquals("pending_handoff",db.queryForObject("select status from stock_return_order where return_no=?",String.class,no));
+                assertEquals(1,count("select locked_qty from inventory_balance where balance_id=?",id));
+                String scan=db.queryForObject("select system_batch_no from inventory_batch where batch_id=?",String.class,batch);
+                var payload=Map.<String,Object>of("scans",List.of(Map.of("code",scan,"quantity",1)));
+                for(int attempt=0;attempt<2;attempt++)
+                    assertEquals("confirmed",call("/stock-returns/"+no+"/handoff",payload,false).path("status").asText());
+            } else {
                 assertEquals(1,count("select locked_qty from inventory_balance where balance_id=?",id));
                 String path="/stock-returns/"+no+"/"+action;
                 call(path,Map.of(),false);

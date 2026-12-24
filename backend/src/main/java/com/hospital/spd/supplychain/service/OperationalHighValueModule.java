@@ -60,7 +60,7 @@ public class OperationalHighValueModule {
     public Map<String, Object> highValueCharge(Map<String, Object> body) {
         Map<String, Object> product = findProduct(requiredText(body, "productCode"));
         BigDecimal quantity = requiredPositive(body, "quantity");
-        BigDecimal amount = quantity.multiply((BigDecimal) product.get("purchasePrice"));
+        BigDecimal amount = quantity.multiply((BigDecimal) product.get("purchasePrice")).setScale(2,java.math.RoundingMode.HALF_UP);
         String chargeNo = support.nextNo(HIGH_VALUE_CHARGE);
         jdbcTemplate.update("""
                 INSERT INTO high_value_charge (
@@ -327,8 +327,10 @@ public class OperationalHighValueModule {
         if (quantity == null || quantity.compareTo(decimal(existing, "quantity", BigDecimal.ZERO)) != 0) matches = false;
         // An omitted amount must keep the original event price, even after catalog repricing.
         BigDecimal amount = decimal(body, "amount", null);
+        BigDecimal stored = decimal(existing, "amount", BigDecimal.ZERO);
+        int scale = stored.stripTrailingZeros().scale() > 2 ? 4 : 2;
         if (amount != null && (amount.signum() < 0
-                || billingMoney(amount).compareTo(decimal(existing, "amount", BigDecimal.ZERO)) != 0)) matches = false;
+                || amount.setScale(scale, java.math.RoundingMode.HALF_UP).compareTo(stored) != 0)) matches = false;
         if (!matches) {
             if (conflicts != null) conflicts.record(String.valueOf(existing.get("chargeNo")));
             throw new IllegalArgumentException("外部计费流水已存在，但来源系统、唯一码、患者或计费内容不一致，请核对后重试");
@@ -341,7 +343,7 @@ public class OperationalHighValueModule {
     }
 
     private static BigDecimal billingMoney(BigDecimal amount) {
-        return amount.setScale(4, java.math.RoundingMode.HALF_UP);
+        return amount.setScale(2, java.math.RoundingMode.HALF_UP);
     }
 
     private Long resolveWarehouseId(Map<String, Object> body, Map<String, Object> trace, Long productId, BigDecimal quantity) {

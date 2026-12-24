@@ -91,7 +91,7 @@ class OperationalRequisitionModuleTest {
         verify(jdbcTemplate).update(contains("INSERT INTO department_requisition_item"),
                 eq(99L), eq(100L), eq(BigDecimal.valueOf(2)), eq("high_value"),
                 isNull(), isNull(), isNull(), isNull(), isNull(), eq("piece"), eq(BigDecimal.TEN),
-                eq(BigDecimal.valueOf(20)), eq("department requisition"));
+                eq(new BigDecimal("20.00")), eq("department requisition"));
         verifyNoInteractions(traceFlowService);
     }
 
@@ -129,7 +129,7 @@ class OperationalRequisitionModuleTest {
         verify(jdbcTemplate).update(contains("INSERT INTO department_requisition_item"),
                 eq(99L), eq(100L), eq(BigDecimal.valueOf(5)), eq("loose"),
                 isNull(), isNull(), isNull(), isNull(), isNull(), eq("piece"), eq(BigDecimal.TEN),
-                eq(BigDecimal.valueOf(50)), eq("department requisition"));
+                eq(new BigDecimal("50.00")), eq("department requisition"));
     }
 
     @Test
@@ -188,7 +188,7 @@ class OperationalRequisitionModuleTest {
         verify(jdbcTemplate).update(contains("INSERT INTO department_requisition_item"),
                 eq(99L), eq(100L), eq(BigDecimal.valueOf(20)), eq("quota_package"),
                 eq(50L), eq(3), eq(BigDecimal.TEN), eq("piece"), eq(BigDecimal.valueOf(2)),
-                eq("piece"), eq(BigDecimal.TEN), eq(BigDecimal.valueOf(200)),
+                eq("piece"), eq(BigDecimal.TEN), eq(new BigDecimal("200.00")),
                 eq("department requisition"));
     }
 
@@ -316,7 +316,7 @@ class OperationalRequisitionModuleTest {
         var writes = inOrder(jdbcTemplate);
         writes.verify(jdbcTemplate).update(contains("SET quantity = ?, requested_package_count"),
                 eq(BigDecimal.valueOf(15)), eq(BigDecimal.valueOf(3)), eq(BigDecimal.valueOf(2)),
-                eq(BigDecimal.valueOf(30)), eq(15L), eq(8L));
+                eq(new BigDecimal("30.00")), eq(15L), eq(8L));
         writes.verify(jdbcTemplate).update(contains("SET status = ?, approve_by"), eq("approved"), any(), eq(no));
     }
 

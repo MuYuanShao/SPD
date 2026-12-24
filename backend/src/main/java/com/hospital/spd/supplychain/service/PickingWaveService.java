@@ -112,7 +112,7 @@ public class PickingWaveService {
                 INSERT INTO department_requisition_item(requisition_id,product_id,quantity,item_type,unit,unit_price,amount,
                     shortage_task_id,quota_template_id,quota_template_version,quota_package_quantity,quota_package_unit,requested_package_count)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
-                """,req,product,qty,row.get("modeName"),row.get("unit"),price,price.multiply(qty),row.get("task_id"),
+                """,req,product,qty,row.get("modeName"),row.get("unit"),price,price.multiply(qty).setScale(2,java.math.RoundingMode.HALF_UP),row.get("task_id"),
                 template.get("template_id"),template.get("version_no"),template.get("quantity"),template.get("unit"),count);
         RequisitionRoute.lock(db,no);
         support.writeAudit("shortage_replenishment_task","bind",id(row,"task_id"),input.taskNo(),"独立补货进入拣货 "+no);

@@ -48,7 +48,7 @@ public class McpPhase3Outbox {
                 item.put("unit",line.get("unit").toString());item.put("plannedQuantity",whole(line.get("quantity")));item.putNull("expectedDate");
                 String basis=Objects.toString(line.get("price_basis"),"not_recorded");item.put("priceBasis",basis);
                 if(line.get("estimated_unit_price")==null||basis.equals("not_recorded")){item.putNull("estimatedUnitPrice");item.putNull("estimatedAmount");}
-                else {item.put("estimatedUnitPrice",money(line.get("estimated_unit_price")));item.put("estimatedAmount",money(((BigDecimal)line.get("estimated_unit_price")).multiply((BigDecimal)line.get("quantity"))));}
+                else {item.put("estimatedUnitPrice",unitPrice(line.get("estimated_unit_price")));item.put("estimatedAmount",money(((BigDecimal)line.get("estimated_unit_price")).multiply((BigDecimal)line.get("quantity")).setScale(2,java.math.RoundingMode.HALF_UP)));}
             }
             if(items.isEmpty())throw new IllegalArgumentException("计划供应商投影缺少明细");
             capture("purchase_plan",id,"UPSERT",payload,Set.of("approved","executed").contains(status),backfill,
@@ -80,11 +80,32 @@ public class McpPhase3Outbox {
             boolean credit="department_return_credit".equals(line.get("source_biz_type"))
                     || "supplier_return_credit".equals(line.get("source_biz_type"));
             item.put("quantity",credit ? "-" + whole(quantity.negate()) : whole(quantity));
-            item.put("unitPrice",money(line.get("unit_price")));item.put("amount",money(line.get("amount")));
+            item.put("unitPrice",unitPrice(line.get("unit_price")));item.put("amount",money(line.get("amount")));
         }
         boolean cancel=reversal && items.isEmpty();if(cancel) payload.put("cancelReason","consumption_reversed");
         capture("settlement",id,cancel?"CANCEL":"UPSERT",payload,true,backfill,
                 row.get("confirm_time")==null?time(row.get("generate_time")):time(row.get("confirm_time")));
+    }
+
+    public void captureSupplierReturn(long id) {
+        var order=db.queryForMap("""
+                SELECT r.return_no,s.supplier_code FROM stock_return_order r JOIN supplier s ON s.supplier_id=r.supplier_id
+                 WHERE r.return_id=? AND r.status='confirmed' AND r.return_kind='supplier'
+                """,id);
+        var payload=Phase3Json.MAPPER.createObjectNode();
+        payload.put("documentNo",order.get("return_no").toString());
+        payload.put("supplierCode",order.get("supplier_code").toString());
+        var items=payload.putArray("items");
+        for(var row:db.queryForList("""
+                SELECT p.product_code,b.production_batch_no,i.quantity FROM stock_return_item i JOIN product p ON p.product_id=i.product_id
+                  JOIN inventory_batch b ON b.batch_id=i.batch_id WHERE i.return_id=? ORDER BY i.item_id
+                """,id)){
+            var item=items.addObject();
+            item.put("productCode",row.get("product_code").toString());
+            nullable(item,"productionBatchNo",row.get("production_batch_no"));
+            item.put("quantity",whole(row.get("quantity")));
+        }
+        capture("supplier_return",id,"UPSERT",payload,true,false,null);
     }
 
     private void capture(String kind,long id,String operation,ObjectNode payload,boolean publish,boolean backfill,String historicalTime) {
@@ -130,7 +151,7 @@ public class McpPhase3Outbox {
     @Transactional public void retry(String id){if(db.update("UPDATE mcp_phase3_outbox SET state='pending',next_attempt=NOW(6),lease_id=NULL,lease_until=NULL WHERE message_id=? AND state='failed'",id)!=1)throw new IllegalArgumentException("仅失败消息可以重试");}
     /** Explicitly republishes the latest durable snapshot when an administrator changes the destination. */
     @Transactional public void republish(String kind,long source) {
-        if(!Set.of("purchase_plan","settlement").contains(kind))throw new IllegalArgumentException("来源类型不合法");
+        if(!Set.of("purchase_plan","settlement","supplier_return").contains(kind))throw new IllegalArgumentException("来源类型不合法");
         var doc=db.queryForMap("SELECT revision FROM mcp_phase3_document WHERE document_type=? AND source_id=? FOR UPDATE",kind,source);
         long revision=((Number)doc.get("revision")).longValue();
         var sending=db.queryForList("SELECT message_id FROM mcp_phase3_outbox WHERE document_type=? AND source_id=? AND state='sending' AND lease_until>=NOW(6) FOR UPDATE",kind,source);
@@ -153,6 +174,7 @@ public class McpPhase3Outbox {
     }
     private String time(Object value){return value==null?null:McpSourceTime.instant(value,env.getProperty("SPD_MCP_SOURCE_ZONE","Asia/Shanghai"));}
     private static String whole(Object value){BigDecimal q=(BigDecimal)value;com.hospital.spd.common.QuantityRules.positive(q,"来源数量");return q.toBigIntegerExact().toString();}
-    private static String money(Object value){return ((BigDecimal)value).setScale(4,java.math.RoundingMode.UNNECESSARY).toPlainString();}
+    private static String unitPrice(Object value){return ((BigDecimal)value).setScale(6,java.math.RoundingMode.UNNECESSARY).toPlainString();}
+    private static String money(Object value){return ((BigDecimal)value).setScale(4,java.math.RoundingMode.HALF_UP).toPlainString();}
     private static void nullable(ObjectNode node,String key,Object value){if(value==null)node.putNull(key);else node.put(key,value.toString());}
 }

@@ -1173,9 +1173,9 @@ ref="purchaseOrderColSettingsPopRef"
                     <tr v-for="item in detail.items" :key="String(item.itemId)">
                       <td>{{ item.productName }}</td>
                       <td class="trk-num">{{ item.quantity }} {{ item.unit }}</td>
-                      <td class="trk-num">¥ {{ Number(item.estimatedUnitPrice || 0).toFixed(2) }}</td>
-                      <td class="trk-num">¥ {{ Number(item.latestCatalogPrice || 0).toFixed(2) }}</td>
-                      <td class="trk-num">{{ Number(item.priceDiff || 0).toFixed(2) }}</td>
+                      <td class="trk-num">¥ {{ Number(item.estimatedUnitPrice || 0).toFixed(6) }}</td>
+                      <td class="trk-num">¥ {{ Number(item.latestCatalogPrice || 0).toFixed(6) }}</td>
+                      <td class="trk-num">{{ Number(item.priceDiff || 0).toFixed(6) }}</td>
                     </tr>
                     <tr v-if="!detail.items.length"><td colspan="5" class="tracking-empty-cell">暂无明细</td></tr>
                   </tbody>
@@ -1334,7 +1334,7 @@ ref="purchaseOrderColSettingsPopRef"
               <td>{{ item.productName }}</td>
               <td>{{ item.specModel }}</td>
               <td>{{ item.quantity }}</td>
-              <td>¥ {{ Number(item.unitPrice || 0).toFixed(2) }}</td>
+              <td>¥ {{ Number(item.unitPrice || 0).toFixed(6) }}</td>
               <td>¥ {{ Number(item.lineAmount ?? 0).toFixed(2) }}</td>
               <td>{{ item.registrationNo || '-' }}</td>
               <td>{{ item.manufacturerName || '-' }}</td>
@@ -1567,7 +1567,7 @@ ref="purchaseOrderColSettingsPopRef"
                       <input v-integer-quantity v-model.number="item.quantity" type="number" min="1" step="1" :aria-label="`第 ${index + 1} 行采购数量`" />
                       <button class="ulc-action" type="button" @click="roundPackage(item)">整包取整</button>
                     </td>
-                    <td>¥ {{ Number(productByCode(item.productCode)?.purchasePrice || 0).toFixed(2) }}</td>
+                    <td>¥ {{ Number(productByCode(item.productCode)?.purchasePrice || 0).toFixed(6) }}</td>
                     <td class="purchase-amount-cell">
                       ¥ {{ (Number(item.quantity || 0) * Number(productByCode(item.productCode)?.purchasePrice || 0)).toFixed(2) }}
                     </td>
@@ -1667,7 +1667,7 @@ ref="purchaseOrderColSettingsPopRef"
                       <td>{{ productByCode(item.productCode)?.specModel || '—' }}</td>
                       <td>{{ item.unit || '—' }}</td>
                       <td><input v-integer-quantity v-model.number="item.quantity" :aria-label="`采购数量 ${index + 1}`" type="number" min="1" step="1" /></td>
-                      <td>{{ item.productCode ? '¥ ' + Number(item.estimatedUnitPrice).toFixed(2) : '—' }}</td>
+                      <td>{{ item.productCode ? '¥ ' + Number(item.estimatedUnitPrice).toFixed(6) : '—' }}</td>
                       <td>{{ item.productCode ? '¥ ' + (Number(item.quantity) * Number(item.estimatedUnitPrice)).toFixed(2) : '—' }}</td>
                       <td><SpdButton icon-only tone="danger" :aria-label="`删除明细 ${index + 1}`" @click="removeItem(index)">
                         <template #icon><Trash2 :size="15" /></template>
@@ -1733,7 +1733,7 @@ ref="purchaseOrderColSettingsPopRef"
               <tr v-for="product in pickerRows" v-else :key="product.productCode" :class="{ 'is-picked': pickerAddedItems.some(item => item.productCode === product.productCode) }">
                 <td><input type="checkbox" class="picker-checkbox purchase-check-input" :aria-label="`选择商品 ${product.productCode}`" :checked="pickerSelected.has(product.productCode) || pickerAddedItems.some(item => item.productCode === product.productCode)" :disabled="pickerAddedItems.some(item => item.productCode === product.productCode)" :title="pickerAddedItems.some(item => item.productCode === product.productCode) ? '该商品已添加至当前明细' : ''" @change="togglePickerProduct(product, ($event.target as HTMLInputElement).checked)" /></td>
                 <td>{{ product.productCode }}</td><td>{{ product.productName }}</td><td>{{ product.specModel || '-' }}</td>
-                <td>{{ product.manufacturerName || '—' }}</td><td>{{ product.unit }}</td><td>¥ {{ Number(product.purchasePrice || 0).toFixed(2) }}</td>
+                <td>{{ product.manufacturerName || '—' }}</td><td>{{ product.unit }}</td><td>¥ {{ Number(product.purchasePrice || 0).toFixed(6) }}</td>
               </tr>
             <tr v-if="!pickerLoading && !pickerRows.length && !pickerError"><td colspan="7">暂无符合条件的商品</td></tr>
             </tbody>

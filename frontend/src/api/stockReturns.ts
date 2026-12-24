@@ -8,6 +8,7 @@ export interface ReturnCandidate {
   unit?: string | null; unitPrice?: number | null
 }
 export interface ReturnRecord {
+  credited?: boolean
   returnNo: string; kind: 'department' | 'supplier'; status: string; reason: string; quantity: number
   sourceWarehouse: string; destinationWarehouse?: string; supplierName?: string; createTime: string; confirmTime?: string
 }
@@ -36,4 +37,9 @@ export const cancelWarehouseReturn = (no: string) =>
 export const setFinancePeriod = (period: string, open: boolean) =>
   putData('/stock-returns/periods/' + encodeURIComponent(period), { open })
 export const approveReturnCredit = (no: string, period: string, receiptNo: string) =>
-  putData<{ settlementNo: string }>('/stock-returns/' + encodeURIComponent(no) + '/credit', { period, receiptNo })
+  putData<{ settlementNo?: string; status?: string }>('/stock-returns/' + encodeURIComponent(no) + '/credit', { period, receiptNo })
+export interface ReturnHandoffLine { type: ReturnSelection; productCode: string; productName: string; quantity: number }
+const handoffPath = (no: string) => '/stock-returns/' + encodeURIComponent(no) + '/handoff'
+export const fetchReturnHandoff = (no: string) => getData<{ rows: ReturnHandoffLine[] }>(handoffPath(no))
+export const submitReturnHandoff = (no: string, scans: { code: string; quantity: number }[]) =>
+  putData<{ returnNo: string; status: string; noticeStatus: string }>(handoffPath(no), { scans })

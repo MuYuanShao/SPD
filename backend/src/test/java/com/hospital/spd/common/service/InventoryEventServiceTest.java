@@ -64,7 +64,7 @@ class InventoryEventServiceTest {
         verify(statement).setString(10, "中心库");
         verify(statement).setString(13, "导管");
         verify(statement).setBigDecimal(25, new BigDecimal("12.5000"));
-        verify(statement).setBigDecimal(26, new BigDecimal("25.00000000"));
+        verify(statement).setBigDecimal(26, new BigDecimal("25.00"));
         verify(jdbc).update(contains("INSERT INTO inventory_event_trace_code"),
                 eq(77L), eq(88L), eq("high_value_unit"), eq(BigDecimal.ONE));
     }
@@ -84,7 +84,7 @@ class InventoryEventServiceTest {
         verify(statement).setBigDecimal(22, new BigDecimal("12.5000"));
         verify(statement).setBigDecimal(23, new BigDecimal("15.0000"));
         verify(statement).setBigDecimal(24, new BigDecimal("10.0000"));
-        verify(statement).setBigDecimal(25, new BigDecimal("25.00000000"));
+        verify(statement).setBigDecimal(25, new BigDecimal("25.00"));
     }
 
     private static Map<String, Object> snapshot() {

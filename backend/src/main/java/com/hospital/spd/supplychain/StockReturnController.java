@@ -73,6 +73,18 @@ public class StockReturnController {
         return ApiResponse.ok(returns.submit(request));
     }
 
+    @GetMapping("/{no}/handoff")
+    public ApiResponse<Map<String,Object>> handoffItems(@PathVariable String no) {
+        return ApiResponse.ok(returns.handoffItems(no));
+    }
+
+    public record HandoffRequest(List<StockReturnService.Scan> scans) {}
+
+    @PutMapping("/{no}/handoff")
+    public ApiResponse<Map<String,Object>> handoff(@PathVariable String no,@RequestBody HandoffRequest request) {
+        return ApiResponse.ok(returns.handoff(no,request.scans()));
+    }
+
     @PutMapping("/{no}/warehouse-confirm")
     public ApiResponse<Map<String, Object>> confirmWarehouseReturn(@PathVariable String no) {
         return ApiResponse.ok(returns.confirmWarehouseReturn(no));

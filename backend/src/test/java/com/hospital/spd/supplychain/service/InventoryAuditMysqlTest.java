@@ -399,7 +399,22 @@ class InventoryAuditMysqlTest {
         assertThat(id("SELECT COUNT(*) FROM inventory_balance WHERE warehouse_id=? AND batch_id=? AND available_qty>0", center, batchId)).isZero();
     }
 
+    private void returnOperator() {
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.setAttribute("currentUserId",1L);
+        request.setAttribute("currentUsername","fixture");
+        request.setAttribute("currentRoles",List.of("ROLE_ADMIN"));
+        request.setAttribute("currentDataScope",1);
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+    }
+
+    @org.junit.jupiter.api.AfterEach void clearOperator() {
+        org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+    }
+
     @Test void supplierReturnDeductsOnlyChosenHighValueCode() {
+        returnOperator();
         long supplier = returnSupplier();
         jdbc.update("UPDATE inventory_balance SET locked_qty=0 WHERE batch_id=?", batchId);
         jdbc.update("UPDATE product SET is_high_value=1 WHERE product_id=?", productId);
@@ -418,8 +433,10 @@ class InventoryAuditMysqlTest {
         var request = new StockReturnService.ReturnRequest("supplier", warehouseId, null, supplier, "trace", "退货测试",
                 java.util.List.of(new StockReturnService.Selection(chosen, BigDecimal.ONE)), returnKey());
         var result = stockReturns.submit(request);
-        assertThat(result).containsEntry("status", "confirmed");
+        assertThat(result).containsEntry("status", "pending_handoff");
         assertThat(stockReturns.submit(request)).isEqualTo(result);
+        String scan=jdbc.queryForObject("SELECT unique_code FROM udi_trace_code WHERE trace_code_id=?",String.class,chosen);
+        stockReturns.handoff(result.get("returnNo").toString(),List.of(new StockReturnService.Scan(scan,BigDecimal.ONE)));
         assertThat(quantity("available_qty")).isEqualByComparingTo("1");
         assertThat(jdbc.queryForObject("SELECT lifecycle_status FROM inventory_batch_trace_code WHERE trace_code_id=?", String.class, chosen)).isEqualTo("supplier_returned");
         assertThat(jdbc.queryForObject("SELECT lifecycle_status FROM inventory_batch_trace_code WHERE trace_code_id=?", String.class, other)).isEqualTo("in_stock");
@@ -427,6 +444,7 @@ class InventoryAuditMysqlTest {
     }
 
     @Test void supplierReturnUsesWholeSignedPackageWithoutTakingOtherBatchStock() {
+        returnOperator();
         long supplier = returnSupplier();
         long dept = department("-PKG");
         jdbc.update("UPDATE warehouse SET warehouse_type='二级库',dept_id=? WHERE warehouse_id=?", dept, warehouseId);
@@ -443,7 +461,9 @@ class InventoryAuditMysqlTest {
 
         var request = new StockReturnService.ReturnRequest("supplier", warehouseId, null, supplier, "package", "退包测试",
                 java.util.List.of(new StockReturnService.Selection(label, BigDecimal.ONE)), returnKey());
-        assertThat(stockReturns.submit(request)).containsEntry("status", "confirmed");
+        var pending=stockReturns.submit(request);
+        assertThat(pending).containsEntry("status", "pending_handoff");
+        stockReturns.handoff(pending.get("returnNo").toString(),List.of(new StockReturnService.Scan(code,BigDecimal.ONE)));
         assertThat(quantity("available_qty")).isEqualByComparingTo("3");
         assertThat(jdbc.queryForObject("SELECT status FROM quota_package_label WHERE label_id=?", String.class, label)).isEqualTo("returned");
     }

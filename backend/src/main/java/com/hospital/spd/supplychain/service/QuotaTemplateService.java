@@ -99,7 +99,7 @@ public class QuotaTemplateService {
                        COALESCE(s.supplier_name, '-') AS supplierName,
                        qpti.quantity, qpti.unit, p.unit AS baseUnit, p.brand,
                        p.conversion_rate AS middlePackageQty, p.purchase_price AS baseUnitPrice,
-                       ROUND(p.purchase_price * qpti.quantity, 4) AS packageUnitPrice,
+                       ROUND(p.purchase_price * qpti.quantity, 6) AS packageUnitPrice,
                        p.catalog_price_version AS catalogPriceVersion,
                        CASE qpt.status WHEN 1 THEN '启用' ELSE '禁用' END AS status,
                        DATE_FORMAT(qpt.create_time, '%Y-%m-%d %H:%i:%s') AS createTime,

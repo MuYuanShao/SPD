@@ -988,7 +988,7 @@ public class OperationalClosureReadModel {
                        COALESCE(hvc.udi_code, p.udi_code, '-') AS udiCode,
                        COALESCE(hvc.unique_code, '-') AS uniqueCode,
                        hvc.quantity AS chargeQuantity,
-                       CASE WHEN hvc.quantity = 0 THEN 0 ELSE ROUND(hvc.amount / hvc.quantity, 4) END AS unitPrice,
+                       CASE WHEN hvc.quantity = 0 THEN 0 ELSE ROUND(hvc.amount / hvc.quantity, 6) END AS unitPrice,
                        hvc.amount AS chargeAmount,
                        hvc.status,
                        (hvc.trace_code_id IS NOT NULL AND hvc.quantity=1 AND hvc.source_system='HIS'

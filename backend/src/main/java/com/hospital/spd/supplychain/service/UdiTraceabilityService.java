@@ -1,6 +1,9 @@
 package com.hospital.spd.supplychain.service;
 
 import com.hospital.spd.common.DataScopeService;
+import com.hospital.spd.common.OperatorContext;
+import com.hospital.spd.common.OperatorContextProvider;
+import com.hospital.spd.common.RbacAuthorizationService;
 import com.hospital.spd.common.PageRequest;
 import com.hospital.spd.common.PageResponse;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -23,15 +26,41 @@ public class UdiTraceabilityService {
 
     private final JdbcTemplate jdbcTemplate;
     private final DataScopeService dataScope;
+    private final OperatorContextProvider operators;
+    private final RbacAuthorizationService permissions;
 
     public UdiTraceabilityService(JdbcTemplate jdbcTemplate) {
         this(jdbcTemplate, null);
     }
 
-    @Autowired
     public UdiTraceabilityService(JdbcTemplate jdbcTemplate, DataScopeService dataScope) {
+        this(jdbcTemplate,dataScope,OperatorContext::system,new RbacAuthorizationService(jdbcTemplate));
+    }
+
+    @Autowired
+    public UdiTraceabilityService(JdbcTemplate jdbcTemplate, DataScopeService dataScope,
+                                  OperatorContextProvider operators, RbacAuthorizationService permissions) {
         this.jdbcTemplate = jdbcTemplate;
         this.dataScope = dataScope;
+        this.operators = operators;
+        this.permissions = permissions;
+    }
+
+    private boolean patientAllowed() {
+        var user=operators.current();
+        if (user==OperatorContext.system() || user.roles()==null || user.roles().isEmpty()
+                || user.roles().stream().anyMatch(role -> "supplier".equalsIgnoreCase(role)
+                || "ROLE_SUPPLIER".equalsIgnoreCase(role))) return false;
+        return permissions.permissionCodes(user.userId()).contains("udi-traceability:patient")
+                && jdbcTemplate.queryForList("""
+                    SELECT r.role_id FROM sys_user_role_effective ur JOIN sys_role r ON r.role_id=ur.role_id
+                     WHERE ur.user_id=? AND r.deleted=0 AND r.status=1 AND r.role_code IN ('supplier','ROLE_SUPPLIER')
+                    """,Long.class,user.userId()).isEmpty();
+    }
+
+    private static String patientColumns(boolean allowed) {
+        return allowed ? "tc.patient_no AS patientNo, tc.patient_name_masked AS patientNameMasked"
+                : "NULL AS patientNo, NULL AS patientNameMasked";
     }
 
     public Map<String, Object> summary(Map<String, String> params) {
@@ -83,39 +112,40 @@ public class UdiTraceabilityService {
                        tc.current_department AS currentDepartment,
                        tc.current_status AS currentStatus,
                        tc.responsible_person AS responsiblePerson,
-                       tc.patient_no AS patientNo,
-                       tc.patient_name_masked AS patientNameMasked,
+                       __PATIENT__,
                        tc.risk_level AS riskLevel,
                        tc.last_event_name AS lastEventName,
                        DATE_FORMAT(tc.last_event_time, '%Y-%m-%d %H:%i') AS lastEventTime,
                        DATE_FORMAT(tc.create_time, '%Y-%m-%d %H:%i:%s') AS createTime,
                        DATE_FORMAT(tc.update_time, '%Y-%m-%d %H:%i:%s') AS updateTime
                   FROM udi_trace_code tc
-                """ + where + " ORDER BY tc.last_event_time DESC, tc.trace_code_id DESC LIMIT ? OFFSET ?",
+                """.replace("__PATIENT__",patientColumns(patientAllowed())) + where + " ORDER BY tc.last_event_time DESC, tc.trace_code_id DESC LIMIT ? OFFSET ?",
                 queryArgs.toArray());
         return PageResponse.of(rows, total == null ? 0 : total, pageReq, summary(params));
     }
 
     public Map<String, Object> detail(String code) {
-        Map<String, Object> record = findRecord(code);
+        boolean allowed=patientAllowed();
+        Map<String, Object> record = findRecord(code,allowed);
         Long traceCodeId = ((Number) record.get("traceCodeId")).longValue();
         List<Map<String, Object>> timeline = jdbcTemplate.queryForList("""
                 SELECT te.trace_event_id AS traceEventId,
                        te.event_no AS eventNo,
                        te.event_type AS eventType,
                        te.event_name AS eventName,
-                       te.biz_no AS bizNo,
+                       __BIZ__ AS bizNo,
                        te.location_name AS locationName,
                        te.department_name AS departmentName,
                        te.operator_name AS operatorName,
                        DATE_FORMAT(te.event_time, '%Y-%m-%d %H:%i') AS eventTime,
                        te.status,
-                       te.remark,
+                       __REMARK__ AS remark,
                        te.sort_order AS sortOrder
                   FROM udi_trace_event te
                  WHERE te.trace_code_id = ?
                  ORDER BY te.event_time ASC, te.trace_event_id ASC
-                """, traceCodeId);
+                """.replace("__BIZ__",allowed ? "te.biz_no" : "CASE WHEN te.event_type='patient_binding' THEN NULL ELSE te.biz_no END")
+                    .replace("__REMARK__",allowed ? "te.remark" : "NULL"), traceCodeId);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("record", record);
@@ -161,7 +191,7 @@ public class UdiTraceabilityService {
         );
     }
 
-    private Map<String, Object> findRecord(String code) {
+    private Map<String, Object> findRecord(String code,boolean allowed) {
         try {
             List<Object> args = new ArrayList<>();
             StringBuilder where = new StringBuilder(" WHERE 1 = 1");
@@ -197,15 +227,14 @@ public class UdiTraceabilityService {
                            tc.current_department AS currentDepartment,
                            tc.current_status AS currentStatus,
                            tc.responsible_person AS responsiblePerson,
-                           tc.patient_no AS patientNo,
-                           tc.patient_name_masked AS patientNameMasked,
+                           __PATIENT__,
                            tc.risk_level AS riskLevel,
                            tc.last_event_name AS lastEventName,
                            DATE_FORMAT(tc.last_event_time, '%Y-%m-%d %H:%i') AS lastEventTime,
                            DATE_FORMAT(tc.create_time, '%Y-%m-%d %H:%i:%s') AS createTime,
                            DATE_FORMAT(tc.update_time, '%Y-%m-%d %H:%i:%s') AS updateTime
                       FROM udi_trace_code tc
-                    """ + where + """
+                    """.replace("__PATIENT__",patientColumns(allowed)) + where + """
                      ORDER BY CASE
                                 WHEN tc.unique_code = ? THEN 0
                                 WHEN tc.udi_code = ? THEN 1

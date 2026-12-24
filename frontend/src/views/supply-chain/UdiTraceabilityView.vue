@@ -580,14 +580,14 @@ const udiTraceColSettingsPop = useColSettingsPopover({
           </dd>
           <dt>厂家 / 供应商</dt>
           <dd>{{ activeRecord.manufacturerName || '-' }} <small>/ {{ activeRecord.supplierName || '-' }}</small></dd>
-          <template v-if="isHighValue">
+          <template v-if="isHighValue && (activeRecord.patientNo || activeRecord.patientNameMasked)">
             <dt>患者</dt>
             <dd>
               <User :size="12" />
               {{ activeRecord.patientNo || '-' }} {{ activeRecord.patientNameMasked || '' }}
             </dd>
           </template>
-          <template v-else>
+          <template v-else-if="!isHighValue">
             <dt>包状态</dt>
             <dd>{{ formatStatusText(activeRecord.packageStatus) }}</dd>
           </template>

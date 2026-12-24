@@ -2447,7 +2447,7 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
             <thead><tr><th>原结算单号</th><th class="is-num">撤销金额（元）</th></tr></thead>
             <tbody>
               <tr v-for="bill in redFlushDetail.settlements" :key="bill.settlementNo">
-                <td>{{ bill.settlementNo }}</td><td class="is-num">{{ Number(bill.removedAmount).toFixed(4) }}</td>
+                <td>{{ bill.settlementNo }}</td><td class="is-num">{{ Number(bill.removedAmount).toFixed(2) }}</td>
               </tr>
             </tbody>
           </table>
@@ -2780,7 +2780,7 @@ ref="ocRecallInventoryColSettingsPopRef"
                 <span class="ulc-th-text">单价</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-wrap-text ulc-number">¥ {{ Number(row.unitPrice || 0).toFixed(2) }}</span>
+                <span class="ulc-wrap-text ulc-number">¥ {{ Number(row.unitPrice || 0).toFixed(6) }}</span>
               </template>
             </el-table-column>
             <el-table-column
@@ -5151,7 +5151,7 @@ ref="ocClosureDocColSettingsPopRef"
                   <td>{{ source.productionBatchNo || '-' }}</td>
                   <td>{{ source.expireDate || '-' }}</td>
                   <td>{{ source.sourceQty }}</td>
-                  <td>¥ {{ Number(source.unitPrice).toFixed(2) }}</td>
+                  <td>¥ {{ Number(source.unitPrice).toFixed(6) }}</td>
                 </tr>
               </tbody>
             </table>

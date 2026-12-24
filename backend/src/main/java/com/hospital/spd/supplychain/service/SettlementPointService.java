@@ -414,7 +414,7 @@ public class SettlementPointService {
         eligible = eligible.stream().map(row -> {
             Map<String, Object> normalized = new LinkedHashMap<>(row);
             normalized.put("quantity", com.hospital.spd.common.QuantityRules.positive((BigDecimal) row.get("quantity"), "结算数量"));
-            normalized.put("amount", ((BigDecimal) row.get("amount")).setScale(4, java.math.RoundingMode.HALF_UP));
+            normalized.put("amount", ((BigDecimal) row.get("amount")).setScale(2, java.math.RoundingMode.HALF_UP));
             return normalized;
         }).toList();
         var options = jdbcTemplate.queryForList("""

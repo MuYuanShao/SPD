@@ -365,7 +365,7 @@ class QuotaPackagePricingMysqlTest {
         var bills = tx.execute(status -> settlement.generateForConsumption(4001L));
         assertThat(bills).hasSize(2);
         BigDecimal target = jdbc.queryForObject("SELECT new_amount FROM quota_package_price_change_item", BigDecimal.class);
-        assertThat(target).isEqualByComparingTo("4.0202");
+        assertThat(target).isEqualByComparingTo("4.02");
         assertThat(jdbc.queryForObject("SELECT SUM(total_amount) FROM settlement_bill", BigDecimal.class)).isEqualByComparingTo("5");
         assertThat(jdbc.queryForList("SELECT amount FROM settlement_bill_item ORDER BY source_biz_id", BigDecimal.class))
                 .containsExactly(new BigDecimal("2.0000"), new BigDecimal("3.0000"));

@@ -128,7 +128,7 @@ public class OperationalRequisitionModule {
             }
             validateModePayload(itemBody, product, mode, snapshot, quantity);
             items.add(new PreparedRequisitionItem(itemBody, product, quantity, packageCount, unitPrice,
-                    quantity.multiply(unitPrice), mode.code(), snapshot));
+                    quantity.multiply(unitPrice).setScale(2,java.math.RoundingMode.HALF_UP), mode.code(), snapshot));
         }
         OperatorContext operator = operatorContextProvider.current();
         String requisitionNo = support.nextNo(DEPARTMENT_REQUISITION);
@@ -304,7 +304,7 @@ public class OperationalRequisitionModule {
                     UPDATE department_requisition_item
                        SET quantity = ?, requested_package_count = ?, unit_price = ?, amount = ?
                      WHERE requisition_id = ? AND item_id = ?
-                    """, quantity, packageCount, price, quantity.multiply(price), requisitionId, edit.itemId());
+                    """, quantity, packageCount, price, quantity.multiply(price).setScale(2,java.math.RoundingMode.HALF_UP), requisitionId, edit.itemId());
             if (updated != 1) throw new IllegalArgumentException("申领明细已变化，请重新打开审批弹窗");
             support.writeAudit("department_requisition", "approve_quantity", requisitionId, requisitionNo,
                     "明细 " + edit.itemId() + " 基础数量由 " + original.toPlainString() + " 调整为 " + quantity.toPlainString());

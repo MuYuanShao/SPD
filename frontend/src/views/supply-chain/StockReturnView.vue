@@ -5,6 +5,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import EmptyState from '../../components/common/EmptyState.vue'
 import StatusMessage from '../../components/common/StatusMessage.vue'
 import BaseModal from '../../components/common/BaseModal.vue'
+import { fetchReturnHandoff, submitReturnHandoff, type ReturnHandoffLine } from '../../api/stockReturns'
 import SpdFilterBar from '../../components/common/SpdFilterBar.vue'
 import { useAuthStore } from '../../stores/auth'
 import { useNotify } from '../../composables/useNotify'
@@ -70,6 +71,43 @@ const centers = computed(() => {
 const choiceReady = computed(() => Boolean(sourceId.value && (kind.value === 'supplier' ? supplierId.value : centerId.value)))
 const selectedItems = computed(() => candidates.value.filter(row => row.id in selected.value))
 const canWrite = computed(() => auth.canWrite('stock-return'))
+const handoffEnabled = computed(() => auth.supports('supplier-return-handoff'))
+const handoff = ref({ no: '', lines: [] as ReturnHandoffLine[], scans: [] as {code: string; quantity: number}[], code: '', quantity: 1 })
+const batchHandoff = computed(() => handoff.value.lines.some(line => line.type === 'batch'))
+const scanKinds = { batch: '系统批号', trace: '院内唯一码', package: '定数包标签号' }
+async function openHandoff(no: string) {
+  if (!handoffEnabled.value || !canWrite.value || submitting.value) return
+  submitting.value = true
+  try {
+    const { rows } = await fetchReturnHandoff(no)
+    if (!rows.length) throw new Error('未找到待交接明细，请刷新退货记录')
+    handoff.value = { no, lines: rows, scans: [], code: '', quantity: 1 }
+  } catch (e) { notify.error(e instanceof Error ? e.message : '交接明细读取失败') }
+  finally { submitting.value = false }
+}
+function addScan() {
+  const { code, quantity, scans } = handoff.value
+  if (submitting.value || !code.trim()) return
+  if (scans.some(s => s.code === code.trim())) return notify.error('该码已录入，请核对或移除后重扫')
+  if (!Number.isSafeInteger(quantity) || quantity < 1) return notify.error('请填写实际交接数量')
+  scans.push({ code: code.trim(), quantity: batchHandoff.value ? quantity : 1 })
+  handoff.value.code = ''
+  handoff.value.quantity = 1
+}
+async function finishHandoff() {
+  const { no, scans, code } = handoff.value
+  if (!canWrite.value || !handoffEnabled.value || !no || !scans.length || submitting.value) return
+  if (code.trim()) return notify.error('请先录入当前扫描内容')
+  submitting.value = true
+  try {
+    await ElMessageBox.confirm('请确认已将整单实物交给供应商。确认后将扣减库存并通知供应商协同平台，无需供应商再次确认。', no)
+    const result = await submitReturnHandoff(no, scans)
+    handoff.value.no = ''
+    notify.success(result.noticeStatus === 'queued' ? '已出库，退货通知待协同平台读取' : '退货交接已完成')
+    await refresh()
+  } catch (e) { if (e !== 'cancel' && e !== 'close') notify.error(e instanceof Error ? e.message : '交接失败，请核对整单实物') }
+  finally { submitting.value = false }
+}
 const money = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' })
 const confirmationRows = computed(() => selectedItems.value.map(row => {
   const quantity = Number(selected.value[row.id])
@@ -237,7 +275,8 @@ async function submit() {
     reason.value = ''
     await refresh()
     returnTab.value = 'records'
-    notify.success(result.status === 'pending_finance' ? '已预占库存，待财务审核 ' + result.returnNo : department ? `已预占库存，退库单 ${result.returnNo} 待确认` : `供应商退货已出库：${result.returnNo}`)
+    notify.success(result.status === 'pending_handoff' ? '库存已预占，请在退货记录扫码交接 ' + result.returnNo :
+      result.status === 'pending_finance' ? '已预占库存，待财务审核 ' + result.returnNo : department ? `已预占库存，退库单 ${result.returnNo} 待确认` : `供应商退货已出库：${result.returnNo}`)
   } catch (cause) {
     notify.error(cause instanceof Error ? cause.message : '退货操作失败')
   } finally {
@@ -252,10 +291,10 @@ async function financeAction(open: boolean, no?: string) {
   const period = financePeriod.value
   try {
     if (no) {
-      const { value } = await ElMessageBox.prompt('确认退货出库并冲减 ' + period + ' 应付，请录入财务回执号', no,
+      const { value } = await ElMessageBox.prompt((handoffEnabled.value ? '审核后仍需扫码交接。审核期间 ' : '确认退货出库并冲减 ') + period + '，请录入财务回执号', no,
         { inputPattern: /\S/, inputErrorMessage: '请填写回执号' })
       const result = await approveReturnCredit(no, period, value.trim())
-      notify.success('已生成红冲单 ' + result.settlementNo)
+      notify.success(result.status === 'pending_handoff' ? '审核通过，待医院扫码交接' : '已生成红冲单 ' + result.settlementNo)
       await refresh()
     } else {
       await ElMessageBox.confirm('确认' + (open ? '开放' : '关闭') + period + ' 退货红冲？', '财务期间')
@@ -733,7 +772,8 @@ ref="stockReturnListColSettingsPopRef"
                 <span class="ulc-th-text">状态</span>
               </template>
               <template #default="{ row }">
-                <SpdStatusChip dot :tone="row.status === 'pending_finance' ? 'warning' : row.status === 'pending_confirm' ? 'warning' : row.status === 'confirmed' ? 'success' : 'neutral'" :label="row.status === 'pending_finance' ? '待财务审核' : row.status === 'pending_confirm' ? '待拣配配送确认' : row.status === 'confirmed' ? '已完成' : '已取消'" />
+                <SpdStatusChip v-if="row.status === 'pending_handoff'" dot tone="warning" label="待扫码交接" />
+                <SpdStatusChip v-else dot :tone="row.status === 'pending_finance' ? 'warning' : row.status === 'pending_confirm' ? 'warning' : row.status === 'confirmed' ? 'success' : 'neutral'" :label="row.status === 'pending_finance' ? '待财务审核' : row.status === 'pending_confirm' ? '待拣配配送确认' : row.status === 'confirmed' ? '已完成' : '已取消'" />
               </template>
             </el-table-column>
             <el-table-column
@@ -762,7 +802,8 @@ ref="stockReturnListColSettingsPopRef"
               </template>
               <template #default="{ row }">
               <div class="ulc-actions">
-                <SpdButton v-if="canWrite && ['pending_finance', 'pending_confirm'].includes(row.status)"
+                <SpdButton v-if="handoffEnabled && canWrite && row.status === 'pending_handoff'" label="扫码交接" tone="primary" :disabled="submitting" @click="openHandoff(row.returnNo)" />
+                <SpdButton v-if="canWrite && (['pending_finance', 'pending_confirm'].includes(row.status) || (row.status === 'pending_handoff' && !row.credited))"
                   tone="danger" label="取消退库" :disabled="submitting" @click="cancel(row)" />
                 <SpdButton v-if="auth.canWrite('settlement-reconciliation') && row.status === 'pending_finance'"
                   tone="primary" label="审核红冲" :disabled="submitting || !financePeriod" @click="financeAction(true, row.returnNo)" />
@@ -773,6 +814,29 @@ ref="stockReturnListColSettingsPopRef"
         </div>
       </MdDataTableCard>
     </section>
+    <BaseModal :open="!!handoff.no" title="供应商退货扫码交接" :subtitle="handoff.no" width="720px" :close-on-overlay="false" @close="!submitting && (handoff.no = '')">
+      <template #body>
+        <el-table :data="handoff.lines" max-height="200">
+          <el-table-column prop="productCode" label="耗材编码" /><el-table-column prop="productName" label="耗材名称" />
+          <el-table-column label="扫码类型"><template #default="{ row }">{{ scanKinds[(row as ReturnHandoffLine).type] }}</template></el-table-column>
+          <el-table-column prop="quantity" label="退货数量" />
+        </el-table>
+        <p>整单核验后扣账。散货按系统批号录入总数，唯一码、定数包每码录入 1 件或 1 包。</p>
+        <el-space wrap>
+          <el-input v-model="handoff.code" :disabled="submitting" placeholder="扫描实物标识" @keydown.enter.prevent="addScan" />
+          <el-input-number v-if="batchHandoff" v-model="handoff.quantity" :min="1" step-strictly :disabled="submitting" />
+          <el-button :disabled="submitting || !handoff.code.trim()" @click="addScan">录入</el-button>
+        </el-space>
+        <el-table :data="handoff.scans" max-height="220" empty-text="等待扫码">
+          <el-table-column prop="code" label="实物标识" /><el-table-column prop="quantity" label="数量" width="100" />
+          <el-table-column label="操作" width="80"><template #default="{ $index }"><el-button link :disabled="submitting" @click="handoff.scans.splice($index, 1)">移除</el-button></template></el-table-column>
+        </el-table>
+      </template>
+      <template #footer>
+        <SpdButton label="关闭" tone="neutral" :disabled="submitting" @click="handoff.no = ''" />
+        <SpdButton label="核验并交接出库" tone="primary" :disabled="submitting || !handoff.scans.length" @click="finishHandoff" />
+      </template>
+    </BaseModal>
     <BaseModal :open="confirmationOpen" title="确认退货" width="900px" :close-on-overlay="false" @close="confirmationOpen = false">
       <template #body>
         <div class="ulc-col-settings">
@@ -916,7 +980,7 @@ ref="stockReturnListColSettingsPopRef"
       <template #footer>
         <SpdButton label="取消" tone="neutral" :disabled="submitting" @click="confirmationOpen = false"></SpdButton>
         <SpdButton tone="primary" :disabled="submitting || !confirmationRows.length" @click="submit">
-          {{ kind === 'department' ? '确认提交预占' : '确认供应商退货' }}
+          {{ kind === 'department' || handoffEnabled ? '确认提交预占' : '确认供应商退货' }}
         </SpdButton>
       </template>
     </BaseModal>

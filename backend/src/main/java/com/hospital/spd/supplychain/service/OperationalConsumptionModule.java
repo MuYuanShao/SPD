@@ -139,7 +139,7 @@ public class OperationalConsumptionModule {
                 "department consumption confirmed");
         BigDecimal amount = BigDecimal.ZERO;
         for (SupplyChainSupport.InventoryDeduction deduction : deductions) {
-            BigDecimal itemAmount = deduction.quantity().multiply(deduction.unitPrice());
+            BigDecimal itemAmount = deduction.quantity().multiply(deduction.unitPrice()).setScale(2,java.math.RoundingMode.HALF_UP);
             Long tertiaryEventId = tertiaryWarehouseId == null ? null : support.receiveAvailable(
                     tertiaryWarehouseId, ((Number) product.get("productId")).longValue(), deduction.batchId(),
                     deduction.quantity(), "tertiary_in", "department_consumption", consumptionId,
@@ -280,7 +280,7 @@ public class OperationalConsumptionModule {
                                           'labelId', label.label_id, 'labelNo', label.label_no,
                                           'quantity', sbi.quantity, 'unitPrice', sbi.unit_price,
                                           'amount', sbi.amount,
-                                          'rounding', sbi.amount-ROUND(sbi.quantity*sbi.unit_price,4)
+                                          'rounding', sbi.amount-ROUND(sbi.quantity*sbi.unit_price,2)
                                       )) AS original_lines
                                  FROM settlement_bill sb
                                  JOIN settlement_bill_item sbi ON sbi.settlement_id = sb.settlement_id

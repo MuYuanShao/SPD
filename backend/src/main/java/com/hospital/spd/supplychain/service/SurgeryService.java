@@ -117,7 +117,7 @@ public class SurgeryService {
                   temporary_entry,product_id,product_name,spec_model,category_id,supplier_id,unit,price,chargeable)
                 """;
         if (r.temporaryEntry()) {
-            if (r.price()==null || r.price().signum()<=0 || r.price().scale()>4 || r.price().compareTo(BigDecimal.TEN.pow(14))>=0)
+            if (r.price()==null || r.price().signum()<=0 || r.price().stripTrailingZeros().scale()>6 || r.price().compareTo(BigDecimal.TEN.pow(14))>=0)
                 throw new IllegalArgumentException("临时准入单价须为正数，最多四位小数");
             row("SELECT category_id FROM product_category WHERE category_id=? AND deleted=0 AND status=1",r.categoryId());
             row("SELECT supplier_id FROM supplier WHERE supplier_id=? AND deleted=0 AND status=1",r.supplierId());

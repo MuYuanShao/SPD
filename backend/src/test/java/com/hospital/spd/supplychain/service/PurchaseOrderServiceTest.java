@@ -294,7 +294,7 @@ class PurchaseOrderServiceTest {
 
             assertThat(result).containsKey("orderNo");
             assertThat(result.get("orderNo")).isEqualTo("CG20260601001");
-            assertThat(result.get("totalAmount")).isEqualTo(BigDecimal.valueOf(1000));
+            assertThat(result.get("totalAmount")).isEqualTo(new BigDecimal("1000.00"));
             assertThat(result.get("deptId")).isEqualTo(1L);
         }
 

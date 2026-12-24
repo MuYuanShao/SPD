@@ -171,7 +171,7 @@ public class ProcurementControlService {
         var dispatch=matches.get(0);
         var totals=db.queryForMap("""
                 SELECT SUM(quantity) delivered,SUM(qualified_quantity) accepted,
-                       SUM(qualified_quantity * unit_price) amount,COUNT(DISTINCT product_id) products,MIN(product_id) product_id
+                       SUM(ROUND(qualified_quantity * unit_price,2)) amount,COUNT(DISTINCT product_id) products,MIN(product_id) product_id
                   FROM receiving_order_item WHERE receiving_order_id=?
                 """,receipt);
         require(n(totals,"products")==1 && n(totals,"product_id")==n(dispatch,"product_id"),"紧急配送商品不符");

@@ -96,12 +96,12 @@ class OperationalConsumptionModuleTest {
 
         assertThat(result)
                 .containsEntry("consumptionNo", "XH20260601001")
-                .containsEntry("amount", BigDecimal.valueOf(150));
+                .containsEntry("amount", new BigDecimal("150.00"));
         verify(support).consumeAvailableFifo(eq(20L), eq(100L), eq(BigDecimal.TEN),
                 eq("department_consumption_out"), eq("department_consumption"), eq(88L), anyString());
         verify(jdbcTemplate).update(contains("INSERT INTO department_consumption_item"),
                 eq(88L), eq(100L), eq(300L), eq(BigDecimal.TEN), eq(BigDecimal.valueOf(15)),
-                eq(BigDecimal.valueOf(150)), eq(77L), org.mockito.ArgumentMatchers.isNull(),
+                eq(new BigDecimal("150.00")), eq(77L), org.mockito.ArgumentMatchers.isNull(),
                 org.mockito.ArgumentMatchers.isNull());
         var creator = org.mockito.ArgumentCaptor.forClass(PreparedStatementCreator.class);
         verify(jdbcTemplate).update(creator.capture(), any(KeyHolder.class));
@@ -142,7 +142,7 @@ class OperationalConsumptionModuleTest {
 
         verify(jdbcTemplate).update(contains("INSERT INTO department_consumption_item"),
                 eq(88L), eq(100L), eq(300L), eq(BigDecimal.TEN), eq(BigDecimal.valueOf(15)),
-                eq(BigDecimal.valueOf(150)), eq(77L), eq(30L), eq(902L));
+                eq(new BigDecimal("150.00")), eq(77L), eq(30L), eq(902L));
     }
 
     @Test

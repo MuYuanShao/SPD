@@ -100,13 +100,13 @@ class QuotaPackageTraceFlowServiceTest {
         assertThat(result)
                 .containsEntry("consumptionNo", "XH001")
                 .containsEntry("status", "consumed")
-                .containsEntry("amount", BigDecimal.valueOf(20))
+                .containsEntry("amount", new BigDecimal("20.00"))
                 .containsEntry("settlementEligible", true);
         verify(support).linkInventoryEventTraceCodes(eq(901L), eq(List.of(
                 new com.hospital.spd.common.service.InventoryEventCommand.TraceLink(88L, "quota_package", BigDecimal.TEN))));
         verify(jdbcTemplate).update(contains("INSERT INTO department_consumption_item"),
                 eq(77L), eq(100L), eq(300L), eq(88L), eq(BigDecimal.TEN), eq(BigDecimal.valueOf(2)),
-                eq(BigDecimal.valueOf(20)), eq(30L), eq(902L));
+                eq(new BigDecimal("20.00")), eq(30L), eq(902L));
         verify(support).receiveAvailable(eq(30L), eq(100L), eq(300L), eq(BigDecimal.TEN), eq("tertiary_in"),
                 eq("department_consumption"), eq(77L), anyString());
         verify(jdbcTemplate).update(contains("UPDATE udi_trace_code"),

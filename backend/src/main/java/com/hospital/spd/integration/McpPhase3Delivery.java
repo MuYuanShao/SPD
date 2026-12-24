@@ -21,16 +21,23 @@ public class McpPhase3Delivery {
     public McpPhase3Delivery(JdbcTemplate db,Environment env,PlatformTransactionManager manager){this.db=db;this.env=env;this.tx=new TransactionTemplate(manager);}
 
     public void deliver(String target,Transport transport) {
+        String returnRoute=env.getProperty("SPD_MCP_RETURN_ROUTE","");
+        boolean returnsEnabled=returnRoute.matches("[A-Za-z0-9_-]{1,80}") && !Set.of("purchase-plans","settlements","upload-sessions").contains(returnRoute);
         long deadline=System.nanoTime()+Duration.ofSeconds(30).toNanos();
         for(int count=0;count<50 && System.nanoTime()<deadline;count++) {
-            String lease=UUID.randomUUID().toString();ClaimResult result=claim(target,lease);
+            String lease=UUID.randomUUID().toString();ClaimResult result=claim(target,lease,returnsEnabled);
             if(result==Unclaimed.EMPTY)return;
             if(!(result instanceof ClaimedMessage message))continue;
             String id=message.id();
             try {
                 JsonNode envelope=message.envelope();JsonNode receipt;
                 String base="/integration/instances/"+env.getProperty("SPD_MCP_UI_INSTANCE_ID")+"/phase3";
-                String route=envelope.path("documentType").asText().equals("purchase_plan")?"purchase-plans":"settlements";
+                String route=switch(envelope.path("documentType").asText()){
+                    case "purchase_plan" -> "purchase-plans";
+                    case "settlement" -> "settlements";
+                    case "supplier_return" -> returnRoute;
+                    default -> throw new IllegalArgumentException("未知协同消息类型");
+                };
                 JsonNode items=envelope.path("payload").path("items");
                 if(items.size()<=1000) receipt=transport.request("POST",base+"/"+route,envelope,id,remaining(deadline)).path("data");
                 else {
@@ -68,16 +75,17 @@ public class McpPhase3Delivery {
         }
     }
 
-    private ClaimResult claim(String target,String lease) {
+    private ClaimResult claim(String target,String lease,boolean returnsEnabled) {
         return tx.execute(status->{
             var rows=db.queryForList("""
                     SELECT box.message_id FROM mcp_phase3_outbox box
                      WHERE ((box.state IN ('pending','failed') AND box.next_attempt<=NOW(6)) OR (box.state='sending' AND box.lease_until<NOW(6)))
+                       AND (box.document_type<>'supplier_return' OR ?)
                        AND (box.target_key IS NULL OR box.target_key=?)
                        AND NOT EXISTS(SELECT 1 FROM mcp_phase3_outbox older WHERE older.document_type=box.document_type AND older.source_id=box.source_id
                          AND older.revision<box.revision AND older.state IN ('pending','failed','sending'))
                      ORDER BY box.created_at,box.message_id LIMIT 1 FOR UPDATE SKIP LOCKED
-                    """,target);
+                    """,returnsEnabled,target);
             if(rows.isEmpty())return Unclaimed.EMPTY;
             String id=rows.get(0).get("message_id").toString();
             // Sort only the narrow identity above: sorting JSON snapshots can exhaust MySQL sort memory.

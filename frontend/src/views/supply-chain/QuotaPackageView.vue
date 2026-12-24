@@ -637,7 +637,7 @@ function expiryTitle(raw: unknown) {
 /** 批次单价：固定两位小数 */
 function formatSnapshotPrice(raw: unknown) {
   const value = Number(raw)
-  return Number.isFinite(value) ? value.toFixed(2) : '-'
+  return Number.isFinite(value) ? value.toFixed(6) : '-'
 }
 
 /** 可用数量：去除多余的尾随零 */
@@ -1665,7 +1665,7 @@ ref="quotaTemplateColSettingsPopRef"
                   <span class="ulc-th-text">套包参考单价</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="tpl-list-price">{{ row.packageUnitPrice == null ? '-' : `¥ ${Number(row.packageUnitPrice).toFixed(4)}` }}</span>
+                  <span class="tpl-list-price">{{ row.packageUnitPrice == null ? '-' : `¥ ${Number(row.packageUnitPrice).toFixed(6)}` }}</span>
                 </template>
               </el-table-column>
               <el-table-column

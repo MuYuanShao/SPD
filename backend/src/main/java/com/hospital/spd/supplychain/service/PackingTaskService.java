@@ -471,7 +471,7 @@ public class PackingTaskService {
                        p.product_code AS productCode, p.product_name AS productName,
                        qpl.package_quantity AS packageQuantity, qpl.print_count AS printCount,
                        qpl.settlement_unit_price AS settlementUnitPrice,
-                       ROUND(qpl.package_quantity * qpl.settlement_unit_price, 4) AS settlementPackagePrice,
+                       ROUND(qpl.package_quantity * qpl.settlement_unit_price, 2) AS settlementPackagePrice,
                        qpl.catalog_price_version AS catalogPriceVersion,
                        DATE_FORMAT(qpl.update_time, '%Y-%m-%d %H:%i:%s') AS updateTime,
                        DATE_FORMAT(qpl.create_time, '%Y-%m-%d %H:%i') AS createTime,

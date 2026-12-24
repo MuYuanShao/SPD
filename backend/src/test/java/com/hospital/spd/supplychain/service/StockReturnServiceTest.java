@@ -351,7 +351,13 @@ class StockReturnServiceTest {
     }
 
     @Test
-    void creditCreatesNegativeBillAndConsumesReservedStock() {
+    void finalCreditConservesHistoricalFractionalCents() {
+        assertEquals(new BigDecimal("0.3333"),StockReturnService.creditAmount(ONE,new BigDecimal("0.3333"),
+                Map.of("quantity",ONE,"amount",new BigDecimal("0.3333")),Map.of("qty",ZERO,"amt",ZERO)));
+    }
+
+    @Test
+    void creditCreatesNegativeBillButWaitsForHospitalScan() {
         when(access.isUnrestricted()).thenReturn(true);
         order("pending_finance");
         items(item());
@@ -364,8 +370,8 @@ class StockReturnServiceTest {
         when(db.queryForMap(contains("FROM supplier_return_credit_line"), eq(21L))).thenReturn(Map.of("qty",ZERO,"amt",ZERO));
         when(db.queryForObject(contains("SELECT total_amount"), eq(BigDecimal.class), eq(22L))).thenReturn(TEN);
         assertEquals("S", service.approveCredit("R","2026-10","C").get("settlementNo"));
-        verify(db).update(contains("UPDATE settlement_bill SET total_amount"), eq(new BigDecimal("-10.0000")), eq(20L));
-        verify(stock).consumeLocked(5L,1L,3L,4L,ONE,"supplier_return_out",SOURCE,9L,"确认退货：R");
-        verify(db).update(contains("SET status='confirmed'"), eq(9L));
+        verify(db).update(contains("UPDATE settlement_bill SET total_amount"), eq(new BigDecimal("-10.00")), eq(20L));
+        verify(stock, never()).consumeLocked(5L,1L,3L,4L,ONE,"supplier_return_out",SOURCE,9L,"确认退货：R");
+        verify(db).update(contains("SET status='pending_handoff'"), eq(9L));
     }
 }

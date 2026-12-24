@@ -168,7 +168,7 @@ public class DepartmentPolicyService {
             db.update("""
                 INSERT INTO department_consumption_item(consumption_id,product_id,batch_id,quantity,unit_price,amount,inventory_issue_event_id)
                 VALUES (?,?,?,?,?,?,?)
-                """,id,product,batch,qty,price,price.multiply(qty),issue.eventId());
+                """,id,product,batch,qty,price,price.multiply(qty).setScale(2,java.math.RoundingMode.HALF_UP),issue.eventId());
         }
         RequisitionOriginSql.captureConsumption(db,id);
         support.writeAudit("department_consumption","receipt",id,no,"签收自动消耗，配送ID "+delivery);

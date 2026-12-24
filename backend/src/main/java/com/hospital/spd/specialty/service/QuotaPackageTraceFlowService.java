@@ -258,7 +258,7 @@ public class QuotaPackageTraceFlowService {
             support.linkInventoryEventTraceCodes(deductionEvent.eventId(), List.of(
                     new com.hospital.spd.common.service.InventoryEventCommand.TraceLink(
                             traceCodeId, "quota_package", sourceQty)));
-            BigDecimal itemAmount = deduction.quantity().multiply(deduction.unitPrice());
+            BigDecimal itemAmount = deduction.quantity().multiply(deduction.unitPrice()).setScale(2,java.math.RoundingMode.HALF_UP);
             Long tertiaryEventId = tertiaryWarehouseId == null ? null : support.receiveAvailable(
                     tertiaryWarehouseId, productId, ((Number) source.get("batchId")).longValue(), sourceQty,
                     "tertiary_in", "department_consumption", consumptionId,

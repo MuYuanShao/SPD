@@ -1203,7 +1203,7 @@ ref="invBalanceColSettingsPopRef"
                   <span class="ulc-th-text">单价</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-wrap-text ulc-number">¥ {{ Number(row.unitPrice).toFixed(2) }}</span>
+                  <span class="ulc-wrap-text ulc-number">¥ {{ Number(row.unitPrice).toFixed(6) }}</span>
                 </template>
               </el-table-column>
               <el-table-column
@@ -1491,7 +1491,7 @@ ref="invQuotaStockColSettingsPopRef"
                   <span class="ulc-th-text">基本单位单价</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-wrap-text ulc-number">¥ {{ Number(row.unitPrice).toFixed(2) }}</span>
+                  <span class="ulc-wrap-text ulc-number">¥ {{ Number(row.unitPrice).toFixed(6) }}</span>
                 </template>
               </el-table-column>
               <el-table-column
@@ -1772,7 +1772,7 @@ ref="invCodeStockColSettingsPopRef"
                   <span class="ulc-th-text">单价</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-wrap-text ulc-number">¥ {{ Number(row.unitPrice).toFixed(2) }}</span>
+                  <span class="ulc-wrap-text ulc-number">¥ {{ Number(row.unitPrice).toFixed(6) }}</span>
                 </template>
               </el-table-column>
               <el-table-column
@@ -2014,7 +2014,7 @@ ref="invLooseStockColSettingsPopRef"
                   <span class="ulc-th-text">单价</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-wrap-text ulc-number">{{ row.unitPrice == null ? '—' : Number(row.unitPrice).toFixed(2) }}</span>
+                  <span class="ulc-wrap-text ulc-number">{{ row.unitPrice == null ? '—' : Number(row.unitPrice).toFixed(6) }}</span>
                 </template>
               </el-table-column>
               <el-table-column
@@ -2363,7 +2363,7 @@ ref="invPriceAdjustColSettingsPopRef"
                 <span class="ulc-th-text">原价</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-wrap-text ulc-number">¥ {{ Number(row.oldUnitPrice).toFixed(2) }}</span>
+                <span class="ulc-wrap-text ulc-number">¥ {{ Number(row.oldUnitPrice).toFixed(6) }}</span>
               </template>
             </el-table-column>
             <el-table-column
@@ -2376,7 +2376,7 @@ ref="invPriceAdjustColSettingsPopRef"
                 <span class="ulc-th-text">新价</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-wrap-text ulc-number">¥ {{ Number(row.newUnitPrice).toFixed(2) }}</span>
+                <span class="ulc-wrap-text ulc-number">¥ {{ Number(row.newUnitPrice).toFixed(6) }}</span>
               </template>
             </el-table-column>
             <el-table-column

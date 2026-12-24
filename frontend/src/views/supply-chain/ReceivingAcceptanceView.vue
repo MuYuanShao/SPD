@@ -1216,7 +1216,7 @@ ref="receivingListColSettingsPopRef"
                   :disabled="receivingHasProduct(row.productCode)"
                   @change="toggleSupplierPickerProduct(row, ($event.target as HTMLInputElement).checked)" /></td>
                 <td>{{ row.productCode }}</td><td>{{ row.productName }}</td><td>{{ row.specModel || '—' }}</td>
-                <td>{{ row.unit || '—' }}</td><td>{{ row.purchasePrice == null ? '—' : '¥ ' + Number(row.purchasePrice).toFixed(2) }}</td>
+                <td>{{ row.unit || '—' }}</td><td>{{ row.purchasePrice == null ? '—' : '¥ ' + Number(row.purchasePrice).toFixed(6) }}</td>
               </tr>
             </tbody>
           </table>
@@ -1329,10 +1329,10 @@ ref="receivingListColSettingsPopRef"
                 <template #default="{ row }"><span class="ulc-number receiving-detail-nowrap" :class="{ 'receiving-detail-num--bad': Number(row.unqualifiedQuantity || 0) > 0 }">{{ row.unqualifiedQuantity }}</span></template>
               </el-table-column>
               <el-table-column prop="orderUnitPrice" label="原订单单价" min-width="112" align="right">
-                <template #default="{ row }">{{ row.orderUnitPrice == null ? '—' : '¥ ' + Number(row.orderUnitPrice).toFixed(4) }}</template>
+                <template #default="{ row }">{{ row.orderUnitPrice == null ? '—' : '¥ ' + Number(row.orderUnitPrice).toFixed(6) }}</template>
               </el-table-column>
               <el-table-column prop="batchUnitPrice" :label="detail.order.receivingStatus === 'approved' ? '验收入库单价' : '收货预览单价'" min-width="126" align="right">
-                <template #default="{ row }"><span class="ulc-number receiving-detail-nowrap">{{ row.batchUnitPrice == null ? '—' : '¥ ' + Number(row.batchUnitPrice).toFixed(4) }}</span></template>
+                <template #default="{ row }"><span class="ulc-number receiving-detail-nowrap">{{ row.batchUnitPrice == null ? '—' : '¥ ' + Number(row.batchUnitPrice).toFixed(6) }}</span></template>
               </el-table-column>
               <el-table-column prop="ownershipType" label="批次货权来源" min-width="124">
                 <template #default="{ row }">{{ batchOwnershipLabel(row.ownershipType) }}</template>

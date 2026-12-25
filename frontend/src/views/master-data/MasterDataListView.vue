@@ -2,6 +2,7 @@
 import PeerStockDialog from '../../components/master-data/PeerStockDialog.vue'
 import { catalogAdditionalColumns, displayCatalogAdditionalField } from "../../config/catalogAdditionalFields"
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { usePersistentSelection } from '../../composables/usePersistentSelection'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Ban,
@@ -79,6 +80,19 @@ const { ask, ConfirmHost: SpdConfirmHost } = useSpdConfirm()
 const route = useRoute()
 const router = useRouter()
 const actionScope = ref(0)
+/**
+ * 跨分页勾选状态保留（纯状态记录，不改动表格属性/样式）。
+ * 翻页时 Element Plus 会先以空数组触发 selection-change，
+ * 这里按当前页可见行集合增量同步，保留其它页的勾选记录。
+ */
+const persistentSelection = usePersistentSelection<string>()
+function syncVisibleSelection(visibleRows: Array<Record<string, unknown>>, selection: Array<Record<string, unknown>>) {
+  persistentSelection.syncVisible(
+    visibleRows.map((row) => String(row.code)),
+    selection.map((row) => String(row.code))
+  )
+  selectedCodes.value = persistentSelection.codes.value
+}
 
 const {
   page,
@@ -351,6 +365,7 @@ const {
   openCreateProduct,
   saveProduct,
   isCreateProductDialog,
+  fillExampleProduct,
   clearProductForm,
   batchEditSelectedProducts,
   saveBatchProductEdit,
@@ -449,7 +464,7 @@ const hospitalColSettingsOpen = hospitalCols.settingsOpen
 const visibleHospitalCols = hospitalCols.visibleColumns
 const isHospitalColVisible = (key: string) => hospitalCols.isColumnVisible(key)
 function onHospitalSelectionChange(selection: Array<Record<string, unknown>>) {
-  selectedCodes.value = selection.map((row) => String((row as Record<string, unknown>).code))
+  syncVisibleSelection(page.value?.rows ?? [], selection)
 }
 function hospitalAttrTags(row: Record<string, unknown>) {
   const tags: Array<{ text: string; hot: boolean }> = []
@@ -769,27 +784,27 @@ function catalogSourceLabel(value: unknown) {
 }
 
 function onDepartmentSelectionChange(selection: Array<Record<string, unknown>>) {
-  selectedCodes.value = selection.map((row) => String(row.code))
+  syncVisibleSelection(page.value?.rows ?? [], selection)
 }
 
 function onCatalogSelectionChange(selection: Array<Record<string, unknown>>) {
-  selectedCodes.value = selection.map((row) => String(row.code))
+  syncVisibleSelection(page.value?.rows ?? [], selection)
 }
 
 function onWarehouseSelectionChange(selection: Array<Record<string, unknown>>) {
-  selectedCodes.value = selection.map((row) => String(row.code))
+  syncVisibleSelection(page.value?.rows ?? [], selection)
 }
 
 function onCampusSelectionChange(selection: Array<Record<string, unknown>>) {
-  selectedCodes.value = selection.map((row) => String(row.code))
+  syncVisibleSelection(page.value?.rows ?? [], selection)
 }
 
 function onSupplierSelectionChange(selection: Array<Record<string, unknown>>) {
-  selectedCodes.value = selection.map((row) => String(row.code))
+  syncVisibleSelection(page.value?.rows ?? [], selection)
 }
 
 function onManufacturerSelectionChange(selection: Array<Record<string, unknown>>) {
-  selectedCodes.value = selection.map((row) => String(row.code))
+  syncVisibleSelection(page.value?.rows ?? [], selection)
 }
 
 /** 状态条配色：启用为成功色，停用为危险色（库房 / 院区 / 科室共用） */
@@ -3310,6 +3325,7 @@ ref="warehouseColSettingsPopRef"
       :supplier-options="supplierOptions"
       @close="closeProductDialog"
       @save="saveProduct"
+      @fill-example="fillExampleProduct"
       @clear-form="clearProductForm"
     />
 

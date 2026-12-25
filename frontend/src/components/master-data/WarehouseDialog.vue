@@ -171,13 +171,13 @@ function submit() {
             <input v-model.trim="form.warehouseName" placeholder="如 中心库房" required />
           </label>
           <label class="field-cell">
-            <span>库房类型</span>
+            <span>库房类型 <em>*</em></span>
             <el-select v-model.trim="form.warehouseType" placeholder="请选择库房类型" clearable popper-class="spd-select-popper">
               <el-option v-for="type in WAREHOUSE_TYPES" :key="type" :label="type" :value="type" />
             </el-select>
           </label>
           <label class="field-cell">
-            <span>所属院区</span>
+            <span>所属院区 <em>*</em></span>
             <el-select v-model.trim="form.campusName" placeholder="请选择院区" clearable popper-class="spd-select-popper" @change="changeCampus">
               <el-option v-for="campus in campusOptions" :key="campus.code" :label="campus.name" :value="campus.name" />
             </el-select>

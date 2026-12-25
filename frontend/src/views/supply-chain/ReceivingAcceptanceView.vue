@@ -766,11 +766,10 @@ ref="receivingListColSettingsPopRef"
           <template v-else>
             <Package :size="34" aria-hidden="true" />
             <strong>{{ hasAppliedFilters ? '暂无符合条件的收货单' : activeTab === 'pending' ? '暂无待收货单' : '暂无已验收单' }}</strong>
-            <span class="md-chip primary">共 {{ totalItems }} 条</span>
             <SpdButton v-if="hasAppliedFilters" label="清除筛选" tone="neutral" @click="resetReceivingSearch" />
-            <template v-else-if="activeTab === 'pending'">
-              <SpdButton :label="`查看已验收 ${summary.completedCount ?? 0} 条`" tone="primary" variant="link" @click="switchTab('completed')" />
-            </template>
+            <SpdButton v-else-if="activeTab === 'pending' && canCreate" label="新增收货" tone="primary" :disabled="optionsLoading" @click="openCreateModal">
+              <template #icon><Plus :size="16" /></template>
+            </SpdButton>
           </template>
         </div>
         <div v-else class="ulc-table-wrap">
@@ -1935,13 +1934,21 @@ ref="receivingListColSettingsPopRef"
   color: var(--spd-p-text-muted);
 }
 
+/* 内层输入框不画边框（全局 spd-input.css 的通用 input 规则特指度极高，
+   不带 !important 会压过上面的 border: 0，与外层 .receiving-detail-search
+   的边框叠成「框中框」；与新增弹窗扫描框同款写法，只保留外层一圈）。 */
 .receiving-detail-search input {
   width: 100%;
   min-width: 0;
-  border: 0;
-  outline: 0;
-  padding: 0;
-  background: transparent;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  outline: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
   color: var(--spd-p-field-text);
   font: inherit;
 }

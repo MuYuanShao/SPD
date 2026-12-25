@@ -305,3 +305,63 @@
   display: flex;
   flex-direction: column;
 }
+
+/* 新增申领弹窗：筛选区与分页条固定在弹窗内，只有目录表体滚动。 */
+.base-modal:has(.dept-req-filterbar) > .base-modal__body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.base-modal:has(.dept-req-filterbar) .dept-req-filterbar {
+  flex: 0 0 auto;
+}
+.base-modal:has(.dept-req-filterbar) .dept-req-catalog {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.base-modal:has(.dept-req-filterbar) .dept-req-catalog-toolbar {
+  flex: 0 0 auto;
+}
+.base-modal:has(.dept-req-filterbar) .dept-req-catalog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.base-modal:has(.dept-req-filterbar) .dept-req-catalog-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto !important;
+}
+.base-modal:has(.dept-req-filterbar) .dept-req-catalog-pagination {
+  flex: 0 0 auto;
+  width: 100%;
+  min-height: 45px;
+  margin: 0;
+  padding: 6px 0 0;
+  background: var(--spd-p-bg, #fff);
+}
+
+/* 表体保持可滚动；单元格不建立层叠上下文，避免遮挡弹窗内的下拉浮层。 */
+.base-modal:has(.dept-req-filterbar) .dept-req-catalog-scroll .ulc-table-wrap {
+  overflow: visible !important;
+  min-width: max-content;
+}
+.base-modal:has(.dept-req-filterbar) .dept-req-catalog-table.el-table {
+  min-width: 100%;
+  --el-scrollbar-bg-color: transparent;
+  --el-scrollbar-hover-bg-color: var(--spd-p-scrollbar-thumb, #9aa8b1);
+}
+.base-modal:has(.dept-req-filterbar) .dept-req-catalog-table .el-table__body-wrapper,
+.base-modal:has(.dept-req-filterbar) .dept-req-catalog-table .el-scrollbar__wrap {
+  overflow-y: visible !important;
+  overflow-x: visible !important;
+}
+.base-modal:has(.dept-req-filterbar) .dept-req-catalog-table .el-table__body td.el-table__cell {
+  position: static !important;
+  z-index: auto !important;
+}

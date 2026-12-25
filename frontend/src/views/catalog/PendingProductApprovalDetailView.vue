@@ -743,7 +743,7 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
 </script>
 
 <template>
-  <section class="approval-detail-page">
+  <section class="approval-detail-page spd-catalog-detail">
     <header class="approval-detail-header">
       <div class="approval-detail-toolbar">
         <span>基础数据管理 / 待审批目录 / 审批详情</span>

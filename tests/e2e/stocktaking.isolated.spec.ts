@@ -97,7 +97,7 @@ test('现场扫码、撤销、重扫、审核盘亏', async ({ page }) => {
   await page.getByRole('button', { name: /^登\s*录$/ }).click()
   const row = page.locator('tr').filter({ hasText: no })
   await row.getByText('编辑').first().click()
-  const dialog = page.getByRole('dialog', { name: '盘点明细' })
+  const dialog = page.getByRole('dialog').filter({ hasText: '盘点明细' })
   const input = dialog.getByLabel('扫码盘点')
   const scan = async (value: string) => {
     await input.fill(value)
@@ -123,6 +123,8 @@ test('现场扫码、撤销、重扫、审核盘亏', async ({ page }) => {
   await scan('HIGH1')
   await expect(dialog).toContainText('扫码记录（3）')
   await dialog.locator('.stocktaking-qty-input').fill('8')
+  await dialog.getByLabel('盘亏责任', { exact: true }).selectOption('hospital')
+  await dialog.getByLabel('处理原因', { exact: true }).fill('现场复核确认散货盘亏')
   await dialog.getByText('提交复核', { exact: true }).click()
   await expect(dialog).toBeHidden()
   // Admin submitted the count. Only the configured reviewer may approve it.

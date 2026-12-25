@@ -67,6 +67,14 @@ export function usePartnerMasterData(deps: PartnerMasterDataDeps) {
 
   async function saveSupplier() {
     deps.clearActionState()
+    if (!String(supplierForm.value.supplierType ?? '').trim()) {
+      deps.actionError.value = '供应商类型为必填项'
+      return
+    }
+    if (!String(supplierForm.value.supplierName ?? '').trim()) {
+      deps.actionError.value = '供应商名称为必填项'
+      return
+    }
     try {
       if (deps.supplierDialogMode.value === 'create') {
         await createSupplier(supplierForm.value)

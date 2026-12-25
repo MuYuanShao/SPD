@@ -724,8 +724,12 @@
   background: var(--spd-p-bg);
 }
 
+.approval-wide-table tbody tr:nth-child(even):hover td {
+  background: var(--ulc-row-hover, var(--spd-p-primary-bg)) !important;
+}
+
 .approval-wide-table tbody tr:hover td {
-  background: var(--spd-p-bg-page);
+  background: var(--ulc-row-hover, var(--spd-p-primary-bg)) !important;
 }
 
 /* ---------------------------------------------------------------------

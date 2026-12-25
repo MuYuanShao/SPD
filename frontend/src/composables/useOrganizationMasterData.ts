@@ -815,6 +815,14 @@ export function useOrganizationMasterData(deps: OrganizationMasterDataDeps) {
     )]
     const requiresDepartment = ['二级库', '三级库', '科室库']
       .some((type) => warehouseForm.value.warehouseType.includes(type))
+    if (!String(warehouseForm.value.warehouseType ?? '').trim()) {
+      deps.actionError.value = '库房类型为必填项'
+      return
+    }
+    if (!String(warehouseForm.value.campusName ?? '').trim()) {
+      deps.actionError.value = '所属院区为必填项'
+      return
+    }
     if (requiresDepartment && !warehouseForm.value.deptCode) {
       deps.actionError.value = '二级库、三级库和科室库必须从有效科室列表中选择关联科室'
       return

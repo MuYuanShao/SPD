@@ -339,6 +339,7 @@ public class RbacAuthorizationService {
         if (path.equals("/users/reset-password")) return "user:reset-password";
         if (path.equals("/users/delete")) return "user:delete";
         if (path.equals("/users/roles")) return "user:assign-role";
+        if (path.matches("/users/staff/\\d+")) return "user:update";
         if (path.matches("/users/\\d+")) return "user:update";
         return "user:create";
     }

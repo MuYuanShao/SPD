@@ -226,7 +226,7 @@ public class RegulatoryReportCenterService {
                 ), consumption_summary AS (
                   SELECT dci.product_id, SUM(dci.quantity) AS consumption_qty
                     FROM department_consumption dc
-                    JOIN department_consumption_item dci ON dci.consumption_id = dc.consumption_id
+                    JOIN department_consumption_item_net dci ON dci.consumption_id = dc.consumption_id
                     JOIN sys_dept sd ON sd.dept_id = dc.dept_id
                 """ + consumptionWhere + """
                    GROUP BY dci.product_id

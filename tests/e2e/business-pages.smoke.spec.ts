@@ -487,6 +487,72 @@ test('医院目录停用商品显示启用并提交审批', async ({ page }) => 
   expect(submitted).toEqual({ productCodes: [code], status: 1 })
 })
 
+test('医院目录停采立即生效，保留启用状态并可按停采状态筛选', async ({ page }) => {
+  const code = 'SMOKE-PURCHASE-STOP'
+  const stoppedAt = '2026-12-21 15:20:00'
+  let stopped = false
+  let attempts = 0
+  let statusRequests = 0
+  let filter: string | null = null
+  await page.route('**/api/system-notices/login-delivery?*', route => route.fulfill({ json: { code: 0, data: null } }))
+  await page.route('**/api/master-data/hospital-products?*', route => {
+    filter = new URL(route.request().url()).searchParams.get('purchaseStopped')
+    const rows = [
+      { code, name: '余货可用耗材', supplier: '停采测试配送商', status: '启用', purchaseStopped: stopped,
+        purchaseStoppedAt: stopped ? stoppedAt : null },
+      { code: 'SMOKE-INACTIVE', name: '已停用耗材', status: '停用', purchaseStopped: false }
+    ].filter(row => filter === null || String(row.purchaseStopped) === filter)
+    return route.fulfill({ json: { code: 0, data: {
+      columns: ['商品编码', '商品名称', '状态', '停采状态'], rows, total: rows.length, page: 1, size: 20
+    } } })
+  })
+  await page.route('**/api/master-data/hospital-products/status', route => {
+    statusRequests++
+    return route.fulfill({ json: { code: 400, message: '停采不应提交启停审批' } })
+  })
+  await page.route(`**/api/master-data/hospital-products/${code}/stop-purchase`, route => {
+    expect(route.request().method()).toBe('PUT')
+    if (++attempts === 1) return route.fulfill({ json: { code: 400, message: '商品状态已变化，请重试' } })
+    stopped = true
+    return route.fulfill({ json: { code: 0, data: { productCode: code, purchaseStopped: true, disabled: false } } })
+  })
+  await page.goto('/features/hospital-product-catalog')
+  await login(page)
+  const row = page.getByRole('row').filter({ hasText: code })
+  const inactive = page.getByRole('row').filter({ hasText: 'SMOKE-INACTIVE' })
+  const stop = row.getByRole('button', { name: '停采', exact: true })
+  await expect(row.getByText('未停采', { exact: true })).toBeVisible()
+  await expect(inactive).toBeVisible()
+  await expect(inactive.getByRole('button', { name: '停采', exact: true })).toHaveCount(0)
+  await stop.click()
+  const dialog = page.getByRole('dialog', { name: '停止采购' })
+  await expect(dialog).toContainText('剩余库存可继续流转和消耗')
+  await expect(dialog).toContainText(code)
+  await expect(dialog).toContainText('停采测试配送商')
+  await dialog.getByRole('button', { name: '取消' }).click()
+  await expect(dialog).toBeHidden()
+  expect(attempts).toBe(0)
+  await stop.click()
+  const confirm = dialog.getByRole('button', { name: '确认停采' })
+  await confirm.click()
+  await expect(dialog.getByRole('alert')).toHaveText('商品状态已变化，请重试')
+  await confirm.click()
+  await expect(dialog).toBeHidden()
+  await expect(row.getByText('已停采', { exact: true })).toBeVisible()
+  await expect(row.getByText(stoppedAt, { exact: true })).toBeVisible()
+  await expect(row.getByText('启用', { exact: true })).toBeVisible()
+  await expect(stop).toHaveCount(0)
+  expect(attempts).toBe(2)
+  expect(statusRequests).toBe(0)
+  await page.getByRole('button', { name: '更多', exact: true }).click()
+  await page.getByRole('combobox', { name: '筛选停采状态' }).press('Enter')
+  await page.getByRole('option', { name: '已停采', exact: true }).click()
+  await page.getByRole('button', { name: '查询', exact: true }).click()
+  await expect(inactive).toHaveCount(0)
+  await expect(row).toBeVisible()
+  expect(filter).toBe('true')
+})
+
 test('新增院区时留空自动生成的编码也能提交', async ({ page }) => {
   let payload: Record<string, unknown> | undefined
   await page.route(url => url.pathname === '/api/master-data/campuses', async route => {
@@ -2007,6 +2073,55 @@ test('召回与隔离组合查询并在拣配配送确认召回签收', async ({
   const history = page.getByRole('row').filter({ hasText: 'ZH-ALL' })
   await expect(history.getByText('已签收入库', { exact: true })).toBeVisible()
   await expect(history.getByText('2026-11-13 11:00:00', { exact: true })).toBeVisible()
+})
+
+test('三级库拆包散货只退回二级库，重试沿用原请求并保留结算', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  const keys: string[] = []
+  await page.route('**/api/system-notices/login-delivery?*', route => route.fulfill({ json: { code: 0, data: null } }))
+  await page.route('**/api/operational-closure/lists/consumption?*', route => route.fulfill({
+    json: { code: 0, data: { page: 1, size: 20, total: 2, rows: [
+      { bizNo: 'XH-LOOSE', status: 'confirmed', originLabelNo: 'PK-100', consumptionItemId: 701,
+        reverseBlockedReason: '原消耗已确认结算', returnedLooseQty: keys.length === 2 ? 5 : 2, tertiaryReturnable: keys.length === 2 ? 0 : 3 },
+      { bizNo: 'XH-NORMAL', status: 'confirmed', tertiaryReturnable: null }
+    ] } }
+  }))
+  await page.route('**/api/operational-closure/consumptions/XH-LOOSE/reverse-tertiary-loose', route => {
+    expect(route.request().method()).toBe('PUT')
+    const body = route.request().postDataJSON()
+    expect(body).toMatchObject({ itemId: 701, quantity: 3 })
+    expect(body.requestKey).toMatch(/^[0-9a-f]{32}$/)
+    keys.push(body.requestKey)
+    return route.fulfill({ json: keys.length === 1
+      ? { code: 400, message: '退库失败，请重试' }
+      : { code: 0, data: { quantity: 3 } } })
+  })
+  await page.goto('/features/department-consumption')
+  await login(page)
+  const row = page.getByRole('row').filter({ hasText: 'XH-LOOSE' })
+  const initiate = row.getByRole('button', { name: '退回二级库' })
+  await expect(initiate).toBeEnabled()
+  await expect(row.getByRole('button', { name: '反消耗' })).toHaveCount(0)
+  await expect(page.getByRole('row').filter({ hasText: 'XH-NORMAL' }).getByRole('button', { name: '反消耗' })).toBeVisible()
+  await initiate.click()
+  const dialog = page.getByRole('dialog', { name: '退回二级库' })
+  await expect(dialog).toContainText('PK-100')
+  await expect(dialog).toContainText('保留原结算')
+  const qty = dialog.getByRole('spinbutton', { name: '退回数量' })
+  const submit = dialog.getByRole('button', { name: '确认退回' })
+  await qty.fill('4')
+  await submit.click()
+  await expect(dialog.getByRole('alert')).toContainText('不超过可退数量')
+  expect(keys).toHaveLength(0)
+  await qty.fill('3')
+  await submit.click()
+  await expect(dialog.getByRole('alert')).toContainText('退库失败')
+  await submit.click()
+  await expect(dialog).toBeHidden()
+  await expect(row).toContainText('已退 5 · 可退 0')
+  await expect(initiate).toBeDisabled()
+  expect(keys).toHaveLength(2)
+  expect(keys[1]).toEqual(keys[0])
 })
 
 test('反消耗确认使用选中原单并在红冲台账展示结果', async ({ page }) => {

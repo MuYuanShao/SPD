@@ -53,7 +53,7 @@ export interface HomeWorkbench {
   metrics: WorkbenchDay
   trend: WorkbenchDay[]
   alerts: Record<'lowStock' | 'expiry' | 'quality' | 'shortage' | 'license' | 'stagnant', number>
-  todos: { rows: WorkbenchTodo[]; total: number }
+  todos: { rows: WorkbenchTodo[]; total: number; groups?: Record<string, { rows: WorkbenchTodo[]; total: number }> }
   notices: SystemNotice[]
   noticeSourceAvailable: boolean
   definitions: { expiryWarningDays: number; stagnantDays: number }

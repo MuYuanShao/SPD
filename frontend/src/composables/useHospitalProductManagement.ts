@@ -10,6 +10,7 @@ import {
   exportAllHospitalProducts,
   fetchHospitalProductDetail,
   fetchHospitalProductPartnerOptions,
+  stopHospitalProductPurchase,
   submitHospitalProducts,
   updateHospitalProduct,
   updateHospitalProductStatus,
@@ -49,6 +50,8 @@ const HOSPITAL_EXPORT_COLUMNS: Array<{ prop: string; label: string }> = [
   { prop: 'unit', label: '单位' },
   { prop: 'price', label: '采购价' },
   { prop: 'status', label: '状态' },
+  { prop: 'purchaseStopped', label: '停采状态' },
+  { prop: 'purchaseStoppedAt', label: '停采时间' },
   { prop: 'createTime', label: '创建时间' },
   { prop: 'updateTime', label: '修改时间' }
 ]
@@ -141,6 +144,10 @@ export function useHospitalProductManagement(options: {
   const productSaving = ref(false)
   const batchProductSaving = ref(false)
   const productOpening = ref(false)
+  const stopPurchaseOpen = ref(false)
+  const stopPurchaseLoading = ref(false)
+  const stopPurchaseTarget = ref({ code: '', name: '', supplier: '' })
+  const stopPurchaseError = ref('')
   const submittedApplicationNo = ref('')
   let productDialogMode: ProductDialogMode = 'create'
   const isCreateProductDialog = ref(true)
@@ -150,7 +157,7 @@ export function useHospitalProductManagement(options: {
   let batchSnapshot = ''
   let batchCodes: string[] = []
   let originalQuotaManaged = false
-  const busy = computed(() => productSaving.value || batchProductSaving.value)
+  const busy = computed(() => productSaving.value || batchProductSaving.value || stopPurchaseLoading.value)
   const dirty = computed(() =>
     (options.productDialogOpen.value && productSnapshot !== JSON.stringify(productForm.value)) ||
     (options.batchProductDialogOpen.value && batchSnapshot !== JSON.stringify(batchProductForm.value)))
@@ -178,6 +185,7 @@ export function useHospitalProductManagement(options: {
   onBeforeRouteUpdate((to, from) => {
     if (to.params.code !== from.params.code || to.params.productCode !== from.params.productCode) {
       if (!canLeave()) return false
+      stopPurchaseOpen.value = false
       openRequest++
       productOpening.value = false
       options.productDialogOpen.value = false
@@ -191,6 +199,7 @@ export function useHospitalProductManagement(options: {
   onUnmounted(() => window.removeEventListener('beforeunload', beforeUnload))
   onDeactivated(() => {
     active = false
+    stopPurchaseOpen.value = false
     openRequest++
     productOpening.value = false
     options.productDialogOpen.value = false
@@ -400,6 +409,43 @@ export function useHospitalProductManagement(options: {
     }
   }
 
+  function purchaseStopLabel(value: unknown) {
+    if (value === true || value === 1) return '已停采'
+    if (value === false || value === 0) return '未停采'
+    return '—'
+  }
+
+  function canStopPurchase(row: Record<string, unknown>) {
+    return auth.canWrite('hospital-product-catalog') && !!row.code && row.status === '启用' &&
+      (row.purchaseStopped === false || row.purchaseStopped === 0)
+  }
+
+  function prepareStopPurchase(row: Record<string, unknown>) {
+    if (stopPurchaseLoading.value || !canStopPurchase(row)) return
+    options.clearActionState()
+    stopPurchaseError.value = ''
+    stopPurchaseTarget.value = { code: String(row.code), name: String(row.name ?? ''), supplier: String(row.supplier ?? '') }
+    stopPurchaseOpen.value = true
+  }
+
+  async function confirmStopPurchase() {
+    if (!stopPurchaseOpen.value || stopPurchaseLoading.value || !auth.canWrite('hospital-product-catalog')) return
+    stopPurchaseError.value = ''
+    stopPurchaseLoading.value = true
+    try {
+      const result = await stopHospitalProductPurchase(stopPurchaseTarget.value.code)
+      stopPurchaseOpen.value = false
+      await options.loadPage()
+      options.actionMessage.value = result.disabled
+        ? '已停止采购，库存已清零且无在途订单，商品已自动停用'
+        : '已停止采购，剩余库存可继续流转和消耗'
+    } catch (err) {
+      stopPurchaseError.value = err instanceof Error ? err.message : '停止采购失败，请核对商品状态'
+    } finally {
+      stopPurchaseLoading.value = false
+    }
+  }
+
   function prepareProductStatus(productCodes: string[], status: 0 | 1) {
     options.clearActionState()
     if (!productCodes.length) {
@@ -472,7 +518,7 @@ export function useHospitalProductManagement(options: {
         ...catalogAdditionalColumns.map(({ label }) => label)
       ]
       const lines = rows.map((row) => [
-        ...HOSPITAL_EXPORT_COLUMNS.map(({ prop }) => row[prop]),
+        ...HOSPITAL_EXPORT_COLUMNS.map(({ prop }) => prop === 'purchaseStopped' ? purchaseStopLabel(row[prop]) : row[prop]),
         ...catalogAdditionalColumns.map(({ key, type }) => displayCatalogAdditionalField(row.additionalFields, key, type, ''))
       ].map(csvCell).join(','))
       downloadCsvContent('医院目录导出.csv', [header.map(csvCell).join(','), ...lines].join('\n'))
@@ -502,6 +548,14 @@ export function useHospitalProductManagement(options: {
     saveBatchProductEdit,
     disableProducts,
     enableProducts,
+    purchaseStopLabel,
+    canStopPurchase,
+    prepareStopPurchase,
+    confirmStopPurchase,
+    stopPurchaseOpen,
+    stopPurchaseLoading,
+    stopPurchaseTarget,
+    stopPurchaseError,
     productStatusAction,
     productStatusError,
     confirmProductStatusChange,

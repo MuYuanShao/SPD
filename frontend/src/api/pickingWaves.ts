@@ -11,6 +11,7 @@ export interface WaveLine {
   templateId?: number
   templateVersion?: number
   packageQuantity?: number
+  packageUnit?: string
   deptName: string
   productCode: string
   productName: string
@@ -24,6 +25,12 @@ export interface PickingWaves {
   sources: Array<{ id: number; name: string }>
 }
 const path = '/operational-closure/picking/waves'
+export function allocatePicking(lines: WaveLine[], codes: string[], quantity?: number) {
+  const { sourceWarehouseId, productCode, itemType } = lines[0]
+  return postData<{ quantity: number; allocations: Array<{itemId:number; requisitionNo:string; deliveryNo:string; quantity:number}> }>(
+    path + '/allocate', { sourceWarehouseId, productCode, itemType, codes, quantity,
+      lines: lines.map(({ itemId, remainingQty, waveNo }) => ({ itemId, remainingQty, waveNo })) })
+}
 export function getWaves() { return getData<PickingWaves>(path) }
 export function bindTask(taskNo: string, sourceWarehouseId: number) {
   return postData<PickingWaves>(path + '/bind', { taskNo, sourceWarehouseId })

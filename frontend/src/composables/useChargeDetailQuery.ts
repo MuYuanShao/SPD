@@ -25,7 +25,7 @@ export function useChargeDetailQuery() {
   const currentPage = ref(1)
   const pageSize = ref(20)
   const totalItems = ref(0)
-  const summary = ref({ totalQuantity: 0, totalAmount: 0 })
+  const summary = ref({ totalQuantity: 0, totalAmount: 0, lowValueRefundTestEnabled: false })
   let sequence = 0
   let request: AbortController | undefined
 
@@ -44,7 +44,7 @@ export function useChargeDetailQuery() {
     // A pending/failed query must not expose rows from a different query as current data.
     rows.value = []
     totalItems.value = 0
-    summary.value = { totalQuantity: 0, totalAmount: 0 }
+    summary.value = { totalQuantity: 0, totalAmount: 0, lowValueRefundTestEnabled: false }
     try {
       const result = await fetchHighValueCharges({ ...appliedFilters, page: currentPage.value, size: pageSize.value }, controller.signal)
       if (ownSequence !== sequence) return
@@ -58,7 +58,8 @@ export function useChargeDetailQuery() {
       totalItems.value = result.total
       summary.value = {
         totalQuantity: Number(result.summary?.totalQuantity ?? 0),
-        totalAmount: Number(result.summary?.totalAmount ?? 0)
+        totalAmount: Number(result.summary?.totalAmount ?? 0),
+        lowValueRefundTestEnabled: result.summary?.lowValueRefundTestEnabled === 1
       }
     } catch (error) {
       if (ownSequence === sequence && !controller.signal.aborted) {

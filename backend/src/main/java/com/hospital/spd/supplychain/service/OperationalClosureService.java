@@ -337,6 +337,30 @@ public class OperationalClosureService {
         return highValueModule.receiveBillingCallback(body);
     }
 
+    public Map<String,Object> lowValueRefund(com.hospital.spd.supplychain.LowValueRefundRequest request,String action) {
+        return consumptionModule.lowValueRefund(request,action);
+    }
+
+    public Map<String,Object> returnLoose(String no,long item,java.math.BigDecimal qty,String key) {
+        return consumptionModule.returnLoose(no,item,qty,key);
+    }
+
+    @Transactional
+    public Map<String,Object> testBatchRefund(List<String> numbers) {
+        if (numbers==null || numbers.isEmpty() || numbers.size()>50)
+            throw new IllegalArgumentException("请选择1至50张计费单");
+        var ordered=new java.util.TreeSet<String>();
+        for (String no:numbers) {
+            if (no==null || no.isBlank() || no.length()>90 || !ordered.add(no.trim()))
+                throw new IllegalArgumentException("计费单号不能为空、过长或重复");
+        }
+        int replayed=0;
+        for (String no:ordered) {
+            if (Boolean.TRUE.equals(testRefund(no).get("idempotent"))) replayed++;
+        }
+        return Map.of("total",ordered.size(),"restored",ordered.size()-replayed,"replayed",replayed);
+    }
+
     @Transactional
     public Map<String,Object> testRefund(String chargeNo) {
         String external = readModel.scopedTestCharge(chargeNo);

@@ -37,6 +37,11 @@ public class InventoryMovementService {
     public Long receiveAvailable(Long warehouseId, Long productId, Long batchId, BigDecimal quantity,
                                  String eventType, String sourceType, Long sourceId, String remark, String requisitionType) {
         requirePositive(quantity);
+        // Returned stock can circulate again without reopening procurement.
+        jdbcTemplate.update("""
+                UPDATE product SET status=1
+                 WHERE product_id=? AND deleted=0 AND status=0 AND purchase_stopped_at IS NOT NULL
+                """,productId);
         jdbcTemplate.update("""
                 INSERT INTO inventory_balance (
                   warehouse_id, location_id, product_id, batch_id, available_qty, locked_qty, in_transit_qty, isolated_qty
@@ -182,7 +187,9 @@ public class InventoryMovementService {
                  %s
                   LIMIT 1
                  FOR UPDATE
-                """.formatted("expiry_loss".equals(sourceType) && "stocktaking_loss".equals(eventType)
+                """.formatted("tertiary_loose_return".equals(sourceType)
+                        ? "AND bal.location_id IS NULL AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)"
+                        : "expiry_loss".equals(sourceType) && "stocktaking_loss".equals(eventType)
                         ? "AND bal.location_id IS NULL AND ib.expire_date<CURRENT_DATE"
                         : "recall_event".equals(sourceType) && "warehouse_transfer_out".equals(eventType)
                         ? "" : "AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)"), warehouseId, productId, batchId);

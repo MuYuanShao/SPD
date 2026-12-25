@@ -9,6 +9,40 @@ import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
 class DashboardWorkbenchServiceTest {
+    @Test void overlappingRolesReadEachAuthorizedQueueOnlyOnce() {
+        var jdbc = mock(JdbcTemplate.class);
+        var permissions = mock(RbacAuthorizationService.class);
+        var op = new OperatorContext(1L,"test","local",List.of("A","B"),1L,1);
+        when(permissions.isAllowed(1L,op.roles(),"GET","/purchase-orders")).thenReturn(true);
+        when(jdbc.queryForObject(anyString(),eq(Long.class),any(Object[].class))).thenReturn(1L);
+        when(jdbc.queryForList(anyString(),any(Object[].class))).thenReturn(List.of(Map.of("id","P1")));
+        var service = new DashboardWorkbenchService(jdbc,new DataScopeService(()->op),()->op,permissions,mock(SystemNoticeService.class));
+        var result = service.todos();
+        assertThat(result.get("total")).isEqualTo(1L);
+        assertThat((List<?>) result.get("rows")).hasSize(1);
+        assertThat(((Map<?,?>)result.get("groups")).keySet().toString()).isEqualTo("[采购岗]");
+        verify(jdbc,times(1)).queryForList(contains("FROM purchase_order"),any(Object[].class));
+    }
+
+    @Test void functionalQueuesKeepIndependentCountsAndShareSortedOverview() {
+        var jdbc = mock(JdbcTemplate.class);
+        var permissions = mock(RbacAuthorizationService.class);
+        var op = new OperatorContext(1L,"test","local",List.of("A","B"),1L,1);
+        when(permissions.isAllowed(eq(1L),eq(op.roles()),eq("GET"),anyString())).thenReturn(true);
+        when(jdbc.queryForObject(anyString(),eq(Long.class),any(Object[].class))).thenReturn(1L,2L,3L);
+        when(jdbc.queryForList(anyString(),any(Object[].class)))
+                .thenReturn(List.of(Map.of("id","A","eventTime","2026-12-01")))
+                .thenReturn(List.of(Map.of("id","B","eventTime","2026-12-03")))
+                .thenReturn(List.of(Map.of("id","C","eventTime","2026-12-02")));
+        var result = new DashboardWorkbenchService(jdbc,new DataScopeService(()->op),()->op,permissions,mock(SystemNoticeService.class)).todos();
+        assertThat(result.get("total")).isEqualTo(6L);
+        var groups=(Map<?,?>)result.get("groups");
+        assertThat(((Map<?,?>)groups.get("验收岗")).get("total")).isEqualTo(2L);
+        assertThat(((Map<?,?>)groups.get("申领岗")).get("total")).isEqualTo(3L);
+        assertThat(((List<?>)result.get("rows")).stream().map(row->((Map<?,?>)row).get("id").toString()).toList())
+                .containsExactly("B","C","A");
+    }
+
     @Test void workbenchReturnsThirtyCalendarDaysAndNoSyntheticNotices() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         when(jdbc.queryForObject("SELECT CURRENT_DATE", java.time.LocalDate.class))

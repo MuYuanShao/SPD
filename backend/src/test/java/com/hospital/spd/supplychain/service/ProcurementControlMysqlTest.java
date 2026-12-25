@@ -27,6 +27,83 @@ class ProcurementControlMysqlTest {
     @AfterEach void reset(){RequestContextHolder.resetRequestAttributes();}
     @Autowired ProcurementControlService service;
     @Autowired JdbcTemplate db;
+    @Autowired com.hospital.spd.masterdata.service.ProductService catalog;
+    @Autowired com.hospital.spd.masterdata.service.PurchaseStopJob stopJob;
+    @Autowired PurchaseOrderService orders;
+    @Autowired InventoryMovementService movements;
+
+    @Test void stoppedCatalogRejectsManualDisableAndLaterReactivation() {
+        catalog.stopPurchase(code);
+        var disable = new com.hospital.spd.masterdata.ProductStatusUpdateRequest(List.of(code), 0);
+        assertThatThrownBy(() -> catalog.updateHospitalProductStatus(disable)).hasMessageContaining("已停采");
+        assertThat(db.queryForObject("SELECT status FROM product WHERE product_id=?", Integer.class, product)).isOne();
+        movements.consumeAvailableFifo(warehouse, product, BigDecimal.valueOf(4), "department_consumption_out",
+                "department_consumption", product, "停采后耗尽库存");
+        stopJob.checkDepletedProducts();
+        var enable = new com.hospital.spd.masterdata.ProductStatusUpdateRequest(List.of(code), 1);
+        assertThatThrownBy(() -> catalog.updateHospitalProductStatus(enable)).hasMessageContaining("已停采");
+        assertThat(db.queryForObject("SELECT status FROM product WHERE product_id=?", Integer.class, product)).isZero();
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM pending_product_application WHERE product_code=?", Integer.class, code)).isZero();
+    }
+
+    @Test void stopBlocksDirectOrderButExistingUnitsRemainUsableUntilLastIssue() {
+        var dept=db.queryForObject("SELECT MIN(dept_id) FROM sys_dept WHERE deleted=0 AND status=1",Long.class);
+        assertThat(dept).isNotNull();
+        var item=new com.hospital.spd.supplychain.PurchaseOrderItemRequest(code,BigDecimal.ONE,"件",BigDecimal.ONE);
+        var order=new com.hospital.spd.supplychain.PurchaseOrderRequest(code,"manual",null,List.of(item),dept);
+        catalog.stopPurchase(code);
+        var stopped=catalog.hospitalProducts(java.util.Map.of("productCode",code,"purchaseStopped","true"));
+        assertThat(stopped.rows()).singleElement().satisfies(row->{
+            assertThat(row).containsEntry("purchaseStopped",true);
+            assertThat(row.get("purchaseStoppedAt")).isNotNull();
+        });
+        assertThat(catalog.hospitalProducts(java.util.Map.of("productCode",code,"purchaseStopped","false")).rows()).isEmpty();
+        assertThatThrownBy(()->orders.createOrder(order)).hasMessageContaining("停采");
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM purchase_order WHERE supplier_id=?",Integer.class,supplier)).isZero();
+        for (int qty:List.of(3,1)) {
+            movements.consumeAvailableFifo(warehouse,product,BigDecimal.valueOf(qty),"department_consumption_out",
+                    "department_consumption",product,"已停采耗材继续使用");
+            stopJob.checkDepletedProducts();
+            assertThat(db.queryForObject("SELECT status FROM product WHERE product_id=?",Integer.class,product))
+                    .isEqualTo(qty==3 ? 1 : 0);
+        }
+        assertThat(db.queryForObject("SELECT SUM(qty_change) FROM inventory_event WHERE batch_id=?",Integer.class,batch)).isEqualTo(-4);
+        movements.receiveAvailable(warehouse,product,batch,BigDecimal.ONE,"his_refund_in","his_refund",product,"退费恢复流转");
+        assertThat(db.queryForObject("SELECT status FROM product WHERE product_id=? AND purchase_stopped_at IS NOT NULL",Integer.class,product)).isOne();
+        assertThatThrownBy(()->orders.createOrder(order)).hasMessageContaining("停采");
+    }
+
+    @Test void stopIsImmediateAndIdempotentButIsolatedStockPreventsDisable() {
+        policy("warn");
+        assertThat(catalog.stopPurchase(code)).containsEntry("disabled",false);
+        assertThat(catalog.stopPurchase(code)).containsEntry("purchaseStopped",true);
+        service.scan(LocalDate.now());
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM purchase_demand WHERE product_id=?",Integer.class,product)).isZero();
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM audit_log WHERE biz_type='product' AND operation_type='stop_purchase' AND biz_id=?",Integer.class,product)).isOne();
+        db.update("UPDATE inventory_balance SET available_qty=0,isolated_qty=4 WHERE product_id=?",product);
+        stopJob.checkDepletedProducts();
+        assertThat(db.queryForObject("SELECT status FROM product WHERE product_id=?",Integer.class,product)).isOne();
+        db.update("UPDATE inventory_balance SET isolated_qty=0 WHERE product_id=?",product);
+        stopJob.checkDepletedProducts();
+        stopJob.checkDepletedProducts();
+        assertThat(db.queryForObject("SELECT status FROM product WHERE product_id=?",Integer.class,product)).isZero();
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM audit_log WHERE biz_type='product' AND operation_type='auto_disable' AND biz_id=?",Integer.class,product)).isOne();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints={0,3,30})
+    void pendingReceiptsAlwaysProtectStoppedCatalog(int days) {
+        db.update("UPDATE inventory_balance SET available_qty=0 WHERE product_id=?",product);
+        db.update("INSERT INTO purchase_order(order_no,supplier_id,order_status,send_time) VALUES (?,?,'sent',NOW()-INTERVAL ? DAY)",code,supplier,days);
+        db.update("""
+                INSERT INTO purchase_order_item(purchase_order_id,product_id,quantity,unit,estimated_unit_price,amount,received_quantity)
+                SELECT purchase_order_id,?,2,'件',1,2,1 FROM purchase_order WHERE order_no=?
+                """,product,code);
+        assertThat(catalog.stopPurchase(code)).containsEntry("disabled",false);
+        db.update("UPDATE purchase_order_item SET received_quantity=2 WHERE product_id=?",product);
+        stopJob.checkDepletedProducts();
+        assertThat(db.queryForObject("SELECT status FROM product WHERE product_id=?",Integer.class,product)).isZero();
+    }
     String code;
     long warehouse,product,batch,supplier;
     private void actor(long id){

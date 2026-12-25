@@ -19,6 +19,10 @@ type ReceivingForm = {
   initialStock: boolean
   isAgent?: boolean
   remark: string
+  deliveryNoteNo?: string
+  originalNoteNo?: string
+  originalNoteAmount?: string
+  shipmentAmount?: string
   items: Array<{
     purchaseOrderItemId?: number
     productCode: string
@@ -45,13 +49,25 @@ export function useReceivingOrderCreateActions(options: {
   const submitting = ref(false)
   const notify: UseNotify = options.notify ?? useNotify()
 
+  function payload() {
+    const { deliveryNoteNo, originalNoteNo, originalNoteAmount, shipmentAmount } = options.form
+    const hasDocuments = deliveryNoteNo || originalNoteNo || originalNoteAmount || shipmentAmount
+    const validAmount = (value?: string) => /^\d{1,16}(?:\.\d{1,2})?$/.test(value?.trim() ?? '')
+    if (hasDocuments && (!deliveryNoteNo?.trim() || !originalNoteNo?.trim()
+        || !validAmount(originalNoteAmount) || !validAmount(shipmentAmount))) {
+      throw new Error('请填写两张单号及其非负金额，金额最多两位小数')
+    }
+    return { ...options.form, isAgent: options.form.receivingType === 'agent',
+      originalNoteAmount: originalNoteAmount?.trim() || undefined, shipmentAmount: shipmentAmount?.trim() || undefined }
+  }
+
   async function submitCreate() {
     if (submitting.value) return
     submitting.value = true
     try {
       const result = options.editingReceivingNo.value
-        ? await updateReceivingOrder(options.editingReceivingNo.value, { ...options.form, isAgent: options.form.receivingType === 'agent' })
-        : await createReceivingOrder({ ...options.form, isAgent: options.form.receivingType === 'agent' })
+        ? await updateReceivingOrder(options.editingReceivingNo.value, payload())
+        : await createReceivingOrder(payload())
       if (options.editingReceivingNo.value) {
         notify.success(`${options.editingReceivingNo.value} 已修改`)
       } else {
@@ -71,7 +87,7 @@ export function useReceivingOrderCreateActions(options: {
     if (submitting.value) return
     submitting.value = true
     try {
-      const result = await createReceivingOrder({ ...options.form, isAgent: options.form.receivingType === 'agent' })
+      const result = await createReceivingOrder(payload())
       notify.success(`收货验收单已创建：${result.receivingNo}`)
       options.resetForm()
       await options.reload()
@@ -103,6 +119,10 @@ export function useReceivingOrderCreateActions(options: {
     options.form.initialStock = Number(order.initialStock) === 1
     options.form.isAgent = Boolean(Number(orderExtra.isAgent ?? 0) === 1)
     options.form.remark = String(orderExtra.remark ?? '')
+    options.form.deliveryNoteNo = order.deliveryNoteNo ?? ''
+    options.form.originalNoteNo = order.originalNoteNo ?? ''
+    options.form.originalNoteAmount = order.originalNoteAmount ?? ''
+    options.form.shipmentAmount = order.shipmentAmount ?? ''
     options.supplierSearchQuery.value = order.supplierName
     options.form.items = allItems.map((item) => {
       const quantity = Number(item.quantity ?? 1)

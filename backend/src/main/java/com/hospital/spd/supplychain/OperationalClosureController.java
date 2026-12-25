@@ -190,6 +190,13 @@ public class OperationalClosureController {
         return ApiResponse.ok(service.resolveConsumptionProduct(queryCode));
     }
 
+    public record LooseReturn(long itemId, java.math.BigDecimal quantity, String requestKey) {}
+
+    @PutMapping("/consumptions/{consumptionNo}/reverse-tertiary-loose")
+    public ApiResponse<Map<String,Object>> returnLoose(@PathVariable String consumptionNo, @RequestBody LooseReturn request) {
+        return ApiResponse.ok(service.returnLoose(consumptionNo,request.itemId(),request.quantity(),request.requestKey()));
+    }
+
     @PutMapping("/consumptions/{consumptionNo}/reverse")
     public ApiResponse<Map<String, Object>> reverseConsumption(@PathVariable String consumptionNo) {
         return ApiResponse.ok(service.reverseConsumption(consumptionNo));
@@ -271,6 +278,18 @@ public class OperationalClosureController {
     @PostMapping("/high-value/billing-callback")
     public ApiResponse<Map<String, Object>> highValueBillingCallback(@Valid @RequestBody HighValueBillingCallbackRequest request) {
         return ApiResponse.ok(service.receiveHighValueBillingCallback(request));
+    }
+
+    @PostMapping("/high-value/low-value-refunds/{action}")
+    public ApiResponse<Map<String,Object>> lowValueRefund(@PathVariable String action,@RequestBody LowValueRefundRequest request) {
+        return ApiResponse.ok(service.lowValueRefund(request,action));
+    }
+
+    public record RefundBatch(List<String> chargeNos) {}
+
+    @PostMapping("/high-value/refund-test/batch")
+    public ApiResponse<Map<String,Object>> testBatchRefund(@RequestBody RefundBatch request) {
+        return ApiResponse.ok(service.testBatchRefund(request.chargeNos()));
     }
 
     @PostMapping("/high-value/refund-test")

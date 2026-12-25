@@ -20,6 +20,110 @@ public class PickingWaveService {
         this.db=db;this.support=support;this.access=access;this.delivery=delivery;
     }
     public record Change(String taskNo,Long sourceWarehouseId,List<Long> itemIds) {}
+    public record Expected(long itemId, BigDecimal remainingQty, String waveNo) {}
+    public record Scan(long sourceWarehouseId, String productCode, String itemType, List<Expected> lines,
+                       List<String> codes, BigDecimal quantity) {}
+
+    /** Lock by key, then use the scoped queue's approval order. A failed split rolls back every reservation. */
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public Map<String,Object> allocate(Scan scan) {
+        access.requirePermission("department-requisition:pick");
+        check(support.operatorId()!=null,"请重新登录");
+        check(scan.lines()!=null && !scan.lines().isEmpty() && scan.lines().size()<=100,"请选择1至100条待拣明细");
+        var expected=new TreeMap<Long,Expected>();
+        for (var line:scan.lines()) {
+            check(line!=null && line.remainingQty()!=null && expected.put(line.itemId(),line)==null,"待拣明细缺失或重复");
+        }
+        check(scan.codes()!=null && !scan.codes().isEmpty() && scan.codes().size()<=500,"请扫描1至500个实物码");
+        var codes=new ArrayList<String>();
+        for (String code:scan.codes()) {
+            check(code!=null && !code.isBlank() && code.length()<=256 && !codes.contains(code.trim()),"实物码为空、过长或重复");
+            codes.add(code.trim());
+        }
+        boolean loose="loose".equals(scan.itemType());
+        boolean pack="quota_package".equals(scan.itemType());
+        check(loose || pack || "unique_code".equals(scan.itemType()) || "high_value".equals(scan.itemType()),"拣货类型无效");
+        if (loose) {
+            com.hospital.spd.common.QuantityRules.positive(scan.quantity(),"拣货数量");
+            check(codes.size()==1 && codes.get(0).equals(scan.productCode()),"扫描的耗材编码与所选明细不符");
+        } else check(scan.quantity()==null,"请按实物码拣货，不能手填数量");
+        for (Long item:expected.keySet()) {
+            var locked=db.queryForList("""
+                    SELECT i.item_id FROM department_requisition_item i
+                    JOIN department_requisition r ON r.requisition_id=i.requisition_id
+                    WHERE i.item_id=? AND r.source_warehouse_id=? FOR UPDATE
+                    """,Long.class,item,scan.sourceWarehouseId());
+            check(locked.size()==1,"明细已变更，请刷新");
+            delivery.requireWaveClaim(item);
+        }
+        @SuppressWarnings("unchecked")
+        var queue=(List<Map<String,Object>>)delivery.pickingRequisitions(Map.of()).get("rows");
+        var lines=queue.stream().filter(row->expected.containsKey(id(row,"itemId"))).toList();
+        check(lines.size()==expected.size(),"可拣明细已变化，请刷新后核对");
+        var first=lines.get(0);
+        BigDecimal unit=pack?(BigDecimal)first.get("packageQuantity"):BigDecimal.ONE;
+        com.hospital.spd.common.QuantityRules.positive(unit,"每包数量");
+        BigDecimal total=loose?scan.quantity():unit.multiply(BigDecimal.valueOf(codes.size()));
+        BigDecimal capacity=BigDecimal.ZERO;
+        for (var row:lines) {
+            long item=id(row,"itemId");
+            var snapshot=expected.get(item);
+            BigDecimal available=(BigDecimal)row.get("remainingQty");
+            check(Objects.equals(scan.productCode(),row.get("productCode")) && scan.itemType().equals(row.get("itemType"))
+                    && Objects.equals(snapshot.waveNo(),row.get("waveNo")) && snapshot.remainingQty().compareTo(available)==0,
+                    "耗材、波次或待拣数量已变化，请刷新后核对");
+            if(pack) {
+                for (String key:List.of("templateId","templateVersion","packageQuantity","packageUnit"))
+                    check(Objects.equals(first.get(key),row.get(key)),"定数包模板或规格不一致");
+                check(available.remainder(unit).signum()==0,"待拣量不满足整包要求");
+            }
+            capacity=capacity.add(available);
+        }
+        check(capacity.compareTo(total)>=0,"扫描数量超过可拣总量，本次未分摊");
+        BigDecimal left=total;
+        int offset=0;
+        var allocations=new ArrayList<Map<String,Object>>();
+        var usedTraces=new HashSet<Long>();
+        for (var row:lines) {
+            if(left.signum()==0) break;
+            long item=id(row,"itemId");
+            BigDecimal take=left.min((BigDecimal)row.get("remainingQty"));
+            var body=new HashMap<String,Object>();
+            body.put("requisitionNo",row.get("requisitionNo"));
+            body.put("itemId",item);
+            body.put("warehouseName",row.get("sourceWarehouseName"));
+            Map<String,Object> result;
+            if(loose) {
+                body.put("quantity",take);
+                result=delivery.confirmLoosePicking(body);
+            } else {
+                int count=take.divideToIntegralValue(unit).intValueExact();
+                var assigned=codes.subList(offset,offset+count);
+                if(pack) {
+                    body.put("labelNos",assigned);
+                    result=delivery.confirmPicking(body);
+                } else {
+                    var traces=new ArrayList<Long>();
+                    for (String code:assigned) {
+                        var ids=db.queryForList("""
+                                SELECT trace_code_id FROM udi_trace_code
+                                 WHERE trace_scope='high_value' AND product_code=? AND (unique_code=? OR udi_code=?)
+                                """,Long.class,scan.productCode(),code,code);
+                        check(ids.size()==1 && usedTraces.add(ids.get(0)),"实物码重复或无法唯一定位高值耗材");
+                        traces.add(ids.get(0));
+                    }
+                    result=delivery.confirmHighValuePicking(item,traces);
+                }
+                offset+=count;
+            }
+            left=left.subtract(take);
+            allocations.add(Map.of("itemId",item,"requisitionNo",row.get("requisitionNo"),"quantity",take,
+                    "deliveryNo",result.get("deliveryNo")));
+            support.writeAudit("picking_wave","allocate",item,result.get("deliveryNo").toString(),"汇总拣货分摊至 "+row.get("requisitionNo")+" 数量 "+take);
+        }
+        check(left.signum()==0,"扫描数量超过可拣总量，本次未分摊");
+        return Map.of("quantity",total,"allocations",allocations);
+    }
     private static void check(boolean ok,String message){if(!ok)throw new IllegalArgumentException(message);}
     private static long id(Map<String,Object> row,String key){return ((Number)row.get(key)).longValue();}
     private static final String TASKS="""

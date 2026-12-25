@@ -76,6 +76,14 @@ class QuotaPackagePricingMysqlTest {
         jdbc.execute("CREATE TABLE peer_consumption_share(item_id BIGINT PRIMARY KEY, paid DECIMAL(18,4))");
         jdbc.execute("CREATE TABLE free_exchange(replacement_batch_id BIGINT PRIMARY KEY,trace_code_id BIGINT,original_item_id BIGINT)");
         jdbc.execute("CREATE TABLE his_refund(original_item_id BIGINT PRIMARY KEY)");
+        // The V95 pricing fixture has no returns or refunds. Use the V179 net quantity projection.
+        jdbc.execute("ALTER TABLE department_consumption_item ADD tertiary_warehouse_id BIGINT");
+        jdbc.execute("CREATE TABLE tertiary_loose_return_status(item_id BIGINT PRIMARY KEY, returned_qty DECIMAL(18,4))");
+        jdbc.execute("CREATE TABLE low_value_refund_sum(consumption_item_id BIGINT PRIMARY KEY, qty DECIMAL(18,4))");
+        try (var sql = QuotaPackagePricingMysqlTest.class.getResourceAsStream("/db/migration/V179__low_value_refund_batch.sql")) {
+            String migration = new String(java.util.Objects.requireNonNull(sql).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            jdbc.execute(migration.substring(migration.indexOf("CREATE OR REPLACE VIEW department_consumption_item_net")));
+        }
         String file = "V95__quota_package_catalog_pricing.sql";
         try (var sql = QuotaPackagePricingMysqlTest.class.getResourceAsStream("/db/migration/" + file)) {
             Files.copy(java.util.Objects.requireNonNull(sql), migrations.resolve(file));

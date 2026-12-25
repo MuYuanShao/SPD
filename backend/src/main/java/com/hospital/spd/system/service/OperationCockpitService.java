@@ -74,7 +74,7 @@ public class OperationCockpitService {
         BigDecimal amount = queryForObject("""
                 SELECT COALESCE(SUM(dci.amount), 0)
                   FROM department_consumption dc
-                  JOIN department_consumption_item dci ON dci.consumption_id = dc.consumption_id
+                  JOIN department_consumption_item_net dci ON dci.consumption_id = dc.consumption_id
                 """ + query.where(), BigDecimal.class, query.args());
         return amount == null ? BigDecimal.ZERO : amount;
     }
@@ -127,7 +127,7 @@ public class OperationCockpitService {
                        COALESCE(SUM(CASE WHEN dc.consume_time >= ? THEN dci.amount ELSE 0 END), 0) AS currentAmount,
                        COALESCE(SUM(CASE WHEN dc.consume_time < ? THEN dci.amount ELSE 0 END), 0) AS previousAmount
                   FROM department_consumption dc
-                  JOIN department_consumption_item dci ON dci.consumption_id = dc.consumption_id
+                  JOIN department_consumption_item_net dci ON dci.consumption_id = dc.consumption_id
                   JOIN product p ON p.product_id = dci.product_id
                 """ + query.where() + " GROUP BY category", args);
 
@@ -160,7 +160,7 @@ public class OperationCockpitService {
                 SELECT DATE_FORMAT(dc.consume_time, '%Y-%m') AS month,
                        COALESCE(SUM(dci.amount), 0) AS amount
                   FROM department_consumption dc
-                  JOIN department_consumption_item dci ON dci.consumption_id = dc.consumption_id
+                  JOIN department_consumption_item_net dci ON dci.consumption_id = dc.consumption_id
                   JOIN product p ON p.product_id = dci.product_id
                 """ + query.where() + " GROUP BY DATE_FORMAT(dc.consume_time, '%Y-%m') ORDER BY month", query.args());
         Map<String, BigDecimal> values = new LinkedHashMap<>();
@@ -200,7 +200,7 @@ public class OperationCockpitService {
                        COALESCE(SUM(CASE WHEN dc.consume_time >= ? THEN dci.amount ELSE 0 END), 0) AS currentAmount,
                        COALESCE(SUM(CASE WHEN dc.consume_time < ? THEN dci.amount ELSE 0 END), 0) AS previousAmount
                   FROM department_consumption dc
-                  JOIN department_consumption_item dci ON dci.consumption_id = dc.consumption_id
+                  JOIN department_consumption_item_net dci ON dci.consumption_id = dc.consumption_id
                   JOIN product p ON p.product_id = dci.product_id
                 """ + joinDepartment + query.where()
                 + " GROUP BY " + groupBy + " ORDER BY currentAmount DESC LIMIT 8", args);

@@ -76,6 +76,47 @@ class PickingWaveMysqlTest {
     String pickLoose(int qty) { return (String) delivery.confirmLoosePicking(payload(qty)).get("deliveryNo"); }
     BigDecimal stock(long warehouse) { return jdbc.queryForObject("SELECT COALESCE(SUM(available_qty), 0) FROM inventory_balance WHERE warehouse_id = ? AND product_id = ?", BigDecimal.class, warehouse, productId); }
 
+    @Test void summaryAllocatesByOriginalOrderAndSigningOnlySettlesBoundSource(){
+        jdbc.update("UPDATE department_requisition SET approve_time=NOW()-INTERVAL 1 HOUR WHERE requisition_id=?",requisitionId);
+        jdbc.update("""
+                INSERT INTO shortage_replenishment_task(task_no,dept_name,product_code,product_name,min_qty,current_qty,
+                    replenish_qty,status,target_warehouse_id,product_id,target_dept_id,binding_required)
+                VALUES (?,?,?,'耗材',1,0,3,'pending_replenish',?,?,?,1)
+                """,code,"配送验收科室",code,targetId,productId,deptId);
+        waves.change("bind",new PickingWaveService.Change(code,sourceId,null));
+        long bound=id("SELECT i.item_id FROM department_requisition_item i JOIN shortage_replenishment_task t ON t.task_id=i.shortage_task_id WHERE t.task_no=?",code);
+        var expected=List.of(new PickingWaveService.Expected(bound,BigDecimal.valueOf(3),null),
+                new PickingWaveService.Expected(itemId,BigDecimal.valueOf(4),null));
+        var scan=new PickingWaveService.Scan(sourceId,code,"loose",expected,List.of(code),BigDecimal.valueOf(6));
+        waves.allocate(scan);
+        assertThat(stock(sourceId)).isEqualByComparingTo("4");
+        assertThat(id("SELECT quantity FROM spd_delivery_order WHERE requisition_item_id=?",itemId)).isEqualTo(4);
+        assertThat(id("SELECT quantity FROM spd_delivery_order WHERE requisition_item_id=?",bound)).isEqualTo(2);
+        delivery.signDelivery(jdbc.queryForObject("SELECT delivery_no FROM spd_delivery_order WHERE requisition_item_id=?",String.class,itemId));
+        assertThat(id("SELECT fulfilled_qty FROM shortage_replenishment_task WHERE task_no=?",code)).isZero();
+        delivery.signDelivery(jdbc.queryForObject("SELECT delivery_no FROM spd_delivery_order WHERE requisition_item_id=?",String.class,bound));
+        assertThat(id("SELECT fulfilled_qty FROM shortage_replenishment_task WHERE task_no=?",code)).isEqualTo(2);
+        assertThatThrownBy(()->waves.allocate(scan)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(stock(sourceId)).isEqualByComparingTo("4");
+    }
+
+    @Test void summaryRejectsForeignClaimAndWrongScannedProduct(){
+        var change=new PickingWaveService.Change(null,null,List.of(itemId));
+        waves.change("create",change);
+        String wave=jdbc.queryForObject("SELECT wave_no FROM department_requisition_item WHERE item_id=?",String.class,itemId);
+        var expected=List.of(new PickingWaveService.Expected(itemId,BigDecimal.valueOf(4),wave));
+        var scan=new PickingWaveService.Scan(sourceId,code,"loose",expected,List.of(code),BigDecimal.ONE);
+        assertThatThrownBy(()->waves.allocate(scan)).hasMessageContaining("本人认领");
+        waves.change("claim",change);
+        var wrong=new PickingWaveService.Scan(sourceId,code,"loose",expected,List.of("wrong"),BigDecimal.ONE);
+        assertThatThrownBy(()->waves.allocate(wrong)).hasMessageContaining("扫描");
+        assertThat(stock(sourceId)).isEqualByComparingTo("10");
+        waves.allocate(scan);
+        assertThat(stock(sourceId)).isEqualByComparingTo("9");
+        assertThatThrownBy(()->waves.allocate(scan)).hasMessageContaining("变化");
+        assertThat(stock(sourceId)).isEqualByComparingTo("9");
+    }
+
     @Test void onlyBoundTaskReceivesDeliveryAndOnlyOnce(){
         for(int i=0;i<2;i++) jdbc.update("""
                 INSERT INTO shortage_replenishment_task(task_no,dept_name,product_code,product_name,min_qty,current_qty,

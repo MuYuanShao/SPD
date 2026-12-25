@@ -435,6 +435,7 @@ class PurchaseOrderServiceTest {
         @Test
         @DisplayName("submit：草稿 -> 待审批")
         void shouldSubmitFromDraftToPendingApproval() {
+            when(jdbcTemplate.queryForList(contains("SELECT p.purchase_stopped_at"), eq(100L))).thenReturn(List.of());
             when(jdbcTemplate.queryForList(contains("FROM purchase_order po JOIN"), eq("CG001"))).thenReturn(List.of());
             when(jdbcTemplate.queryForList(contains("FROM approval_flow WHERE"), anyString(), anyString()))
                     .thenReturn(List.of(Map.of("flowId", 99L, "scopeType", "global", "dataScope", 1)));
@@ -448,6 +449,16 @@ class PurchaseOrderServiceTest {
                     new PurchaseOrderActionRequest("submit", null));
 
             assertThat(result.get("status")).isEqualTo("pending_approval");
+        }
+
+        @Test
+        void previouslyCreatedDraftCannotSubmitStoppedProduct() {
+            when(jdbcTemplate.queryForList(contains("FROM purchase_order po JOIN"), eq("CG001"))).thenReturn(List.of());
+            stubOrder("draft", BigDecimal.TEN, BigDecimal.ZERO);
+            when(jdbcTemplate.queryForList(contains("SELECT p.purchase_stopped_at"), eq(100L)))
+                    .thenReturn(List.of(Map.of("purchase_stopped_at","2026-01-02")));
+            assertThatThrownBy(() -> service.performAction("CG001",new PurchaseOrderActionRequest("submit",null)))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("停采");
         }
 
         @Test

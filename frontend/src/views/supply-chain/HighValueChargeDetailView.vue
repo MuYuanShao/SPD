@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Building2,
@@ -26,7 +26,7 @@ import BaseModal from '../../components/common/BaseModal.vue'
 import { Eye, ClipboardCheck } from '@lucide/vue'
 
 import { Columns3 } from '@lucide/vue'
-import { refundTestCharge, type HighValueChargeDetail } from '../../api/highValueCharges'
+import { internalEnabled, pendingCaptures, saveCapture, type Capture, lowValueRefund, refundTestCharge, refundTestCharges, type HighValueChargeDetail } from '../../api/highValueCharges'
 import BaseConfirmModal from '../../components/common/BaseConfirmModal.vue'
 import { useFillHeightTable } from '../../composables/useFillHeightTable'
 
@@ -96,6 +96,99 @@ const refundBusy = ref(false)
 function canRefund(row: HighValueChargeDetail) {
   return row.refundTestEnabled === true && row.status === 'charged' && row.sourceSystem?.toUpperCase() === 'HIS'
     && !!row.bizNo?.trim() && auth.canWrite('high-value-consumables')
+}
+
+const refundLimit = 50
+const refundSelection = ref<string[]>([])
+const batchRefundOpen = ref(false)
+const captureOpen = ref(false)
+const captureBusy = ref(false)
+const pending = ref<Capture[]>([])
+function freshCapture():Capture {
+  return {requestKey:Array.from(crypto.getRandomValues(new Uint8Array(16)), b=>b.toString(16).padStart(2,'0')).join(''),
+    version:0, patientNo:'', uniqueCode:'', udiCode:''}
+}
+const capture = ref(freshCapture())
+const allowInternal = ref(false)
+async function editCapture(submit?:boolean,internal=false) {
+  if (captureBusy.value) return
+  captureBusy.value = true
+  try {
+    if (submit !== undefined) {
+      if (internal && !window.confirm('确认按医院目录零售价院内计费 1 件？将扣减库存，不推送 HIS。')) return
+      const result = await saveCapture(capture.value,submit,internal)
+      if (result.state === 'exception') notify('warning','患者或实物码未匹配，请从异常待办补采')
+      else if (result.state === 'charged') {
+        notify('success','已院内计费 '+result.chargeNo+'，金额 '+result.amount+' 元')
+        capture.value = freshCapture()
+        await loadData()
+      }
+      else notify('success',result.state === 'bound' ? '已绑定，等待计费回执' : '已暂存')
+    }
+    capture.value = freshCapture()
+    allowInternal.value = false
+    pending.value = await pendingCaptures()
+    allowInternal.value = await internalEnabled()
+    captureOpen.value = true
+  } catch (e) {
+    notifyError(e instanceof Error ? e.message : '计费采集失败')
+  } finally { captureBusy.value = false }
+}
+const lowOpen = ref(false)
+const externalNo = ref('')
+const consumptionNo = ref('')
+const refundNo = ref('')
+const refundQty = ref<Record<number,number>>({})
+const original = ref<Awaited<ReturnType<typeof lowValueRefund>>>()
+watch([externalNo, consumptionNo], () => { original.value = undefined })
+async function lowAction(action: 'check'|'bind'|'refund') {
+  if (refundBusy.value || !chargeSummary.value.lowValueRefundTestEnabled) return
+  refundBusy.value = true
+  try {
+    const items = (original.value?.items ?? []).map(i => ({itemId:i.itemId, quantity:refundQty.value[i.itemId] ?? 0})).filter(i => i.quantity > 0)
+    if (action === 'refund' && (!refundNo.value.trim() || !items.length)) {
+      notify('warning','请填写退费流水号和各批次实际退回数量')
+      return
+    }
+    original.value = await lowValueRefund(action, externalNo.value.trim(), consumptionNo.value.trim(),
+      action === 'refund' ? {refundNo:refundNo.value.trim(),items} : undefined)
+    refundQty.value = {}
+    refundNo.value = ""
+    if (action === 'refund') await loadData()
+  } catch (e) {
+    original.value = undefined
+    notifyError(e instanceof Error ? e.message : '请重新核对原单')
+  } finally {
+    refundBusy.value = false
+  }
+}
+const refundableRows = computed(() => rows.value.filter(canRefund))
+const selectedRefundRows = computed(() => refundableRows.value.filter(row => refundSelection.value.includes(row.bizNo)))
+watch([rows, activeTab], () => {
+  refundSelection.value = []
+  batchRefundOpen.value = false
+})
+
+async function confirmBatchRefund() {
+  if (!batchRefundOpen.value || refundBusy.value || loading.value) return
+  const chargeNos = selectedRefundRows.value.map(row => row.bizNo)
+  if (!chargeNos.length || chargeNos.length > refundLimit || chargeNos.length !== refundSelection.value.length ||
+      new Set(chargeNos).size !== chargeNos.length) {
+    batchRefundOpen.value = false
+    notify('warning', '可退记录已变化，请重新查询并勾选')
+    return
+  }
+  refundBusy.value = true
+  try {
+    const result = await refundTestCharges(chargeNos)
+    notify('success', `已处理 ${result.total} 笔，恢复库存 ${result.restored} 笔，已退费跳过 ${result.replayed} 笔`)
+    await loadData()
+  } catch (error) {
+    notifyError(error instanceof Error ? error.message : '批量退费请求失败，请刷新核对单据状态')
+  } finally {
+    refundBusy.value = false
+    batchRefundOpen.value = false
+  }
 }
 async function confirmRefund() {
   const row = refundRow.value
@@ -345,6 +438,12 @@ const hvChargeDetailColSettingsPop = useColSettingsPopover({
       <section class="charge-table-panel" :aria-busy="loading">
         <MdDataTableCard>
           <template #toolbar>
+            <SpdButton v-if="auth.canWrite('high-value-consumables')" tone="info" label="计费采集与补采" @click="editCapture()" />
+            <SpdButton v-if="chargeSummary.lowValueRefundTestEnabled && auth.canWrite('high-value-consumables')"
+              label="低值退费测试" tone="info" @click="externalNo = ''; consumptionNo = ''; original = undefined; lowOpen = true" />
+            <SpdButton v-if="refundableRows.length" tone="danger"
+              :label="`批量退费测试（${refundSelection.length}/${refundLimit}）`"
+              :disabled="!refundSelection.length || refundBusy || loading" @click="batchRefundOpen = true" />
             <SpdButton label="导出 CSV" tone="info" :disabled="!rows.length" @click="exportRows">
               <template #icon><Download :size="16" /></template>
             </SpdButton>
@@ -387,6 +486,13 @@ ref="hvChargeDetailColSettingsPopRef"
               @row-click="(row: HighValueChargeDetail) => openDetail(row)"
               @header-dragend="(width: number, oldWidth: number, column: any) => hvChargeDetailCols.handleHeaderDragEnd(width, oldWidth, column)"
             >
+              <el-table-column v-if="refundableRows.length" label="勾选" width="54" align="center">
+                <template #default="{ row }">
+                  <input v-if="canRefund(row)" type="checkbox" class="charge-refund-select" v-model="refundSelection" :value="row.bizNo"
+                    :aria-label="`选择退费 ${row.bizNo}`" @click.stop
+                    :disabled="refundBusy || loading || (refundSelection.length >= refundLimit && !refundSelection.includes(row.bizNo))" />
+                </template>
+              </el-table-column>
               <el-table-column
                 column-key="chargeNo"
                 v-if="isHvChargeDetailColVisible('chargeNo')"
@@ -586,6 +692,60 @@ ref="hvChargeDetailColSettingsPopRef"
           </template>
         </MdDataTableCard>
       </section>
+    <el-dialog v-model="captureOpen" title="计费采集与补采" width="min(700px,95vw)" :close-on-click-modal="false">
+      <p>可先扫患者号或实物码。补采时请重新核对患者号。仅绑定时等待实际计费回执。</p>
+      <el-form label-width="110px" :disabled="captureBusy" @submit.prevent>
+        <el-form-item label="患者号"><el-input v-model.trim="capture.patientNo" maxlength="50" placeholder="扫码或手工录入" /></el-form-item>
+        <el-form-item label="高值唯一码"><el-input v-model.trim="capture.uniqueCode" maxlength="128" /></el-form-item>
+        <el-form-item label="UDI"><el-input v-model.trim="capture.udiCode" maxlength="256" placeholder="可代替唯一码" /></el-form-item>
+      </el-form>
+      <el-table :data="pending" max-height="240" empty-text="暂无待补采记录">
+        <el-table-column label="状态" width="100"><template #default="{row}">{{ row.state==='draft'?'暂存':'异常待办' }}</template></el-table-column>
+        <el-table-column prop="patientHint" label="患者号尾号" width="105" />
+        <el-table-column label="实物码"><template #default="{row}">{{ row.uniqueCode || row.udiCode || '待补采' }}</template></el-table-column>
+        <el-table-column width="90"><template #default="{row}"><el-button link :disabled="captureBusy" @click="capture={...row,patientNo:''}">补采</el-button></template></el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button :disabled="captureBusy" @click="capture=freshCapture()">新建</el-button>
+        <el-button :disabled="captureBusy" @click="editCapture(false)">暂存</el-button>
+        <el-button v-if="allowInternal" type="warning" :disabled="captureBusy || !capture.patientNo || (!capture.uniqueCode && !capture.udiCode)" @click="editCapture(true,true)">院内独立计费</el-button>
+        <el-button type="primary" :loading="captureBusy" @click="editCapture(true)">核验并绑定</el-button>
+      </template>
+    </el-dialog>
+    <el-dialog v-model="lowOpen" title="低值散货退费测试" width="min(520px, 95vw)" :close-on-click-modal="false" :show-close="!refundBusy">
+      <el-form label-width="120px" :disabled="refundBusy">
+        <el-form-item label="HIS 收费明细号"><el-input v-model="externalNo" maxlength="100" /></el-form-item>
+        <el-form-item label="原消耗单号"><el-input v-model="consumptionNo" maxlength="50" /></el-form-item>
+      </el-form>
+      <template v-if="original">
+        <p>{{ original.productName }} · {{ original.quantity }} 件</p>
+        <p>原库房 {{ original.warehouseName }}　剩余可退 {{ original.remainingQuantity ?? original.quantity }}</p>
+        <el-table :data="original.items || []" max-height="240">
+          <el-table-column prop="batchNo" label="原批次" />
+          <el-table-column prop="remainingQuantity" label="可退数量" width="90" />
+          <el-table-column v-if="original.status === 'bound'" label="本次退回" width="170">
+            <template #default="{row}"><el-input-number v-model="refundQty[row.itemId]" :min="0" :max="Number(row.remainingQuantity)" :disabled="refundBusy" step-strictly size="small" /></template>
+          </el-table-column>
+        </el-table>
+        <el-input v-if="original.status === 'bound'" v-model="refundNo" maxlength="64" :disabled="refundBusy" placeholder="退费流水号，重试请使用同一流水号" />
+        <p>{{ original.status === 'refunded' ? '已退费，库存已恢复' : original.status === 'bound' ? '已绑定。确认退费将恢复原批次库存。' : '请核对原单，绑定后须通过本入口退费。' }}</p>
+      </template>
+      <template #footer>
+        <el-button :disabled="refundBusy" @click="lowOpen = false">关闭</el-button>
+        <el-button v-if="!original" type="primary" :disabled="!externalNo.trim() || !consumptionNo.trim()" :loading="refundBusy" @click="lowAction('check')">核对原单</el-button>
+        <el-button v-else-if="original.status === 'unbound'" type="primary" :loading="refundBusy" @click="lowAction('bind')">绑定原明细</el-button>
+        <el-button v-else-if="original.status === 'bound'" type="danger" :loading="refundBusy" @click="lowAction('refund')">确认退费并恢复库存</el-button>
+      </template>
+    </el-dialog>
+    <BaseConfirmModal v-model:open="batchRefundOpen" title="确认批量退费测试" tone="danger" confirm-text="确认批量退费"
+      :description="`共 ${selectedRefundRows.length} 笔 HIS 计费单。确认后将真实恢复库存并调整相关结算，任一笔处理失败将整批回滚。`"
+      :loading="refundBusy" @confirm="confirmBatchRefund">
+      <template #body>
+        <ol class="charge-batch-refund">
+          <li v-for="row in selectedRefundRows" :key="row.bizNo">{{ row.bizNo }} · {{ row.productName || row.productCode }} · 数量 {{ row.chargeQuantity }} {{ row.unit }}</li>
+        </ol>
+      </template>
+    </BaseConfirmModal>
     <BaseConfirmModal v-model:open="refundOpen" title="确认退费测试" tone="danger" confirm-text="确认退费"
       :description="`HIS 计费单 ${refundRow?.bizNo} · ${refundRow?.productName || refundRow?.productCode || ''}\n此操作会真实恢复库存并调整相关结算数据，确认继续？`"
       :loading="refundBusy" @cancel="refundRow = undefined" @confirm="confirmRefund" />
@@ -648,6 +808,21 @@ ref="hvChargeDetailColSettingsPopRef"
    - 金额/数量/UDI 字段带语义色调
    - 保留横向滚动条
    ===================================================================== */
+.charge-refund-select {
+  width: 1em;
+  height: 1em;
+  margin: 0;
+  vertical-align: middle;
+  accent-color: var(--spd-p-primary);
+}
+.charge-batch-refund {
+  margin: 12px 0 0;
+  max-height: 34vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding-inline-start: 24px;
+  line-height: 1.8;
+}
 .charge-detail-page {
   box-sizing: border-box;
   display: flex;

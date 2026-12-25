@@ -35,7 +35,7 @@ public class InventoryInstanceLossService {
         this.packages = packages;
     }
 
-    public record Request(long warehouseId, String code, String reason, boolean quotaPackage) {}
+    public record Request(long warehouseId, String code, String reason, boolean quotaPackage,String responsibility) {}
 
     private static long id(Map<String,Object> row, String key) {
         return ((Number)row.get(key)).longValue();
@@ -44,6 +44,8 @@ public class InventoryInstanceLossService {
     @Transactional
     public Map<String,Object> confirm(Request r) {
         access.requirePermission("stocktaking-management:write");
+        if (r.responsibility()==null || !List.of("hospital","department","supplier").contains(r.responsibility()))
+            throw new IllegalArgumentException("请选择盘亏责任方");
         if (r.code()==null || r.code().isBlank() || r.reason()==null || r.reason().isBlank() || r.reason().length()>500)
             throw new IllegalArgumentException("请核对实例编码及盘亏原因");
         var warehouses = db.queryForList("SELECT dept_id FROM warehouse WHERE warehouse_id=? AND status=1 AND deleted=0 FOR SHARE", r.warehouseId());
@@ -85,9 +87,9 @@ public class InventoryInstanceLossService {
         }
         String no = "PK"+UUID.randomUUID().toString().replace("-","");
         db.update("""
-                INSERT INTO inventory_instance_loss(loss_no,warehouse_id,product_id,trace_code_id,label_id,reason,operator_id)
-                VALUES (?,?,?,?,?,?,?)
-                """,no,r.warehouseId(),product,trace,label,r.reason().trim(),operators.current().userId());
+                INSERT INTO inventory_instance_loss(loss_no,warehouse_id,product_id,trace_code_id,label_id,reason,operator_id,responsibility)
+                VALUES (?,?,?,?,?,?,?,?)
+                """,no,r.warehouseId(),product,trace,label,r.reason().trim(),operators.current().userId(),r.responsibility());
         long loss = db.queryForObject("SELECT LAST_INSERT_ID()",Long.class);
         for (var part : parts.entrySet()) {
             var batch = db.queryForMap("SELECT batch_unit_price,receiving_item_id FROM inventory_batch WHERE product_id=? AND batch_id=? FOR UPDATE",
@@ -106,7 +108,7 @@ public class InventoryInstanceLossService {
                     """,loss,part.getKey(),part.getValue(),price,price.multiply(part.getValue()).setScale(2,RoundingMode.HALF_UP),
                     existing.isEmpty()?null:existing.get(0));
         }
-        var bills = settlement.settleLoss(loss);
+        var bills = "supplier".equals(r.responsibility()) ? List.of() : settlement.settleLoss(loss);
         // 中心库已打包时已扣散货，签收后才重新形成库房余额。
         if (label==null || "signed".equals(row.get("status")))
             parts.forEach((batch,qty)-> {
@@ -126,7 +128,7 @@ public class InventoryInstanceLossService {
                     VALUES (?,?,'stocktaking_loss','高值盘亏',?,'done',NOW(),90)
                     """,trace,no,no);
         }
-        stock.writeAudit("inventory_instance_loss","confirm",loss,no,r.reason());
-        return Map.of("lossNo",no,"settlements",bills);
+        stock.writeAudit("inventory_instance_loss","confirm",loss,no,r.responsibility()+" "+r.reason());
+        return Map.of("lossNo",no,"settlements",bills,"responsibility",r.responsibility());
     }
 }

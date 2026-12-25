@@ -150,6 +150,20 @@ public class UdiTraceabilityService {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("record", record);
         result.put("timeline", timeline);
+        if ("low_value_unit".equals(record.get("traceScope")) || "low_value_quota_pack".equals(record.get("traceScope"))) {
+            var relation = new StringBuilder("""
+                SELECT tc.trace_code_id AS traceCodeId,tc.unique_code AS uniqueCode,tc.udi_code AS udiCode,
+                       tc.product_name AS productName,tc.current_status AS currentStatus,
+                       DATE_FORMAT(l.bound_at,'%Y-%m-%d %H:%i') AS boundAt,
+                       DATE_FORMAT(l.released_at,'%Y-%m-%d %H:%i') AS releasedAt
+                  FROM low_unit_package l JOIN udi_trace_code tc
+                    ON tc.trace_code_id=IF(l.parent_trace_id=?,l.child_trace_id,l.parent_trace_id)
+                 WHERE (l.parent_trace_id=? OR l.child_trace_id=?)
+                """);
+            List<Object> params=new ArrayList<>(List.of(traceCodeId,traceCodeId,traceCodeId));
+            appendDataScope(relation,params);
+            result.put("relations",jdbcTemplate.queryForList(relation+" ORDER BY l.bound_at DESC,tc.trace_code_id",params.toArray()));
+        }
         return result;
     }
 
@@ -170,7 +184,8 @@ public class UdiTraceabilityService {
                 ),
                 "traceScopes", List.of(
                         Map.of("value", "high_value", "label", "高值耗材"),
-                        Map.of("value", "low_value_quota_pack", "label", "低值定数包")
+                        Map.of("value", "low_value_quota_pack", "label", "低值定数包"),
+                        Map.of("value", "low_value_unit", "label", "低值单件")
                 ),
                 "eventTypes", List.of(
                         Map.of("value", "supplier_ship", "label", "供应商发货"),

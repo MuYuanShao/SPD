@@ -6,7 +6,7 @@ export interface UdiTraceRecord {
   traceCodeId: number
   udiCode: string
   uniqueCode: string
-  traceScope: 'high_value' | 'low_value_quota_pack'
+  traceScope: 'high_value' | 'low_value_quota_pack' | 'low_value_unit'
   packageLabelNo?: string
   templateCode?: string
   templateName?: string
@@ -49,6 +49,7 @@ export interface UdiTraceEvent {
 export interface UdiTraceDetail {
   record: UdiTraceRecord
   timeline: UdiTraceEvent[]
+  relations?: Array<{ uniqueCode:string; udiCode:string; currentStatus:string; boundAt:string; releasedAt?:string }>
 }
 
 export interface UdiTraceOption {
@@ -100,3 +101,13 @@ export async function consumeQuotaPackageByCode(payload: { code: string; deptNam
     settlementEligible: boolean
   }>('/udi-traceability/quota-packages/consume', payload)
 }
+
+export type UnitCorrection = { correctionId:number; oldCode:string; proposedCode:string; productName:string; reason:string }
+const unitUrl = '/udi-traceability/units'
+export const registerChildren = (parent:number, codes:string[]) =>
+  postData(unitUrl + '/' + parent + '/children', { codes })
+export const requestCorrection = (trace:number, replacement:string, reason:string) =>
+  postData(unitUrl + '/' + trace + '/corrections', { replacement, reason })
+export const pendingCorrections = () => getData<UnitCorrection[]>(unitUrl + '/corrections')
+export const reviewCorrection = (id:number, approved:boolean) =>
+  postData(unitUrl + '/corrections/' + id + '/review', { approved })

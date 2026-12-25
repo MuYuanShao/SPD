@@ -81,6 +81,8 @@ public class ProductService {
         appendLike(where, args, "s.supplier_name", params.get("supplierName"));
         appendLike(where, args, "p.purchase_price", params.get("price"));
         appendStatus(where, args, "p.status", params.get("status"));
+        if ("true".equalsIgnoreCase(params.get("purchaseStopped"))) where.append(" AND p.purchase_stopped_at IS NOT NULL");
+        if ("false".equalsIgnoreCase(params.get("purchaseStopped"))) where.append(" AND p.purchase_stopped_at IS NULL");
         appendVendorKeyword(where, args, params.get("vendorKeyword"));
         appendBoolean(where, args, "p.is_centralized_procurement", params.get("isCentralized"));
         appendBoolean(where, args, "p.is_domestic", params.get("isDomestic"));
@@ -149,6 +151,7 @@ public class ProductService {
                        IF(p.medical_insurance_code IS NULL, p.additional_fields,
                           JSON_SET(COALESCE(p.additional_fields,JSON_OBJECT()), '$.medicalInsuranceCode',p.medical_insurance_code)) AS additional_fields,
                        p.conversion_rate AS conversionRate, p.purchase_unit AS purchaseUnit,
+                       DATE_FORMAT(p.purchase_stopped_at, '%Y-%m-%d %H:%i:%s') AS purchaseStoppedAt,
                        CASE p.status WHEN 1 THEN '启用' ELSE '停用' END AS status,
                        DATE_FORMAT(p.create_time, '%Y-%m-%d %H:%i:%s') AS createTime,
                        DATE_FORMAT(p.update_time, '%Y-%m-%d %H:%i:%s') AS updateTime
@@ -164,7 +167,11 @@ public class ProductService {
                 List.of("商品编码", "商品名称", "商品通用名", "商品别名", "规格型号", "厂家", "供应商", "注册证号", "合同编码",
                         "一级分类", "二级分类", "三级分类", "是否带量", "是否集采", "是否国产", "是否收费",
                         "重点监控", "招采子编码", "单位", "采购价", "状态"),
-                rows.stream().map(CatalogAdditionalFields::mapResponse).toList(),
+                rows.stream().map(row -> {
+                    var response=CatalogAdditionalFields.mapResponse(row);
+                    response.put("purchaseStopped",row.get("purchaseStoppedAt")!=null);
+                    return response;
+                }).toList(),
                 total == null ? 0 : total,
                 pageReq.page(),
                 pageReq.size(),
@@ -247,6 +254,64 @@ public class ProductService {
         return Map.of("updatedRows", submittedRows);
     }
 
+    @Transactional
+    public Map<String,Object> stopPurchase(String code) {
+        var actor = operatorContextProvider.current();
+        if (actor.userId() == null || !actor.canViewAllData()) {
+            throw new org.springframework.security.access.AccessDeniedException("院内停采需要全院数据权限");
+        }
+        var rows = jdbcTemplate.queryForList("""
+                SELECT product_id, product_code, status, purchase_stopped_at FROM product
+                 WHERE product_code=? AND deleted=0 FOR UPDATE
+                """, code.trim());
+        if (rows.size()!=1) throw new IllegalArgumentException("未找到唯一的医院目录耗材");
+        var row=rows.get(0);
+        long id=((Number)row.get("product_id")).longValue();
+        String productCode=(String)row.get("product_code");
+        boolean disabled="0".equals(String.valueOf(row.get("status"))) || Boolean.FALSE.equals(row.get("status"));
+        if (row.get("purchase_stopped_at")==null) {
+            if (disabled) throw new IllegalArgumentException("已停用的耗材无需停采");
+            jdbcTemplate.update("UPDATE product SET purchase_stopped_at=NOW(6), purchase_stopped_by=? WHERE product_id=?",actor.userId(),id);
+            auditLogService.record("product","stop_purchase",id,productCode,"医院目录停采，已有库存可继续流转");
+        }
+        return Map.of("productCode",productCode,"purchaseStopped",true,
+                "disabled",disabled || disableDepletedProduct(id,productCode));
+    }
+
+    // Include all open orders without a date cutoff. This also covers the five working
+    // days before stopping, earlier overdue deliveries and same-day pending receipts.
+    @Transactional
+    public boolean disableDepletedProduct(long id,String code) {
+        int changed=jdbcTemplate.update("""
+                UPDATE product p SET p.status=0
+                 WHERE p.product_id=? AND p.product_code=? AND p.deleted=0 AND p.status=1 AND p.purchase_stopped_at IS NOT NULL
+                   AND NOT EXISTS (SELECT 1 FROM inventory_balance b WHERE b.product_id=p.product_id
+                         AND (b.available_qty<>0 OR b.locked_qty<>0 OR b.in_transit_qty<>0 OR b.isolated_qty<>0))
+                   AND NOT EXISTS (SELECT 1 FROM quota_package_label q WHERE q.product_id=p.product_id
+                         AND q.status IN ('pending_print','available','delivered','signed','return_reserved','isolated'))
+                   AND NOT EXISTS (SELECT 1 FROM spd_delivery_order d WHERE d.product_code=p.product_code AND d.status='picked')
+                   AND NOT EXISTS (SELECT 1 FROM purchase_order_item i JOIN purchase_order o ON o.purchase_order_id=i.purchase_order_id
+                         WHERE i.product_id=p.product_id AND o.order_status IN ('approved','sent') AND i.received_quantity<i.quantity)
+                   AND NOT EXISTS (SELECT 1 FROM procurement_dispatch d JOIN procurement_clearance c ON c.id=d.clearance_id
+                         WHERE c.product_id=p.product_id AND d.quantity>d.received+d.rejected_qty)
+                   AND NOT EXISTS (SELECT 1 FROM receiving_order_item i JOIN receiving_order r ON r.receiving_order_id=i.receiving_order_id
+                         WHERE i.product_id=p.product_id AND r.receiving_status='draft')
+                """,id,code);
+        if (changed==1) auditLogService.record("product","auto_disable",id,code,"停采后库存清零且无待收在途，自动停用");
+        return changed==1;
+    }
+
+    // Lock the same row as stopPurchase so an earlier status application cannot override a stop.
+    static void requireManualStatusChangeAllowed(JdbcTemplate db, String code) {
+        var rows = db.queryForList("""
+                SELECT purchase_stopped_at FROM product
+                 WHERE product_code=? AND deleted=0 FOR UPDATE
+                """, code.trim());
+        if (rows.stream().anyMatch(row -> row.get("purchase_stopped_at") != null)) {
+            throw new IllegalArgumentException("该商品已停采，不能手工启用或停用，库存清零且无在途后系统自动停用");
+        }
+    }
+
     /** 更新医院商品状态（提交审批） */
     @Transactional
     public Map<String, Object> updateHospitalProductStatus(ProductStatusUpdateRequest request) {
@@ -256,6 +321,7 @@ public class ProductService {
 
         int submittedRows = 0;
         for (String productCode : request.productCodes()) {
+            requireManualStatusChangeAllowed(jdbcTemplate, productCode);
             ProductDetail detail = hospitalProductDetail(productCode.trim());
             boolean enable = Integer.valueOf(1).equals(request.status());
             if (enable && !"停用".equals(detail.statusLabel())) {

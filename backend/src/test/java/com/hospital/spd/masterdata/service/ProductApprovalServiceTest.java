@@ -1105,6 +1105,21 @@ class ProductApprovalServiceTest {
             verify(jdbcTemplate, never()).update(contains("ON DUPLICATE KEY UPDATE product_name"), any(Object[].class));
         }
 
+        @ParameterizedTest
+        @CsvSource({"停用申请,false","信息变更,true"})
+        void stopPreventsApprovalOfPreviouslySubmittedStatusChange(String type, boolean enableOnly) {
+            var pending = spy(detail("pending_final", type));
+            doReturn(enableOnly).when(pending).enableOnly();
+            when(jdbcTemplate.queryForObject(anyString(), any(RowMapper.class), eq("APP001"))).thenReturn(pending);
+            when(jdbcTemplate.queryForList(contains("SELECT purchase_stopped_at FROM product"), eq("P001")))
+                    .thenReturn(List.of(Map.of("purchase_stopped_at", "2026-12-01")));
+
+            assertThatThrownBy(() -> service.processAction("APP001", action("approve", null)))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("已停采");
+            verify(jdbcTemplate, never()).update(contains("UPDATE pending_product_application"), any(Object[].class));
+            verify(jdbcTemplate, never()).update(contains("UPDATE product p"), any(Object[].class));
+        }
+
         @Test
         @DisplayName("终审通过（停用申请）：禁用商品到目录")
         void should_disable_product_when_final_approve_disable_application() {
@@ -1120,7 +1135,7 @@ class ProductApprovalServiceTest {
 
             // disableHospitalCatalogProduct
             when(jdbcTemplate.update(
-                    contains("UPDATE product p JOIN pending_product_application a"),
+                    contains("SET p.status = 0"),
                     eq("APP001")
             )).thenReturn(1);
 

@@ -235,7 +235,7 @@ public class InvoiceService {
                 JOIN settlement_bill_item i ON i.item_id=c.original_item_id WHERE i.settlement_id=? FOR UPDATE
                 """,BigDecimal.class,settlement).stream().reduce(BigDecimal.ZERO,BigDecimal::add);
         BigDecimal departmentCredits = db.queryForList("""
-                SELECT c.amount FROM (SELECT amount,original_item_id FROM department_return_credit_line UNION ALL SELECT amount,original_item_id FROM his_refund) c
+                SELECT c.amount FROM (SELECT amount,original_item_id FROM department_return_credit_line UNION ALL SELECT amount,original_item_id FROM his_refund UNION ALL SELECT amount,original_item_id FROM low_value_refund_line) c
                 JOIN settlement_bill_item i ON i.item_id=c.original_item_id WHERE i.settlement_id=? FOR UPDATE
                 """,BigDecimal.class,settlement).stream().reduce(BigDecimal.ZERO,BigDecimal::add);
         BigDecimal invoiced = db.queryForList("""

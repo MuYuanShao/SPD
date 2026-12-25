@@ -236,7 +236,7 @@ public class OperationalShortageModule {
                           WHERE bal.warehouse_id = w.warehouse_id AND bal.product_id = dci.product_id
                        ), 0) AS currentQty
                   FROM department_consumption dc
-                  JOIN department_consumption_item dci ON dci.consumption_id = dc.consumption_id
+                  JOIN department_consumption_item_net dci ON dci.consumption_id = dc.consumption_id
                   JOIN warehouse w ON w.warehouse_id = dc.warehouse_id
                   JOIN sys_dept d ON d.dept_id = dc.dept_id AND d.deleted = 0
                   JOIN product p ON p.product_id = dci.product_id
@@ -355,7 +355,7 @@ public class OperationalShortageModule {
                 SELECT COALESCE(SUM(dci.quantity), 0)
                   FROM department_consumption dc
                   JOIN sys_dept sd ON sd.dept_id = dc.dept_id
-                  JOIN department_consumption_item dci ON dci.consumption_id = dc.consumption_id
+                  JOIN department_consumption_item_net dci ON dci.consumption_id = dc.consumption_id
                   JOIN product p ON p.product_id = dci.product_id
                  WHERE sd.dept_name = ?
                    AND p.product_code = ?

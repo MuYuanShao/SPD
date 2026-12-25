@@ -708,7 +708,7 @@ const receivingListColSettingsPop = useColSettingsPopover({
       </div>
 
       <SpdFilterBar class="receiving-filters" @submit="searchOrders" @reset="resetReceivingSearch">
-        <label><span>收货单号</span><input v-model="query.receivingNo" class="md-input" placeholder="RK2026..." /></label>
+        <label><span>收货单号</span><input v-model="query.receivingNo" class="md-input" placeholder="收货 / 配送 / 随货单号" /></label>
         <label><span>采购订单</span><input v-model="query.purchaseOrderNo" class="md-input" placeholder="CG2026..." /></label>
         <label><span>供应商</span><input v-model="query.supplierName" class="md-input" placeholder="模糊查询供应商" /></label>
         <label><span>收货库房</span><input v-model="query.warehouseName" class="md-input" placeholder="库房名称" /></label>
@@ -793,7 +793,7 @@ ref="receivingListColSettingsPopRef"
                 <span class="ulc-th-text">收货单号</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-wrap-text">{{ row.receivingNo }}<small v-if="Number(row.initialStock) === 1"> · 期初</small><small v-if="row.sourceSystem === 'MCP-UI'" style="display:block">MCP供货：{{ row.externalSupplyNo }}</small></span>
+                <span class="ulc-wrap-text">{{ row.receivingNo }}<small v-if="row.deliveryNoteNo" style="display:block">配送 {{ row.deliveryNoteNo }} · 随货 {{ row.originalNoteNo }}</small><small v-if="Number(row.initialStock) === 1"> · 期初</small><small v-if="row.sourceSystem === 'MCP-UI'" style="display:block">MCP供货：{{ row.externalSupplyNo }}</small></span>
               </template>
             </el-table-column>
             <el-table-column
@@ -1074,6 +1074,10 @@ ref="receivingListColSettingsPopRef"
                   :value="supplier.supplierId" />
               </el-select>
             </label>
+            <label><span>原始随货单号</span><el-input v-model="form.originalNoteNo" maxlength="80" placeholder="按原单录入" /></label>
+            <label><span>原始金额（元）</span><el-input v-model="form.originalNoteAmount" inputmode="decimal" placeholder="原单总额" /></label>
+            <label><span>统一配送单号</span><el-input v-model="form.deliveryNoteNo" maxlength="80" placeholder="按配送单录入" /></label>
+            <label><span>发货金额（元）</span><el-input v-model="form.shipmentAmount" inputmode="decimal" placeholder="含拒收部分" /></label>
             <label v-if="editingReceivingNo && form.purchaseOrderNo">
               <span>关联采购订单</span>
               <input :value="form.purchaseOrderNo" readonly />
@@ -1240,6 +1244,11 @@ ref="receivingListColSettingsPopRef"
       <template #body>
         <div v-if="detail" class="receiving-detail-body">
           <div class="receiving-detail-meta">
+            <div class="receiving-detail-meta__item"><span>原始随货单号</span><strong>{{ detail.order.originalNoteNo || '未登记' }}</strong></div>
+            <div class="receiving-detail-meta__item"><span>原始金额（元）</span><strong>{{ detail.order.originalNoteAmount ?? '—' }}</strong></div>
+            <div class="receiving-detail-meta__item"><span>统一配送单号</span><strong>{{ detail.order.deliveryNoteNo || '未登记' }}</strong></div>
+            <div class="receiving-detail-meta__item"><span>发货金额（元）</span><strong>{{ detail.order.shipmentAmount ?? '—' }}</strong></div>
+            <div class="receiving-detail-meta__item"><span>实际入库金额（元）</span><strong>{{ detail.order.postedAmount == null ? '待审核' : Number(detail.order.postedAmount).toFixed(2) }}</strong></div>
             <div class="receiving-detail-meta__item"><span>期初库存</span><strong>{{ Number(detail.order.initialStock) === 1 ? '是' : '否' }}</strong></div>
             <div class="receiving-detail-meta__item">
               <span>供应商</span>

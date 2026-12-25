@@ -1,7 +1,7 @@
 import { getData, postData } from './http'
 
 export type PostingStrategy = 'consumption' | 'estimate' | 'invoice'
-export type FinanceAction = 'configure' | 'post' | 'pay' | 'close' | 'request-reopen' | 'approve-reopen' | 'reject-reopen' | 'finance-close'
+export type FinanceAction = 'due-date' | 'configure' | 'post' | 'pay' | 'close' | 'request-reopen' | 'approve-reopen' | 'reject-reopen' | 'finance-close'
 export interface FinanceCommand {
   period: string
   strategy?: PostingStrategy
@@ -17,7 +17,8 @@ export interface InvoiceFinance {
   reason?: string
   requesterId?: number
   canReview: boolean
-  invoices: Array<{ invoiceNo: string; supplierName: string; amount: number; paid: number }>
+  dueInvoices: Array<{ invoiceNo: string; supplierName: string; period: string; dueDate: string; unpaid: number }>
+  invoices: Array<{ dueDate?: string; invoiceNo: string; supplierName: string; amount: number; paid: number }>
   entries: Array<{ kind: PostingStrategy | 'offset'; sourceNo: string; amount: number; createTime: string }>
   payments: Array<{ invoiceNo: string; reference: string; amount: number; createTime: string }>
 }

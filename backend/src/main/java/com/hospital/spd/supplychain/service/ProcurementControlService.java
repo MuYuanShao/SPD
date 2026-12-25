@@ -37,11 +37,17 @@ public class ProcurementControlService {
                    (SELECT DATEDIFF(CURRENT_DATE,MAX(e.event_time)) FROM inventory_event e
                      WHERE e.warehouse_id=r.warehouse_id AND e.product_id=r.product_id) idle
               FROM procurement_rule r JOIN warehouse w ON w.warehouse_id=r.warehouse_id JOIN product p ON p.product_id=r.product_id
-             WHERE p.deleted=0 AND p.status=1 AND
+             WHERE p.deleted=0 AND p.status=1 AND p.purchase_stopped_at IS NULL AND
             """+CENTRAL;
     private static long n(Map<String,Object> row,String key) { return ((Number)row.get(key)).longValue(); }
     private static boolean stagnant(Map<String,Object> row) {
         return n(row,"qty")>0 && row.get("idle")!=null && n(row,"idle")>=n(row,"idle_days");
+    }
+    private void requirePurchasable(Long clearanceId) {
+        require(!db.queryForList("""
+                SELECT p.product_id FROM procurement_clearance c JOIN product p ON p.product_id=c.product_id
+                 WHERE c.id=? AND p.deleted=0 AND p.status=1 AND p.purchase_stopped_at IS NULL FOR SHARE
+                """,clearanceId).isEmpty(),"耗材已停采或不可采购");
     }
     private static void require(boolean ok,String message){if(!ok)throw new IllegalArgumentException(message);}
     private long actor(){
@@ -128,13 +134,15 @@ public class ProcurementControlService {
                 db.update("UPDATE warehouse_putaway SET completed_at=NOW(),location_id=? WHERE batch_id=?",location,c.id());
             }
         } else if("approve".equals(action)) {
+            requirePurchasable(c.id());
             require(db.update("UPDATE procurement_clearance SET state='approved',reviewer=? WHERE id=? AND applicant<>? AND state='pending'",user,c.id(),user)==1,"申请已处理或不能自审");
         } else if("ship".equals(action)) {
+            requirePurchasable(c.id());
             require(c.quantity()>0 && c.reference()!=null && !c.reference().isBlank() && c.reference().length()<=80,"请填写发货凭证及数量");
             require(db.update("UPDATE procurement_clearance SET shipped=shipped+? WHERE id=? AND state='approved' AND kind='urgent' AND quantity-shipped>=?",c.quantity(),c.id(),c.quantity())==1,"医院未批准或发货数量超限");
             db.update("INSERT INTO procurement_dispatch(clearance_id,reference_no,quantity) VALUES(?,?,?)",c.id(),c.reference().trim(),c.quantity());
         } else {
-            var products=db.queryForList("SELECT product_id,supplier_id FROM product WHERE product_code=? AND deleted=0 AND status=1 FOR SHARE",c.product());
+            var products=db.queryForList("SELECT product_id,supplier_id FROM product WHERE product_code=? AND deleted=0 AND status=1 AND purchase_stopped_at IS NULL FOR SHARE",c.product());
             require(products.size()==1,"院内耗材编码无效");
             var product=products.get(0);
             if("rule".equals(action)) {

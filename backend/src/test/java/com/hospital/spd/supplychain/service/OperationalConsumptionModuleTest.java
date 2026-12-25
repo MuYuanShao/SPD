@@ -358,6 +358,8 @@ class OperationalConsumptionModuleTest {
 
     @Test
     void restoresQuotaPackageTraceWhenItsConsumptionIsReversed() {
+        when(jdbcTemplate.queryForList(contains("FROM tertiary_loose_return r"),eq(Long.class),eq(1L)))
+                .thenReturn(List.of());
         mockReversalProductLock();
         when(jdbcTemplate.queryForObject(contains("SELECT product_id FROM quota_package_label"), eq(Long.class), eq(55L)))
                 .thenReturn(100L);

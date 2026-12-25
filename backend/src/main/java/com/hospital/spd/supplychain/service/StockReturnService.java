@@ -578,9 +578,12 @@ public class StockReturnService {
         return Map.of("returnNo",no,"settlementNo",bill,"status","pending_handoff");
     }
 
-    // 按最近签收优先分摊。同批多次签收可有不同原价，不能使用当前批次价冲销。
+    private record CreditBill(long supplier, String mode) {}
+
+    // 三级退回的拆包散货先按实际退回数冲原拆包行，余量再按最近签收分摊。
+    // 可退上限和原行总量必须分开，部分退货不能提前用掉原行全部金额。
     private void creditDepartmentReceipts(List<Map<String,Object>> items, long source, String no) {
-        Map<Long, Long> bills = new LinkedHashMap<>();
+        Map<CreditBill, Long> bills = new LinkedHashMap<>();
         for (var item : items) {
             if (item.get("trace_code_id") != null || item.get("label_id") != null) continue;
             var batches = jdbc.queryForList("""
@@ -593,8 +596,29 @@ public class StockReturnService {
             if (!(batches.get(0).get("supplier_id") instanceof Number supplier)) {
                 throw new IllegalArgumentException("寄售批次缺少供应商，无法冲销签收结算");
             }
-            var originals = jdbc.queryForList("""
-                    SELECT i.item_id,i.settlement_id,i.quantity,i.amount,i.unit_price,i.goods_type,i.requisition_type
+            var originals = new ArrayList<>(jdbc.queryForList("""
+                    SELECT i.item_id,i.settlement_id,i.quantity,i.amount,i.unit_price,i.goods_type,i.requisition_type,
+                           b.settlement_mode,SUM(r.quantity) AS returned_qty
+                      FROM tertiary_loose_return r
+                      JOIN settlement_bill_item i ON i.item_id=r.original_item_id AND i.batch_id=r.batch_id
+                           AND i.source_biz_type='department_consumption_item' AND i.source_biz_id=r.consumption_item_id
+                      JOIN settlement_bill b ON b.settlement_id=i.settlement_id
+                     WHERE r.batch_id=? AND i.product_id=? AND r.warehouse_id=? AND b.supplier_id=?
+                       AND b.status IN ('pending_confirm','confirmed')
+                     GROUP BY i.item_id,i.settlement_id,i.quantity,i.amount,i.unit_price,i.goods_type,i.requisition_type,b.settlement_mode
+                     ORDER BY MAX(r.return_id) DESC FOR UPDATE
+                    """, item.get("batch_id"), item.get("product_id"), source, supplier.longValue()));
+            BigDecimal remaining = (BigDecimal) item.get("quantity");
+            if (!originals.isEmpty()) {
+                BigDecimal paid=jdbc.queryForObject("""
+                        SELECT COALESCE(SUM(qty),0) FROM loose_settled_delta
+                         WHERE warehouse_id=? AND batch_id=? AND location_id IS NULL FOR SHARE
+                        """,BigDecimal.class,source,item.get("batch_id"));
+                if (paid==null || remaining.compareTo(paid)>0)
+                    throw new IllegalArgumentException("该库房同批次已结算散货余额不足，不能重复冲销");
+            }
+            originals.addAll(jdbc.queryForList("""
+                    SELECT i.item_id,i.settlement_id,i.quantity,i.amount,i.unit_price,i.goods_type,i.requisition_type,b.settlement_mode
                       FROM settlement_bill_item i
                       JOIN settlement_bill b ON b.settlement_id=i.settlement_id
                       JOIN inventory_event e ON e.event_id=i.source_biz_id AND e.batch_id=i.batch_id AND e.product_id=i.product_id
@@ -602,24 +626,27 @@ public class StockReturnService {
                        AND e.warehouse_id=? AND e.qty_change>0 AND b.supplier_id=?
                        AND b.status IN ('pending_confirm','confirmed')
                      ORDER BY e.event_time DESC,e.event_id DESC FOR UPDATE
-                    """, item.get("batch_id"), item.get("product_id"), source, supplier.longValue());
-            BigDecimal remaining = (BigDecimal) item.get("quantity");
+                    """, item.get("batch_id"), item.get("product_id"), source, supplier.longValue()));
             for (var original : originals) {
                 if (remaining.signum() == 0) break;
                 var used = jdbc.queryForMap("""
                         SELECT COALESCE(SUM(quantity),0) qty,COALESCE(SUM(amount),0) amt
                           FROM department_return_credit_line WHERE original_item_id=? FOR UPDATE
                         """, original.get("item_id"));
-                BigDecimal available = ((BigDecimal) original.get("quantity")).subtract((BigDecimal) used.get("qty"));
+                BigDecimal ceiling=(BigDecimal) original.get("quantity");
+                if (original.get("returned_qty") instanceof BigDecimal returned) ceiling=ceiling.min(returned);
+                BigDecimal available = ceiling.subtract((BigDecimal) used.get("qty"));
+                if (available.signum()<0) throw new IllegalArgumentException("原结算已冲数量超过可退上限");
                 if (available.signum() == 0) continue;
                 BigDecimal quantity = remaining.min(available);
                 BigDecimal price = (BigDecimal) original.get("unit_price");
                 BigDecimal amount = creditAmount(quantity,price,original,used);
                 if (quantity.signum() <= 0 || amount.add((BigDecimal) used.get("amt")).compareTo((BigDecimal) original.get("amount")) > 0) {
-                    throw new IllegalArgumentException("累计退库数量或金额超出原签收结算行");
+                    throw new IllegalArgumentException("累计退库数量或金额超出原结算行");
                 }
                 InvoiceService.requireNetPayable(jdbc, number(original, "settlement_id"), amount);
-                long bill = bills.computeIfAbsent(supplier.longValue(), this::newDepartmentCreditBill);
+                var key=new CreditBill(supplier.longValue(),(String)original.get("settlement_mode"));
+                long bill = bills.computeIfAbsent(key, this::newDepartmentCreditBill);
                 jdbc.update("""
                         INSERT INTO department_return_credit_line(return_item_id,original_item_id,settlement_id,quantity,amount)
                         VALUES (?,?,?,?,?)
@@ -635,11 +662,11 @@ public class StockReturnService {
                 jdbc.update("UPDATE settlement_bill SET total_amount=total_amount-? WHERE settlement_id=?", amount, bill);
                 remaining = remaining.subtract(quantity);
             }
-            if (remaining.signum() > 0) throw new IllegalArgumentException("该库房同批次原签收结算可冲数量不足，请核对签收记录");
+            if (remaining.signum() > 0) throw new IllegalArgumentException("该库房同批次原签收结算可冲数量不足，请核对拆包退回和签收记录");
         }
         for (long bill : bills.values()) {
             if (phase3Outbox != null) phase3Outbox.captureSettlement(bill);
-            stock.writeAudit("settlement_bill", "department_return_credit", bill, no, "科室退库冲销签收结算：" + no);
+            stock.writeAudit("settlement_bill", "department_return_credit", bill, no, "科室退库冲销原结算：" + no);
         }
     }
 
@@ -651,11 +678,11 @@ public class StockReturnService {
                 """,original,bill,type,source);
     }
 
-    private long newDepartmentCreditBill(long supplier) {
+    private long newDepartmentCreditBill(CreditBill key) {
         jdbc.update("""
                 INSERT INTO settlement_bill(settlement_no,supplier_id,settlement_period,settlement_mode,total_amount,status)
-                VALUES (?,?,DATE_FORMAT(CURRENT_DATE,'%Y-%m'),'department_receipt',0,'pending_confirm')
-                """, stock.nextNo(DocumentKind.SETTLEMENT_BILL), supplier);
+                VALUES (?,?,DATE_FORMAT(CURRENT_DATE,'%Y-%m'),?,0,'pending_confirm')
+                """, stock.nextNo(DocumentKind.SETTLEMENT_BILL), key.supplier(),key.mode());
         return jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
     }
 

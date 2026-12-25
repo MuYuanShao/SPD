@@ -132,7 +132,7 @@ public class SpdHisReconciliationReportService {
 
         Scope lowValue = scope(" WHERE p.deleted = 0 AND p.is_high_value = 0", "dc.dept_id", "dc.consume_by");
         Scope highValue = scope(" WHERE p.deleted = 0", "hvc_dept.dept_id", null);
-        Scope his = scope(" WHERE p.deleted = 0 AND NOT EXISTS (SELECT 1 FROM high_value_charge duplicate_hvc WHERE duplicate_hvc.external_charge_no = hcd.external_charge_no)", "his_dept.dept_id", null);
+        Scope his = scope(" WHERE p.deleted = 0 AND hcd.status <> 'refunded' AND NOT EXISTS (SELECT 1 FROM high_value_charge duplicate_hvc WHERE duplicate_hvc.external_charge_no = hcd.external_charge_no)", "his_dept.dept_id", null);
         List<Object> args = new ArrayList<>();
         args.addAll(lowValue.args());
         args.addAll(highValue.args());
@@ -172,7 +172,7 @@ public class SpdHisReconciliationReportService {
                          p.product_code, p.product_name, p.spec_model, COALESCE(p.medical_insurance_code, p.tender_sub_code, '-') AS catalog_medical_code,
                          CAST(NULL AS CHAR(80)) AS his_medical_code, dci.quantity AS spd_quantity, CAST(0 AS DECIMAL(18,4)) AS his_quantity,
                          COALESCE(NULLIF(dci.unit_price, 0), p.retail_price, p.purchase_price, 0) AS unit_price, CAST(NULL AS DATETIME) AS charge_time
-                    FROM department_consumption dc JOIN department_consumption_item dci ON dci.consumption_id = dc.consumption_id
+                    FROM department_consumption dc JOIN department_consumption_item_net dci ON dci.consumption_id = dc.consumption_id
                     JOIN product p ON p.product_id = dci.product_id JOIN sys_dept sd ON sd.dept_id = dc.dept_id
                 """ + lowValueWhere + """
                   UNION ALL
@@ -187,7 +187,7 @@ public class SpdHisReconciliationReportService {
                   UNION ALL
                   SELECT DATE(hcd.charge_time), hcd.dept_name, hcd.patient_no, COALESCE(hcd.patient_name_masked, '-'),
                          p.product_code, p.product_name, p.spec_model, COALESCE(p.medical_insurance_code, p.tender_sub_code, '-'),
-                         COALESCE(hcd.medical_insurance_code, '-'), CAST(0 AS DECIMAL(18,4)), hcd.quantity,
+                         COALESCE(hcd.medical_insurance_code, '-'), CAST(0 AS DECIMAL(18,4)), hcd.quantity-COALESCE((SELECT SUM(l.quantity) FROM low_value_refund_line l JOIN low_value_refund f USING(refund_id) WHERE f.charge_detail_id=hcd.charge_detail_id),0),
                          COALESCE(NULLIF(hcd.unit_price, 0), p.retail_price, p.purchase_price, 0), hcd.charge_time
                     FROM his_charge_detail hcd JOIN product p ON p.product_code = hcd.product_code
                     LEFT JOIN sys_dept his_dept ON his_dept.dept_name = hcd.dept_name AND his_dept.deleted = 0

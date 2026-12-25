@@ -328,7 +328,7 @@ class DeliveryMysqlAcceptanceTest {
         jdbc.update("UPDATE inventory_batch_trace_code SET lifecycle_status='signed' WHERE trace_code_id=?",unit);
         assertThat(returns.candidates(targetId,"trace",request.supplierId(),"",code)).isEmpty();
         assertThatThrownBy(()->returns.submit(request)).hasMessageContaining("结算");
-        assertThatThrownBy(()->losses.confirm(new InventoryInstanceLossService.Request(targetId,code,"异常复盘",false)))
+        assertThatThrownBy(()->losses.confirm(new InventoryInstanceLossService.Request(targetId,code,"异常复盘",false,"hospital")))
                 .hasMessageContaining("结算");
         assertThatThrownBy(()->highValue.receiveBillingCallback(Map.of("externalChargeNo",code+"-second",
                 "uniqueCode",code,"patientNo","fixture","quantity",1))).hasMessageContaining("绑定扣库");
@@ -388,6 +388,76 @@ class DeliveryMysqlAcceptanceTest {
         assertThat(stock(targetId)).isEqualByComparingTo(patientBound ? "2" : "1");
         assertThat(id("SELECT COUNT(*) FROM inventory_event_trace_code WHERE trace_code_id=?",unit))
                 .isEqualTo(patientBound ? 0L : 1L);
+    }
+
+    @Test void captureExceptionCanBeCompletedWithoutDeduction() {
+        long traceId=highValueAt(targetId);
+        var user=account("capture","admin");
+        String path="/operational-closure/high-value/captures";
+        String key=code.substring(3);
+        for(int version=0;version<3;version++) {
+            var body=Map.of("requestKey",key,"version",version,"uniqueCode",version==1?"wrong":code,
+                    "patientNo",version==0?"":"fixture","submit",version>0);
+            var response=command(user,HttpMethod.POST,path,body,0).path("data");
+            assertThat(response.path("state").asText()).isEqualTo(List.of("draft","exception","bound").get(version));
+            assertThat(command(user,HttpMethod.GET,path,Map.of(),0).path("data").size()).isEqualTo(version==2?0:1);
+        }
+        assertThat(id("SELECT trace_code_id FROM charge_capture WHERE request_key=?",key)).isEqualTo(traceId);
+        assertThat(stock(targetId)).isEqualByComparingTo("2");
+    }
+
+    @Test void lowValueBindingRestoresOriginalBatchOnlyOnce() {
+        settleOnDepartmentConsumption();
+        jdbc.update("UPDATE inventory_batch SET ownership_type='consignment',settlement_mode='department_receipt' WHERE batch_id=?",batchId);
+        jdbc.update("UPDATE product SET is_chargeable=1,is_high_value=0 WHERE product_id=?",productId);
+        delivery.signDelivery(pickLoose(4));
+        var issue=consumption.createConsumption(Map.of("deptName","配送验收科室","warehouseName",code+"-B",
+                "productCode",code,"quantity",BigDecimal.valueOf(2)));
+        String no=issue.get("consumptionNo").toString();
+        jdbc.update("UPDATE sys_dept SET dept_name=? WHERE dept_id=?",code,deptId);
+        jdbc.update("""
+                INSERT INTO his_charge_detail(external_charge_no,dept_name,patient_no,product_code,product_name,quantity,charge_time)
+                VALUES (?,?,'fixture',?,'低值',2,NOW())
+                """,code,code,code);
+        var user=account("low","admin");
+        var body=Map.of("externalChargeNo",code,"consumptionNo",no);
+        String path="/operational-closure/high-value/low-value-refunds/";
+        command(user,HttpMethod.POST,path+"refund",body,400);
+        command(user,HttpMethod.POST,path+"check",body,0);
+        command(user,HttpMethod.POST,path+"bind",body,0);
+        assertThatThrownBy(()->consumption.reverseConsumption(no)).hasMessageContaining("绑定");
+        assertThat(stock(targetId)).isEqualByComparingTo("2");
+        for(int i=0;i<2;i++) command(user,HttpMethod.POST,path+"refund",body,0);
+        assertThat(stock(targetId)).isEqualByComparingTo("4");
+        assertThat(id("SELECT SUM(quantity) FROM settlement_bill_item WHERE batch_id=?",batchId)).isEqualTo(4);
+    }
+
+    @Test void batchTestRefundRejectsDuplicatesRollsBackInvalidLineAndReplays() {
+        highValueAt(targetId);
+        String no=highValue.receiveBillingCallback(Map.of("sourceSystem","HIS","externalChargeNo",code,
+                "uniqueCode",code,"deptName","配送验收科室","patientNo","fixture","quantity",1,"amount",17)).get("chargeNo").toString();
+        String secondCode=code+"B";
+        jdbc.update("""
+                INSERT INTO udi_trace_code(udi_code,unique_code,trace_scope,product_code,product_name,current_location,
+                    current_status,risk_level,last_event_time)
+                VALUES (?,?,'high_value',?,'验收耗材',?,'signed','normal',NOW())
+                ""","U"+secondCode,secondCode,code,sourceName);
+        long secondTrace=id("SELECT trace_code_id FROM udi_trace_code WHERE unique_code=?",secondCode);
+        jdbc.update("INSERT INTO inventory_batch_trace_code(batch_id,trace_code_id,receiving_item_id,current_warehouse_id,lifecycle_status) VALUES (?,?,0,?,'signed')",
+                batchId,secondTrace,targetId);
+        String second=highValue.receiveBillingCallback(Map.of("sourceSystem","HIS","externalChargeNo",secondCode,
+                "uniqueCode",secondCode,"deptName","配送验收科室","patientNo","fixture","quantity",1,"amount",17)).get("chargeNo").toString();
+        var user=account("batch","admin");
+        String path="/operational-closure/high-value/refund-test/batch";
+        command(user,HttpMethod.POST,path,Map.of("chargeNos",List.of(no,no)),400);
+        command(user,HttpMethod.POST,path,Map.of("chargeNos",List.of(no,"zz-missing")),400);
+        assertThat(stock(targetId)).isZero();
+        for(int i=0;i<2;i++) {
+            var result=command(user,HttpMethod.POST,path,Map.of("chargeNos",List.of(second,no)),0).path("data");
+            assertThat(result.path("restored").asInt()).isEqualTo(2-2*i);
+            assertThat(result.path("replayed").asInt()).isEqualTo(2*i);
+            assertThat(stock(targetId)).isEqualByComparingTo("2");
+        }
     }
 
     @Test void refundButtonRestoresExactStockOnce() {
@@ -493,6 +563,59 @@ class DeliveryMysqlAcceptanceTest {
         assertThat(stock(targetId)).isEqualByComparingTo("2");
     }
 
+    @Test void partialUnpackedReturnPreservesPaidStockAndNeverReactivatesPackage() {
+        settleOnDepartmentConsumption();
+        jdbc.update("UPDATE inventory_batch SET ownership_type='consignment' WHERE batch_id=?",batchId);
+        long third=warehouse(code+"-3","三级库",deptId);
+        var labels=packages();
+        var deliveryNo=delivery.confirmPicking(Map.of("requisitionNo",requisitionNo,"itemId",itemId,
+                "warehouseName",sourceName,"labelNos",labels)).get("deliveryNo").toString();
+        delivery.signDelivery(deliveryNo);
+        long label=id("SELECT label_id FROM quota_package_label WHERE label_no=?",labels.get(0));
+        jdbc.update("UPDATE warehouse SET warehouse_type='二级库' WHERE warehouse_id=?",targetId);
+        financeOperator();
+        String no=trace.consumeByLabelId(label).get("consumptionNo").toString();
+        long line=id("SELECT item_id FROM department_consumption_item JOIN department_consumption USING(consumption_id) WHERE consumption_no=?",no);
+        long original=id("SELECT item_id FROM settlement_bill_item WHERE source_biz_type='department_consumption_item' AND source_biz_id=?",line);
+        jdbc.update("UPDATE settlement_bill SET status='confirmed' WHERE settlement_id=(SELECT settlement_id FROM settlement_bill_item WHERE item_id=?)",original);
+        String key=code.substring(3);
+        var operator=account("tertiary","admin");
+        String path="/operational-closure/consumptions/"+no+"/reverse-tertiary-loose";
+        var body=Map.of("itemId",line,"quantity",1,"requestKey",key);
+        for(boolean replay:List.of(false,true)) {
+            var response=command(operator,HttpMethod.PUT,path,body,0).path("data");
+            assertThat(response.path("idempotent").booleanValue()).isEqualTo(replay);
+        }
+        command(operator,HttpMethod.PUT,path,Map.of("itemId",line,"quantity",2,"requestKey",key),400);
+        assertThatThrownBy(()->consumption.reverseConsumption(no)).hasMessageContaining("退回");
+        assertThatThrownBy(()->consumption.returnLoose(no,line,BigDecimal.TEN,returnKeyForTest())).isInstanceOf(IllegalArgumentException.class);
+        assertThat(stock(third)).isEqualByComparingTo("1");
+        assertThat(stock(targetId)).isEqualByComparingTo("3");
+        assertThat(id("SELECT returnable_qty FROM tertiary_loose_return_status WHERE item_id=?",line)).isOne();
+        assertThat(id("SELECT quantity FROM department_consumption_item_net WHERE item_id=?",line)).isOne();
+        assertThat(id("SELECT COUNT(*) FROM quota_package_label WHERE label_id=? AND status='consumed'",label)).isOne();
+        assertThat(id("SELECT COUNT(*) FROM inventory_event_trace_code et JOIN inventory_event e USING(event_id) WHERE e.source_biz_type='tertiary_loose_return' AND e.batch_id=?",batchId)).isEqualTo(2);
+        consumption.returnLoose(no,line,BigDecimal.ONE,returnKeyForTest());
+        assertThat(id("SELECT COUNT(*) FROM department_consumption_item_net WHERE item_id=?",line)).isZero();
+        assertThat(stock(third)).isZero();
+        assertThat(id("SELECT SUM(qty) FROM loose_settled_delta WHERE batch_id=? AND warehouse_id=?",batchId,targetId)).isEqualTo(2);
+        assertThat(id("SELECT quantity FROM settlement_bill_item WHERE item_id=?",original)).isEqualTo(2);
+        long balance=id("SELECT balance_id FROM inventory_balance WHERE warehouse_id=? AND batch_id=?",targetId,batchId);
+        for (int count=1;count<=2;count++) {
+            var order=returns.submit(new StockReturnService.ReturnRequest("department",targetId,sourceId,null,"batch",
+                    "退回已拆包散货",List.of(new StockReturnService.Selection(balance,BigDecimal.ONE)),returnKeyForTest()));
+            String ret=order.get("returnNo").toString();
+            returns.confirmWarehouseReturn(ret);
+            returns.confirmWarehouseReturn(ret);
+            assertThat(id("SELECT SUM(quantity) FROM department_return_credit_line WHERE original_item_id=?",original)).isEqualTo(count);
+            assertThat(id("SELECT SUM(qty) FROM loose_settled_delta WHERE batch_id=? AND warehouse_id=?",batchId,targetId)).isEqualTo(2-count);
+        }
+        assertThat(stock(targetId)).isEqualByComparingTo("2");
+        assertThat(id("SELECT SUM(amount) FROM settlement_bill_item WHERE batch_id=?",batchId)).isZero();
+    }
+
+    private String returnKeyForTest() { return UUID.randomUUID().toString().replace("-",""); }
+
     @Test void packageToLooseOnce() throws Exception {
         settleOnDepartmentConsumption();
         long third = warehouse(code+"-3","三级库",deptId);
@@ -547,10 +670,19 @@ class DeliveryMysqlAcceptanceTest {
                 INSERT INTO settlement_bill_item(settlement_id,source_biz_type,source_biz_id,product_id,batch_id,trace_code_id,quantity,unit_price,amount,goods_type)
                 VALUES (?,'high_value_charge',?,?,?,?,1,10,10,'high_value')
                 """,bill,traceId,productId,batchId,traceId);
-        losses.confirm(new InventoryInstanceLossService.Request(sourceId,code,"已结算盘亏",false));
+        losses.confirm(new InventoryInstanceLossService.Request(sourceId,code,"已结算盘亏",false,"department"));
         assertThat(stock(sourceId)).isEqualByComparingTo("9");
         assertThat(id("SELECT COUNT(*) FROM settlement_bill_item WHERE trace_code_id=?",traceId)).isOne();
         assertThat(id("SELECT COUNT(*) FROM inventory_event_trace_code WHERE trace_code_id=?",traceId)).isOne();
+    }
+
+    @Test void supplierLossDoesNotCreatePayable() {
+        highValueAt(targetId);
+        financeOperator();
+        var result=losses.confirm(new InventoryInstanceLossService.Request(targetId,code,"供方责任",false,"supplier"));
+        assertThat((List<?>)result.get("settlements")).isEmpty();
+        assertThat(stock(targetId)).isEqualByComparingTo("1");
+        assertThat(id("SELECT COUNT(*) FROM settlement_bill_item WHERE product_id=?",productId)).isZero();
     }
 
     @Test void signedPackageLoss() {
@@ -560,11 +692,14 @@ class DeliveryMysqlAcceptanceTest {
                 "warehouseName",sourceName,"labelNos",labels)).get("deliveryNo").toString();
         delivery.signDelivery(no);
         financeOperator();
-        var request = new InventoryInstanceLossService.Request(targetId,labels.get(0),"盘亏验收",true);
+        var request = new InventoryInstanceLossService.Request(targetId,labels.get(0),"盘亏验收",true,"hospital");
         losses.confirm(request);
         assertThatThrownBy(()->losses.confirm(request)).isInstanceOf(IllegalArgumentException.class);
         assertThat(stock(targetId)).isEqualByComparingTo("2");
         assertThat(id("SELECT COUNT(*) FROM settlement_bill_item WHERE product_id=? AND source_biz_type='inventory_instance_loss'",productId)).isOne();
+        losses.confirm(new InventoryInstanceLossService.Request(targetId,labels.get(1),"供方责任",true,"supplier"));
+        assertThat(stock(targetId)).isZero();
+        assertThat(id("SELECT COUNT(*) FROM settlement_bill_item WHERE product_id=?",productId)).isOne();
     }
 
     @Test void expiredConsignmentReturnsOnceWithoutPayableOrCredit() {
@@ -655,7 +790,7 @@ class DeliveryMysqlAcceptanceTest {
         assertThat(stock(sourceId)).isEqualByComparingTo("9");
         assertThat(id("SELECT SUM(total_amount) FROM settlement_bill WHERE supplier_id=?",supplier)).isEqualTo(90);
         assertThatThrownBy(() -> jdbc.update("UPDATE settlement_bill_item SET quantity=-1,amount=-10 WHERE settlement_id=?",bill))
-                .hasStackTraceContaining("ck_settlement_item_values_v175");
+                .hasStackTraceContaining("ck_settlement_item_values_v179");
         assertThatThrownBy(()->returns.approveCredit(no,"2026-01",code+"-changed")).hasMessageContaining("回执或期间不一致");
     }
 
@@ -907,6 +1042,43 @@ class DeliveryMysqlAcceptanceTest {
     @Autowired SettlementPointService settlementPoints;
     @Autowired com.hospital.spd.common.service.InventoryEventService valuationEvents;
     @Autowired org.springframework.transaction.PlatformTransactionManager transactions;
+
+    @Test void tertiaryLooseReturnPreservesReceiptUntilSecondaryReturn() {
+        financeOperator();
+        settleOnDepartmentConsumption();
+        jdbc.update("UPDATE warehouse SET warehouse_type='二级库' WHERE warehouse_id=?",targetId);
+        jdbc.update("UPDATE inventory_batch SET ownership_type='consignment',settlement_mode='department_receipt' WHERE batch_id=?",batchId);
+        delivery.signDelivery(pickLoose(4));
+        long receipt=id("SELECT item_id FROM settlement_bill_item WHERE source_biz_type='department_receipt' AND batch_id=?",batchId);
+        long tertiary=warehouse(code+"-T","三级库",deptId);
+        var issue=consumption.createConsumption(Map.of("deptName","配送验收科室","warehouseName",code+"-B",
+                "productCode",code,"quantity",BigDecimal.valueOf(2),"tertiaryWarehouseId",tertiary));
+        String no=issue.get("consumptionNo").toString();
+        assertThat(stock(tertiary)).isEqualByComparingTo("2");
+        long thirdBalance=id("SELECT balance_id FROM inventory_balance WHERE warehouse_id=? AND batch_id=?",tertiary,batchId);
+        assertThatThrownBy(()->returns.submit(new StockReturnService.ReturnRequest("department",tertiary,sourceId,null,
+                "batch","禁止跨级",List.of(new StockReturnService.Selection(thirdBalance,BigDecimal.ONE)),code.substring(3))))
+                .isInstanceOf(IllegalArgumentException.class);
+        consumption.reverseConsumption(no);
+        assertThatThrownBy(()->consumption.reverseConsumption(no)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(stock(tertiary)).isZero();
+        assertThat(stock(targetId)).isEqualByComparingTo("4");
+        assertThat(id("SELECT SUM(qty) FROM loose_settled_delta WHERE warehouse_id=? AND batch_id=?",targetId,batchId)).isEqualTo(4);
+        assertThat(id("SELECT COUNT(*) FROM settlement_bill_item WHERE batch_id=?",batchId)).isOne();
+        assertThat(id("SELECT quantity FROM settlement_bill_item WHERE item_id=?",receipt)).isEqualTo(4);
+        long balance=id("SELECT balance_id FROM inventory_balance WHERE warehouse_id=? AND batch_id=?",targetId,batchId);
+        for(int i=0;i<2;i++) {
+            var order=returns.submit(new StockReturnService.ReturnRequest("department",targetId,sourceId,null,"batch",
+                    "分次退回",List.of(new StockReturnService.Selection(balance,BigDecimal.ONE)),code.substring(4)+i));
+            String returnNo=order.get("returnNo").toString();
+            returns.confirmWarehouseReturn(returnNo);
+            returns.confirmWarehouseReturn(returnNo);
+        }
+        assertThat(stock(targetId)).isEqualByComparingTo("2");
+        assertThat(stock(sourceId)).isEqualByComparingTo("8");
+        assertThat(id("SELECT SUM(quantity) FROM department_return_credit_line WHERE original_item_id=?",receipt)).isEqualTo(2);
+        assertThat(id("SELECT SUM(qty) FROM loose_settled_delta WHERE warehouse_id=? AND batch_id=?",targetId,batchId)).isEqualTo(2);
+    }
 
     @Test void looseQuotaReceiptRevaluesOnlyOutstandingStockAndReturnOffsetsOriginalPrice() {
         financeOperator();

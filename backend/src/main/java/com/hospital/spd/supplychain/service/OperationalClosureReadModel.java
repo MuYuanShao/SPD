@@ -222,7 +222,10 @@ public class OperationalClosureReadModel {
             case "requisition" -> requisitionRecords(params, pageReq);
             case "consumption" -> PageResponse.of(jdbcTemplate.queryForList("""
                     SELECT dc.consumption_no AS bizNo, sd.dept_name AS deptName, p.product_code AS productCode,
-                           p.product_name AS productName, dci.quantity, dci.unit_price AS unitPrice, dci.amount,
+                           p.product_name AS productName, dci.quantity-COALESCE(tr.returned_qty,lv.qty,0) AS quantity,
+                    dci.unit_price AS unitPrice, IF(COALESCE(tr.returned_qty,lv.qty)>0,ROUND((dci.quantity-COALESCE(tr.returned_qty,lv.qty))*dci.unit_price,2),dci.amount) AS amount,
+                    dci.item_id AS consumptionItemId,tr.label_no AS originLabelNo,
+                    tr.returned_qty AS returnedLooseQty,tr.returnable_qty AS tertiaryReturnable,
                            dci.requisition_type AS requisitionType,
                            COALESCE(requisition_option.option_label, dci.requisition_type) AS requisitionTypeLabel,
                            IF(dc.status = 'confirmed', (
@@ -249,6 +252,8 @@ public class OperationalClosureReadModel {
                       FROM department_consumption dc
                       JOIN sys_dept sd ON sd.dept_id = dc.dept_id
                       JOIN department_consumption_item dci ON dci.consumption_id = dc.consumption_id
+                    LEFT JOIN tertiary_loose_return_status tr ON tr.item_id=dci.item_id
+                    LEFT JOIN low_value_refund_sum lv ON lv.consumption_item_id=dci.item_id
                       JOIN product p ON p.product_id = dci.product_id
                       LEFT JOIN sys_field_option requisition_option ON requisition_option.field_key = 'requisition_type'
                         AND requisition_option.option_value = dci.requisition_type
@@ -460,13 +465,18 @@ public class OperationalClosureReadModel {
         } else {
             select = """
                     dc.consumption_no AS bizNo, d.dept_name AS deptName, p.product_code AS productCode,
-                    p.product_name AS productName, item.quantity, item.unit_price AS unitPrice, item.amount,
+                    p.product_name AS productName, item.quantity-COALESCE(tr.returned_qty,lv.qty,0) AS quantity,
+                    item.unit_price AS unitPrice, IF(COALESCE(tr.returned_qty,lv.qty)>0,ROUND((item.quantity-COALESCE(tr.returned_qty,lv.qty))*item.unit_price,2),item.amount) AS amount,
+                    item.item_id AS consumptionItemId,tr.label_no AS originLabelNo,
+                    tr.returned_qty AS returnedLooseQty,tr.returnable_qty AS tertiaryReturnable,
                     dc.status, dc.consume_time AS createTime, item.requisition_type AS requisitionType,
                     COALESCE(requisition_option.option_label, item.requisition_type) AS requisitionTypeLabel
                     """;
             from = """
                     FROM department_consumption dc
                     JOIN department_consumption_item item ON item.consumption_id = dc.consumption_id
+                    LEFT JOIN tertiary_loose_return_status tr ON tr.item_id=item.item_id
+                    LEFT JOIN low_value_refund_sum lv ON lv.consumption_item_id=item.item_id
                     JOIN product p ON p.product_id = item.product_id
                     JOIN sys_dept d ON d.dept_id = dc.dept_id
                     LEFT JOIN sys_field_option requisition_option ON requisition_option.field_key = 'requisition_type'
@@ -915,6 +925,12 @@ public class OperationalClosureReadModel {
     @org.springframework.beans.factory.annotation.Value("${SPD_REFUND_TEST_ENABLED:false}")
     private boolean refundTestEnabled;
 
+    private void appendChargeScope(StringBuilder where,List<Object> args) {
+        dataScope.appendDepartmentNameScope(where,args,"hvc.dept_name");
+        // The display name alone cannot disambiguate departments across campuses.
+        dataScope.appendScope(where,args,"(SELECT sw.dept_id FROM warehouse sw WHERE sw.warehouse_id=hvc.deduction_warehouse_id AND sw.deleted=0)",null,true,false);
+    }
+
     String scopedTestCharge(String no) {
         if (!refundTestEnabled) throw new org.springframework.security.access.AccessDeniedException("退费测试未启用");
         if (no == null || no.isBlank()) throw new IllegalArgumentException("请选择计费单");
@@ -926,7 +942,7 @@ public class OperationalClosureReadModel {
                 """);
         List<Object> args = new ArrayList<>();
         args.add(no);
-        dataScope.appendDepartmentNameScope(where,args,"hvc.dept_name");
+        appendChargeScope(where,args);
         var charges = jdbcTemplate.queryForList(where.toString(),String.class,args.toArray());
         if (charges.size()!=1) throw new IllegalArgumentException("未找到当前权限范围内可测试的HIS计费单");
         return charges.get(0);
@@ -939,7 +955,7 @@ public class OperationalClosureReadModel {
                    AND (p.is_high_value = 1 OR hvc.charge_id IS NOT NULL)
                 """);
         List<Object> args = new ArrayList<>();
-        dataScope.appendDepartmentNameScope(where, args, "hvc.dept_name");
+        appendChargeScope(where,args);
         appendLike(where, args, "hvc.patient_no", params.get("patientNo"));
         appendLike(where, args, "hvc.patient_no", params.get("inpatientNo"));
         appendLike(where, args, "utc.patient_name_masked", params.get("patientName"));
@@ -1022,6 +1038,8 @@ public class OperationalClosureReadModel {
         Map<String, Object> summary = summaryRows.isEmpty()
                 ? Map.of("totalQuantity", 0, "totalAmount", 0)
                 : summaryRows.get(0);
+        summary=new java.util.HashMap<>(summary);
+        summary.put("lowValueRefundTestEnabled",refundTestEnabled ? 1 : 0);
         return PageResponse.of(rows, total == null ? 0L : total, pageReq, summary);
     }
 

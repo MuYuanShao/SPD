@@ -15,7 +15,8 @@ const writable = computed(() => auth.canWrite('invoice-management'))
 const statuses = { open: '开放', closed: '业务已关账', pending_reopen: '反关账待审批', finance_closed: '财务已关账' }
 const strategies = { consumption: '消耗记账', estimate: '结算暂估', invoice: '票据核对后记账' }
 const kinds = { ...strategies, offset: '暂估核销' }
-const actions = { configure: '保存记账方式', post: '整期记账', pay: '登记付款', close: '业务关账',
+const due = ref('')
+const actions = { 'due-date': '保存到期日', configure: '保存记账方式', post: '整期记账', pay: '登记付款', close: '业务关账',
   'finance-close': '财务关账', 'request-reopen': '申请反关账', 'approve-reopen': '同意反关账', 'reject-reopen': '驳回申请' }
 const now = new Date()
 const period = ref(now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0'))
@@ -70,7 +71,12 @@ function ask(action: FinanceAction) {
   if (!data || busy.value || !writable.value || confirmOpen.value) return
   const body: FinanceCommand = { period: data.period }
   let detail = ''
-  if (action === 'pay') {
+  if (action === 'due-date') {
+    if (!selected.value) return
+    body.invoiceNo = selected.value.invoiceNo
+    body.reference = due.value
+    detail = body.invoiceNo + (due.value ? ' 到期日 ' + due.value : ' 清除到期提醒')
+  } else if (action === 'pay') {
     const bill = selected.value
     if (!bill) return notify.warning('请选择发票')
     const value = Number(amount.value)
@@ -150,22 +156,31 @@ async function submit() {
             <SpdButton label="驳回申请" :disabled="busy" @click="ask('reject-reopen')" />
             <SpdButton label="同意反关账" :disabled="busy" @click="ask('approve-reopen')" />
           </div>
+          <details v-if="state.dueInvoices?.length" open>
+            <summary>全部月份到期发票 · {{ state.dueInvoices.length }} 张</summary>
+            <p>提醒金额按已核验票面金额减去已登记付款计算。发生退费或冲销时，请核对最新结算明细后再登记付款。</p>
+            <div class="finance-scroll">
+              <div v-for="i in state.dueInvoices" :key="i.invoiceNo">{{ i.dueDate }} 到期 · {{ i.period }} 开票 · {{ i.supplierName }} · {{ i.invoiceNo }} · 票面未付 {{ money(i.unpaid) }} 元</div>
+            </div>
+          </details>
           <strong>发票付款 · 按发票日期归月，仅登记财务已支付的金额</strong>
           <div v-if="writable && state.status === 'open' && selected" class="finance-line">
             <span>{{ selected.invoiceNo }} · 未付 {{ money(remaining(selected)) }} 元</span>
+            <input v-model="due" type="date" class="md-input" aria-label="付款到期日（可选）" />
+            <SpdButton label="保存到期日" :disabled="busy" @click="ask('due-date')" />
             <input v-model.trim="amount" class="md-input" inputmode="decimal" aria-label="付款金额" placeholder="付款金额（元）" />
             <input v-model="reference" class="md-input" maxlength="80" aria-label="付款凭证号" placeholder="付款凭证号" />
             <SpdButton label="登记付款" tone="primary" :disabled="busy" @click="ask('pay')" />
           </div>
           <div class="finance-scroll">
             <table class="spd-modal-table">
-              <thead><tr><th>发票编号</th><th>供应商</th><th>票面金额</th><th>已付</th><th>未付</th><th v-if="writable && state.status === 'open'">操作</th></tr></thead>
+              <thead><tr><th>发票编号</th><th>供应商</th><th>到期日</th><th>票面金额</th><th>已付</th><th>未付</th><th v-if="writable && state.status === 'open'">操作</th></tr></thead>
               <tbody>
                 <tr v-for="bill in state.invoices" :key="bill.invoiceNo">
-                  <td>{{ bill.invoiceNo }}</td><td>{{ bill.supplierName }}</td><td>{{ money(bill.amount) }}</td>
+                  <td>{{ bill.invoiceNo }}</td><td>{{ bill.supplierName }}</td><td>{{ bill.dueDate || '未设置' }}</td><td>{{ money(bill.amount) }}</td>
                   <td>{{ money(bill.paid) }}</td><td>{{ money(remaining(bill)) }}</td>
                   <td v-if="writable && state.status === 'open'">
-                    <SpdButton label="选择发票" :disabled="busy || remaining(bill) <= 0" @click="invoiceNo = bill.invoiceNo; amount = reference = ''" />
+                    <SpdButton label="选择发票" :disabled="busy || remaining(bill) <= 0" @click="invoiceNo = bill.invoiceNo; due = bill.dueDate || ''; amount = reference = ''" />
                   </td>
                 </tr>
                 <tr v-if="!state.invoices.length"><td colspan="6">本月暂无发票</td></tr>

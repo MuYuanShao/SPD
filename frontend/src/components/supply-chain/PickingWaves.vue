@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { bindTask, changeWave, getWaves, type PickingWaves, type WaveLine } from '../../api/pickingWaves'
+import { allocatePicking, bindTask, changeWave, getWaves, type PickingWaves, type WaveLine } from '../../api/pickingWaves'
 
 const emit = defineEmits<{ pick: [itemId: number] }>()
 const queue = ref<PickingWaves>({ tasks: [], sources: [], lines: [] })
@@ -21,7 +21,7 @@ const lines = computed(() => queue.value.lines.filter(row =>
 const summaries = computed(() => {
   const groups = new Map<string, { warehouse: string; code: string; name: string; qty: number; lines: WaveLine[] }>()
   for (const row of lines.value) {
-    const key = JSON.stringify([row.sourceWarehouseId, row.productCode, row.itemType, row.templateId, row.templateVersion, row.packageQuantity])
+    const key = JSON.stringify([row.sourceWarehouseId, row.productCode, row.itemType, row.templateId, row.templateVersion, row.packageQuantity, row.packageUnit])
     const group = groups.get(key) ?? { warehouse: row.sourceWarehouseName, code: row.productCode, name: row.productName, qty: 0, lines: [] as WaveLine[] }
     group.qty += Number(row.remainingQty)
     group.lines.push(row)
@@ -29,6 +29,44 @@ const summaries = computed(() => {
   }
   return Array.from(groups.values())
 })
+const candidates = (list: WaveLine[]) => list.filter(row => !row.waveNo || mine(row))
+const scanOpen = ref(false)
+const scanLines = ref<WaveLine[]>([])
+const scanned = ref('')
+const scanQty = ref(1)
+const scanCodes = computed(() => scanned.value.split(/\r?\n/).map(c => c.trim()).filter(Boolean))
+const loose = computed(() => scanLines.value[0]?.itemType === 'loose')
+const scanTotal = computed(() => loose.value ? scanQty.value :
+  scanCodes.value.length * Number(scanLines.value[0]?.packageQuantity || 1))
+const capacity = computed(() => scanLines.value.reduce((sum, row) => sum + Number(row.remainingQty), 0))
+const preview = computed(() => {
+  let left = scanTotal.value || 0
+  return scanLines.value.map(row => {
+    const quantity = Math.min(left, Number(row.remainingQty))
+    left -= quantity
+    return { ...row, quantity }
+  })
+})
+function startScan(list: WaveLine[]) {
+  scanLines.value = candidates(list)
+  if (!scanLines.value.length || scanLines.value.length > 100) return ElMessage.warning('请筛选至1至100条可拣明细')
+  scanned.value = ''
+  scanQty.value = 1
+  scanOpen.value = true
+}
+async function submitScan() {
+  if (busy.value || !scanCodes.value.length || !scanTotal.value || scanTotal.value > capacity.value) return
+  busy.value = true
+  try {
+    const result = await allocatePicking(scanLines.value, scanCodes.value, loose.value ? scanQty.value : undefined)
+    scanOpen.value = false
+    ElMessage.success('已拣配 ' + result.quantity + ' 件，生成 ' + result.allocations.length + ' 张配送单')
+    clearSelection()
+    queue.value = await getWaves()
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '请刷新并核对配送单')
+  } finally { busy.value = false }
+}
 const eligible = (action: 'create' | 'claim' | 'release') => selected.value.length > 0 && selected.value.every(row =>
   action === 'create' ? !row.waveNo : action === 'claim' ? row.waveNo && !row.claimant : row.waveNo && mine(row))
 function clearSelection() {
@@ -109,6 +147,9 @@ defineExpose({ load })
       </template></el-table-column>
       <el-table-column prop="name" label="耗材名称" /><el-table-column prop="lines.length" label="明细数" />
       <el-table-column prop="qty" label="合计待拣量" />
+      <el-table-column label="操作" width="110" fixed="right"><template #default="{ row }">
+        <el-button link type="primary" :disabled="!candidates(row.lines).length || busy" @click="startScan(row.lines)">扫码分摊</el-button>
+      </template></el-table-column>
     </el-table>
     <template v-else>
       <el-space wrap>
@@ -133,6 +174,34 @@ defineExpose({ load })
         </template></el-table-column>
       </el-table>
     </template>
+    <el-dialog v-model="scanOpen" title="汇总拣货扫码分摊" append-to-body width="min(800px, 95vw)"
+      :close-on-click-modal="false" :show-close="!busy" :close-on-press-escape="!busy">
+      <template v-if="scanLines.length">
+        <p>{{ scanLines[0].sourceWarehouseName }} · {{ scanLines[0].productName }}（{{ scanLines[0].productCode }}）</p>
+        <p>按审批先后分摊到当前筛选范围内未组波或本人认领的明细，其他明细不参与。</p>
+        <el-form label-width="100px" :disabled="busy" @submit.prevent>
+          <el-form-item v-if="loose" label="耗材编码"><el-input v-model="scanned" placeholder="请扫描耗材编码" /></el-form-item>
+          <el-form-item v-if="loose" label="拣货数量">
+            <el-input-number v-model="scanQty" :min="1" :max="capacity" step-strictly />
+          </el-form-item>
+          <el-form-item v-else :label="scanLines[0].itemType === 'quota_package' ? '定数包码' : '唯一码 / UDI'">
+            <el-input v-model="scanned" type="textarea" :rows="3" placeholder="每行一个实物码，按扫码顺序分配" />
+          </el-form-item>
+        </el-form>
+        <el-table :data="preview" border max-height="260">
+          <el-table-column prop="requisitionNo" label="申领单号" min-width="150" />
+          <el-table-column prop="taskNo" label="补货任务" min-width="120" />
+          <el-table-column prop="deptName" label="科室" min-width="120" />
+          <el-table-column prop="remainingQty" label="待拣量" width="90" />
+          <el-table-column prop="quantity" label="本次分摊" width="95" />
+        </el-table>
+      </template>
+      <template #footer>
+        <el-text :type="scanTotal > capacity ? 'danger' : 'info'">本次 {{ scanTotal || 0 }} 件 / 可拣 {{ capacity }} 件　</el-text>
+        <el-button :disabled="busy" @click="scanOpen = false">取消</el-button>
+        <el-button type="primary" :loading="busy" :disabled="!scanCodes.length || !scanTotal || scanTotal > capacity" @click="submitScan">确认分摊并拣货</el-button>
+      </template>
+    </el-dialog>
   </section>
 </template>
 <style scoped>

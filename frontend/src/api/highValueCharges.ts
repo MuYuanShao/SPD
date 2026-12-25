@@ -1,4 +1,4 @@
-import { getServerPage, postData, type PageResult } from './http'
+import { getData, getServerPage, postData, type PageResult } from './http'
 
 /** Fields projected by the charge-detail read model; amounts are never recomputed in the UI. */
 export interface HighValueChargeDetail {
@@ -54,3 +54,30 @@ export function fetchHighValueCharges(params: ChargeDetailFilters & { page: numb
 export function refundTestCharge(chargeNo: string) {
   return postData<{ status: 'refunded'; idempotent: boolean }>('/operational-closure/high-value/refund-test', { chargeNo })
 }
+
+export function refundTestCharges(chargeNos: string[]) {
+  return postData<{ total: number; restored: number; replayed: number }>(
+    '/operational-closure/high-value/refund-test/batch', { chargeNos }
+  )
+}
+
+export function lowValueRefund(action: 'check' | 'bind' | 'refund', externalChargeNo: string, consumptionNo: string, refund?: {refundNo:string; items:{itemId:number;quantity:number}[]}) {
+  return postData<{status: 'unbound'|'bound'|'refunded'; warehouseName:string; batchNo:string; productName:string; quantity:number; remainingQuantity:number; items?:{itemId:number;batchNo:string;remainingQuantity:number}[]}>(
+    '/operational-closure/high-value/low-value-refunds/' + action, {externalChargeNo, consumptionNo,...refund})
+}
+
+export interface Capture {
+  requestKey:string
+  version:number
+  patientNo:string
+  patientHint?:string
+  uniqueCode:string
+  udiCode:string
+  state?:string
+}
+const capturePath='/operational-closure/high-value/captures'
+export const pendingCaptures=()=>getData<Capture[]>(capturePath)
+export const internalEnabled=()=>getData<boolean>(capturePath+'/internal')
+export const saveCapture=(input:Capture,submit:boolean,internal=false)=>postData<{state:string;chargeNo?:string;amount?:number}>(internal?capturePath+'/internal':capturePath,{
+  requestKey:input.requestKey,version:input.version,patientNo:input.patientNo,uniqueCode:input.uniqueCode,udiCode:input.udiCode,submit
+})

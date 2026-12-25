@@ -38,7 +38,7 @@ const authStore = useAuthStore()
 const { auth, groups } = useLayoutNavigation()
 const {
   error: homeError, refresh: refreshHome, loading: homeLoading,
-  todos, todoTotal, notices, labels, movementSeries, usageSeries, alerts
+  todoGroup, todoGroups, todos, todoTotal, notices, labels, movementSeries, usageSeries, alerts
 } = useHomeWorkbench()
 
 const loading = ref(false)
@@ -95,7 +95,7 @@ const metricCards = computed(() => {
     { key: 'product', label: '在库品种', value: formatInt(m.productCount), unit: '个', sub: '有可用库存的品规' },
     { key: 'orders', label: '今日订单', value: formatInt(m.todayOrders), unit: '单', sub: '采购订单当日新增' },
     { key: 'low', label: '低库存预警', value: formatInt(lowStockValue.value), unit: '项', sub: '按定数安全量', warn: true },
-    { key: 'todo', label: '待处理待办', value: formatInt(todoTotal.value), unit: '项', sub: '采购 · 申领 · 目录' },
+    { key: 'todo', label: '待处理待办', value: formatInt(todoTotal.value), unit: '项', sub: '采购 · 验收 · 申领' },
     { key: 'amount', label: '本月采购额', value: formatMoney(m.monthlyPurchaseAmount), unit: '元', sub: '月初至今' }
   ]
 })
@@ -381,14 +381,18 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
           <header class="wb-card-head">
             <div class="wb-card-title">
               <span class="wb-pill"><ListChecks :size="13" /></span>
-              <h2>待办事项</h2><p>{{ todoTotal }} 项</p>
+              <h2>待办事项</h2>
+              <select v-if="todoGroups.length" v-model="todoGroup" aria-label="待办岗位" style="background:inherit;color:inherit;border:1px solid currentColor;border-radius:4px;max-width:7em">
+                <option value="">全部岗位</option>
+                <option v-for="name in todoGroups" :key="name" :value="name">{{ name }}</option>
+              </select><p>{{ todoTotal }} 项</p>
             </div>
           </header>
           <div class="wb-card-body">
             <ul v-if="todos.length" class="wb-rail-todos">
-              <li v-for="item in todos" :key="item.id">
+              <li v-for="item in todos" :key="item.title + ':' + item.id">
                 <button type="button" @click="showTodo(item)">
-                  <span class="wb-rail-todo-title">{{ item.title }}</span>
+                  <span class="wb-rail-todo-title" :title="item.title + ' ' + item.id">{{ todoGroup ? item.id : item.title }}</span>
                   <span class="wb-rail-todo-status">{{ item.status }}</span>
                 </button>
               </li>

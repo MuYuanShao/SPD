@@ -21,6 +21,7 @@ import {
   Pencil,
   Plus,
   Power,
+  ShoppingCart,
   Search,
   ShieldCheck,
   Trash2,
@@ -355,6 +356,14 @@ const {
   saveBatchProductEdit,
   disableProducts,
   enableProducts,
+  purchaseStopLabel,
+  canStopPurchase,
+  prepareStopPurchase,
+  confirmStopPurchase,
+  stopPurchaseOpen,
+  stopPurchaseLoading,
+  stopPurchaseTarget,
+  stopPurchaseError,
   productStatusAction,
   productStatusError,
   confirmProductStatusChange,
@@ -418,10 +427,11 @@ const HOSPITAL_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'vendor', label: '厂家 / 供应商', width: 190, visible: true, weight: 6, minWidth: 130, maxWidth: 320 },
   { key: 'price', label: '单价', width: 110, visible: true, weight: 3, minWidth: 90, maxWidth: 160 },
   { key: 'status', label: '状态', width: 90, visible: true, weight: 2, minWidth: 70, maxWidth: 130 },
+  { key: 'purchaseStopped', label: '停采状态', width: 138, visible: true, weight: 2, minWidth: 94, maxWidth: 200 },
   { key: 'createTime', label: '创建时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
   { key: 'updateTime', label: '修改时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
   ...catalogAdditionalColumns,
-  { key: 'actions', label: '操作', width: 200, visible: true, fill: true, minWidth: 150, maxWidth: 280 }
+  { key: 'actions', label: '操作', width: 270, visible: true, fill: true, minWidth: 160, maxWidth: 340 }
 ]
 const hospitalCols = useListColumns({
   storageKey: 'spd-hospital-catalog-cols-v1',
@@ -945,6 +955,14 @@ const warehouseColSettingsPop = useColSettingsPopover({
           </label>
           <template v-if="hospitalShowMore">
             <label>
+              <span>停采状态</span>
+              <el-select v-model="hospitalQuery.purchaseStopped" placeholder="全部" clearable popper-class="md-select-popper" aria-label="筛选停采状态">
+                <el-option label="全部" value="" />
+                <el-option label="未停采" value="false" />
+                <el-option label="已停采" value="true" />
+              </el-select>
+            </label>
+            <label>
               <span>规格型号</span>
               <input
                 v-model.trim="hospitalQuery.specModel"
@@ -1165,6 +1183,20 @@ ref="hospitalColSettingsPopRef"
               </template>
             </el-table-column>
             <el-table-column
+              column-key="purchaseStopped"
+              v-if="isHospitalColVisible('purchaseStopped')"
+              label="停采状态"
+              v-bind="hospitalColBinding('purchaseStopped')"
+              align="center"
+            >
+              <template #default="{ row }">
+                <div class="ulc-cell-stack">
+                  <SpdStatusChip :tone="row.purchaseStopped ? 'warning' : 'neutral'" :label="purchaseStopLabel(row.purchaseStopped)" />
+                  <span v-if="row.purchaseStoppedAt" class="ulc-time">{{ formatListDateTime(row.purchaseStoppedAt) }}</span>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column
               column-key="createTime"
               v-if="isHospitalColVisible('createTime')"
               label="创建时间"
@@ -1228,6 +1260,11 @@ ref="hospitalColSettingsPopRef"
                   <RouterLink class="ulc-action is-neutral" :to="{ name: 'hospital-product-detail', params: { productCode: String((row as Record<string, unknown>).code) } }"><Eye :size="14" aria-hidden="true" />查看</RouterLink>
                   <button v-if="authStore.canWrite(code)" type="button" class="ulc-action" @click="editHospitalProduct(String((row as Record<string, unknown>).code))"><Pencil :size="14" aria-hidden="true" />修改</button>
                   <template v-if="authStore.canWrite(code)">
+                    <button v-if="canStopPurchase(row)" type="button"
+                      class="ulc-action is-warning" title="停止新增采购，剩余库存可继续流转和消耗"
+                      :disabled="stopPurchaseLoading" @click="prepareStopPurchase(row)">
+                      <ShoppingCart :size="14" aria-hidden="true" />停采
+                    </button>
                     <button v-if="row.status === '停用'" type="button" class="ulc-action is-success" @click="enableProducts([String(row.code)])"><Power :size="14" aria-hidden="true" />启用</button>
                     <button v-else type="button" class="ulc-action is-warning" @click="disableProducts([String((row as Record<string, unknown>).code)])"><Ban :size="14" aria-hidden="true" />停用</button>
                   </template>
@@ -3392,6 +3429,24 @@ ref="warehouseColSettingsPopRef"
     />
 
     <!-- 医院商品目录：停用确认弹窗 -->
+    <SpdConfirmDialog
+      v-model:open="stopPurchaseOpen"
+      title="停止采购"
+      tone="warning"
+      confirm-text="确认停采"
+      :loading="stopPurchaseLoading"
+      :description="[
+        '确认后立即停止新增采购，无需审批。已下达的在途订单仍可验收，剩余库存可继续流转和消耗。',
+        '库存清零且无未完成的在途订单时，系统将自动停用该商品。'
+      ]"
+      :details="[stopPurchaseTarget.name, '商品编码 ' + stopPurchaseTarget.code, '供应商 ' + (stopPurchaseTarget.supplier || '—')]"
+      @confirm="confirmStopPurchase"
+    >
+      <template #extra>
+        <StatusMessage v-if="stopPurchaseError" :message="stopPurchaseError" tone="error" role="alert" />
+      </template>
+    </SpdConfirmDialog>
+
     <SpdConfirmDialog
       v-model:open="productStatusConfirmOpen"
       :title="productStatusAction === 1 ? '启用医院目录商品' : '停用医院目录商品'"

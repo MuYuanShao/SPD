@@ -159,7 +159,7 @@ public class ReceivingOrderService {
             where.append(" AND ro.create_time < DATE_ADD(?, INTERVAL 1 DAY)");
             args.add(java.sql.Date.valueOf(params.get("endDate")));
         }
-        appendLike(where, args, "ro.receiving_no", params.get("receivingNo"));
+        appendLike(where, args, "CONCAT_WS(' ',ro.receiving_no,ro.delivery_note_no,ro.original_note_no)", params.get("receivingNo"));
         appendLike(where, args, "po.order_no", params.get("purchaseOrderNo"));
         appendLike(where, args, "s.supplier_name", params.get("supplierName"));
         String summaryWhere = where.toString();
@@ -198,6 +198,9 @@ public class ReceivingOrderService {
                        s.supplier_id AS supplierId, w.warehouse_code AS warehouseCode,
                        w.warehouse_name AS warehouseName, ro.receiving_status AS receivingStatus,
                        ro.source_system AS sourceSystem,ro.external_supply_no AS externalSupplyNo,
+                       ro.delivery_note_no AS deliveryNoteNo, ro.original_note_no AS originalNoteNo,
+                       CAST(ro.original_note_amount AS CHAR) AS originalNoteAmount,
+                       CAST(ro.shipment_amount AS CHAR) AS shipmentAmount,
                        CASE WHEN ro.purchase_order_id IS NULL THEN 'temporary' ELSE 'purchase_order' END AS sourceType,
                        ro.receiving_type AS receivingType, ro.is_agent AS isAgent, ro.initial_stock AS initialStock,
                        DATE_FORMAT(ro.receive_time, '%Y-%m-%d %H:%i') AS receiveTime,
@@ -242,8 +245,14 @@ public class ReceivingOrderService {
                        s.supplier_id AS supplierId, w.warehouse_code AS warehouseCode,
                        w.warehouse_name AS warehouseName, ro.receiving_status AS receivingStatus,
                        ro.source_system AS sourceSystem,ro.external_supply_no AS externalSupplyNo,
+                       ro.delivery_note_no AS deliveryNoteNo, ro.original_note_no AS originalNoteNo,
+                       CAST(ro.original_note_amount AS CHAR) AS originalNoteAmount,
+                       CAST(ro.shipment_amount AS CHAR) AS shipmentAmount,
                        CASE WHEN ro.purchase_order_id IS NULL THEN 'temporary' ELSE 'purchase_order' END AS sourceType,
                        ro.receiving_type AS receivingType, ro.is_agent AS isAgent, ro.initial_stock AS initialStock,
+                       CASE WHEN ro.receiving_status='approved' THEN
+                           (SELECT SUM(i.amount) FROM receiving_order_item i WHERE i.receiving_order_id=ro.receiving_order_id)
+                           WHEN ro.receiving_status='rejected' THEN 0 END AS postedAmount,
                        ro.remark, DATE_FORMAT(ro.receive_time, '%Y-%m-%d %H:%i') AS receiveTime,
                        DATE_FORMAT(ro.update_time, '%Y-%m-%d %H:%i:%s') AS updateTime,
                        DATE_FORMAT(ro.create_time, '%Y-%m-%d %H:%i') AS createTime
@@ -347,8 +356,9 @@ public class ReceivingOrderService {
             PreparedStatement ps = connection.prepareStatement("""
                     INSERT INTO receiving_order (
                       receiving_no, purchase_order_id, supplier_id, warehouse_id,
-                      receiving_status, receiving_type, is_agent, receiver_id, remark, initial_stock
-                    ) VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)
+                      receiving_status, receiving_type, is_agent, receiver_id, remark, initial_stock,
+                      delivery_note_no, original_note_no, original_note_amount, shipment_amount
+                    ) VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, receivingNo);
             if (purchaseOrderId == null) {
@@ -363,6 +373,10 @@ public class ReceivingOrderService {
             ps.setLong(7, operator.userId());
             ps.setString(8, nullIfBlank(request.remark()));
             ps.setBoolean(9, Boolean.TRUE.equals(request.initialStock()));
+            ps.setString(10, nullIfBlank(request.deliveryNoteNo()));
+            ps.setString(11, nullIfBlank(request.originalNoteNo()));
+            ps.setBigDecimal(12, request.originalNoteAmount());
+            ps.setBigDecimal(13, request.shipmentAmount());
             return ps;
         }, keyHolder);
         Long receivingOrderId = Objects.requireNonNull(keyHolder.getKey()).longValue();
@@ -418,12 +432,15 @@ public class ReceivingOrderService {
         jdbcTemplate.update("""
                 UPDATE receiving_order
                    SET purchase_order_id = ?, supplier_id = ?, warehouse_id = ?,
-                       receiving_type = ?, is_agent = ?, remark = ?, initial_stock = COALESCE(?, initial_stock)
+                       receiving_type = ?, is_agent = ?, remark = ?, initial_stock = COALESCE(?, initial_stock),
+                       delivery_note_no = COALESCE(?, delivery_note_no), original_note_no = COALESCE(?, original_note_no),
+                       original_note_amount = COALESCE(?, original_note_amount), shipment_amount = COALESCE(?, shipment_amount)
                  WHERE receiving_order_id = ?
                 """, purchaseOrderId, supplierId, warehouseId,
                 receivingType.code(),
                 receivingType.isAgent() ? 1 : 0,
-                nullIfBlank(request.remark()), request.initialStock(), receivingOrderId);
+                nullIfBlank(request.remark()), request.initialStock(), nullIfBlank(request.deliveryNoteNo()),
+                nullIfBlank(request.originalNoteNo()), request.originalNoteAmount(), request.shipmentAmount(), receivingOrderId);
         jdbcTemplate.update("DELETE FROM receiving_order_item WHERE receiving_order_id = ?", receivingOrderId);
         insertReceivingItems(receivingOrderId, request.items());
         writeAudit("update", receivingOrderId, receivingNo, "修改待验收收货单");
@@ -1217,7 +1234,20 @@ public class ReceivingOrderService {
                 "商品ID " + productId + " 订单预览价 " + previewPrice + "，验收入库价 " + latestPrice);
     }
 
+    private static boolean validDocumentAmount(BigDecimal amount) {
+        return amount != null && amount.signum() >= 0 && amount.stripTrailingZeros().scale() <= 2
+                && amount.compareTo(BigDecimal.TEN.pow(16)) < 0;
+    }
+
     private static void validateRequest(ReceivingOrderRequest request) {
+        if (!isBlank(request.deliveryNoteNo()) || !isBlank(request.originalNoteNo())
+                || request.originalNoteAmount() != null || request.shipmentAmount() != null) {
+            if (isBlank(request.deliveryNoteNo()) || isBlank(request.originalNoteNo())
+                    || request.deliveryNoteNo().length() > 80 || request.originalNoteNo().length() > 80
+                    || !validDocumentAmount(request.originalNoteAmount()) || !validDocumentAmount(request.shipmentAmount())) {
+                throw new IllegalArgumentException("请填写统一配送单号、原始随货单号及两项非负金额，金额最多两位小数");
+            }
+        }
         if (request.items() == null || request.items().isEmpty()) {
             throw new IllegalArgumentException("收货单至少需要一条明细");
         }

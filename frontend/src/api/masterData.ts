@@ -369,6 +369,12 @@ export async function fetchHospitalProductDetail(productCode: string) {
   )
 }
 
+export function stopHospitalProductPurchase(productCode: string) {
+  return putData<{ productCode: string; purchaseStopped: boolean; disabled: boolean }>(
+    `/master-data/hospital-products/${encodeURIComponent(productCode)}/stop-purchase`
+  )
+}
+
 export async function fetchHospitalProductPartnerOptions() {
   return getData<ProductPartnerOptions>('/master-data/hospital-products/partner-options')
 }

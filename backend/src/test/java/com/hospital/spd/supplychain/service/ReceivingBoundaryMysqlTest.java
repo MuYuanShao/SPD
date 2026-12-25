@@ -72,6 +72,28 @@ class ReceivingBoundaryMysqlTest {
         receiving.action(no,new ReceivingActionRequest("approve","验收"));
     }
     long count(String query){return db.queryForObject(query,Long.class,product);}
+    @Test void bothDeliveryDocumentsSurvivePartialRejectionAndReplay() {
+        var items=List.of(line("A",1,1),line("B",2,0));
+        var request=new ReceivingOrderRequest("temporary",null,supplier,null,code,null,"normal",false,
+                "紧急配送#"+code,items,false,"DN"+code,"OR"+code,new BigDecimal("60.00"),new BigDecimal("48.00"));
+        String no=receiving.create(request).get("receivingNo").toString();
+        assertThat(((Map<?,?>)receiving.detail(no).get("order")).get("postedAmount")).isNull();
+        approve(no);
+        assertThatThrownBy(()->approve(no)).isInstanceOf(IllegalArgumentException.class);
+        for(String ref:List.of("DN"+code,"OR"+code)) {
+            var page=receiving.list(Map.of("receivingNo",ref));
+            var rows=(List<?>)page.get("rows");
+            assertThat(rows).hasSize(1);
+            assertThat(((Map<?,?>)rows.get(0)).get("receivingNo")).isEqualTo(no);
+        }
+        var order=(Map<?,?>)receiving.detail(no,Map.of("size","1")).get("order");
+        assertThat(order.get("deliveryNoteNo")).isEqualTo("DN"+code);
+        assertThat(order.get("originalNoteNo")).isEqualTo("OR"+code);
+        assertThat(order.get("originalNoteAmount")).isEqualTo("60.00");
+        assertThat(order.get("shipmentAmount")).isEqualTo("48.00");
+        assertThat((BigDecimal)order.get("postedAmount")).isEqualByComparingTo("36");
+    }
+
     @Test void multipleLotsPartialRejectionAndReplay(){
         String no=draft(line("A",1,1),line("B",2,0));
         approve(no);

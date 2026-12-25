@@ -58,17 +58,17 @@ const stocktakingScopeOptions = [
   { key: 'quotaPackage', label: '定数包' }
 ] as const
 import { postData as postInstanceData } from '../../api/http'
-const loss = reactive({ code: '', reason: '', quotaPackage: false, busy: false })
+const loss = reactive({ responsibility: '', code: '', reason: '', quotaPackage: false, busy: false })
 async function confirmLoss() {
   const warehouseId = stocktakingSheetForm.warehouseId
-  if (!warehouseId || !loss.code.trim() || !loss.reason.trim()) return notify.warning('请选择唯一库房并填入实例编码和盘亏原因')
-  if (loss.busy || !window.confirm('确认盘亏 ' + loss.code + '？缺少结算数据时将同时生成结算单。')) return
+  if (!warehouseId || !loss.responsibility || !loss.code.trim() || !loss.reason.trim()) return notify.warning('请确认库房、责任方、实例编码及盘亏原因')
+  if (loss.busy || !window.confirm('确认盘亏 ' + loss.code + (loss.responsibility === 'supplier' ? '？供应商责任不补结算。' : '？未结算部分将补结算。'))) return
   loss.busy = true
   try {
     const result = await postInstanceData<{ lossNo: string; settlements: string[] }>('/inventory/stocktaking/instances/loss',
-      { warehouseId, code: loss.code.trim(), reason: loss.reason.trim(), quotaPackage: loss.quotaPackage })
+      { warehouseId, code: loss.code.trim(), reason: loss.reason.trim(), quotaPackage: loss.quotaPackage, responsibility: loss.responsibility })
     notify.success('盘亏单 ' + result.lossNo + '，新增结算单 ' + result.settlements.length + ' 张')
-    loss.code = loss.reason = ''
+    loss.code = loss.reason = loss.responsibility = ''
     await loadStocktakingPreview()
   } catch (err) {
     notify.error(err instanceof Error ? err.message : '盘亏失败')
@@ -325,6 +325,7 @@ async function prepareRecount(instance?: MissingInstance) {
   if (!stocktakingSheetOpen.value) return
   stocktakingSheetForm.warehouseId = warehouse
   changeStocktakingWarehouse()
+  loss.responsibility = ''
   loss.code = instance?.code || ''
   loss.quotaPackage = Boolean(quota)
   loss.reason = ''
@@ -2475,6 +2476,7 @@ ref="invPriceAdjustColSettingsPopRef"
           <form class="supplier-form-grid compact" @submit.prevent="confirmLoss">
             <label>实例类型<select v-model="loss.quotaPackage"><option :value="false">高值</option><option :value="true">定数包</option></select></label>
             <label>唯一码或包标签<input v-model="loss.code" required /></label>
+            <label>责任方<select v-model="loss.responsibility" required><option disabled value="">请选择</option><option value="hospital">医院</option><option value="department">科室</option><option value="supplier">供应商</option></select></label>
             <label>盘亏原因<input v-model="loss.reason" required maxlength="500" /></label>
             <button class="md-btn" type="submit" :disabled="loss.busy">确认实例盘亏</button>
           </form>

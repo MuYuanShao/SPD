@@ -317,6 +317,12 @@ export async function reverseConsumption(consumptionNo: string) {
   )
 }
 
+export function returnTertiaryLoose(consumptionNo: string, payload: { itemId: number; quantity: number; requestKey: string }) {
+  return putData<Record<string, unknown>>(
+    `/operational-closure/consumptions/${encodeURIComponent(consumptionNo)}/reverse-tertiary-loose`, payload
+  )
+}
+
 export async function confirmSettlement(settlementNo: string) {
   return putData<Record<string, unknown>>(
     `/operational-closure/settlements/${settlementNo}/confirm`

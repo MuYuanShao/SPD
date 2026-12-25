@@ -710,6 +710,9 @@ public class ProductApprovalService {
             if (routeStep != null) catalogApprovalRouteService.terminate(
                     applicationId, approvalRound, currentStepOrder, "returned");
         } else if ("approve".equals(action)) {
+            if ("停用申请".equals(detail.applicationType()) || detail.enableOnly()) {
+                ProductService.requireManualStatusChangeAllowed(jdbcTemplate, detail.productCode());
+            }
             if (List.of("新品准入", "信息变更").contains(detail.applicationType()))
                 InsuranceDictionaryService.validate(jdbcTemplate, detail.additionalFields());
             ConfiguredApprovalStep currentStep = routeStep == null
@@ -805,6 +808,7 @@ public class ProductApprovalService {
             throw new IllegalArgumentException("只有原申请人或全局管理员可以重新提交");
         }
         if (detail.enableOnly()) {
+            ProductService.requireManualStatusChangeAllowed(jdbcTemplate, detail.productCode());
             new com.hospital.spd.licenses.LicenseEligibilityService(jdbcTemplate)
                     .requireReactivation(detail.productCode());
             return resubmitEnableOnly(applicationNo, request.changeReason(), operator);
@@ -1363,6 +1367,9 @@ public class ProductApprovalService {
 
     private void validateExistingApplicationSource(String productCode, String applicationType, BigDecimal requestedPrice,
                                                    String excludedApplicationNo) {
+        if ("停用申请".equals(applicationType)) {
+            ProductService.requireManualStatusChangeAllowed(jdbcTemplate, productCode);
+        }
         List<Map<String, Object>> products = jdbcTemplate.queryForList("""
                 SELECT product_id, purchase_price, status FROM product
                  WHERE product_code = ? AND deleted = 0 ORDER BY product_id DESC LIMIT 1 FOR UPDATE
@@ -1498,7 +1505,7 @@ public class ProductApprovalService {
                   is_high_value = VALUES(is_high_value), is_cold_chain = VALUES(is_cold_chain),
                   is_quota_managed = VALUES(is_quota_managed),
                   is_key_monitored = VALUES(is_key_monitored),
-                  storage_condition = VALUES(storage_condition), status = VALUES(status), deleted = 0,
+                  storage_condition = VALUES(storage_condition), status = IF(product.purchase_stopped_at IS NULL,VALUES(status),product.status), deleted = 0,
                   additional_fields = IF(VALUES(additional_fields) IS NULL, product.additional_fields,
                     JSON_MERGE_PATCH(COALESCE(product.additional_fields, JSON_OBJECT()), VALUES(additional_fields)))
                 """, ensureCategory("未分类", null, null), applicationNo);
@@ -1509,7 +1516,7 @@ public class ProductApprovalService {
                 UPDATE product p
                 JOIN pending_product_application a ON a.product_code = p.product_code
                    SET p.status = 1
-                 WHERE a.application_no = ? AND p.deleted = 0 AND p.status = 0
+                 WHERE a.application_no = ? AND p.deleted = 0 AND p.status = 0 AND p.purchase_stopped_at IS NULL
                 """, applicationNo);
         if (updated != 1) throw new IllegalArgumentException("商品已启用或不存在，请刷新后重试");
     }
@@ -1543,12 +1550,13 @@ public class ProductApprovalService {
     private void disableHospitalCatalogProduct(String applicationNo) {
         new com.hospital.spd.integration.McpLicenseLifecycleService(jdbcTemplate).prepareApproval(applicationNo);
         retireMcpLicenseAttachments(applicationNo);
-        jdbcTemplate.update("""
+        int changed = jdbcTemplate.update("""
                 UPDATE product p
                 JOIN pending_product_application a ON a.product_code = p.product_code
                    SET p.status = 0, p.deleted = 0
-                 WHERE a.application_no = ? AND p.deleted = 0
+                 WHERE a.application_no = ? AND p.deleted = 0 AND p.purchase_stopped_at IS NULL
                 """, applicationNo);
+        if (changed != 1) throw new IllegalArgumentException("商品已停采或不存在，无法手动停用");
         new com.hospital.spd.integration.McpLicenseLifecycleService(jdbcTemplate).publishApproval(applicationNo,operatorContextProvider);
     }
 

@@ -68,8 +68,12 @@ export function useHomeWorkbench() {
     { key: 'license', title: '证照到期预警', tone: 'purple' }, { key: 'stagnant', title: '滞销库存提醒', tone: 'orange' }
   ] as const
   const alerts = computed(() => data.value ? alertDefinitions.map(item => ({ title: item.title, tone: item.tone, value: data.value!.alerts[item.key] })) : [])
-  const todos = computed(() => data.value?.todos.rows || [])
-  const todoTotal = computed(() => data.value?.todos.total ?? 0)
+  const todoGroup = ref('')
+  const todoGroups = computed(() => Object.keys(data.value?.todos.groups ?? {}))
+  watch(todoGroups, names => { if (!names.includes(todoGroup.value)) todoGroup.value = '' })
+  const activeTodos = computed(() => data.value?.todos.groups?.[todoGroup.value] ?? data.value?.todos)
+  const todos = computed(() => activeTodos.value?.rows || [])
+  const todoTotal = computed(() => activeTodos.value?.total ?? 0)
   const notices = computed(() => data.value?.notices || [])
   const status = computed(() => error.value ? '加载失败 · 点击重试'
     : loading.value ? '正在加载真实数据…' : '实时数据 · ' + (data.value?.date || '—'))
@@ -81,7 +85,7 @@ export function useHomeWorkbench() {
     return data.value.metrics[key].toLocaleString('zh-CN', { minimumFractionDigits: key === 'salesAmount' ? 2 : 0, maximumFractionDigits: key === 'salesAmount' ? 2 : 4 })
   }
   return { loading, error, refresh,
-    labels, movementSeries, usageSeries, alerts, todos, todoTotal, notices, status, statusDetail, metric }
+    labels, movementSeries, usageSeries, alerts, todoGroup, todoGroups, todos, todoTotal, notices, status, statusDetail, metric }
 }
 
 

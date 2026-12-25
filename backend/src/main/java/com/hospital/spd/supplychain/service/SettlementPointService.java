@@ -109,7 +109,7 @@ public class SettlementPointService {
                        dci.quantity-COALESCE(peer.paid,0) AS quantity, dci.unit_price AS unitPrice,
                        dci.amount-COALESCE(peer.paid,0)*dci.unit_price AS amount, dci.requisition_type AS requisitionType
                   FROM department_consumption dc
-                  JOIN department_consumption_item dci ON dci.consumption_id = dc.consumption_id
+                  JOIN department_consumption_item_net dci ON dci.consumption_id = dc.consumption_id
                   JOIN inventory_batch ib ON ib.batch_id = dci.batch_id
                   LEFT JOIN peer_consumption_share peer ON peer.item_id=dci.item_id
                  WHERE dc.consumption_id = ? AND dc.status = 'confirmed'
@@ -252,7 +252,7 @@ public class SettlementPointService {
                                     WHERE sbi.source_biz_type = 'department_consumption_item'
                                       AND sbi.source_biz_id = dci.item_id) AS alreadySettled
                       FROM department_consumption dc
-                      JOIN department_consumption_item dci ON dci.consumption_id = dc.consumption_id
+                      JOIN department_consumption_item_net dci ON dci.consumption_id = dc.consumption_id
                       JOIN inventory_batch ib ON ib.batch_id = dci.batch_id
                   LEFT JOIN peer_consumption_share peer ON peer.item_id=dci.item_id
                      WHERE dc.status = 'confirmed'
@@ -351,7 +351,7 @@ public class SettlementPointService {
                        (h.label_id IS NULL) highValueBatch
                   FROM inventory_instance_loss_line l JOIN inventory_instance_loss h USING(loss_id)
                   JOIN inventory_batch b ON b.batch_id=l.batch_id
-                 WHERE l.loss_id=? AND l.existing_settlement_item_id IS NULL FOR UPDATE
+                 WHERE l.loss_id=? AND (h.responsibility IS NULL OR h.responsibility<>'supplier') AND l.existing_settlement_item_id IS NULL FOR UPDATE
                 """, lossId);
         if (rows.isEmpty()) return List.of();
         if (rows.stream().anyMatch(row -> !(row.get("supplierId") instanceof Number)))

@@ -38,7 +38,7 @@ public class DashboardWorkbenchService {
                 SELECT DATE_FORMAT(dc.consume_time, '%Y-%m-%d') AS date,
                        SUM(i.amount) AS salesAmount, SUM(i.quantity) AS salesQuantity
                   FROM department_consumption dc
-                  JOIN department_consumption_item i ON i.consumption_id = dc.consumption_id
+                  JOIN department_consumption_item_net i ON i.consumption_id = dc.consumption_id
                  WHERE dc.status = 'confirmed'
                    AND COALESCE(dc.related_biz_type, '') <> 'high_value_charge'
                 """, "dc.consume_time", "dc.dept_id", "dc.consume_by", start, end));
@@ -160,37 +160,42 @@ public class DashboardWorkbenchService {
         return result;
     }
 
-    private Map<String, Object> todos() {
+    Map<String, Object> todos() {
         List<Map<String, Object>> rows = new ArrayList<>();
+        var groups = new LinkedHashMap<String,Object>();
         long total = 0;
-        if (allowed("/purchase-orders")) total += todo(rows, """
+        if (allowed("/purchase-orders")) total += todo(rows, groups, "采购岗", """
                 SELECT po.order_no AS id, '采购订单待审核' AS title, '待审核' AS status, 0 AS progress, po.create_time AS eventTime
                 """, " FROM purchase_order po LEFT JOIN sys_user u ON u.user_id = po.create_by WHERE po.order_status = 'pending_approval'",
                 "u.dept_id", "po.create_by");
-        if (allowed("/receiving-orders")) total += todo(rows, """
+        if (allowed("/receiving-orders")) total += todo(rows, groups, "验收岗", """
                 SELECT ro.receiving_no AS id, '到货验收' AS title, '待验收' AS status, 0 AS progress, ro.create_time AS eventTime
                 """, " FROM receiving_order ro JOIN warehouse w ON w.warehouse_id = ro.warehouse_id WHERE ro.receiving_status = 'draft'",
                 "w.dept_id", "ro.receiver_id");
-        if (allowed("/operational-closure/requisitions")) total += todo(rows, """
+        if (allowed("/operational-closure/requisitions")) total += todo(rows, groups, "申领岗", """
                 SELECT dr.requisition_no AS id, '科室申领' AS title,
                        CASE WHEN dr.status = 'pending_approval' THEN '待审核' ELSE '待配送' END AS status,
                        0 AS progress, dr.apply_time AS eventTime
                 """, " FROM department_requisition dr WHERE dr.status IN ('pending_approval', 'approved', 'partial_picked')",
                 "dr.dept_id", "dr.applicant_id");
         rows.sort(Comparator.comparing((Map<String, Object> r) -> String.valueOf(r.get("eventTime"))).reversed());
-        return PageResponse.of(rows.stream().limit(8).toList(), total, new PageRequest(1, 8, 0));
+        var page = new LinkedHashMap<String,Object>(PageResponse.of(rows.stream().limit(8).toList(), total, new PageRequest(1, 8, 0)));
+        page.put("groups",groups);
+        return page;
     }
 
     private boolean allowed(String path) {
         OperatorContext op = operators.current();
         return permissions.isAllowed(op.userId(), op.roles(), "GET", path);
     }
-    private long todo(List<Map<String, Object>> rows, String select, String from, String dept, String owner) {
+    private long todo(List<Map<String, Object>> rows, Map<String,Object> groups, String group, String select, String from, String dept, String owner) {
         List<Object> args = new ArrayList<>();
         StringBuilder query = new StringBuilder(from);
         scopes.appendScope(query, args, dept, owner);
         long total = count("SELECT COUNT(*)" + query, args);
-        rows.addAll(jdbc.queryForList(select + query + " ORDER BY eventTime DESC, id DESC LIMIT 8", args.toArray()));
+        var items = jdbc.queryForList(select + query + " ORDER BY eventTime DESC, id DESC LIMIT 8", args.toArray());
+        groups.put(group,Map.of("total",total,"rows",items));
+        rows.addAll(items);
         return total;
     }
     private long scopedCount(String sql, String dept, String owner, Object... initialArgs) {

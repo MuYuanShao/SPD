@@ -118,7 +118,7 @@ public class DashboardService {
                 SELECT DATE_FORMAT(dc.consume_time, '%Y-%m-%d') AS bizDate,
                        COALESCE(SUM(dci.amount), 0) AS amount
                   FROM department_consumption dc
-                  JOIN department_consumption_item dci ON dci.consumption_id = dc.consumption_id
+                  JOIN department_consumption_item_net dci ON dci.consumption_id = dc.consumption_id
                 """ + consumptionScope.where() + " GROUP BY DATE_FORMAT(dc.consume_time, '%Y-%m-%d')",
                 consumptionScope.args())) {
             updateTrend(days, row, "consumptionAmount");
@@ -133,7 +133,7 @@ public class DashboardService {
         return queryForList("""
                 SELECT sd.dept_name AS deptName, COALESCE(SUM(dci.amount), 0) AS amount
                   FROM department_consumption dc
-                  JOIN department_consumption_item dci ON dci.consumption_id = dc.consumption_id
+                  JOIN department_consumption_item_net dci ON dci.consumption_id = dc.consumption_id
                   JOIN sys_dept sd ON sd.dept_id = dc.dept_id
                 """ + scope.where()
                 + " GROUP BY sd.dept_id, sd.dept_name ORDER BY amount DESC LIMIT 5", scope.args());

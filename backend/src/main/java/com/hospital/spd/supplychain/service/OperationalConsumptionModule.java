@@ -189,8 +189,147 @@ public class OperationalConsumptionModule {
                 "amount", row.get("amount"), "idempotent", true);
     }
 
+    /** A physical return of unpacked units never revives a label or reverses supplier settlement. */
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public Map<String,Object> returnLoose(String no,long item,BigDecimal qty,String key) {
+        com.hospital.spd.common.QuantityRules.positive(qty,"退回数量");
+        if (key==null || !key.matches("[a-f0-9]{32}")) throw new IllegalArgumentException("退回请求标识无效");
+        var actor=operatorContextProvider.current();
+        if (actor.userId()==null) throw new org.springframework.security.access.AccessDeniedException("请先登录");
+        var products=jdbcTemplate.queryForList("SELECT product_id FROM department_consumption_item WHERE item_id=?",Long.class,item);
+        if (products.size()!=1) throw new IllegalArgumentException("未找到拆包记录");
+        new QuotaPackagePricingService(jdbcTemplate).lockProducts(products);
+        var originals=jdbcTemplate.queryForList("""
+                SELECT c.consumption_id,c.consume_by,c.dept_id,c.warehouse_id,i.tertiary_warehouse_id,i.product_id,i.batch_id,
+                       i.trace_code_id,i.quantity,s.item_id AS original_id,s.quantity AS settled_qty
+                  FROM department_consumption c JOIN department_consumption_item i USING(consumption_id)
+                  JOIN quota_package_label q ON q.label_id=c.related_biz_id AND q.trace_code_id=i.trace_code_id
+                  JOIN warehouse w ON w.warehouse_id=c.warehouse_id AND w.status=1 AND w.deleted=0
+                  JOIN warehouse t ON t.warehouse_id=i.tertiary_warehouse_id AND t.status=1 AND t.deleted=0 AND t.dept_id=c.dept_id
+                  JOIN inventory_event e ON e.event_id=i.tertiary_in_event_id AND e.event_type='tertiary_in'
+                        AND e.source_biz_type='department_consumption' AND e.source_biz_id=c.consumption_id
+                        AND e.batch_id=i.batch_id AND e.product_id=i.product_id AND e.warehouse_id=t.warehouse_id AND e.qty_change=i.quantity
+                  JOIN settlement_bill_item s ON s.source_biz_type='department_consumption_item' AND s.source_biz_id=i.item_id
+                        AND s.product_id=i.product_id AND s.batch_id=i.batch_id
+                 WHERE c.consumption_no=? AND i.item_id=? AND c.related_biz_type='quota_package_label'
+                   AND c.status='confirmed' AND q.status='consumed'
+                   AND (w.warehouse_type LIKE '%二级%' OR w.warehouse_type IN ('secondary','科室库'))
+                   AND (t.warehouse_type LIKE '%三级%' OR t.warehouse_type='tertiary')
+                   AND (t.parent_id IS NULL OR t.parent_id=0 OR t.parent_id=w.warehouse_id)
+                   AND (w.dept_id=c.dept_id OR EXISTS (
+                       SELECT 1 FROM department_warehouse_catalog binding
+                        WHERE binding.warehouse_id=w.warehouse_id AND binding.dept_id=c.dept_id
+                          AND binding.product_id=i.product_id AND binding.source_type='manual'
+                          AND binding.status=1 AND binding.deleted=0))
+                 FOR UPDATE
+                """,no,item);
+        if (originals.size()!=1) throw new IllegalArgumentException("原拆包、入库或结算记录不匹配");
+        var row=originals.get(0);
+        new DepartmentRequisitionAccessService(jdbcTemplate,operatorContextProvider).requireDepartment(number(row,"dept_id"));
+        if (Objects.equals(actor.dataScope(),OperatorContext.DATA_SCOPE_SELF)
+                && (!(row.get("consume_by") instanceof Number owner) || owner.longValue()!=actor.userId()))
+            throw new org.springframework.security.access.AccessDeniedException("仅可退回本人登记的记录");
+        long from=number(row,"tertiary_warehouse_id"),to=number(row,"warehouse_id");
+        InstitutionTransferService.requireInternal(jdbcTemplate,from,to);
+        var prior=jdbcTemplate.queryForList("SELECT * FROM tertiary_loose_return WHERE request_key=? FOR UPDATE",key);
+        if (!prior.isEmpty()) {
+            var saved=prior.get(0);
+            if (number(saved,"operator_id")!=actor.userId() || number(saved,"consumption_item_id")!=item
+                    || qty.compareTo((BigDecimal)saved.get("quantity"))!=0)
+                throw new IllegalArgumentException("同一退回请求不能更改原单或数量");
+            return Map.of("flushNo",saved.get("flush_no"),"idempotent",true);
+        }
+        BigDecimal returned=jdbcTemplate.queryForList("""
+                SELECT quantity FROM tertiary_loose_return WHERE consumption_item_id=? FOR UPDATE
+                """,BigDecimal.class,item).stream().reduce(BigDecimal.ZERO,BigDecimal::add);
+        BigDecimal max=((BigDecimal)row.get("quantity")).min((BigDecimal)row.get("settled_qty"));
+        if (returned.add(qty).compareTo(max)>0) throw new IllegalArgumentException("超过原拆包明细可退数量");
+        long batch=number(row,"batch_id"),product=number(row,"product_id"),source=number(row,"consumption_id");
+        var balances=jdbcTemplate.queryForList("""
+                SELECT available_qty FROM inventory_balance WHERE warehouse_id=? AND batch_id=? AND location_id IS NULL FOR UPDATE
+                """,BigDecimal.class,from,batch);
+        BigDecimal paid=jdbcTemplate.queryForObject("""
+                SELECT COALESCE(SUM(qty),0) FROM loose_settled_delta WHERE warehouse_id=? AND batch_id=? AND location_id IS NULL
+                """,BigDecimal.class,from,batch);
+        if (balances.size()!=1 || balances.get(0).min(paid).compareTo(qty)<0)
+            throw new IllegalArgumentException("三级库已结算散货库存不足");
+        String flush=support.nextNo(CONSUMPTION_RED_FLUSH);
+        jdbcTemplate.update("""
+                INSERT INTO consumption_red_flush(flush_no,source_consumption_no,flush_type,status,remark)
+                VALUES (?,?,'tertiary_loose_return','approved',?)
+                """,flush,no,"三级退二级，原拆包明细 "+item+"，退回散货 "+qty.toPlainString()+"，保留原结算");
+        Long flushId=jdbcTemplate.queryForObject("SELECT LAST_INSERT_ID()",Long.class);
+        var out=support.consumeSpecificBatchEvent(from,product,batch,qty,"warehouse_transfer_out","tertiary_loose_return",flushId,"三级库退回拆包散货");
+        Long in=support.receiveAvailable(to,product,batch,qty,"warehouse_transfer_in","tertiary_loose_return",flushId,"二级库接收拆包散货");
+        var links=List.of(new InventoryEventCommand.TraceLink(number(row,"trace_code_id"),"quota_package",qty));
+        support.linkInventoryEventTraceCodes(out.eventId(),links);
+        support.linkInventoryEventTraceCodes(in,links);
+        jdbcTemplate.update("INSERT INTO loose_settled_issue(event_id,settled_qty,transfer_in_event_id) VALUES (?,?,?)",out.eventId(),qty,in);
+        jdbcTemplate.update("""
+                INSERT INTO tertiary_loose_return(request_key,operator_id,consumption_item_id,original_item_id,
+                    warehouse_id,batch_id,quantity,in_event_id,flush_no) VALUES (?,?,?,?,?,?,?,?,?)
+                """,key,actor.userId(),item,number(row,"original_id"),to,batch,qty,in,flush);
+        support.writeAudit("operational_closure","tertiary_loose_return",source,no,"拆包散货退回二级库 "+flush);
+        return Map.of("flushNo",flush,"idempotent",false);
+    }
+
+    private static long number(Map<String,Object> row,String column) {
+        return ((Number)row.get(column)).longValue();
+    }
+
     @Transactional
     public Map<String, Object> reverseConsumption(String consumptionNo) {
+        return reverseOriginal(consumptionNo);
+    }
+
+    @org.springframework.beans.factory.annotation.Value("${SPD_REFUND_TEST_ENABLED:false}")
+    private boolean allowRefundTest;
+
+    @Transactional
+    public Map<String,Object> lowValueRefund(com.hospital.spd.supplychain.LowValueRefundRequest request,String action) {
+        String external=request.externalChargeNo(), no=request.consumptionNo();
+        if (!allowRefundTest) throw new org.springframework.security.access.AccessDeniedException("退费测试未启用");
+        if (external==null || external.isBlank() || no==null || no.isBlank()
+                || !List.of("check","bind","refund").contains(action)) throw new IllegalArgumentException("请核对收费明细号和消耗单号");
+        var actor=operatorContextProvider.current();
+        if (actor.userId()==null) throw new org.springframework.security.access.AccessDeniedException("请先登录");
+        var products=jdbcTemplate.queryForList("""
+                SELECT i.product_id FROM department_consumption_item i JOIN department_consumption c USING(consumption_id)
+                WHERE c.consumption_no=?
+                """,Long.class,no);
+        if(products.isEmpty()) throw new IllegalArgumentException("未找到原消耗明细");
+        new QuotaPackagePricingService(jdbcTemplate).lockProducts(products);
+        var rows=jdbcTemplate.queryForList("""
+                SELECT h.charge_detail_id,h.status his_status,c.status,c.consume_by,c.dept_id,i.item_id,
+                       w.warehouse_name warehouseName,b.system_batch_no batchNo,i.quantity,p.product_name productName,
+                       h.quantity charge_qty,i.product_id,i.batch_id,c.warehouse_id,i.inventory_issue_event_id
+                  FROM department_consumption c JOIN department_consumption_item i USING(consumption_id)
+                  JOIN product p ON p.product_id=i.product_id AND p.is_high_value=0 AND p.is_chargeable=1
+                  JOIN inventory_batch b ON b.batch_id=i.batch_id AND b.product_id=i.product_id
+                  JOIN warehouse w ON w.warehouse_id=c.warehouse_id AND w.dept_id=c.dept_id AND w.deleted=0 AND w.status=1
+                  JOIN sys_dept sd ON sd.dept_id=c.dept_id AND sd.deleted=0
+                  JOIN his_charge_detail h ON h.dept_name=sd.dept_name AND h.product_code=p.product_code
+                       AND h.source_system='HIS' AND h.external_charge_no=?
+                  JOIN inventory_event e ON e.event_id=i.inventory_issue_event_id AND e.source_biz_type='department_consumption'
+                       AND e.source_biz_id=c.consumption_id AND e.event_type='department_consumption_out'
+                       AND e.qty_change=-i.quantity AND e.warehouse_id=w.warehouse_id AND e.batch_id=i.batch_id AND e.product_id=p.product_id
+                 WHERE c.consumption_no=? AND c.related_biz_type='inventory' AND i.tertiary_warehouse_id IS NULL
+                   AND i.trace_code_id IS NULL AND i.quantity>0
+                   AND (SELECT COUNT(*) FROM sys_dept u WHERE u.deleted=0 AND u.dept_name=h.dept_name)=1
+                   AND COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(c.patient_info,'$.patientNo')),''),h.patient_no)=h.patient_no
+                 ORDER BY i.item_id FOR UPDATE
+                """,external,no);
+        if(rows.size()!=products.size() || rows.stream().map(r->(BigDecimal)r.get("quantity")).reduce(BigDecimal.ZERO,BigDecimal::add)
+                .compareTo((BigDecimal)rows.get(0).get("charge_qty"))!=0) throw new IllegalArgumentException("收费与原消耗不匹配，请核对科室、耗材、数量及原批次");
+        var row=rows.get(0);
+        new DepartmentRequisitionAccessService(jdbcTemplate,operatorContextProvider).requireDepartment(number(row,"dept_id"));
+        if(Objects.equals(actor.dataScope(),OperatorContext.DATA_SCOPE_SELF)
+                && !Objects.equals(actor.userId(),row.get("consume_by")))
+            throw new org.springframework.security.access.AccessDeniedException("只能操作本人消耗单");
+        return new LowValueRefundPosting(jdbcTemplate,support).process(rows,action,request,actor.userId());
+    }
+
+    private Map<String,Object> reverseOriginal(String consumptionNo) {
         if (consumptionNo == null || consumptionNo.isBlank()) {
             throw new IllegalArgumentException("请选择要反消耗的原消耗单");
         }
@@ -207,6 +346,8 @@ public class OperationalConsumptionModule {
                        (SELECT w.dept_id FROM warehouse w WHERE w.warehouse_id = department_consumption.warehouse_id
                           AND w.deleted = 0 AND w.status = 1 FOR SHARE) AS warehouseDeptId,
                        warehouse_id AS warehouseId, status,
+                       (SELECT COUNT(*) FROM low_value_his_binding l JOIN department_consumption_item i
+                         ON i.item_id=l.consumption_item_id WHERE i.consumption_id=department_consumption.consumption_id) AS bindings,
                        related_biz_type AS relatedBizType, related_biz_id AS relatedBizId
                   FROM department_consumption
                  WHERE consumption_no = ?
@@ -215,6 +356,8 @@ public class OperationalConsumptionModule {
         } catch (EmptyResultDataAccessException e) {
             throw new IllegalArgumentException("原消耗单不存在，请刷新后重新选择");
         }
+        if (consumption.get("bindings") instanceof Number count && count.longValue()>0)
+            throw new IllegalArgumentException("已绑定收费，请通过原收费明细退费");
         Long documentDeptId = consumption.get("deptId") instanceof Number n ? n.longValue() : null;
         Long warehouseDeptId = consumption.get("warehouseDeptId") instanceof Number n ? n.longValue() : null;
         if (documentDeptId == null || !Objects.equals(documentDeptId, warehouseDeptId)) {
@@ -232,6 +375,11 @@ public class OperationalConsumptionModule {
         }
         Long consumptionId = ((Number) consumption.get("consumptionId")).longValue();
         Long warehouseId = ((Number) consumption.get("warehouseId")).longValue();
+        if ("quota_package_label".equals(consumption.get("relatedBizType")) && !jdbcTemplate.queryForList("""
+                SELECT r.return_id FROM tertiary_loose_return r JOIN department_consumption_item i
+                    ON i.item_id=r.consumption_item_id WHERE i.consumption_id=? FOR UPDATE
+                """,Long.class,consumptionId).isEmpty())
+            throw new IllegalArgumentException("拆包散货已有退回记录，不能恢复原包码");
         // Lock all related bills before inspecting status; a concurrent confirmation must serialize here.
         List<Map<String, Object>> settlements = jdbcTemplate.queryForList("""
                 SELECT sb.settlement_id AS settlementId, sb.settlement_no AS settlementNo, sb.status

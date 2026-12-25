@@ -1,6 +1,14 @@
 import { getServerPage, getData, postData, putData, type PageResult } from './http'
 
-export interface ReceivingOrderRow {
+export interface ReceivingDocuments {
+  deliveryNoteNo?: string
+  originalNoteNo?: string
+  originalNoteAmount?: string
+  shipmentAmount?: string
+}
+
+export interface ReceivingOrderRow extends ReceivingDocuments {
+  postedAmount?: number | null
   initialStock?: boolean | number
   updateTime?: string
   sourceSystem?: string
@@ -30,7 +38,7 @@ export interface ReceivingItemPayload {
   unqualifiedQuantity: number
 }
 
-export interface ReceivingOrderPayload {
+export interface ReceivingOrderPayload extends ReceivingDocuments {
   initialStock: boolean
   purchaseOrderNo?: string
   sourceType: 'purchase_order' | 'temporary'

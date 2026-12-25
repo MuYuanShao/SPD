@@ -33,6 +33,10 @@ export function useReceivingOrderForm(options: {
     initialStock: false,
     isAgent: false,
     remark: '',
+    deliveryNoteNo: '',
+    originalNoteNo: '',
+    originalNoteAmount: '',
+    shipmentAmount: '',
     items: [createEmptyReceivingItem()]
   })
 
@@ -95,6 +99,10 @@ export function useReceivingOrderForm(options: {
     form.initialStock = false
     form.isAgent = false
     form.remark = ''
+    form.deliveryNoteNo = ''
+    form.originalNoteNo = ''
+    form.originalNoteAmount = ''
+    form.shipmentAmount = ''
     supplierSearchQuery.value = ''
     form.items = []
   }

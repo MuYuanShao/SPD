@@ -115,6 +115,23 @@ public class QuotaPackageTraceFlowService {
                 """, status, labelStatus(status), blankToNull(locationName), blankToNull(departmentName),
                 operatorContextProvider.current().username(), eventName, traceCodeId);
         writeTraceEvent(traceCodeId, eventType, eventName, bizNo, locationName, departmentName, remark, sortOrder);
+        int linked=jdbcTemplate.update("""
+                UPDATE udi_trace_code c JOIN low_unit_package l ON l.child_trace_id=c.trace_code_id
+                  JOIN udi_trace_code p ON p.trace_code_id=l.parent_trace_id
+                   SET c.current_status=p.current_status,c.current_location=p.current_location,
+                       c.current_department=p.current_department,c.last_event_name=p.last_event_name,
+                       c.last_event_time=p.last_event_time
+                 WHERE l.parent_trace_id=? AND l.released_at IS NULL
+                """,traceCodeId);
+        if(linked>0) jdbcTemplate.update("""
+                INSERT INTO udi_trace_event(trace_code_id,event_no,event_type,event_name,biz_no,
+                    location_name,department_name,operator_name,event_time,sort_order)
+                SELECT child_trace_id,UUID(),?,?,?,?,?,?,NOW(),? FROM low_unit_package
+                 WHERE parent_trace_id=? AND released_at IS NULL
+                """,eventType,eventName,bizNo,locationName,departmentName,operatorContextProvider.current().username(),sortOrder,traceCodeId);
+        if ("unpacked".equals(status)) jdbcTemplate.update("""
+                UPDATE low_unit_package SET released_at=NOW(6) WHERE parent_trace_id=? AND released_at IS NULL
+                """,traceCodeId);
     }
 
     public Map<String, Object> signTarget(String code) {

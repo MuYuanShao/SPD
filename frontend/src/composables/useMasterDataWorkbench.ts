@@ -74,6 +74,7 @@ export function useMasterDataWorkbench() {
     isCentralized: '',
     isDomestic: '',
     status: '',
+    purchaseStopped: '',
     tenderCode: ''
   })
 

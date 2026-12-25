@@ -571,7 +571,7 @@ public class PurchaseOrderService {
                 SELECT pd.demand_id, pd.demand_no, pd.demand_status, pd.approved_quantity, pd.converted_qty,
                        pd.approved_by, pd.approve_time, pd.dept_id, pd.product_id, p.unit, p.purchase_price,
                        p.min_purchase_qty, p.supplier_id, p.product_name, p.status AS product_status,
-                       p.deleted AS product_deleted, s.status AS supplier_status, s.deleted AS supplier_deleted
+                       p.purchase_stopped_at, p.deleted AS product_deleted, s.status AS supplier_status, s.deleted AS supplier_deleted
                   FROM purchase_demand pd JOIN product p ON p.product_id=pd.product_id
                   LEFT JOIN supplier s ON s.supplier_id=p.supplier_id
                 """ + scope + " ORDER BY pd.demand_id FOR UPDATE", args.toArray());
@@ -590,6 +590,7 @@ public class PurchaseOrderService {
             BigDecimal qty = QuantityRules.positiveMultipleOf(item.quantity(), (BigDecimal) row.get("min_purchase_qty"), "转单数量");
             if (converted.add(qty).compareTo((BigDecimal) row.get("approved_quantity")) > 0)
                 throw new IllegalArgumentException("超出剩余审核数量，请将增量另建需求重新审批");
+            if (row.get("purchase_stopped_at")!=null) throw new IllegalArgumentException(row.get("product_name")+"已停采，不能转单");
             if (!asEnabled(row.get("product_status")) || asEnabled(row.get("product_deleted"))
                     || !(row.get("supplier_id") instanceof Number supplier) || supplier.longValue()!=item.supplierId()
                     || !asEnabled(row.get("supplier_status")) || asEnabled(row.get("supplier_deleted"))
@@ -687,7 +688,7 @@ public class PurchaseOrderService {
         permissionGuard.require(orderSelection ? "purchase-order:create" : "purchase-demand:create");
         PageRequest pageReq = PageRequest.from(params);
         List<Object> args = new ArrayList<>();
-        StringBuilder where = new StringBuilder(" WHERE p.deleted = 0 AND p.status = 1");
+        StringBuilder where = new StringBuilder(" WHERE p.deleted = 0 AND p.status = 1 AND p.purchase_stopped_at IS NULL");
         if (orderSelection) {
             if (isBlank(params.get("supplierName"))) {
                 throw new IllegalArgumentException("请先选择供应商");
@@ -845,7 +846,7 @@ public class PurchaseOrderService {
                        COALESCE(o.issue60, 0) AS issue60
                   FROM analysis_key ak
                   JOIN primary_warehouse pw ON pw.warehouse_id = ak.warehouse_id
-                  JOIN product p ON p.product_id = ak.product_id AND p.deleted = 0 AND p.status = 1
+                  JOIN product p ON p.product_id = ak.product_id AND p.deleted = 0 AND p.status = 1 AND p.purchase_stopped_at IS NULL
                   LEFT JOIN supplier s ON s.supplier_id = p.supplier_id
                   LEFT JOIN outbound o ON o.warehouse_id = ak.warehouse_id AND o.product_id = ak.product_id
                   LEFT JOIN stock st ON st.warehouse_id = ak.warehouse_id AND st.product_id = ak.product_id
@@ -913,12 +914,14 @@ public class PurchaseOrderService {
         if (isBlank(productCode)) {
             throw new IllegalArgumentException("product code is required");
         }
-        return jdbcTemplate.queryForMap("""
-                SELECT product_id AS productId, product_code AS productCode, unit,
+        var product = jdbcTemplate.queryForMap("""
+                SELECT product_id AS productId, product_code AS productCode, unit, purchase_stopped_at,
                        purchase_price AS purchasePrice, min_purchase_qty AS minPurchaseQty
                   FROM product
-                 WHERE product_code = ? AND deleted = 0 AND status = 1
+                 WHERE product_code = ? AND deleted = 0 AND status = 1 FOR SHARE
                 """, productCode.trim());
+        if (product.get("purchase_stopped_at")!=null) throw new IllegalArgumentException(productCode+"已停采，不可新增采购");
+        return product;
     }
 
     private Long findSupplierId(String supplierName) {
@@ -1058,6 +1061,7 @@ public class PurchaseOrderService {
                 throw new IllegalArgumentException("商品编码和采购数量为必填项");
             }
             com.hospital.spd.common.QuantityRules.positive(item.quantity(), "采购数量");
+            if (!item.isEstimatedUnitPriceValid()) throw new IllegalArgumentException("采购单价须非负，整数最多14位，小数最多6位");
         }
     }
 

@@ -78,6 +78,11 @@ public class MasterDataController {
         return ApiResponse.ok(productService.batchUpdateHospitalProducts(request));
     }
 
+    @PutMapping("/hospital-products/{productCode}/stop-purchase")
+    public ApiResponse<Map<String, Object>> stopPurchase(@PathVariable String productCode) {
+        return ApiResponse.ok(productService.stopPurchase(productCode));
+    }
+
     @PutMapping("/hospital-products/status")
     public ApiResponse<Map<String, Object>> updateHospitalProductStatus(@jakarta.validation.Valid @RequestBody ProductStatusUpdateRequest request) {
         return ApiResponse.ok(productService.updateHospitalProductStatus(request));

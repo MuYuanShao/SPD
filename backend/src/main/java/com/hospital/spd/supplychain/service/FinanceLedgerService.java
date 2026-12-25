@@ -52,10 +52,20 @@ public class FinanceLedgerService {
         state.put("canReview",review);
         state.put("invoices",db.queryForList("""
                 SELECT i.invoice_no AS invoiceNo,s.supplier_name AS supplierName,i.amount,
+                       DATE_FORMAT(i.payment_due_date,'%Y-%m-%d') AS dueDate,
                        COALESCE((SELECT SUM(r.amount) FROM spd_payment_record r WHERE r.invoice_id=i.invoice_id),0) paid
                   FROM supplier_invoice i JOIN supplier s ON s.supplier_id=i.supplier_id
                  WHERE i.status='verified' AND DATE_FORMAT(i.invoice_date,'%Y-%m')=? ORDER BY i.invoice_id DESC
                 """,period));
+        state.put("dueInvoices",db.queryForList("""
+                SELECT i.invoice_no AS invoiceNo,s.supplier_name AS supplierName,
+                       DATE_FORMAT(i.payment_due_date,'%Y-%m-%d') AS dueDate,
+                       DATE_FORMAT(i.invoice_date,'%Y-%m') AS period,
+                       i.amount-COALESCE((SELECT SUM(p.amount) FROM spd_payment_record p WHERE p.invoice_id=i.invoice_id),0) AS unpaid
+                  FROM supplier_invoice i JOIN supplier s ON s.supplier_id=i.supplier_id
+                 WHERE i.status='verified' AND i.payment_due_date<=CURRENT_DATE
+                HAVING unpaid>0 ORDER BY i.payment_due_date,i.invoice_id
+                """));
         state.put("entries",db.queryForList("""
                 SELECT kind,source_no AS sourceNo,amount,created_at AS createTime FROM spd_finance_entry
                  WHERE period_code=? ORDER BY entry_id DESC
@@ -82,6 +92,21 @@ public class FinanceLedgerService {
         }
         String note=period;
         switch (action) {
+            case "due-date" -> {
+                requireOpen(status);
+                String date=cmd.reference();
+                if(date!=null && !date.isBlank()) {
+                    try {
+                        require(java.time.LocalDate.parse(date).getYear()>=1000 && date.length()==10,"到期日无效");
+                    } catch(java.time.DateTimeException ex) { throw new IllegalArgumentException("到期日无效"); }
+                } else date=null;
+                require(db.update("""
+                        UPDATE supplier_invoice SET payment_due_date=?
+                         WHERE invoice_no=? AND status='verified' AND DATE_FORMAT(invoice_date,'%Y-%m')=?
+                           AND amount>(SELECT COALESCE(SUM(amount),0) FROM spd_payment_record WHERE invoice_id=supplier_invoice.invoice_id)
+                        """,date,cmd.invoiceNo(),period)==1,"请选本期已核验且未付清的发票");
+                note=cmd.invoiceNo()+" 到期日 "+(date==null?"清除":date);
+            }
             case "configure" -> {
                 requireOpen(status);
                 require(cmd.strategy()!=null && List.of("consumption","estimate","invoice").contains(cmd.strategy()),"记账策略无效");

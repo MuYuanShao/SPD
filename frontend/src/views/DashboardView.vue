@@ -13,7 +13,7 @@ import { featureRouteTarget } from '../config/featureCatalog'
 
 const { auth, groups } = useLayoutNavigation()
 const { error, refresh,
-  alerts, todos, todoTotal, notices, labels, movementSeries, usageSeries, status, statusDetail, metric } = useHomeWorkbench()
+  alerts, todoGroup, todoGroups, todos, todoTotal, notices, labels, movementSeries, usageSeries, status, statusDetail, metric } = useHomeWorkbench()
 const availablePages = computed(() => flattenMenu(groups.value).filter(item => !item.children?.length))
 const selectedCodes = ref<string[]>([])
 watch(availablePages, pages => {
@@ -40,7 +40,11 @@ function showTodo(item: TodoItem) { detail.value = { title: item.title, content:
     <el-row :gutter="16" class="fli-columns">
       <el-col :xs="24" :sm="12" :md="7">
         <el-card shadow="never" class="fli-panel">
-          <template #header><div class="fli-panel-heading"><h2>待办事项</h2><el-tag size="small" effect="light">{{ todoTotal }} 项待处理</el-tag></div></template>
+          <template #header><div class="fli-panel-heading"><h2>待办事项</h2>
+              <select v-if="todoGroups.length" v-model="todoGroup" aria-label="待办岗位" style="background:inherit;color:inherit;border:1px solid currentColor;border-radius:4px;max-width:7em">
+                <option value="">全部岗位</option>
+                <option v-for="name in todoGroups" :key="name" :value="name">{{ name }}</option>
+              </select><el-tag size="small" effect="light">{{ todoTotal }} 项待处理</el-tag></div></template>
           <TodoList :items="todos" @select="showTodo" />
         </el-card>
         <el-card shadow="never" class="fli-panel">

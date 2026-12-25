@@ -65,6 +65,7 @@ import {
   receiveHighValueBillingCallback,
   resolveConsumptionProduct,
   reverseConsumption,
+  returnTertiaryLoose,
   smartReplenishmentAnalysis,
   type ClosureOptions,
   type PackageLabelDetail
@@ -1538,9 +1539,60 @@ async function runAction(action: string, row?: Record<string, unknown>): Promise
   }
 }
 
+const looseReturn = ref<Record<string, unknown> | null>(null)
+const looseReturnQty = ref<number | undefined>()
+const looseReturnError = ref('')
+let looseReturnRetry: { fingerprint: string; key: string } | undefined
+
+function canReturnLoose(row: Record<string, unknown>) {
+  return type.value === 'consumption' && auth.hasPermission('reverse-consumption:write') &&
+    row.status === 'confirmed' && !!row.bizNo && !!row.originLabelNo &&
+    Number.isSafeInteger(Number(row.consumptionItemId)) && Number(row.consumptionItemId) > 0 &&
+    Number(row.tertiaryReturnable) >= 1
+}
+
+function openLooseReturn(row: Record<string, unknown>) {
+  if (!canReturnLoose(row) || reversingConsumption.value || loading.value) return
+  looseReturnQty.value = undefined
+  looseReturnError.value = ''
+  looseReturn.value = row
+}
+
+watch([type, rows], () => { looseReturn.value = null })
+
+async function confirmLooseReturn() {
+  const row = looseReturn.value
+  if (!row || reversingConsumption.value || loading.value || !canReturnLoose(row) || !rows.value.includes(row)) return
+  const quantity = Number(looseReturnQty.value)
+  if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > Number(row.tertiaryReturnable)) {
+    looseReturnError.value = '请输入不超过可退数量的正整数'
+    return
+  }
+  reversingConsumption.value = true
+  looseReturnError.value = ''
+  try {
+    const itemId = Number(row.consumptionItemId)
+    const sourceNo = String(row.bizNo)
+    const fingerprint = JSON.stringify([sourceNo, itemId, quantity, row.returnedLooseQty])
+    if (looseReturnRetry?.fingerprint !== fingerprint) {
+      const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
+      looseReturnRetry = { fingerprint, key }
+    }
+    await returnTertiaryLoose(sourceNo, { itemId, quantity, requestKey: looseReturnRetry.key })
+    looseReturnRetry = undefined
+    looseReturn.value = null
+    notifySuccess(`消耗单 ${sourceNo} 已退回二级库，数量 ${quantity}，原结算保留`)
+    await loadData()
+  } catch (error) {
+    looseReturnError.value = apiErrorText(error, '退库失败，请核对原消耗单和可退数量')
+  } finally {
+    reversingConsumption.value = false
+  }
+}
+
 async function confirmConsumptionReversal(row: Record<string, unknown>) {
   const sourceNo = String(row.bizNo || '').trim()
-  if (!sourceNo || row.status !== 'confirmed' || row.reverseBlockedReason || reversingConsumption.value
+  if (!sourceNo || row.tertiaryReturnable != null || row.status !== 'confirmed' || row.reverseBlockedReason || reversingConsumption.value
     || !auth.hasPermission('reverse-consumption:write')) return
   reversingConsumption.value = true
   try {
@@ -4357,7 +4409,7 @@ ref="ocRedFlushColSettingsPopRef"
                 <span class="ulc-th-text">红冲类型</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-wrap-text">{{ row.flushType === 'reverse_consumption' ? '反消耗' : formatBusinessText(row.flushType) }}</span>
+                <span class="ulc-wrap-text">{{ row.flushType === 'tertiary_loose_return' ? '三级库退回散货' : row.flushType === 'reverse_consumption' ? '反消耗' : formatBusinessText(row.flushType) }}</span>
               </template>
             </el-table-column>
             <el-table-column
@@ -4669,7 +4721,7 @@ ref="ocClosureDocColSettingsPopRef"
               ref="ocClosureDocTableRef"
               v-loading="loading"
               :data="rows"
-              row-key="bizNo"
+              :row-key="(row: Record<string, unknown>) => row.consumptionItemId == null ? String(row.bizNo) : String(row.consumptionItemId)"
               border
               stripe
               class="ulc-table is-sticky"
@@ -4824,7 +4876,12 @@ ref="ocClosureDocColSettingsPopRef"
                 </template>
                 <template #default="{ row }">
                   <div class="ulc-actions">
-                    <span v-if="type === 'consumption' && row.reverseBlockedReason && auth.hasPermission('reverse-consumption:write')">{{ row.reverseBlockedReason }}</span>
+                    <template v-if="type === 'consumption' && row.tertiaryReturnable != null && auth.hasPermission('reverse-consumption:write')">
+                      <button class="ulc-action is-warning" type="button" @click="openLooseReturn(row)"
+                        :disabled="loading || reversingConsumption || !canReturnLoose(row)">退回二级库</button>
+                      <span>已退 {{ row.returnedLooseQty ?? 0 }} · 可退 {{ row.tertiaryReturnable }}</span>
+                    </template>
+                    <span v-else-if="type === 'consumption' && row.reverseBlockedReason && auth.hasPermission('reverse-consumption:write')">{{ row.reverseBlockedReason }}</span>
                     <button v-else-if="type === 'consumption' && row.status === 'confirmed' && auth.hasPermission('reverse-consumption:write')"
                       class="ulc-action is-danger" type="button" :disabled="reversingConsumption" @click="confirmConsumptionReversal(row)">
                       <RotateCcw :size="15" />
@@ -4882,6 +4939,28 @@ ref="ocClosureDocColSettingsPopRef"
         />
       </div>
     </section>
+
+    <BaseModal :open="!!looseReturn" title="退回二级库" width="500px" :loading="reversingConsumption"
+      :close-on-overlay="false" @close="!reversingConsumption && (looseReturn = null)">
+      <template #body>
+        <div v-if="looseReturn" class="loose-return-form">
+          <div>原消耗单 {{ looseReturn.bizNo }} · {{ looseReturn.productName || looseReturn.productCode }}</div>
+          <div>原定数包码 {{ looseReturn.originLabelNo }}</div>
+          <div>按散货退回，原包码仅用于追溯。冲减对应科室消耗，保留原结算。</div>
+          <div>已退 {{ looseReturn.returnedLooseQty ?? 0 }} · 可退 {{ looseReturn.tertiaryReturnable }}</div>
+          <label>退回数量
+            <input type="number" class="md-input" v-model.number="looseReturnQty" aria-label="退回数量"
+              min="1" step="1" :max="Number(looseReturn.tertiaryReturnable)"
+              :disabled="reversingConsumption" placeholder="请输入正整数" @input="looseReturnError = ''" />
+          </label>
+          <StatusMessage v-if="looseReturnError" :message="looseReturnError" tone="error" role="alert" />
+        </div>
+      </template>
+      <template #footer>
+        <SpdButton label="取消" tone="neutral" :disabled="reversingConsumption" @click="looseReturn = null" />
+        <SpdButton label="确认退回" tone="primary" :loading="reversingConsumption" :disabled="loading" @click="confirmLooseReturn" />
+      </template>
+    </BaseModal>
 
     <BaseModal :open="recallDetailOpen" title="召回与隔离明细" width="860px" @close="recallDetailOpen = false">
       <template #body>
@@ -5220,6 +5299,8 @@ ref="ocClosureDocColSettingsPopRef"
 </template>
 
 <style scoped>
+.loose-return-form { display: grid; gap: 12px; overflow-wrap: anywhere; }
+.loose-return-form label { display: grid; gap: 6px; }
 .operation-counts { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
 .oc-picking-pending { color:var(--spd-p-warning-text); font-variant-numeric:tabular-nums; }
 .oc-numeric { font-variant-numeric:tabular-nums; }

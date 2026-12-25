@@ -37,6 +37,11 @@ final class PurchaseFlowCommandRunner {
         this.auditLogService = new AuditLogService(jdbcTemplate, operatorContextProvider);
     }
 
+    private static void rejectStopped(List<Map<String,Object>> products) {
+        if (products.stream().anyMatch(p -> p.get("purchase_stopped_at")!=null))
+            throw new IllegalArgumentException("单据包含停采耗材，不能继续采购");
+    }
+
     Map<String, Object> runOrderAction(String orderNo, PurchaseOrderActionRequest request) {
         Map<String, Object> order = jdbcTemplate.queryForMap("""
                 SELECT po.purchase_order_id AS orderId, po.order_status AS orderStatus,
@@ -62,6 +67,13 @@ final class PurchaseFlowCommandRunner {
                 (BigDecimal) quantities.get("receivedQuantity"),
                 request.opinion()
         );
+        if (List.of("submit","approve","send").contains(action)) {
+            var blocked=jdbcTemplate.queryForList("""
+                    SELECT p.purchase_stopped_at FROM purchase_order_item i JOIN product p ON p.product_id=i.product_id
+                     WHERE i.purchase_order_id=? FOR SHARE
+                    """,orderId);
+            rejectStopped(blocked);
+        }
         if ("submit".equals(action)) {
             approvalFlowGuard.snapshotOnSubmit("purchase-management", "order-approval", orderNo,
                     number(order.get("deptId")), number(order.get("createBy")));
@@ -111,6 +123,12 @@ final class PurchaseFlowCommandRunner {
                 String.valueOf(rows.get(0).get("demandStatus")),
                 request.action()
         );
+        if (List.of("submit","approve").contains(normalizeAction(request.action()))) {
+            rejectStopped(jdbcTemplate.queryForList("""
+                    SELECT p.purchase_stopped_at FROM purchase_demand d JOIN product p ON p.product_id=d.product_id
+                     WHERE d.demand_no=? FOR SHARE
+                    """,demandNo));
+        }
         if (!recordApprovalForAction(request.action(), "demand-review", demandNo,
                 number(rows.get(0).get("deptId")), number(rows.get(0).get("createBy")))) return result("demandNo", demandNo, String.valueOf(rows.get(0).get("demandStatus")));
 

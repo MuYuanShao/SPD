@@ -40,6 +40,7 @@ import {
   type UdiTraceSummary
 } from '../../api/udiTraceability'
 import { formatRemarkText, formatStatusText } from '../../utils/chineseDisplay'
+import { registerChildren, requestCorrection, pendingCorrections, reviewCorrection, type UnitCorrection } from '../../api/udiTraceability'
 import { useAuthStore } from '../../stores/auth'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
 import { useActionColumnFix } from '../../composables/useActionColumnFix'
@@ -145,7 +146,8 @@ const statusIcon: Record<string, typeof Package> = {
 
 const scopeText: Record<string, string> = {
   high_value: '高值耗材',
-  low_value_quota_pack: '低值定数包'
+  low_value_quota_pack: '低值定数包',
+  low_value_unit: '低值单件'
 }
 
 const eventText = computed(() =>
@@ -207,6 +209,45 @@ async function loadRecords() {
   } finally {
     if (version === listVersion) loading.value = false
   }
+}
+
+const unitMode = ref<'register'|'correct'|'review'|''>('')
+const unitBusy = ref(false)
+const scans = ref('')
+const unitReason = ref('')
+const applications = ref<UnitCorrection[]>([])
+async function showUnit(mode: 'register'|'correct'|'review') {
+  if (unitBusy.value) return
+  scans.value = unitReason.value = ''
+  if (mode === 'review') {
+    unitBusy.value = true
+    try { applications.value = await pendingCorrections() }
+    catch (e) { pushMessage(e instanceof Error ? e.message : '读取失败', 'error'); return }
+    finally { unitBusy.value = false }
+  }
+  unitMode.value = mode
+}
+async function saveUnits(id?: number, approved = false) {
+  const item = activeRecord.value
+  if (unitBusy.value || !unitMode.value) return
+  unitBusy.value = true
+  try {
+    if (unitMode.value === 'review' && id) {
+      await reviewCorrection(id, approved)
+      applications.value = await pendingCorrections()
+    } else if (item && unitMode.value === 'register') {
+      await registerChildren(item.traceCodeId, scans.value.split(/\r?\n/).map(x => x.trim()).filter(Boolean))
+      unitMode.value = ''
+      await loadDetail(item.uniqueCode)
+    } else if (item && unitMode.value === 'correct') {
+      await requestCorrection(item.traceCodeId, scans.value, unitReason.value)
+      unitMode.value = ''
+      await loadDetail(item.uniqueCode)
+    } else return
+    pushMessage('处理成功', 'success')
+    await loadRecords()
+  } catch (e) { pushMessage(e instanceof Error ? e.message : '处理失败，请重新核对', 'error') }
+  finally { unitBusy.value = false }
 }
 
 let detailVersion = 0
@@ -509,7 +550,18 @@ const udiTraceColSettingsPop = useColSettingsPopover({
         </div>
         <p v-if="!activeRecord" role="status">{{ detailLoading ? '加载中…' : '追溯详情加载失败，请关闭后重试' }}</p>
         <div v-else class="trace-layout udi-detail-modal-body">
-          <div class="trace-main"><ol v-if="timeline.length" class="timeline" :class="{ loading: detailLoading }">
+          <div class="trace-main">
+            <template v-if="selected?.relations?.length">
+              <strong>{{ isHighValue ? '' : activeRecord.traceScope === 'low_value_unit' ? '组包历史' : '包内单件' }}</strong>
+              <el-table :data="selected.relations" max-height="190">
+                <el-table-column label="关联编码" min-width="180"><template #default="{row}">
+                  <el-button link type="primary" @click="loadDetail(row.uniqueCode)">{{ activeRecord?.traceScope === 'low_value_unit' ? row.uniqueCode : row.udiCode }}</el-button>
+                </template></el-table-column>
+                <el-table-column prop="boundAt" label="组包时间" width="150" />
+                <el-table-column prop="releasedAt" label="解包时间" width="150" />
+              </el-table>
+            </template>
+            <ol v-if="timeline.length" class="timeline" :class="{ loading: detailLoading }">
           <li
             v-for="(event, idx) in timeline"
             :key="event.traceEventId"
@@ -587,7 +639,7 @@ const udiTraceColSettingsPop = useColSettingsPopover({
               {{ activeRecord.patientNo || '-' }} {{ activeRecord.patientNameMasked || '' }}
             </dd>
           </template>
-          <template v-else-if="!isHighValue">
+          <template v-else-if="activeRecord.traceScope === 'low_value_quota_pack'">
             <dt>包状态</dt>
             <dd>{{ formatStatusText(activeRecord.packageStatus) }}</dd>
           </template>
@@ -596,6 +648,10 @@ const udiTraceColSettingsPop = useColSettingsPopover({
         </div>
       </template>
       <template #footer>
+        <template v-if="auth.hasPermission('udi-traceability:write')">
+          <SpdButton v-if="activeRecord?.traceScope === 'low_value_quota_pack' && !selected?.relations?.length && ['pending_print','available'].includes(activeRecord.packageStatus || '')" label="登记包内单件" @click="showUnit('register')" />
+          <SpdButton v-if="activeRecord?.traceScope === 'low_value_unit'" label="申请修正单件码" @click="showUnit('correct')" />
+        </template>
         <SpdButton v-if="activeRecord" label="复制唯一码" tone="neutral" @click="copyText(activeRecord.uniqueCode)" />
         <SpdButton label="关闭" tone="primary" @click="closeDetail" />
       </template>
@@ -639,6 +695,33 @@ const udiTraceColSettingsPop = useColSettingsPopover({
     </BaseModal>
 
     <!-- ============ 唯一码记录表 ============ -->
+    <el-dialog :model-value="!!unitMode" append-to-body :close-on-click-modal="false" :show-close="!unitBusy"
+      :title="unitMode === 'review' ? '单件码修正审核' : unitMode === 'register' ? '登记包内单件' : '申请修正单件码'"
+      width="min(760px,95vw)" @close="unitMode = ''">
+      <el-table v-if="unitMode === 'review'" :data="applications" max-height="360" empty-text="暂无待审核申请">
+        <el-table-column prop="productName" label="耗材" />
+        <el-table-column prop="oldCode" label="原码" />
+        <el-table-column prop="proposedCode" label="新码" />
+        <el-table-column prop="reason" label="原因" />
+        <el-table-column label="处理" width="130"><template #default="{row}">
+          <el-button link type="primary" :disabled="unitBusy" @click="saveUnits(row.correctionId,true)">通过</el-button>
+          <el-button link type="danger" :disabled="unitBusy" @click="saveUnits(row.correctionId,false)">驳回</el-button>
+        </template></el-table-column>
+      </el-table>
+      <template v-else-if="unitMode === 'register'">
+        <p>{{ activeRecord?.uniqueCode }} · 每行扫描一个唯一单件码，共 {{ activeRecord?.packageQuantity }} 件</p>
+        <el-input v-model="scans" type="textarea" :rows="8" aria-label="单件码清单" />
+      </template>
+      <template v-else>
+        <p>原码 {{ activeRecord?.udiCode }} · 审核通过后生效</p>
+        <el-input v-model="scans" placeholder="修正后的单件码" maxlength="120" />
+        <el-input v-model="unitReason" type="textarea" placeholder="修正原因" maxlength="200" />
+      </template>
+      <template #footer>
+        <el-button :disabled="unitBusy" @click="unitMode = ''">关闭</el-button>
+        <el-button v-if="unitMode !== 'review'" type="primary" :disabled="!scans.trim() || (unitMode === 'correct' && !unitReason.trim())" :loading="unitBusy" @click="saveUnits()">提交</el-button>
+      </template>
+    </el-dialog>
     <section class="record-table">
       <MdDataTableCard>
         <template #toolbar>
@@ -646,6 +729,7 @@ const udiTraceColSettingsPop = useColSettingsPopover({
             <template #icon><Download :size="16" /></template>
           </SpdButton>
           <template v-if="auth.hasPermission('udi-traceability:write')">
+            <SpdButton label="单件码审核" tone="neutral" @click="showUnit('review')" />
             <SpdButton label="定数包签收" tone="success" class="quota-action-sign" @click="openQuota('sign')">
               <template #icon><Truck :size="16" /></template>
             </SpdButton>

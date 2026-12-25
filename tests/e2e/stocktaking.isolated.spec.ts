@@ -72,7 +72,7 @@ test('现场扫码、撤销、重扫、审核盘亏', async ({ page }) => {
   await page.getByRole('button', { name: /^登\s*录$/ }).click()
   const row = page.locator('tr').filter({ hasText: no })
   await row.getByText('编辑').first().click()
-  const dialog = page.locator('.stocktaking-detail-dialog')
+  const dialog = page.getByRole('dialog').filter({ hasText: '盘点明细' })
   const input = dialog.getByLabel('扫码盘点')
   const scan = async (value: string) => {
     await input.fill(value)

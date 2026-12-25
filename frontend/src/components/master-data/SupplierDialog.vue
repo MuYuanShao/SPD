@@ -143,8 +143,8 @@ function showCreditCodeValidationMessage(event: Event) {
             />
           </label>
           <label>
-            <span>供应商类型</span>
-            <el-select v-model="form.supplierType" name="supplierType" placeholder="请选择供应商类型" popper-class="spd-select-popper">
+            <span>供应商类型 <b class="required-mark" aria-hidden="true">*</b></span>
+            <el-select v-model="form.supplierType" name="supplierType" aria-required="true" placeholder="请选择供应商类型" popper-class="spd-select-popper">
               <el-option
                 v-for="item in activeOptions(supplierTypeOptions, form.supplierType)"
                 :key="item.optionId"

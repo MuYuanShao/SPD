@@ -727,11 +727,6 @@ onBeforeUnmount(() => {
   transition: transform 0.18s ease, box-shadow 0.18s ease;
 }
 
-/* Leave room for the fixed receiving actions (up to 300px) and page gutters. */
-:global(body:has(.receiving-page) .ai-medical-fab) {
-  right: min(340px, 50vw);
-}
-
 .ai-medical-fab:hover {
   transform: translateY(-2px);
   box-shadow: var(--spd-p-shadow-3);

@@ -242,7 +242,8 @@ async function openStocktakingDetail(stocktakingNo: string) {
 const sheet = computed(() => stocktakingDetailRows.value[0])
 const sheetStatus = computed(() => sheet.value?.status)
 const scanText = ref('')
-const scanInput = ref<HTMLInputElement>()
+const scanInput = ref<{ focus: () => void }>()
+const countRowClass = ({ row }: { row: StocktakingSheetItem }) => lastItem.value === row.itemId ? 'last-counted' : ''
 const scanFeedback = ref('')
 const scanErrors = ref<string[]>([])
 const scanHistory = ref<StocktakingScan[]>([])
@@ -2405,20 +2406,26 @@ ref="invPriceAdjustColSettingsPopRef"
       </MdDataTableCard>
     </section>
 
-    <BaseModal :open="stocktakingSheetOpen" title="新增盘点表" width="1380px" hide-footer
+    <BaseModal :open="stocktakingSheetOpen" title="新增盘点表" width="1380px" body-flex
       :loading="creatingSheet" :close-on-overlay="!creatingSheet" @close="!creatingSheet && (stocktakingSheetOpen = false)">
       <template #body>
-        <details ref="lossPanel">
+        <details ref="lossPanel" class="stocktaking-loss-panel">
           <summary>按下方盘点库房单独确认实例盘亏</summary>
-          <form class="supplier-form-grid compact" @submit.prevent="confirmLoss">
-            <label>实例类型<select v-model="loss.quotaPackage"><option :value="false">高值</option><option :value="true">定数包</option></select></label>
-            <label>唯一码或包标签<input v-model="loss.code" required /></label>
-            <label>盘亏原因<input v-model="loss.reason" required maxlength="500" /></label>
-            <button class="md-btn" type="submit" :disabled="loss.busy">确认实例盘亏</button>
+          <form class="spd-modal-form-grid" @submit.prevent="confirmLoss">
+            <label>
+              <span>实例类型</span>
+              <el-select v-model="loss.quotaPackage" class="stocktaking-loss-type" popper-class="spd-select-popper">
+                <el-option label="高值" :value="false" />
+                <el-option label="定数包" :value="true" />
+              </el-select>
+            </label>
+            <label><span>唯一码或包标签</span><el-input v-model="loss.code" /></label>
+            <label><span>盘亏原因</span><el-input v-model="loss.reason" maxlength="500" /></label>
+            <SpdButton label="确认实例盘亏" tone="primary" type="submit" :disabled="loss.busy" />
           </form>
         </details>
-        <form :inert="creatingSheet" @submit.prevent="submitStocktakingSheet">
-          <div class="supplier-form-grid compact">
+        <form id="stocktaking-sheet-form" class="stocktaking-sheet-form" :inert="creatingSheet" @submit.prevent="submitStocktakingSheet">
+          <div class="spd-modal-form-grid spd-modal-form-grid--2">
             <label>
               <span>盘点库房</span>
               <el-select v-model="stocktakingSheetForm.warehouseId" popper-class="spd-select-popper" placeholder="请选择库房" @change="changeStocktakingWarehouse">
@@ -2459,35 +2466,50 @@ ref="invPriceAdjustColSettingsPopRef"
               <em v-else>未选择任何范围</em>
             </div>
           </div>
-          <div class="table-scroll stocktaking-detail-scroll">
-            <table class="master-table stocktaking-detail-table">
-              <thead>
-                <tr>
-                  <th>商品编码</th><th>商品名称</th><th>规格型号</th><th>厂家</th><th>单位</th><th>当前库存</th><th>其中期初</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-if="stocktakingPreviewLoading"><td colspan="7" class="approval-empty">正在加载当前库房库存...</td></tr>
-                <tr v-else-if="departmentUnavailable"><td colspan="7" class="approval-empty">所属科室未绑定或不可用，请检查库房配置和科室权限</td></tr>
-                <tr v-else-if="!stocktakingSheetForm.scopes.length"><td colspan="7" class="approval-empty">选择商品范围后展示当前库存明细</td></tr>
-                <tr v-else-if="!stocktakingPreviewRows.length">
-                  <td colspan="7" class="approval-empty">{{ stocktakingSheetForm.includeZeroStock ? '所选范围暂无可盘点耗材' : '所选范围暂无非零库存耗材，可勾选“包含零库存耗材”' }}</td>
-                </tr>
-                <tr v-for="row in stocktakingPreviewRows" v-else :key="row.productCode">
-                  <td class="stocktaking-code-cell">{{ row.productCode }}</td><td>{{ row.productName }}</td><td>{{ row.specModel || '-' }}</td>
-                  <td>{{ row.manufacturerName || '-' }}</td><td>{{ row.unit || '-' }}</td><td class="stocktaking-qty-cell">{{ row.systemQty }}</td>
-                  <td class="stocktaking-qty-cell">{{ row.initialQty ?? '—' }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="dialog-actions">
-            <SpdButton label="取消" tone="neutral" :disabled="creatingSheet" @click="stocktakingSheetOpen = false"></SpdButton>
-            <SpdButton label="确认生成盘点明细" :loading="creatingSheet" :disabled="creatingSheet || stocktakingPreviewLoading || !stocktakingPreviewRows.length" tone="primary" type="submit">
-          <template #icon><CheckCircle2 :size="16" /></template>
-        </SpdButton>
+          <div class="stocktaking-detail-scroll">
+            <el-table
+              v-loading="stocktakingPreviewLoading"
+              :data="stocktakingSheetForm.scopes.length && !departmentUnavailable ? stocktakingPreviewRows : []"
+              border
+              class="ulc-table is-sticky spd-modal-el-table stocktaking-modal-table"
+              max-height="420"
+              style="width: 100%"
+              :empty-text="departmentUnavailable ? '所属科室未绑定或不可用，请检查库房配置和科室权限'
+                : !stocktakingSheetForm.scopes.length ? '选择商品范围后展示当前库存明细'
+                : stocktakingSheetForm.includeZeroStock ? '所选范围暂无可盘点耗材'
+                : '所选范围暂无非零库存耗材，可勾选“包含零库存耗材”'"
+            >
+              <el-table-column label="商品编码" min-width="130">
+                <template #default="{ row }"><span class="ulc-wrap-text stocktaking-code-cell">{{ row.productCode }}</span></template>
+              </el-table-column>
+              <el-table-column label="商品名称" min-width="180">
+                <template #default="{ row }"><span class="ulc-wrap-text">{{ row.productName }}</span></template>
+              </el-table-column>
+              <el-table-column label="规格型号" min-width="120">
+                <template #default="{ row }"><span class="ulc-wrap-text">{{ row.specModel || '-' }}</span></template>
+              </el-table-column>
+              <el-table-column label="厂家" min-width="150">
+                <template #default="{ row }"><span class="ulc-wrap-text">{{ row.manufacturerName || '-' }}</span></template>
+              </el-table-column>
+              <el-table-column label="单位" width="80" align="center">
+                <template #default="{ row }"><span class="ulc-wrap-text">{{ row.unit || '-' }}</span></template>
+              </el-table-column>
+              <el-table-column label="当前库存" width="110" align="right">
+                <template #default="{ row }"><span class="ulc-number stocktaking-qty-cell">{{ row.systemQty }}</span></template>
+              </el-table-column>
+              <el-table-column label="其中期初" width="110" align="right">
+                <template #default="{ row }"><span class="ulc-number">{{ row.initialQty ?? '—' }}</span></template>
+              </el-table-column>
+            </el-table>
           </div>
         </form>
+      </template>
+      <template #footer>
+        <SpdButton label="取消" tone="neutral" :disabled="creatingSheet" @click="stocktakingSheetOpen = false"></SpdButton>
+        <SpdButton label="确认生成盘点明细" tone="primary" type="submit" form="stocktaking-sheet-form"
+          :loading="creatingSheet" :disabled="creatingSheet || stocktakingPreviewLoading || !stocktakingPreviewRows.length">
+          <template #icon><CheckCircle2 :size="16" /></template>
+        </SpdButton>
       </template>
     </BaseModal>
     <BaseModal :open="quotaCodesOpen" title="定数包唯一码" width="560px" @close="quotaCodesOpen = false">
@@ -2502,7 +2524,7 @@ ref="invPriceAdjustColSettingsPopRef"
         <SpdButton label="关闭" tone="neutral" @click="quotaCodesOpen = false"></SpdButton>
       </template>
     </BaseModal>
-    <BaseModal :open="stocktakingDetailOpen" title="盘点明细" :subtitle="stocktakingDetailNo" width="1280px"
+    <BaseModal :open="stocktakingDetailOpen" title="盘点明细" :subtitle="stocktakingDetailNo" width="1280px" body-flex
       :close-on-overlay="!detailBusy" @close="closeDetail()">
       <template #body>
             <p>盘点明细 · {{ sheetStatus ? sheetLabel(sheetStatus) : '加载中' }}</p>
@@ -2510,11 +2532,11 @@ ref="invPriceAdjustColSettingsPopRef"
         <div v-if="sheetStatus !== 'approved' && (hasLegacyCounts || needsNewSheet)" role="alert">
           <span v-if="hasLegacyCounts">历史实盘值仅供参考，请重新扫码。待复核单请先驳回。</span>
           <span v-if="needsNewSheet">缺少盘点时的库存基准，需重新建单。</span>
-          <button type="button" :disabled="detailBusy" @click="prepareRecount()">新建复盘单</button>
+          <SpdButton label="新建复盘单" tone="primary" :disabled="detailBusy" @click="prepareRecount()" />
         </div>
         <div v-if="hasScanItems" class="stocktake-scan">
           <div v-if="sheetStatus === 'draft'" class="scan-line">
-            <input ref="scanInput" v-model="scanText" type="text" autocomplete="off" maxlength="512"
+            <el-input ref="scanInput" v-model="scanText" autocomplete="off" maxlength="512"
               aria-label="扫码盘点" placeholder="扫描唯一码、定数包码或 UDI，回车核对"
               :disabled="stocktakingDetailSaving" @keydown.enter.prevent="enqueueScan" />
             <SpdButton label="扫码核对" tone="primary" :disabled="!scanText.trim() || stocktakingDetailSaving" @click="enqueueScan" />
@@ -2522,19 +2544,19 @@ ref="invPriceAdjustColSettingsPopRef"
           </div>
           <div v-if="sheetStatus === 'draft' || sheetStatus === 'pending'" class="scan-line">
             <span>待处理 {{ scanQueue.length + Number(scanning) }} 条</span>
-            <button type="button" :disabled="detailBusy" @click="reconcileScans()">联网核对记录</button>
-            <button type="button" :disabled="detailBusy" @click="showMissing">未扫描实例</button>
+            <SpdButton label="联网核对记录" tone="neutral" :disabled="detailBusy" @click="reconcileScans()" />
+            <SpdButton label="未扫描实例" tone="neutral" :disabled="detailBusy" @click="showMissing" />
             <a href="/features/high-value-consumables" target="_blank" rel="noopener">核对收费耗材</a>
           </div>
           <div v-if="missing" class="scan-log">
             <span v-if="!missing.length">当前在库实例均已扫码</span>
             <div v-for="item in missing" :key="item.traceId">
               {{ scanRows.get(item.itemId)?.productName }} · {{ item.code }} · 数量 {{ item.qty }}
-              <button v-if="sheetStatus === 'draft'" type="button" :disabled="detailBusy" @click="prepareRecount(item)">转实例盘亏核对</button>
+              <SpdButton v-if="sheetStatus === 'draft'" label="转实例盘亏核对" tone="neutral" size="small" :disabled="detailBusy" @click="prepareRecount(item)" />
             </div>
           </div>
           <div v-if="scanErrors.length" role="alert" class="scan-errors">
-            <button type="button" @click="scanErrors = []">清除提示</button>
+            <SpdButton label="清除提示" tone="neutral" size="small" @click="scanErrors = []" />
             <div v-for="(error, index) in scanErrors" :key="index">{{ error }}</div>
           </div>
           <details v-if="scanHistory.length">
@@ -2544,59 +2566,68 @@ ref="invPriceAdjustColSettingsPopRef"
                 {{ entry.code }} · {{ scanRows.get(entry.itemId)?.productName }} +{{ entry.quantity }}{{ scanRows.get(entry.itemId)?.unit }}
                 <span v-if="entry.operatorId"> · 操作员 {{ entry.operatorId }} · {{ entry.scannedAt }}</span>
                 <span v-if="entry.revokedAt">已撤销 · {{ entry.revokeReason }} · {{ entry.revokedAt }}</span>
-                <button v-else-if="sheetStatus === 'draft'" type="button" :disabled="detailBusy" @click="reconcileScans(entry)">撤销扫码</button>
+                <SpdButton v-else-if="sheetStatus === 'draft'" label="撤销扫码" tone="neutral" size="small" :disabled="detailBusy" @click="reconcileScans(entry)" />
               </div>
             </div>
           </details>
         </div>
-        <div class="table-scroll stocktaking-detail-scroll">
-          <table class="master-table stocktaking-detail-table">
-            <thead>
-              <tr>
-                <th>商品编码</th>
-                <th>商品名称</th>
-                <th>规格型号</th>
-                <th>厂家</th>
-                <th>单位</th>
-                <th>库存数量</th>
-                <th>其中期初</th>
-                <th>盘点数量</th>
-                <th>差异数量</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-if="stocktakingDetailLoading">
-                <td colspan="9" class="approval-empty">正在加载盘点明细...</td>
-              </tr>
-              <tr v-for="row in stocktakingDetailRows" v-else :key="row.itemId"
-                  :id="'count-item-' + row.itemId" :class="{ 'last-counted': lastItem === row.itemId }">
-                <td class="code-cell">{{ row.productCode }}</td>
-                <td>{{ row.productName }}</td>
-                <td>{{ row.specModel || '-' }}</td>
-                <td>{{ row.manufacturerName || '-' }}</td>
-                <td>{{ row.unit || '-' }}</td>
-                <td class="number-cell">{{ row.systemQty }}</td>
-                <td class="number-cell">{{ row.initialQty ?? '—' }}</td>
-                <td>
-                  <span v-if="requiresScan(row)">
-                    {{ row.scanMode === 'quota' ? '定数包' : '高值' }} · {{ row.actualQty ?? '待扫码' }}
-                    <small v-if="row.priorActualQty != null">原实盘 {{ row.priorActualQty }}</small>
-                  </span>
-                  <input v-else v-integer-quantity
-                    v-model.number="row.actualQty" @input="manualDirty = true"
-                    :disabled="sheetStatus !== 'draft' || detailBusy"
-                    class="stocktaking-qty-input"
-                    type="number"
-                    min="0" step="1"
-                    placeholder="待盘点"
-                  />
-                </td>
-                <td class="number-cell" :class="{ profit: stocktakingRowDiff(row) !== null && Number(stocktakingRowDiff(row)) > 0, loss: stocktakingRowDiff(row) !== null && Number(stocktakingRowDiff(row)) < 0 }">
+        <div class="stocktaking-detail-scroll">
+          <el-table
+            v-loading="stocktakingDetailLoading"
+            :data="stocktakingDetailRows"
+            border
+            row-key="itemId"
+            :row-class-name="countRowClass"
+            class="ulc-table is-sticky spd-modal-el-table stocktaking-modal-table"
+            max-height="520"
+            style="width: 100%"
+            empty-text="暂无盘点明细"
+          >
+            <el-table-column label="商品编码" min-width="130">
+              <template #default="{ row }"><span :id="'count-item-' + row.itemId" class="ulc-wrap-text stocktaking-code-cell">{{ row.productCode }}</span></template>
+            </el-table-column>
+            <el-table-column label="商品名称" min-width="180">
+              <template #default="{ row }"><span class="ulc-wrap-text">{{ row.productName }}</span></template>
+            </el-table-column>
+            <el-table-column label="规格型号" min-width="120">
+              <template #default="{ row }"><span class="ulc-wrap-text">{{ row.specModel || '-' }}</span></template>
+            </el-table-column>
+            <el-table-column label="厂家" min-width="150">
+              <template #default="{ row }"><span class="ulc-wrap-text">{{ row.manufacturerName || '-' }}</span></template>
+            </el-table-column>
+            <el-table-column label="单位" width="80" align="center">
+              <template #default="{ row }"><span class="ulc-wrap-text">{{ row.unit || '-' }}</span></template>
+            </el-table-column>
+            <el-table-column label="库存数量" width="110" align="right">
+              <template #default="{ row }"><span class="ulc-number">{{ row.systemQty }}</span></template>
+            </el-table-column>
+            <el-table-column label="其中期初" width="110" align="right">
+              <template #default="{ row }"><span class="ulc-number">{{ row.initialQty ?? '—' }}</span></template>
+            </el-table-column>
+            <el-table-column label="盘点数量" width="160" align="center">
+              <template #default="{ row }">
+                <span v-if="requiresScan(row)">
+                  {{ row.scanMode === 'quota' ? '定数包' : '高值' }} · {{ row.actualQty ?? '待扫码' }}
+                  <small v-if="row.priorActualQty != null">原实盘 {{ row.priorActualQty }}</small>
+                </span>
+                <input v-else v-integer-quantity
+                  v-model.number="row.actualQty" @input="manualDirty = true"
+                  :disabled="sheetStatus !== 'draft' || detailBusy"
+                  class="stocktaking-qty-input"
+                  type="number"
+                  min="0" step="1"
+                  placeholder="待盘点"
+                />
+              </template>
+            </el-table-column>
+            <el-table-column label="差异数量" width="110" align="right">
+              <template #default="{ row }">
+                <span class="ulc-number stocktaking-diff-value" :class="{ 'stocktaking-diff-loss': stocktakingRowDiff(row) !== null && Number(stocktakingRowDiff(row)) < 0, 'stocktaking-diff-profit': stocktakingRowDiff(row) !== null && Number(stocktakingRowDiff(row)) > 0 }">
                   {{ stocktakingRowDiff(row) == null ? '-' : stocktakingRowDiff(row) }}
-                </td>
-              </tr>
-            </tbody>
-          </table>
+                </span>
+              </template>
+            </el-table-column>
+          </el-table>
         </div>
       </template>
       <template #footer>
@@ -2791,7 +2822,7 @@ ref="invPriceAdjustColSettingsPopRef"
   border-radius: 999px;
 }
 
-.stocktaking-detail-table .last-counted td { background: var(--el-color-primary-light-9); }
+.stocktaking-modal-table :deep(.el-table__row.last-counted td) { background: var(--el-color-primary-light-9); }
 .stocktake-scan button { color: var(--el-color-primary); cursor: pointer; background: transparent; border: 0; }
 .stocktake-scan button:disabled { opacity: .55; cursor: wait; }
 .stocktake-scan {
@@ -2805,16 +2836,18 @@ ref="invPriceAdjustColSettingsPopRef"
   align-items: center;
   gap: 8px;
 }
-.scan-line input {
+.scan-line .el-input {
   flex: 1 1 320px;
-  min-width: 0;
-  padding: 7px 10px;
-  border: 1px solid var(--spd-p-border, #b6caca);
-  border-radius: 4px;
-  color: inherit;
-  background: transparent;
-  font: inherit;
+  width: auto;
 }
+.stocktaking-loss-panel { flex: 0 0 auto; }
+.stocktaking-loss-panel summary {
+  cursor: pointer;
+  color: var(--spd-p-text-secondary);
+  font-size: var(--spd-font-size-sm);
+}
+.stocktaking-loss-panel form { margin-top: 8px; margin-bottom: 12px; align-items: end; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; }
+.stocktaking-loss-panel label { display: flex; flex-direction: column; gap: 5px; }
 .scan-log, .scan-errors {
   max-height: 90px;
   overflow: auto;

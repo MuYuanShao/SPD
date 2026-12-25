@@ -104,6 +104,53 @@ function emptyProductForm(cleared = false): ProductCreatePayload {
   }
 }
 
+function exampleProductForm(firstManufacturer?: PartnerOption, firstSupplier?: PartnerOption): ProductCreatePayload {
+  const form = emptyProductForm()
+  form.productCode = ''
+  form.productName = '一次性使用无菌注射器'
+  form.genericName = '一次性使用无菌注射器'
+  form.aliasName = '无菌注射器'
+  form.specModel = '5ml 带针'
+  form.brand = '示例品牌'
+  if (firstManufacturer) form.manufacturerName = firstManufacturer.name
+  if (firstSupplier) form.supplierName = firstSupplier.name
+  form.unit = '支'
+  form.purchasePrice = 0.85
+  form.retailPrice = 1.20
+  form.minPurchaseQty = 100
+  form.purchaseUnit = '包'
+  form.conversionRate = 100
+  form.purchasePackageQty = 1000
+  form.udiCode = '06971234567890'
+  form.registrationNo = '国械注准20250000001'
+  form.registrationExpireDate = '2030-12-31'
+  form.productionLicenseNo = firstManufacturer?.licenseNo ?? ''
+  form.businessLicenseNo = firstSupplier?.businessLicenseNo ?? ''
+  form.volumeBased = false
+  form.centralizedProcurement = false
+  form.domestic = true
+  form.contractCode = 'HT2026-001'
+  form.firstCategory = '医疗耗材'
+  form.secondCategory = '注射穿刺类'
+  form.thirdCategory = '注射器'
+  form.chargeable = true
+  form.tenderSubCode = 'ZC2026-001'
+  form.highValue = false
+  form.coldChain = false
+  form.quotaManaged = false
+  form.keyMonitored = false
+  form.storageCondition = '常温'
+  // 附加字段示例：只填常用示例项，其余保持为空便于用户看清哪些是可选
+  form.additionalFields = {
+    materialCategory: '注射类耗材',
+    hisProductCode: 'HIS-SYR-5ML',
+    financeCategory1: '低值耗材',
+    settlementTerm: '月结',
+    productRemark: '示例数据，提交前请按实际商品修改'
+  }
+  return form
+}
+
 function emptyBatchProductForm() {
   return {
     volumeBased: '',
@@ -310,6 +357,15 @@ export function useHospitalProductManagement(options: {
     }
   }
 
+  function fillExampleProduct() {
+    if (busy.value || productDialogMode !== 'create' || !options.productDialogOpen.value) return
+    const manufacturer = manufacturerOptions.value.find(option => option.status === 1)
+    const supplier = supplierOptions.value.find(option => option.status === 1)
+    productForm.value = exampleProductForm(manufacturer, supplier)
+    originalQuotaManaged = false
+    options.actionMessage.value = '已填写示例数据，请按实际商品修改后保存'
+  }
+
   function clearProductForm() {
     if (busy.value || productDialogMode !== 'create' || !options.productDialogOpen.value) return
     productForm.value = emptyProductForm(true)
@@ -497,6 +553,7 @@ export function useHospitalProductManagement(options: {
     openEditProduct,
     saveProduct,
     isCreateProductDialog,
+    fillExampleProduct,
     clearProductForm,
     batchEditSelectedProducts,
     saveBatchProductEdit,

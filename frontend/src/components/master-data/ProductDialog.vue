@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Eraser, ListFilter } from '@lucide/vue'
+import { Eraser, ListFilter, Sparkles } from '@lucide/vue'
 import type { PartnerOption } from '../../api/masterData'
 import CatalogCreateEditor from './CatalogCreateEditor.vue'
 import BaseModal from '../common/BaseModal.vue'
@@ -21,6 +21,7 @@ const props = withDefaults(defineProps<{
 defineEmits<{
   close: []
   save: []
+  'fill-example': []
   'clear-form': []
 }>()
 
@@ -55,9 +56,13 @@ const requiredHint = computed(() => missingRequired.value.length
         <div v-if="isCreate" class="hospital-create-tools">
           <div class="hospital-create-tools__hint">
             <strong>填写辅助</strong>
-            <span>先集中填必填项，填完再展开补充其他字段。</span>
+            <span>先集中填必填项，填完再展开补充其他字段；示例数据提交前请按实际商品修改。</span>
           </div>
           <div class="hospital-create-tools__actions">
+            <SpdButton tone="success" type="button" :disabled="saving" @click="$emit('fill-example')">
+              <template #icon><Sparkles :size="16" /></template>
+              一键填写示例数据
+            </SpdButton>
             <SpdButton :tone="onlyRequired ? 'primary' : 'info'" type="button" :disabled="saving" :aria-pressed="onlyRequired" @click="onlyRequired = !onlyRequired">
               <template #icon><ListFilter :size="16" /></template>
               {{ onlyRequired ? '查看全部字段' : '只看必填项' }}

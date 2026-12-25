@@ -749,11 +749,10 @@ ref="receivingListColSettingsPopRef"
           <template v-else>
             <Package :size="34" aria-hidden="true" />
             <strong>{{ hasAppliedFilters ? '暂无符合条件的收货单' : activeTab === 'pending' ? '暂无待收货单' : '暂无已验收单' }}</strong>
-            <span class="md-chip primary">共 {{ totalItems }} 条</span>
             <SpdButton v-if="hasAppliedFilters" label="清除筛选" tone="neutral" @click="resetReceivingSearch" />
-            <template v-else-if="activeTab === 'pending'">
-              <SpdButton :label="`查看已验收 ${summary.completedCount ?? 0} 条`" tone="primary" variant="link" @click="switchTab('completed')" />
-            </template>
+            <SpdButton v-else-if="activeTab === 'pending' && canCreate" label="新增收货" tone="primary" :disabled="optionsLoading" @click="openCreateModal">
+              <template #icon><Plus :size="16" /></template>
+            </SpdButton>
           </template>
         </div>
         <div v-else class="ulc-table-wrap">

@@ -37,7 +37,8 @@ test('实例盘亏使用所选库房主键和包标签', async ({ page }) => {
   await page.goto('/features/stocktaking-management')
   await page.getByRole('button', { name: '新增盘点表' }).click()
   await page.getByText('按下方盘点库房单独确认实例盘亏').click()
-  await page.locator('details select').selectOption({ label: '定数包' })
+  await page.locator('.stocktaking-loss-panel .stocktaking-loss-type').click()
+  await page.getByRole('option', { name: '定数包' }).click()
   await page.getByLabel('唯一码或包标签').fill('LBL01')
   await page.getByLabel('盘亏原因').fill('复盘缺失')
   page.once('dialog', dialog => dialog.accept())
@@ -61,15 +62,15 @@ test('盘点建单防重复提交，异常重试复用同一请求标识', async
   await page.goto('/features/stocktaking-management')
   await page.getByRole('button', { name: '新增盘点表' }).click()
   await page.locator('.stocktaking-scope-option').filter({ hasText: '高值耗材' }).click()
-  await expect(page.locator('.stocktaking-detail-table tbody td').last()).toHaveText('7')
+  await expect(page.locator('.stocktaking-modal-table tbody td').last()).toHaveText('7')
   const submit = page.getByRole('button', { name: '确认生成盘点明细' })
   await submit.evaluate(button => {
-    const form = button.closest('form')!
+    const form = (button as HTMLButtonElement).form!
     form.requestSubmit()
     form.requestSubmit()
   })
   await expect.poll(() => keys.length).toBe(1)
-  await expect(page.locator('.stocktaking-sheet-dialog button[type="submit"]').filter({ hasText: '确认生成盘点明细' })).toBeDisabled()
+  await expect(submit).toBeDisabled()
   release()
   await expect(submit).toBeEnabled()
   await submit.click()

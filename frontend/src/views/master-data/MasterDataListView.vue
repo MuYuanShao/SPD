@@ -362,6 +362,7 @@ const {
   openCreateProduct,
   saveProduct,
   isCreateProductDialog,
+  fillExampleProduct,
   clearProductForm,
   batchEditSelectedProducts,
   saveBatchProductEdit,
@@ -3283,6 +3284,7 @@ ref="warehouseColSettingsPopRef"
       :supplier-options="supplierOptions"
       @close="closeProductDialog"
       @save="saveProduct"
+      @fill-example="fillExampleProduct"
       @clear-form="clearProductForm"
     />
 

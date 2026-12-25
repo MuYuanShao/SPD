@@ -70,6 +70,12 @@ export interface PackingTaskRow {
 }
 
 export interface PackageLabelRow {
+  mixedLot?: 0 | 1
+  sourceLots?: string | null
+  reworkState?: 'awaiting_repack' | 'reserved' | 'completed' | null
+  reworkTaskNo?: string | null
+  reworkTaskStatus?: string | null
+  repackedLabelNo?: string | null
   updateTime?: string
   settlementUnitPrice?: number | null
   settlementPackagePrice?: number | null
@@ -366,6 +372,18 @@ export async function fetchPackingTaskReservations(taskNo: string) {
  */
 export async function fetchPackageLabels(params: Record<string, string>) {
   return getServerPage<PageResult<PackageLabelRow>>('/quota-packages/labels', { params })
+}
+
+export async function reworkPackageLabel(labelNo: string, reason: string) {
+  return putData<{ restoredLooseQty: number }>(
+    `/quota-packages/labels/${encodeURIComponent(labelNo)}/rework`,
+    { reason },
+    { freeTextFields: ['reason'] }
+  )
+}
+
+export async function repackPackageLabel(labelNo: string) {
+  return putData<{ taskNo: string }>(`/quota-packages/labels/${encodeURIComponent(labelNo)}/repack`)
 }
 
 /**

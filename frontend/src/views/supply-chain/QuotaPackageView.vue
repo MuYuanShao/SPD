@@ -114,6 +114,7 @@ const safetyImporting = ref(false)
 const query = reactive({
   warehouseId: '',
   labelStatus: '',
+  mixedLot: '',
   warehouseName: '',
   taskNo: '',
   eventNo: '',
@@ -471,6 +472,8 @@ function onTemplateQuerySubmit() {
 
 async function showGeneratedLabels() {
   query.labelNo = ''
+  query.labelStatus = ''
+  query.mixedLot = ''
   quotaPagination.labels.page = 1
   await router.push('/features/quota-label-unpack')
 }
@@ -496,7 +499,7 @@ const labelStat = computed(() => {
 
 /** 是否填写了标签查询条件（用于禁用「重置」） */
 const hasLabelQuery = computed(() =>
-  ['labelNo', 'templateCode', 'productCode', 'productName', 'deptName', 'warehouseId', 'labelStatus'].some((key) =>
+  ['labelNo', 'templateCode', 'productCode', 'productName', 'deptName', 'warehouseId', 'labelStatus', 'mixedLot'].some((key) =>
     String((query as Record<string, unknown>)[key] ?? '').trim()
   )
 )
@@ -505,6 +508,7 @@ const hasLabelQuery = computed(() =>
 function resetLabelQuery() {
   query.warehouseId = ''
   query.labelStatus = ''
+  query.mixedLot = ''
   query.labelNo = ''
   query.templateCode = ''
   query.productCode = ''
@@ -517,9 +521,21 @@ function resetLabelQuery() {
 /** 是否允许打印该标签（与工具条/行内按钮的显示条件保持一致） */
 function canPrintLabel(row: PackageLabelRow) {
   return (
+    Number(row.mixedLot) !== 1 && !row.reworkState &&
     (row.status === 'pending_print' || row.status === 'available') &&
     authStore.hasPermission('quota-package-label:print')
   )
+}
+
+function reworkText(row: PackageLabelRow) {
+  if (row.reworkState === 'completed') return '已重组'
+  if (row.reworkState === 'reserved') return '重组中'
+  if (row.reworkState === 'awaiting_repack') return '待重组'
+  return '混批禁用'
+}
+
+function viewReworkTask(taskNo: string) {
+  void router.push({ name: 'quota-package', params: { code: 'packing-task-confirmation' }, query: { reworkTask: taskNo } })
 }
 
 /* ===== 定数包事件：类型语义 + 状态流转 + 数量变化 ===== */
@@ -810,6 +826,8 @@ const {
   recalculateTask,
   viewTaskReservations,
   unpackLabel,
+  reworkLabel,
+  repackLabel,
   printLabel
 } = useQuotaPackingTaskActions({
   packingForm,
@@ -828,7 +846,7 @@ const {
 })
 
 function openPrintDialog(row: PackageLabelRow) {
-  if (labelPrintPending.value) return
+  if (labelPrintPending.value || !canPrintLabel(row)) return
   printDialogRow.value = row
   labelPrintTemplateId.value = ''
   labelPrintTemplateError.value = ''
@@ -838,7 +856,7 @@ function openPrintDialog(row: PackageLabelRow) {
 
 async function confirmPrintLabel() {
   const row = printDialogRow.value
-  if (labelPrintPending.value || !row) return
+  if (labelPrintPending.value || !row || !canPrintLabel(row)) return
   labelPrintPending.value = true
   try {
     const catalog = await loadLabelPrintTemplates()
@@ -942,10 +960,22 @@ onActivated(() => {
   if (activatedOnce) void loadData()
   activatedOnce = true
 })
-onMounted(loadData)
+function readReworkTask() {
+  query.taskNo = route.params.code === 'packing-task-confirmation' && typeof route.query.reworkTask === 'string'
+    ? route.query.reworkTask : ''
+  if (query.taskNo) {
+    packingPageTab.value = 'tasks'
+    query.templateCode = query.productCode = query.productName = ''
+  }
+}
+onMounted(() => {
+  readReworkTask()
+  loadData()
+})
 onDeactivated(invalidateLoad)
-watch(() => route.params.code, () => {
+watch([() => route.params.code, () => route.query.reworkTask], () => {
   if (route.name !== 'quota-package') return
+  readReworkTask()
   if (route.params.code !== 'packing-task-confirmation') packingCreateOpen.value = false
   // 切换子菜单时清空反馈，避免上一菜单的提示显示在当前菜单
   packingFeedback.value = ''
@@ -2189,6 +2219,7 @@ ref="quotaReceivingAllocColSettingsPopRef"
           <MdDataTableCard>
             <template #toolbar>
             <SpdButton v-if="authStore.hasPermission('quota-packing-task:create')" label="新建打包任务" tone="primary" :disabled="taskLoading" @click="packingCreateOpen = true"><template #icon><Plus :size="15" /></template></SpdButton>
+            <el-tag v-if="query.taskNo" closable @close="router.replace({ path: route.path })">重组任务 {{ query.taskNo }}</el-tag>
             <div class="ulc-col-settings">
               <SpdButton label="列设置" tone="neutral" variant="ghost" ref="quotaPackingTaskColSettingsAnchorRef"
                 @click="quotaPackingTaskCols.settingsOpen.value = !quotaPackingTaskCols.settingsOpen.value">
@@ -2495,6 +2526,12 @@ ref="quotaPackingTaskColSettingsPopRef"
               <ElOption v-for="(name, value) in labelStatusText" :key="value" :value="value" :label="name" />
             </ElSelect>
           </label>
+          <label class="lbl-field">
+            <span>生产批号</span>
+            <ElSelect v-model="query.mixedLot" clearable placeholder="全部" aria-label="生产批号">
+              <ElOption value="1" label="仅混批包（含已拆）" />
+            </ElSelect>
+          </label>
         </SpdFilterBar>
         <BaseModal
           :open="printDialogOpen"
@@ -2579,6 +2616,10 @@ ref="quotaLabelColSettingsPopRef"
                 </template>
                 <template #default="{ row }">
                   <span class="lbl-no">{{ row.labelNo }}</span>
+                  <div v-if="row.repackedLabelNo" class="ulc-wrap-text">新码 {{ row.repackedLabelNo }}</div>
+                  <div v-if="row.reworkTaskNo" class="ulc-wrap-text">
+                    {{ row.reworkTaskNo }} {{ taskStatusText[row.reworkTaskStatus] || '' }}
+                  </div>
                 </template>
               </el-table-column>
               <el-table-column
@@ -2591,7 +2632,11 @@ ref="quotaLabelColSettingsPopRef"
                   <span class="ulc-th-text">状态</span>
                 </template>
                 <template #default="{ row }">
-                  <span
+                  <span v-if="Number(row.mixedLot) === 1 || row.reworkState" class="lbl-status"
+                    :class="row.reworkState ? 'is-void' : 'is-mixed'" :title="labelStatusText[row.status]">
+                    {{ reworkText(row) }}
+                  </span>
+                  <span v-else
                     class="lbl-status"
                     :class="{
                       'is-pending': row.status === 'pending_print',
@@ -2672,7 +2717,8 @@ ref="quotaLabelColSettingsPopRef"
                   <span class="ulc-th-text">来源批次</span>
                 </template>
                 <template #default="{ row }">
-                  <span v-if="row.sourceBatches" class="lbl-source" :title="row.sourceBatches">{{ row.sourceBatches }}</span>
+                  <span v-if="row.sourceLots && Number(row.mixedLot) === 1" class="ulc-wrap-text">生产批号及数量 {{ row.sourceLots }}</span>
+                  <span v-else-if="row.sourceBatches" class="lbl-source" :title="row.sourceBatches">{{ row.sourceBatches }}</span>
                   <span v-else class="lbl-sub">-</span>
                 </template>
               </el-table-column>
@@ -2728,12 +2774,18 @@ ref="quotaLabelColSettingsPopRef"
                 </template>
                 <template #default="{ row }">
                 <div class="ulc-actions">
-                  <button v-if="(row.status === 'pending_print' || row.status === 'available') && authStore.hasPermission('quota-package-label:print')"
+                  <button v-if="canPrintLabel(row)"
                       @click="openPrintDialog(row)" class="ulc-action is-info" type="button"><Printer :size="14" />
                       {{ row.status === 'pending_print' ? '打印' : '重打' }}</button>
-                  <button v-if="row.status === 'available' && authStore.hasPermission('quota-label-unpack:write')"
+                  <button v-if="row.status === 'available' && Number(row.mixedLot) !== 1 && !row.reworkState && authStore.hasPermission('quota-label-unpack:write')"
                       @click="unpackLabel(row)" class="ulc-action is-danger" type="button"><ArchiveRestore :size="14" />
                       解包</button>
+                  <button v-if="Number(row.mixedLot) === 1 && !row.reworkState && ['pending_print', 'available'].includes(row.status) && authStore.hasPermission('quota-label-unpack:write')"
+                    type="button" class="ulc-action is-danger" :disabled="taskLoading" @click="reworkLabel(row)">混批拆包</button>
+                  <button v-if="row.reworkState === 'awaiting_repack' && authStore.hasPermission('quota-packing-task:create')"
+                    type="button" class="ulc-action is-info" :disabled="taskLoading" @click="repackLabel(row)">创建重组任务</button>
+                  <button v-if="row.reworkTaskNo && row.reworkState !== 'awaiting_repack' && authStore.canAccessMenu('packing-task-confirmation')"
+                    type="button" class="ulc-action is-info" @click="viewReworkTask(row.reworkTaskNo)">查看任务</button>
                 </div>
                 </template>
               </el-table-column>
@@ -4666,6 +4718,11 @@ ref="quotaSafetyColSettingsPopRef"
   border-radius: 50%;
   background: currentColor;
   flex: 0 0 6px;
+}
+
+.lbl-status.is-mixed {
+  background: var(--el-color-danger-light-9);
+  color: var(--el-color-danger);
 }
 
 .lbl-status.is-pending {

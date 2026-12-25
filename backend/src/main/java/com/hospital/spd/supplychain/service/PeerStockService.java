@@ -137,6 +137,7 @@ public class PeerStockService {
                 """,Long.class,req.packageCode.trim(),req.sourceId,product,qty);
         if (labels.size()!=1) throw new IllegalArgumentException("请核对定数包码、来源和整包数量");
         long label=labels.get(0);
+        QuotaPackageSources.requireSingleLot(db,label);
         long trace=packs.ensureTrace(label);
         var sources=db.queryForList("""
                 SELECT s.batch_id batchId,s.source_qty qty FROM quota_package_label_source s

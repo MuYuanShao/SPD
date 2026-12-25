@@ -306,18 +306,18 @@
   flex-direction: column;
 }
 
-/* 新增申领弹窗：筛选区与分页条固定在弹窗内，只有目录表体滚动。 */
+/* 矮屏或跨页选品时允许主体滚动，给目录工具栏、表体和分页留出空间。 */
 .base-modal:has(.dept-req-filterbar) > .base-modal__body {
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow-y: auto;
 }
 .base-modal:has(.dept-req-filterbar) .dept-req-filterbar {
   flex: 0 0 auto;
 }
 .base-modal:has(.dept-req-filterbar) .dept-req-catalog {
-  flex: 1 1 auto;
-  min-height: 0;
+  flex: 1 0 300px;
+  min-height: 300px;
   display: flex;
   flex-direction: column;
   overflow: hidden;

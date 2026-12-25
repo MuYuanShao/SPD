@@ -1,5 +1,6 @@
 package com.hospital.spd.mobile;
 
+import com.hospital.spd.supplychain.service.QuotaPackageSources;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import java.math.BigDecimal;
@@ -36,6 +37,7 @@ public class MobileConsumptionRepository {
                 rs.getLong(11),rs.getString(12),rs.getString(13),rs.getInt(14)),rs.getBoolean(15),rs.getString(16),rs.getString(17)),labelId,deptId,warehouseId);
     }
     public List<Source> sources(Long labelId,boolean lock) {
+        QuotaPackageSources.requireSingleLot(jdbc,labelId);
         return jdbc.query("""
                 SELECT s.batch_id,s.warehouse_id,ib.product_id,s.source_qty,ib.batch_unit_price,
                   DATE_FORMAT(ib.expire_date,'%Y-%m-%d'),ib.expire_date<CURRENT_DATE

@@ -4,6 +4,7 @@ import com.hospital.spd.common.PageRequest;
 import com.hospital.spd.common.PageResponse;
 import com.hospital.spd.common.DataScopeService;
 import com.hospital.spd.supplychain.service.RequisitionRoute;
+import com.hospital.spd.supplychain.service.QuotaPackageSources;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -156,6 +157,7 @@ public class MobilePickingRepository {
     }
     public record PackageSource(Long warehouseId,Long productId,BigDecimal quantity,boolean expired) {}
     public List<PackageSource> packageSources(Long id,boolean lock) {
+        QuotaPackageSources.requireSingleLot(jdbc,id);
         return jdbc.query("""
                 SELECT s.warehouse_id,ib.product_id,s.source_qty,ib.expire_date<CURRENT_DATE
                 FROM quota_package_label_source s LEFT JOIN inventory_batch ib ON ib.batch_id=s.batch_id

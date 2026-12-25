@@ -51,6 +51,12 @@ public class DeliveryHandoffService {
             }
             case "send" -> {
                 if (row.get("sender")!=null) throw new IllegalArgumentException("已完成交接登记");
+                var labels=db.queryForList("""
+                        SELECT label_id FROM spd_delivery_package_binding
+                         WHERE delivery_id=? AND recalled=0 AND returned=0
+                         ORDER BY label_id FOR UPDATE
+                        """,Long.class,number(row,"id"));
+                for (long labelId : labels) QuotaPackageSources.requireSingleLot(db,labelId);
                 db.update("UPDATE spd_delivery_order SET handoff_route=?,handoff_box=?,handoff_by=? WHERE delivery_no=?",
                         required(c.route(),100),required(c.box(),100),actor,no);
             }

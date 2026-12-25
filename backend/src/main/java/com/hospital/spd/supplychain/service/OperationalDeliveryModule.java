@@ -479,6 +479,7 @@ public class OperationalDeliveryModule {
                    )
                    AND (w.warehouse_type LIKE '%一级%' OR w.warehouse_type LIKE '%中心%')
                 """);
+        where.append(" AND ").append(QuotaPackageSources.SINGLE_LOT_FOR_QPL);
         if (!warehouseName.isBlank()) {
             where.append(" AND w.warehouse_name = ?");
             args.add(warehouseName);
@@ -589,7 +590,7 @@ public class OperationalDeliveryModule {
             throw new IllegalArgumentException("申领定数包模板快照缺失，请核对原申请");
         }
         validateLabelSet(labels, labelNos, warehouseId);
-        for (Map<String, Object> label : labels) requirePackageExpiry(((Number) label.get("labelId")).longValue());
+        for (Map<String, Object> label : labels) requirePackageEligible(((Number) label.get("labelId")).longValue());
         BigDecimal selectedPackageQuantity = labels.stream()
                 .map(label -> (BigDecimal) label.get("packageQuantity"))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -1333,7 +1334,7 @@ public class OperationalDeliveryModule {
         for (Map<String, Object> source : sources) {
             Long labelId = ((Number) source.get("labelId")).longValue();
             if (!selected.contains(labelId)) continue;
-            requirePackageExpiry(labelId);
+            if (!signedLabelIds.contains(labelId)) requirePackageEligible(labelId);
             Long inventoryEventId = support.receiveAvailable(destinationWarehouseId,
                     ((Number) source.get("productId")).longValue(),
                     ((Number) source.get("batchId")).longValue(),
@@ -1460,7 +1461,8 @@ public class OperationalDeliveryModule {
         }
     }
 
-    private void requirePackageExpiry(Long labelId) {
+    private void requirePackageEligible(Long labelId) {
+        QuotaPackageSources.requireSingleLot(jdbcTemplate, labelId);
         List<Long> expired = jdbcTemplate.queryForList("""
                 SELECT batch.batch_id FROM quota_package_label_source source
                   JOIN inventory_batch batch ON batch.batch_id = source.batch_id

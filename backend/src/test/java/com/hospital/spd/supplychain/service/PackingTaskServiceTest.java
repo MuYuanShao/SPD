@@ -482,6 +482,7 @@ class PackingTaskServiceTest {
         when(support.receiveAvailable(anyLong(), anyLong(), anyLong(), any(BigDecimal.class),
                 anyString(), anyString(), anyLong(), nullable(String.class))).thenReturn(99L);
 
+        when(jdbcTemplate.update(contains("WHERE label_id = ? AND status = ?"), eq(10L), eq("available"))).thenReturn(1);
         Map<String, Object> result = service.unpack("D000001", inputRemark == null ? null : new PackageActionRequest(inputRemark));
 
         assertThat(result)
@@ -492,7 +493,7 @@ class PackingTaskServiceTest {
                 eq("quota_unpack_in"), eq("quota_package_label"), eq(10L), eq(expectedRemark));
         verify(support).writePackageEvent(eq(jdbcTemplate), eq(10L),
                 eq("unpack_to_loose"), eq("available"), eq("void"), eq(BigDecimal.TEN), eq(expectedRemark));
-        verify(jdbcTemplate).update(contains("status = 'available'"), eq(10L));
+        verify(jdbcTemplate).update(contains("WHERE label_id = ? AND status = ?"), eq(10L), eq("available"));
         verify(support).writeAudit(eq("quota_package"), eq("unpack_quota_label"), eq(10L), eq("D000001"), eq(expectedRemark));
     }
 

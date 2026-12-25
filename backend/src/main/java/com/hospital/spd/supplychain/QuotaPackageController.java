@@ -149,6 +149,17 @@ public class QuotaPackageController {
         return ApiResponse.ok(packingTaskService.labels(params));
     }
 
+    @PutMapping("/labels/{labelNo}/rework")
+    public ApiResponse<Map<String, Object>> rework(@PathVariable String labelNo,
+                                                   @RequestBody PackageActionRequest request) {
+        return ApiResponse.ok(packingTaskService.rework(labelNo, request));
+    }
+
+    @PutMapping("/labels/{labelNo}/repack")
+    public ApiResponse<Map<String, Object>> repack(@PathVariable String labelNo) {
+        return ApiResponse.ok(packingTaskService.repack(labelNo));
+    }
+
     @PutMapping("/labels/{labelNo}/unpack")
     public ApiResponse<Map<String, Object>> unpack(@PathVariable String labelNo,
                                                    @RequestBody(required = false) PackageActionRequest request) {

@@ -3,6 +3,7 @@ package com.hospital.spd.specialty.service;
 import com.hospital.spd.common.OperatorContext;
 import com.hospital.spd.common.OperatorContextProvider;
 import com.hospital.spd.supplychain.SupplyChainSupport;
+import com.hospital.spd.supplychain.service.QuotaPackageSources;
 import com.hospital.spd.supplychain.service.RequisitionOriginSql;
 import com.hospital.spd.supplychain.service.SettlementPointService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -228,6 +229,7 @@ public class QuotaPackageTraceFlowService {
         if (!"signed".equals(String.valueOf(quotaPackage.get("status")))) {
             throw new IllegalArgumentException("只有已签收入库的定数包才能扫码消耗");
         }
+        QuotaPackageSources.requireSingleLot(jdbcTemplate, labelId);
         String departmentName = text(quotaPackage.get("deptName"));
         if (departmentName == null) {
             throw new IllegalArgumentException("deptName is required");

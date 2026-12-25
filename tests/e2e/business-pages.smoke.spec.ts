@@ -618,12 +618,13 @@ test('定数包模板勾选后启用批量操作并可一键取消', async ({ pa
   const list = page.locator('.quota-template-list')
   const exportButton = list.getByRole('button', { name: '导出', exact: true })
   await expect(exportButton).toBeDisabled()
-  await list.getByRole('checkbox', { name: '选择模板 TPL-SMOKE-1 耗材一' }).check()
+  const template = list.getByRole('checkbox', { name: '选择模板 TPL-SMOKE-1 耗材一' })
+  await template.check()
   await expect(list.getByRole('checkbox', { name: '选择当前页全部模板' })).toHaveJSProperty('indeterminate', true)
-  await expect(list.locator('.tpl-row-selected')).toHaveCount(1)
+  await expect(template).toBeChecked()
   await expect(exportButton).toBeEnabled()
   await list.getByRole('button', { name: '取消选择', exact: true }).click()
-  await expect(list.locator('.tpl-row-selected')).toHaveCount(0)
+  await expect(template).not.toBeChecked()
   await expect(exportButton).toBeDisabled()
 })
 
@@ -2388,6 +2389,12 @@ test('待审批科室申领单可在历史列表审批通过', async ({ page }) 
   await expect(approve).toBeHidden()
 })
 
+async function selectCatalogRow(row: import('@playwright/test').Locator) {
+  // Element Plus 的原生 input 隐藏在可点击的复选框标签中。
+  await row.locator('label.el-checkbox').click()
+  await expect(row.getByRole('checkbox')).toBeChecked()
+}
+
 test('科室申领跨页汇总，提交失败保留已选商品，切换收货库清空草稿', async ({ page }) => {
   const ok = (data: unknown) => ({ json: { code: 0, data } })
   const api = '**/api/operational-closure'
@@ -2421,12 +2428,12 @@ test('科室申领跨页汇总，提交失败保留已选商品，切换收货�
   const dialog = page.getByRole('dialog', { name: '新增科室申领' })
   const rows = dialog.locator('.dept-req-catalog .el-table__body-wrapper tbody tr')
   const selected = dialog.locator('.dept-req-selected-list li')
-  await rows.filter({ hasText: 'TEST-20-1' }).getByRole('checkbox').check()
+  await selectCatalogRow(rows.filter({ hasText: 'TEST-20-1' }))
   await chooseVisibleOption(dialog.getByLabel('收货库房', { exact: true }), '科室库21')
-  await rows.filter({ hasText: 'TEST-21-1' }).getByRole('checkbox').check()
+  await selectCatalogRow(rows.filter({ hasText: 'TEST-21-1' }))
   await expect(selected).toHaveCount(1)
   await dialog.locator('.btn-next').click()
-  await rows.filter({ hasText: 'TEST-21-2' }).getByRole('checkbox').check()
+  await selectCatalogRow(rows.filter({ hasText: 'TEST-21-2' }))
   await expect(selected).toHaveCount(2)
   await selected.filter({ hasText: 'TEST-21-1' }).getByRole('spinbutton').fill('7')
   const submit = dialog.getByRole('button', { name: /提交申领/ })
@@ -2675,7 +2682,7 @@ test('科室申领从历史列表进入当前科室目录并按申领模式折�
   const looseRow = catalogRows.filter({ hasText: 'LOW-001' })
   const packageRow = catalogRows.filter({ hasText: 'PKG-001' })
   const highValueRow = catalogRows.filter({ hasText: 'HV-001' })
-  await looseRow.locator('input[type="checkbox"]').check()
+  await selectCatalogRow(looseRow)
   const selectedLoose = page.locator('.dept-req-selected-list li').filter({ hasText: 'LOW-001' })
   await selectedLoose.getByRole('spinbutton', { name: '申领数量' }).fill('12.5')
   await expect(selectedLoose.getByRole('spinbutton', { name: '申领数量' })).not.toHaveValue('12.5')
@@ -2699,9 +2706,9 @@ test('科室申领从历史列表进入当前科室目录并按申领模式折�
     .getByRole('button', { name: '查询', exact: true }).click()
   await expect(selectedLoose.getByRole('spinbutton', { name: '申领数量' })).toHaveValue('12')
   await expect(looseRow.getByRole('spinbutton', { name: '申领数量' })).toHaveValue('12')
-  await packageRow.locator('input[type="checkbox"]').check()
+  await selectCatalogRow(packageRow)
   await packageRow.locator('input[type="number"]').fill('2')
-  await highValueRow.locator('input[type="checkbox"]').check()
+  await selectCatalogRow(highValueRow)
   await highValueRow.locator('input[type="number"]').fill('2')
   await page.getByRole('button', { name: /提交申领/ }).click()
   await expect(page.getByText(/申请单号：SL-NEW-001/)).toBeVisible()
@@ -2754,7 +2761,7 @@ test('收货验收按需加载选项且临时收货无需关联采购订单', as
   await expect(page.getByRole('heading', { name: '收货验收' })).toBeVisible()
   expect(optionCalls).toBe(0)
 
-  await page.getByRole('button', { name: '新增收货', exact: true }).click()
+  await page.locator('.receiving-list-card .md-table-toolbar').getByRole('button', { name: '新增收货', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '新增收货单' })
   await expect(dialog).toBeVisible()
   await expect(dialog.getByText('暂无收货明细')).toBeVisible()
@@ -2797,8 +2804,8 @@ test('收货验收空列表展示分组计数并可进入已验收列表', async
   await expect(page.getByRole('tab', { name: /待收货.*0/ })).toHaveAttribute('aria-selected', 'true')
   await expect(panel.getByText('暂无待收货单')).toBeVisible()
   await expect(panel.getByRole('columnheader')).toHaveCount(0)
-  await expect(panel.getByText('共 0 条', { exact: true })).toBeVisible()
-  await panel.getByRole('button', { name: /查看已验收.*1/ }).click()
+  await expect(panel.locator('.el-pagination')).toHaveCount(0)
+  await page.getByRole('tab', { name: /已验收.*1/ }).click()
   await expect(page.getByRole('tab', { name: /已验收.*1/ })).toHaveAttribute('aria-selected', 'true')
   await expect(panel.getByRole('row').filter({ hasText: 'RK-MOCK-001' })).toBeVisible()
 })
@@ -2943,7 +2950,7 @@ test('收货两处新增明细均支持配送商目录搜索、全选和批量�
   })
   await page.goto('/features/receiving-acceptance')
   await login(page)
-  await page.getByRole('button', { name: '新增收货', exact: true }).click()
+  await page.locator('.receiving-list-card .md-table-toolbar').getByRole('button', { name: '新增收货', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '新增收货单' })
   await selectTemporaryReceiving(page, dialog)
   await dialog.getByRole('combobox', { name: '配送商' }).fill('测试配送商17')
@@ -2980,7 +2987,7 @@ test('新增收货表内填写批号、UDI、日期及数量并直接保存', as
   }))
   await page.goto('/features/receiving-acceptance')
   await login(page)
-  await page.getByRole('button', { name: '新增收货', exact: true }).click()
+  await page.locator('.receiving-list-card .md-table-toolbar').getByRole('button', { name: '新增收货', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '新增收货单' })
   await selectTemporaryReceiving(page, dialog)
   await dialog.getByLabel('收货库房').press('Enter')
@@ -3108,4 +3115,69 @@ test('唯一码库存明细悬停时滚动条与单元格位置稳定', async ({
     expect(await cell.boundingBox()).toEqual(initial)
     await cancelHover.hover()
   }
+})
+
+test('混批包禁打，按原生产批号核验拆包后建立重组任务并追溯新码', async ({ page }) => {
+  const ok = (data: unknown) => ({ json: { code: 0, data } })
+  const labels = '/api/quota-packages/labels'
+  let state: string | null = null
+  const calls: string[] = []
+  const row = { labelNo: 'MIX-191', mixedLot: 1, sourceLots: 'A:6; B:4', packageQuantity: 10, printCount: 0,
+    warehouseName: '中心库', templateCode: 'T1', productName: '手套' }
+  await page.route(url => url.pathname === labels, route => {
+    const filtered = new URL(route.request().url()).searchParams.get('mixedLot') === '1'
+    const rows = [{
+      ...row, status: state ? 'void' : 'pending_print', reworkState: state,
+      reworkTaskNo: state === 'reserved' || state === 'completed' ? 'TASK-191' : null,
+      repackedLabelNo: state === 'completed' ? 'NEW-191' : null
+    }, ...(filtered ? [] : [{ ...row, labelNo: 'GOOD-191', mixedLot: 0, sourceLots: 'A:10', status: 'pending_print' }])]
+    return route.fulfill(ok({ rows, total: rows.length, page: 1, size: 20 }))
+  })
+  await page.route(url => url.pathname.startsWith(labels + '/MIX-191/'), route => {
+    const request = route.request()
+    const action = new URL(request.url()).pathname.split('/').pop()
+    calls.push(request.method() + ' ' + action)
+    if (action === 'rework') {
+      expect(request.postDataJSON()).toEqual({ reason: '实物核对 A 批 6 件，B 批 4 件' })
+      state = 'awaiting_repack'
+      return route.fulfill(ok({ restoredLooseQty: 10 }))
+    }
+    if (action === 'repack') {
+      state = 'reserved'
+      return route.fulfill(ok({ taskNo: 'TASK-191' }))
+    }
+    return route.abort()
+  })
+  await page.goto('/features/quota-label-unpack')
+  await login(page)
+  const mixed = page.getByRole('row').filter({ hasText: 'MIX-191' })
+  const good = page.getByRole('row').filter({ hasText: 'GOOD-191' })
+  await expect(good.getByRole('button', { name: '打印', exact: true })).toBeVisible()
+  await expect(mixed).toContainText('混批禁用')
+  await expect(mixed.getByRole('button', { name: /^(打印|重打|解包)$/ })).toHaveCount(0)
+  await chooseVisibleOption(page.getByRole('combobox', { name: '生产批号' }), '仅混批包（含已拆）')
+  const query = page.getByRole('button', { name: '查询', exact: true })
+  await query.click()
+  await expect(good).toHaveCount(0)
+  await mixed.getByRole('button', { name: '混批拆包' }).click()
+  const prompt = page.locator('.el-message-box')
+  await expect(prompt).toContainText('A:6; B:4')
+  const confirm = prompt.getByRole('button', { name: /确认拆包/ })
+  await confirm.click()
+  await expect(prompt.getByText('请填写实物核验说明', { exact: true })).toBeVisible()
+  expect(calls).toEqual([])
+  await prompt.getByRole('textbox').fill('实物核对 A 批 6 件，B 批 4 件')
+  await confirm.click()
+  await expect(mixed).toContainText('待重组')
+  await mixed.getByRole('button', { name: '创建重组任务' }).click()
+  await page.getByRole('button', { name: '确认创建', exact: true }).click()
+  await expect(mixed).toContainText('TASK-191')
+  await expect(mixed).toContainText('重组中')
+  await expect(mixed.getByRole('button', { name: '创建重组任务' })).toHaveCount(0)
+  state = 'completed'
+  await query.click()
+  await expect(mixed).toContainText('NEW-191')
+  await expect(mixed).toContainText('已重组')
+  await expect(mixed.getByRole('button', { name: /^(打印|重打|解包|混批拆包)$/ })).toHaveCount(0)
+  expect(calls).toEqual(['PUT rework', 'PUT repack'])
 })

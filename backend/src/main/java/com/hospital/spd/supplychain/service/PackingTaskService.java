@@ -240,11 +240,11 @@ public class PackingTaskService {
                AND i.quantity>i.picked_quantity AND i.quota_package_quantity=?
             """,Long.class,warehouse,template,product,size);
         long supply=jdbcTemplate.queryForObject("""
-            SELECT (SELECT COUNT(*) FROM quota_package_label WHERE warehouse_id=? AND template_id=?
-                     AND status IN ('pending_print','available'))
+            SELECT (SELECT COUNT(*) FROM quota_package_label qpl WHERE warehouse_id=? AND template_id=?
+                     AND status IN ('pending_print','available') AND %s)
                  + (SELECT COALESCE(SUM(package_count),0) FROM quota_packing_task
                      WHERE warehouse_id=? AND template_id=? AND status IN ('pending_confirm','need_recalculate'))
-            """,Long.class,warehouse,template,warehouse,template);
+            """.formatted(QuotaPackageSources.SINGLE_LOT_FOR_QPL),Long.class,warehouse,template,warehouse,template);
         if(safety) {
             var rules=jdbcTemplate.queryForList("""
                 SELECT minimum_packages,target_packages FROM quota_finished_safety
@@ -305,6 +305,12 @@ public class PackingTaskService {
             preview.put("shortagePackageCount", packageCount.subtract(packableCount));
             return preview;
         }
+        return reserveTask(request, packageCount, packableCount, templateId, warehouseId, productId, packageQuantity, plan);
+    }
+
+    private Map<String,Object> reserveTask(PackingTaskRequest request, BigDecimal packageCount,
+            BigDecimal packableCount, long templateId, long warehouseId, long productId,
+            BigDecimal packageQuantity, PackingPlan plan) {
         BigDecimal plannedLooseQty = packageQuantity.multiply(packableCount);
         String taskNo = support.nextNo(QUOTA_PACKING_TASK);
         KeyHolder keyHolder = new GeneratedKeyHolder();
@@ -466,7 +472,10 @@ public class PackingTaskService {
         Long productId = ((Number) task.get("productId")).longValue();
         BigDecimal plannedLooseQty = (BigDecimal) task.get("plannedLooseQty");
         releaseReservations(taskId);
-        PackingPlan plan = packingPlan(looseStock(warehouseId, productId), (BigDecimal) task.get("packageQuantity"));
+        Long original = reworkLabel(taskId);
+        var quantity = (BigDecimal) task.get("packageQuantity");
+        PackingPlan plan = original == null ? packingPlan(looseStock(warehouseId, productId), quantity)
+                : reworkPlan(original, warehouseId, productId, quantity);
         if (plan.packableQty().compareTo(plannedLooseQty) < 0) {
             jdbcTemplate.update("UPDATE quota_packing_task SET status = 'need_recalculate', reserved_loose_qty = 0 WHERE task_id = ?", taskId);
             return Map.of("taskNo", taskNo, "status", "need_recalculate", "reservedLooseQty", BigDecimal.ZERO);
@@ -517,6 +526,9 @@ public class PackingTaskService {
             args.add(Long.valueOf(params.get("warehouseId").trim()));
         }
         appendLike(where, args, "w.warehouse_name", params.get("warehouseName"));
+        if ("1".equals(params.get("mixedLot"))) {
+            where.append(" AND NOT (").append(QuotaPackageSources.SINGLE_LOT_FOR_QPL).append(")");
+        }
         appendLike(where, args, "qpl.label_no", params.get("labelNo"));
         appendLike(where, args, "t.template_code", params.get("templateCode"));
         appendLike(where, args, "p.product_code", params.get("productCode"));
@@ -547,6 +559,15 @@ public class PackingTaskService {
                        t.template_name AS templateName, w.warehouse_name AS warehouseName,
                        p.product_code AS productCode, p.product_name AS productName,
                        qpl.package_quantity AS packageQuantity, qpl.print_count AS printCount,
+                       IF((__SINGLE_LOT__),0,1) AS mixedLot,
+                       GROUP_CONCAT(CONCAT(COALESCE(ib.production_batch_no,'—'), ':', qpls.source_qty + 0)
+                                    ORDER BY qpls.source_id SEPARATOR '; ') AS sourceLots,
+                       MAX(rt.task_no) AS reworkTaskNo, MAX(rt.status) AS reworkTaskStatus,
+                       MAX(nl.label_no) AS repackedLabelNo,
+                       CASE WHEN MAX(rw.label_id) IS NULL THEN NULL
+                            WHEN MAX(rt.status)='confirmed' THEN 'completed'
+                            WHEN MAX(rt.status) IN ('pending_confirm','need_recalculate') THEN 'reserved'
+                            ELSE 'awaiting_repack' END AS reworkState,
                        qpl.settlement_unit_price AS settlementUnitPrice,
                        ROUND(qpl.package_quantity * qpl.settlement_unit_price, 2) AS settlementPackagePrice,
                        qpl.catalog_price_version AS catalogPriceVersion,
@@ -560,9 +581,13 @@ public class PackingTaskService {
                   JOIN warehouse w ON w.warehouse_id = qpl.warehouse_id
                   LEFT JOIN sys_dept d ON d.dept_id = w.dept_id
                   JOIN product p ON p.product_id = qpl.product_id
+                  LEFT JOIN quota_package_rework rw ON rw.label_id=qpl.label_id
+                  LEFT JOIN quota_packing_task rt ON rt.task_id=rw.task_id
+                  LEFT JOIN quota_package_label nl ON nl.task_id=rt.task_id
                   LEFT JOIN quota_package_label_source qpls ON qpls.label_id = qpl.label_id
                   LEFT JOIN inventory_batch ib ON ib.batch_id = qpls.batch_id
-                """ + where + " GROUP BY qpl.label_id ORDER BY qpl.create_time DESC LIMIT ? OFFSET ?",
+                """.replace("__SINGLE_LOT__", QuotaPackageSources.SINGLE_LOT_FOR_QPL) + where
+                        + " GROUP BY qpl.label_id ORDER BY qpl.create_time DESC, qpl.label_id DESC LIMIT ? OFFSET ?",
                 queryArgs.toArray());
         return PageResponse.of(rows, total == null ? 0 : total, pageReq);
     }
@@ -596,6 +621,7 @@ public class PackingTaskService {
             throw new IllegalArgumentException("只有待打印或可用的定数包标签可以打印");
         }
         Long labelId = ((Number) label.get("labelId")).longValue();
+        QuotaPackageSources.requireSingleLot(jdbcTemplate, labelId);
         jdbcTemplate.update("""
                 UPDATE quota_package_label
                    SET status = 'available', print_count = print_count + 1, version = version + 1
@@ -612,6 +638,83 @@ public class PackingTaskService {
 
     @Transactional
     public Map<String, Object> unpack(String labelNo, PackageActionRequest request) {
+        return restoreLabel(labelNo, request, false);
+    }
+
+    @Transactional
+    public Map<String,Object> rework(String labelNo, PackageActionRequest request) {
+        return restoreLabel(labelNo, request, true);
+    }
+
+    @Transactional
+    public Map<String,Object> repack(String labelNo) {
+        permissionGuard.require("quota-packing-task:create");
+        var rows = jdbcTemplate.queryForList("""
+                SELECT q.label_id, q.product_id, q.package_quantity, q.warehouse_id,
+                       t.template_code, w.warehouse_name, prior.status AS prior_status
+                  FROM quota_package_label q JOIN quota_package_rework r USING(label_id)
+                  JOIN quota_package_template t ON t.template_id=q.template_id
+                  JOIN warehouse w ON w.warehouse_id=q.warehouse_id
+                  LEFT JOIN quota_packing_task prior ON prior.task_id=r.task_id
+                 WHERE q.label_no=? AND q.status='void' FOR UPDATE
+                """, labelNo);
+        if (rows.isEmpty()) throw new IllegalArgumentException("请先核验混批包并完成拆包");
+        var row = rows.get(0);
+        if (row.get("prior_status") != null && !List.of("cancelled","terminated").contains(row.get("prior_status"))) {
+            throw new IllegalArgumentException("该包已有重组任务，请勿重复创建");
+        }
+        long labelId = ((Number) row.get("label_id")).longValue();
+        long productId = ((Number) row.get("product_id")).longValue();
+        long warehouseId = ((Number) row.get("warehouse_id")).longValue();
+        BigDecimal quantity = (BigDecimal) row.get("package_quantity");
+        quotaPricing.lockProduct(productId);
+        var template = findTemplate((String) row.get("template_code"), true);
+        if (((Number)template.get("productId")).longValue() != productId
+                || quantity.compareTo((BigDecimal)template.get("quantity")) != 0) {
+            throw new IllegalArgumentException("当前模板商品或包规已变化，不能按原包规重组");
+        }
+        requirePackingEligibility(Map.of("warehouseId", warehouseId, "productId", productId));
+        var plan = reworkPlan(labelId, warehouseId, productId, quantity);
+        if (plan.packableQty().compareTo(quantity) < 0) {
+            throw new IllegalArgumentException("原批次及同生产批号可用散货不足一包，已拆散货保留，补足后可重试");
+        }
+        var request = new PackingTaskRequest((String)row.get("template_code"), (String)row.get("warehouse_name"),
+                BigDecimal.ONE, "混批拆包重组 " + labelNo);
+        var result = reserveTask(request, BigDecimal.ONE, BigDecimal.ONE, ((Number)template.get("templateId")).longValue(),
+                warehouseId, productId, quantity, plan);
+        jdbcTemplate.update("""
+                UPDATE quota_package_rework SET task_id=(SELECT task_id FROM quota_packing_task WHERE task_no=?)
+                 WHERE label_id=?
+                """, result.get("taskNo"), labelId);
+        support.writeAudit("quota_package", "repack_quota_label", labelId, labelNo, "重组任务 " + result.get("taskNo"));
+        return result;
+    }
+
+    private Long reworkLabel(long taskId) {
+        return jdbcTemplate.queryForObject("SELECT MAX(label_id) FROM quota_package_rework WHERE task_id=?", Long.class, taskId);
+    }
+
+    private PackingPlan reworkPlan(long labelId, long warehouseId, long productId, BigDecimal quantity) {
+        var original = jdbcTemplate.queryForList(
+                "SELECT batch_id FROM quota_package_label_source WHERE label_id=? FOR UPDATE", Long.class, labelId);
+        var stock = looseStock(warehouseId, productId);
+        var lots = new java.util.HashSet<Lot>();
+        var eligible = new ArrayList<Map<String,Object>>();
+        for (var row : stock) {
+            if (original.contains(((Number)row.get("batchId")).longValue())) {
+                lots.add(Lot.of(row));
+                eligible.add(row);
+            }
+        }
+        for (var row : stock) {
+            if (!original.contains(((Number)row.get("batchId")).longValue()) && lots.contains(Lot.of(row))) {
+                eligible.add(row);
+            }
+        }
+        return packingPlan(eligible, quantity);
+    }
+
+    private Map<String,Object> restoreLabel(String labelNo, PackageActionRequest request, boolean mixed) {
         permissionGuard.require("quota-label-unpack:write");
         String reason = nullIfBlank(request == null ? null : request.reason());
         if (reason != null && reason.codePointCount(0, reason.length()) > 500) {
@@ -630,11 +733,26 @@ public class PackingTaskService {
         } catch (org.springframework.dao.EmptyResultDataAccessException ex) {
             throw new IllegalArgumentException("定数包标签不存在");
         }
-        if (!"available".equals(String.valueOf(label.get("status")))) {
+        if (mixed && (reason == null || reason.isBlank())) throw new IllegalArgumentException("请填写实物核验说明");
+        String before = String.valueOf(label.get("status"));
+        if (!"available".equals(before) && !(mixed && "pending_print".equals(before))) {
             throw new IllegalArgumentException("只有可用的定数包标签可以解包");
         }
         Long labelId = ((Number) label.get("labelId")).longValue();
         List<Map<String, Object>> sources = QuotaPackageSources.lockedSources(jdbcTemplate, label);
+        if (mixed) {
+            var eligible = jdbcTemplate.queryForList("""
+                    SELECT qpl.label_id FROM quota_package_label qpl
+                    JOIN warehouse w ON w.warehouse_id=qpl.warehouse_id
+                    WHERE qpl.label_id=? AND w.deleted=0 AND w.status=1
+                      AND (w.warehouse_type='central' OR w.warehouse_type LIKE '%一级%' OR w.warehouse_type LIKE '%中心%')
+                      AND NOT (__SINGLE_LOT__) FOR UPDATE
+                    """.replace("__SINGLE_LOT__", QuotaPackageSources.SINGLE_LOT_FOR_QPL), labelId);
+            if (eligible.isEmpty()) throw new IllegalArgumentException("仅一级库混批定数包允许核验拆包");
+            jdbcTemplate.update("INSERT INTO quota_package_rework(label_id,reason) VALUES (?,?)", labelId, reason);
+        } else {
+            QuotaPackageSources.requireSingleLot(jdbcTemplate, labelId);
+        }
         BigDecimal restoredLooseQty = BigDecimal.ZERO;
         for (Map<String, Object> source : sources) {
             Long warehouseId = ((Number) source.get("warehouseId")).longValue();
@@ -647,12 +765,20 @@ public class PackingTaskService {
                             traceFlowService.ensureTrace(labelId), "quota_package", sourceQty)));
             restoredLooseQty = restoredLooseQty.add(sourceQty);
         }
-        jdbcTemplate.update("""
+        if (jdbcTemplate.update("""
                 UPDATE quota_package_label
                    SET status = 'void', version = version + 1
-                 WHERE label_id = ? AND status = 'available'
-                """, labelId);
-        support.writePackageEvent(jdbcTemplate, labelId, "unpack_to_loose", "available", "void", (BigDecimal) label.get("packageQuantity"),
+                 WHERE label_id = ? AND status = ?
+                """, labelId, before) != 1) throw new IllegalStateException("定数包状态已变更");
+        if (mixed) {
+            jdbcTemplate.update("""
+                    UPDATE data_quality_issue SET resolution_status='resolved',
+                      resolution_note='已核验拆包，原包码作废，按原批次恢复散货。重组进度见标签记录。'
+                    WHERE source_table='quota_package_label' AND source_key=?
+                      AND issue_type='mixed_production_lots' AND resolution_status='review_required'
+                    """, labelId.toString());
+        }
+        support.writePackageEvent(jdbcTemplate, labelId, "unpack_to_loose", before, "void", (BigDecimal) label.get("packageQuantity"),
                 reason);
         traceFlowService.transitionLabel(labelId, "unpacked", "quota_unpack", "定数包解包",
                 labelNo, null, null, reason, 30);
@@ -768,6 +894,7 @@ public class PackingTaskService {
         }
         requirePackingEligibility(task);
         Long taskId = ((Number) task.get("taskId")).longValue();
+        if (reworkLabel(taskId) != null) throw new IllegalArgumentException("重组任务只能按原批次重算，不能改配验收单");
         List<Map<String, Object>> rows = matchingReceivingStock(receivingNo, task, true);
         if (rows.isEmpty()) {
             throw new IllegalArgumentException("该验收单没有匹配当前打包任务商品与库房的散货库存");
@@ -1114,7 +1241,9 @@ public class PackingTaskService {
                     || ((BigDecimal) task.get("packageQuantity")).compareTo((BigDecimal) label.get("packageQuantity")) != 0) {
                 throw new IllegalStateException("任务标签状态、商品、库房或包规异常，不能终止");
             }
-            checked.put(((Number) label.get("labelId")).longValue(), QuotaPackageSources.lockedSources(jdbcTemplate, label));
+            long labelId = ((Number) label.get("labelId")).longValue();
+            checked.put(labelId, QuotaPackageSources.lockedSources(jdbcTemplate, label));
+            QuotaPackageSources.requireSingleLot(jdbcTemplate, labelId);
         }
         BigDecimal restoredLooseQty = BigDecimal.ZERO;
         for (var label : labels) {

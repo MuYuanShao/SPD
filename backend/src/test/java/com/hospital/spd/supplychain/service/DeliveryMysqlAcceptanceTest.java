@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.hospital.spd.masterdata.CampusSupplyGrantRequest;
 import com.hospital.spd.supplychain.QuotaTemplateRequest;
 import com.hospital.spd.supplychain.PackingTaskRequest;
+import com.hospital.spd.supplychain.PackageActionRequest;
 import com.hospital.spd.masterdata.service.CampusSupplyGrantService;
 import java.time.LocalDate;
 import org.junit.jupiter.api.*;
@@ -1295,6 +1296,161 @@ class DeliveryMysqlAcceptanceTest {
         packing.terminateTask(task,null);
         assertThat(stock(sourceId)).isEqualByComparingTo("10");
         assertThat(id("SELECT COUNT(*) FROM quota_packing_task_reservation r JOIN quota_packing_task t ON t.task_id=r.task_id WHERE t.task_no=? AND r.status='terminated'",task)).isOne();
+    }
+
+    private record SplitPackage(String label, long labelId, long secondBatch) {}
+
+    // Build the package through production services; then simulate a historical lot discrepancy.
+    private SplitPackage packTwoReceipts(int secondQuantity) {
+        settleOnDepartmentConsumption();
+        long second = batch(code + "-B", secondQuantity);
+        long supplier = id("SELECT supplier_id FROM inventory_batch WHERE batch_id=?", batchId);
+        jdbc.update("""
+                UPDATE inventory_batch SET production_batch_no='LOT-A',supplier_id=?,ownership_type='consignment',
+                       settlement_mode='department_consumption',expire_date=CURRENT_DATE+INTERVAL 60 DAY WHERE product_id=?
+                """, supplier, productId);
+        jdbc.update("UPDATE inventory_balance SET available_qty=1 WHERE batch_id=?", batchId);
+        String task = preparePacking(1);
+        String label = ((List<?>) packing.confirmTask(task).get("labels")).get(0).toString();
+        long labelId = id("SELECT label_id FROM quota_package_label WHERE label_no=?", label);
+        assertThat(id("SELECT COUNT(DISTINCT batch_id) FROM quota_package_label_source WHERE label_id=?", labelId)).isEqualTo(2);
+        return new SplitPackage(label, labelId, second);
+    }
+
+    private Map<?, ?> mixedLotRow(SplitPackage old) {
+        var page = packing.labels(Map.of("mixedLot", "1", "warehouseId", Long.toString(sourceId)));
+        assertThat(((Number) page.get("total")).longValue()).isOne();
+        var rows = (List<?>) page.get("rows");
+        assertThat(rows).hasSize(1);
+        var row = (Map<?, ?>) rows.get(0);
+        assertThat(row.get("labelNo")).isEqualTo(old.label());
+        assertThat(((Number) row.get("mixedLot")).intValue()).isOne();
+        assertThat((String) row.get("sourceLots")).contains("LOT-A:", "LOT-B:");
+        return row;
+    }
+
+    @Test void mixedLotReworkListTracksCancellationReplacementAndRecalculation() {
+        var old = packTwoReceipts(2);
+        jdbc.update("UPDATE inventory_batch SET production_batch_no='LOT-B' WHERE batch_id=?", old.secondBatch());
+        jdbc.update("""
+                INSERT INTO data_quality_issue(source_table,source_key,issue_type,original_data,resolution_status,resolution_note)
+                VALUES('quota_package_label',?,'mixed_production_lots',JSON_OBJECT(),'review_required','历史混批')
+                """, Long.toString(old.labelId()));
+        assertThat(mixedLotRow(old).get("reworkState")).isNull();
+        var reason = new PackageActionRequest("复核原生产批号");
+        packing.rework(old.label(), reason);
+        assertThat(id("""
+                SELECT COUNT(*) FROM data_quality_issue WHERE source_table='quota_package_label' AND source_key=?
+                AND issue_type='mixed_production_lots' AND resolution_status='resolved'
+                """, Long.toString(old.labelId()))).isOne();
+        assertThat(mixedLotRow(old).get("reworkState")).isEqualTo("awaiting_repack");
+        String first = (String) packing.repack(old.label()).get("taskNo");
+        assertThat(mixedLotRow(old).get("reworkState")).isEqualTo("reserved");
+        packing.cancelTask(first, reason);
+        assertThat(stock(sourceId)).isEqualByComparingTo("3");
+        assertThat(mixedLotRow(old).get("reworkState")).isEqualTo("awaiting_repack");
+        String retry = (String) packing.repack(old.label()).get("taskNo");
+        assertThat(retry).isNotEqualTo(first);
+        assertThat(mixedLotRow(old).get("reworkTaskNo")).isEqualTo(retry);
+
+        // FEFO would otherwise select this earlier-expiring, unrelated lot during recalculation.
+        long unrelated = batch(code + "-C", 6);
+        jdbc.update("""
+                UPDATE inventory_batch SET production_batch_no='LOT-C',expire_date=CURRENT_DATE+INTERVAL 10 DAY
+                 WHERE batch_id=?
+                """, unrelated);
+        packing.recalculateTask(retry);
+        assertThat(id("SELECT locked_qty FROM inventory_balance WHERE batch_id=?", unrelated)).isZero();
+        assertThat(id("SELECT locked_qty FROM inventory_balance WHERE batch_id=?", old.secondBatch())).isEqualTo(2);
+        String replacement = ((List<?>) packing.confirmTask(retry).get("labels")).get(0).toString();
+        var completed = mixedLotRow(old);
+        assertThat(completed.get("reworkState")).isEqualTo("completed");
+        assertThat(completed.get("repackedLabelNo")).isEqualTo(replacement);
+        assertThat(completed.get("reworkTaskStatus")).isEqualTo("confirmed");
+    }
+
+    @Test void mixedLotReworkPreservesEachBatchAndReissuesOnlyOneNewCode() throws Exception {
+        var old = packTwoReceipts(2);
+        jdbc.update("UPDATE inventory_batch SET production_batch_no='LOT-B' WHERE batch_id=?", old.secondBatch());
+        assertThatThrownBy(() -> packing.printLabel(old.label(), 0)).hasMessageContaining("混批");
+        assertThat(id("SELECT print_count FROM quota_package_label WHERE label_id=?", old.labelId())).isZero();
+        assertThatThrownBy(() -> packing.rework(old.label(), new PackageActionRequest("  ")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(stock(sourceId)).isEqualByComparingTo("1");
+        var reason = new PackageActionRequest("实物核对后按原批次拆包");
+        var attempts = concurrent(() -> packing.rework(old.label(), reason));
+        assertThat(attempts.stream().filter(Map.class::isInstance).count()).isOne();
+        assertThat(id("SELECT COUNT(*) FROM quota_package_label WHERE label_id=? AND status='void'", old.labelId())).isOne();
+        assertThat(id("SELECT COUNT(*) FROM quota_package_rework WHERE label_id=? AND reason=?", old.labelId(), reason.reason())).isOne();
+        assertThat(id("SELECT COUNT(*) FROM quota_package_label_source WHERE label_id=?", old.labelId())).isEqualTo(2);
+        assertThat(id("SELECT available_qty FROM inventory_balance WHERE batch_id=?", batchId)).isOne();
+        assertThat(id("SELECT available_qty FROM inventory_balance WHERE batch_id=?", old.secondBatch())).isEqualTo(2);
+        assertThat(id("""
+                SELECT COUNT(DISTINCT e.batch_id) FROM inventory_event e JOIN inventory_event_trace_code et USING(event_id)
+                JOIN quota_package_label q ON q.trace_code_id=et.trace_code_id
+                WHERE q.label_id=? AND e.qty_change=1 AND e.warehouse_id=?
+                """, old.labelId(), sourceId)).isEqualTo(2);
+        assertThatThrownBy(() -> packing.printLabel(old.label())).isInstanceOf(IllegalArgumentException.class);
+        String nextTask = (String) packing.repack(old.label()).get("taskNo");
+        assertThat(nextTask).isNotBlank();
+        assertThatThrownBy(() -> packing.repack(old.label())).isInstanceOf(IllegalArgumentException.class);
+        assertThat(id("SELECT SUM(locked_qty) FROM inventory_balance WHERE product_id=?", productId)).isEqualTo(2);
+        assertThat(stock(sourceId)).isEqualByComparingTo("1");
+        var labels = (List<?>) packing.confirmTask(nextTask).get("labels");
+        assertThat(labels).hasSize(1);
+        String replacement = labels.get(0).toString();
+        assertThat(replacement).isNotEqualTo(old.label());
+        assertThat(id("""
+                SELECT COUNT(*) FROM quota_package_rework r JOIN quota_package_label q ON q.task_id=r.task_id
+                JOIN quota_package_label_source s ON s.label_id=q.label_id
+                WHERE r.label_id=? AND q.label_no=? AND q.status='pending_print' AND s.batch_id=? AND s.source_qty=2
+                """, old.labelId(), replacement, old.secondBatch())).isOne();
+        packing.printLabel(replacement, 0);
+        assertThatThrownBy(() -> packing.repack(old.label())).isInstanceOf(IllegalArgumentException.class);
+        assertThat(stock(sourceId)).isEqualByComparingTo("1");
+        assertThat(id("SELECT SUM(locked_qty) FROM inventory_balance WHERE product_id=?", productId)).isZero();
+        assertThat(id("SELECT COUNT(*) FROM settlement_bill_item WHERE product_id=?", productId)).isZero();
+    }
+
+    @Test void mixedLotCannotReprintOrRepackUsingUnrelatedStock() {
+        var old = packTwoReceipts(1);
+        packing.printLabel(old.label(), 0); // Two receipts from one production lot are allowed.
+        var reason = new PackageActionRequest("实物复核");
+        assertThatThrownBy(() -> packing.rework(old.label(), reason)).isInstanceOf(IllegalArgumentException.class);
+        jdbc.update("UPDATE inventory_batch SET production_batch_no='LOT-B' WHERE batch_id=?", old.secondBatch());
+        assertThatThrownBy(() -> packing.printLabel(old.label(), 1)).hasMessageContaining("混批");
+        assertThatThrownBy(() -> packing.unpack(old.label(), reason)).hasMessageContaining("混批");
+        assertThat(id("SELECT print_count FROM quota_package_label WHERE label_id=?", old.labelId())).isOne();
+        packing.rework(old.label(), reason);
+        long unrelated = batch(code + "-C", 6);
+        jdbc.update("UPDATE inventory_batch SET production_batch_no='LOT-C' WHERE batch_id=?", unrelated);
+        assertThatThrownBy(() -> packing.repack(old.label())).isInstanceOf(IllegalArgumentException.class);
+        assertThat(id("SELECT COUNT(*) FROM quota_package_rework WHERE label_id=? AND task_id IS NULL", old.labelId())).isOne();
+        assertThat(id("SELECT SUM(locked_qty) FROM inventory_balance WHERE product_id=?", productId)).isZero();
+        assertThat(stock(sourceId)).isEqualByComparingTo("8");
+    }
+
+    @Test void mixedLotBlocksWholePickingAndRechecksAtSign() {
+        var labels = packages();
+        long affected = id("SELECT label_id FROM quota_package_label WHERE label_no=?", labels.get(1));
+        long other = batch(code + "-B", 1);
+        jdbc.update("UPDATE inventory_batch SET production_batch_no='LOT-A' WHERE batch_id=?", batchId);
+        jdbc.update("UPDATE inventory_batch SET production_batch_no='LOT-B' WHERE batch_id=?", other);
+        jdbc.update("UPDATE quota_package_label_source SET source_qty=1 WHERE label_id=?", affected);
+        jdbc.update("INSERT INTO quota_package_label_source(label_id,batch_id,source_qty,unit_price,warehouse_id) VALUES(?,?,1,10,?)",
+                affected, other, sourceId);
+        Map<String,Object> payload = Map.of("requisitionNo", requisitionNo, "itemId", itemId,
+                "warehouseName", sourceName, "labelNos", labels);
+        assertThatThrownBy(() -> delivery.confirmPicking(payload)).hasMessageContaining("混批");
+        assertThat(id("SELECT COUNT(*) FROM spd_delivery_order WHERE requisition_no=?", requisitionNo)).isZero();
+        assertThat(id("SELECT COUNT(*) FROM quota_package_label WHERE product_id=? AND status='available'", productId)).isEqualTo(2);
+        jdbc.update("UPDATE inventory_batch SET production_batch_no='LOT-A' WHERE batch_id=?", other);
+        String no = (String) delivery.confirmPicking(payload).get("deliveryNo");
+        jdbc.update("UPDATE inventory_batch SET production_batch_no='LOT-B' WHERE batch_id=?", other);
+        assertThatThrownBy(() -> delivery.signDelivery(no)).hasMessageContaining("混批");
+        assertThat(status(no)).isEqualTo("picked");
+        assertThat(stock(targetId)).isZero();
+        assertThat(events(no, "quota_package_delivery_sign_in")).isZero();
     }
 
     @Test void printRetryAndUnpackAreIdempotentAndTerminationPreflightsAllSources() {

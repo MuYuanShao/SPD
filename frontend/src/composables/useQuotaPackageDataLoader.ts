@@ -18,6 +18,7 @@ import type { QuotaPackageSectionCode } from '../config/quotaPackageDisplay'
 type QueryState = {
   warehouseId: string
   labelStatus: string
+  mixedLot: string
   taskNo: string
   eventNo: string
   eventType: string
@@ -132,6 +133,7 @@ export function useQuotaPackageDataLoader(options: {
       if (options.packageSection.value === 'quota-label-unpack') {
         const labelData = await fetchPackageLabels({
           warehouseId: options.query.warehouseId, status: options.query.labelStatus,
+          ...(options.query.mixedLot ? { mixedLot: options.query.mixedLot } : {}),
           page: String(options.quotaPagination.labels.page),
           size: String(options.quotaPagination.labels.size),
           labelNo: options.query.labelNo,

@@ -143,6 +143,9 @@ public class RbacAuthorizationService {
         if (path.equals("/master-data/warehouses/supply-grants") || path.startsWith("/master-data/warehouses/supply-grants/")) {
             return "warehouse-location-management:authorize";
         }
+        if ("PUT".equals(verb) && path.matches("/quota-packages/labels/[^/]+/repack")) {
+            return "quota-packing-task:create";
+        }
         if (path.equals("/quota-packages/requisition-catalog") && "GET".equals(verb)) {
             return "department-requisition:read";
         }

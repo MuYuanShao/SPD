@@ -4,9 +4,12 @@ import {
   cancelPackingTask,
   confirmPackingTask,
   createPackingTask,
+  fetchPackageLabels,
   fetchPackingTaskReservations,
   printPackageLabel,
   recalculatePackingTask,
+  repackPackageLabel,
+  reworkPackageLabel,
   terminatePackingTask,
   unpackPackageLabel,
   type PackageLabelRow,
@@ -187,6 +190,7 @@ export function useQuotaPackingTaskActions(options: {
   }
 
   async function unpackLabel(row: PackageLabelRow) {
+    if (Number(row.mixedLot) === 1) return setResult('混批包须核对实物后使用“混批拆包”', 'warning')
     let remark: string
     try {
       const { value } = await ElMessageBox.prompt(
@@ -213,11 +217,68 @@ export function useQuotaPackingTaskActions(options: {
     }
   }
 
+  async function reworkLabel(row: PackageLabelRow) {
+    if (options.taskLoading.value || Number(row.mixedLot) !== 1 || row.reworkState ||
+        !['pending_print', 'available'].includes(row.status) || !auth.hasPermission('quota-label-unpack:write')) return
+    const { value } = await ElMessageBox.prompt(
+      h('div', { style: { whiteSpace: 'pre-line', overflowWrap: 'anywhere' } },
+        `${row.warehouseName} · ${row.productName} · ${row.labelNo}\n生产批号及数量：${row.sourceLots || '请核对原始入库记录'}\n请核实实物与批号。确认后将按原批次恢复散货 ${row.packageQuantity}，旧码作废，仅供追溯。重组需另行创建任务。`),
+      '混批拆包',
+      {
+        confirmButtonText: '已核对实物，确认拆包',
+        cancelButtonText: '返回',
+        inputType: 'textarea',
+        inputPlaceholder: '填写实物核验说明（必填，最多 500 字）',
+        inputValidator: text => !text?.trim() ? '请填写实物核验说明' : text.trim().length <= 500 || '说明不能超过 500 字'
+      }
+    ).catch(() => ({ value: '' }))
+    if (!value?.trim() || options.taskLoading.value) return
+    options.taskLoading.value = true
+    try {
+      const result = await reworkPackageLabel(row.labelNo, value.trim())
+      setResult(`${row.labelNo} 已作废，按原批次恢复散货 ${result.restoredLooseQty}。请在混批包列表创建重组任务。`)
+      await options.reload()
+    } catch (error: any) {
+      setResult(error?.response?.data?.message || error?.message || '混批拆包失败，请刷新核对', 'error')
+    } finally {
+      options.taskLoading.value = false
+    }
+  }
+
+  async function repackLabel(row: PackageLabelRow) {
+    if (options.taskLoading.value || row.reworkState !== 'awaiting_repack' ||
+        !auth.hasPermission('quota-packing-task:create')) return
+    if (!await confirmAction(
+      `原包码 ${row.labelNo} · ${row.productName}\n按单一生产批号预占散货，数量 ${row.packageQuantity}。请核对预占明细，在“打包任务确认”中确认打包后生成新码。`,
+      '创建重组任务', '确认创建', options.askConfirm
+    )) return
+    options.taskLoading.value = true
+    try {
+      const result = await repackPackageLabel(row.labelNo)
+      setResult(`已创建重组任务 ${result.taskNo}，请前往“打包任务确认”核对并确认打包。`)
+      await options.reload()
+    } catch (error: any) {
+      setResult(error?.response?.data?.message || error?.message || '创建重组任务失败，请刷新核对', 'error')
+    } finally {
+      options.taskLoading.value = false
+    }
+  }
+
   async function printLabel(row: PackageLabelRow, template?: PrintTemplateRow) {
     try {
+      // 实际出纸先于服务器记账，不能沿用打开弹窗时的标签状态。
+      const latest = await fetchPackageLabels({ labelNo: row.labelNo, page: '1', size: '20' })
+      const current = latest.rows.find(item => item.labelNo === row.labelNo)
+      if (!current || Number(current.mixedLot) === 1 || current.reworkState ||
+          !['pending_print', 'available'].includes(current.status) ||
+          current.status !== row.status || current.printCount !== row.printCount) {
+        setResult('标签混批或状态已变化，已拦截打印，请核对最新记录', 'warning')
+        await options.reload()
+        return
+      }
       const operator = auth.currentUser?.realName?.trim() || auth.username
       const expected = row.printCount
-      const printer = await printQuotaLabel(row, operator, template)
+      const printer = await printQuotaLabel(current, operator, template)
       if (!window.confirm(`${printer.name} · ${row.labelNo}\n请核实标签已实际出纸且内容清晰。取消打印、未出纸或打印失败请点“取消”。确认登记本次${expected ? '补打' : '打印'}？`)) {
         setResult('未确认出纸，未登记打印次数或更改标签状态', 'warning')
         return
@@ -238,6 +299,8 @@ export function useQuotaPackingTaskActions(options: {
     recalculateTask,
     viewTaskReservations,
     unpackLabel,
+    reworkLabel,
+    repackLabel,
     printLabel
   }
 }

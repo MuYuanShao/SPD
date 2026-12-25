@@ -1,5 +1,6 @@
 /* 目录详情统一设计系统
    覆盖：医院目录查看/编辑、待审批目录查看、待审批目录审批
+   新增弹窗只复用同一套分组标题规格，不套用整页外壳。
    只统一视觉规则（卡片、头部、分组、字段网格、侧栏、标签、导航），不改动业务逻辑。
    置于 main.css 全部现有样式之后，以同一套 token 和布局参数覆盖旧样式差异。 */
 .spd-catalog-detail {
@@ -588,4 +589,17 @@ table > thead > tr > th:last-child {
 .approval-wide-table tbody tr:nth-child(even):hover td,
 .approval-wide-table tbody tr:hover td {
   background: var(--ulc-row-hover, var(--spd-p-primary-bg)) !important;
+}
+
+/* 医院目录 / 待审批目录新增弹窗：分组标题只做内边距收口，不做吸顶。
+   滚动时仅「填写辅助」行固定（医院目录已把该行移出滚动区、待审批目录本就在滚动区外）；
+   各分组标题（基础信息、采购与价格、医保分类与支付等）随表单正常滚动，不粘性固定。
+   两个新增弹窗共用 CatalogCreateEditor，故统一命中 .catalog-detail-section-heading，
+   保证「医保分类与支付」等每段标题的 padding / 底色 / 分隔线与其他分组一致。 */
+.base-modal .catalog-detail-section-heading {
+  position: static;
+  padding: 10px 14px !important;
+  border-bottom: 1px solid var(--spd-p-border-subtle) !important;
+  background: var(--spd-p-bg-subtle, var(--spd-p-bg)) !important;
+  box-shadow: none;
 }

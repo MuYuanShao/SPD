@@ -53,6 +53,8 @@ spd:
     allowed-origins:
       - http://localhost:1820
       - http://127.0.0.1:1820
+      # 允许同一 WiFi/局域网通过本机 IP 访问开发前端（同源经 Vite 代理调用后端时不需要 CORS）
+      - http://172.16.2.13:1820
   upload:
     dir: ${SPD_UPLOAD_DIR:./output/license-files}
   jwt:

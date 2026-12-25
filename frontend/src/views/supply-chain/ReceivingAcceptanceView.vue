@@ -1741,13 +1741,21 @@ ref="receivingListColSettingsPopRef"
   color: var(--spd-p-text-muted);
 }
 
+/* 内层输入框不画边框（全局 spd-input.css 的通用 input 规则特指度极高，
+   不带 !important 会压过上面的 border: 0，与外层 .receiving-detail-search
+   的边框叠成「框中框」；与新增弹窗扫描框同款写法，只保留外层一圈）。 */
 .receiving-detail-search input {
   width: 100%;
   min-width: 0;
-  border: 0;
-  outline: 0;
-  padding: 0;
-  background: transparent;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  outline: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
   color: var(--spd-p-field-text);
   font: inherit;
 }

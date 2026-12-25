@@ -4,7 +4,7 @@ import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { fetchHighValueCharges, type ChargeDetailFilters, type HighValueChargeDetail } from '../api/highValueCharges'
 
 const emptyFilters = (): ChargeDetailFilters => ({
-  patientNo: '', patientName: '', productCode: '', productName: '', dateFrom: '', dateTo: '',
+  sourceSystem: '', chargeStatus: '', chargeKind: '', patientNo: '', patientName: '', productCode: '', productName: '', dateFrom: '', dateTo: '',
   uid: '', udi: '', supplierName: '', manufacturerName: '', registrationNo: '',
 })
 

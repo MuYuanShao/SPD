@@ -125,9 +125,10 @@ class InventoryMovementServiceTest {
         Map<String, Object> balance = new HashMap<>();
         balance.put("balanceId", 10L);
         balance.put("availableQty", qtyAfter);
-        when(jdbcTemplate.update(contains("ON DUPLICATE KEY UPDATE"), eq(1L), eq(2L), eq(20L), eq(quantity)))
+        when(jdbcTemplate.update(contains("purchase_stopped_at IS NOT NULL"), eq(2L))).thenReturn(0);
+        when(jdbcTemplate.update(contains("ON DUPLICATE KEY UPDATE"), eq(1L), eq((Long)null), eq(2L), eq(20L), eq(quantity)))
                 .thenReturn(1);
-        when(jdbcTemplate.queryForMap(anyString(), eq(1L), eq(2L), eq(20L))).thenReturn(balance);
+        when(jdbcTemplate.queryForMap(anyString(), eq(1L), eq((Long)null), eq(2L), eq(20L))).thenReturn(balance);
         when(inventoryEventService.record(any(InventoryEventCommand.class))).thenReturn(77L);
 
         Long eventId = service.receiveAvailable(1L, 2L, 20L, quantity,
@@ -135,8 +136,8 @@ class InventoryMovementServiceTest {
 
         assertThat(eventId).isEqualTo(77L);
         ArgumentCaptor<String> balanceSql = ArgumentCaptor.forClass(String.class);
-        verify(jdbcTemplate).queryForMap(balanceSql.capture(), eq(1L), eq(2L), eq(20L));
-        assertThat(balanceSql.getValue()).contains("location_id IS NULL").contains("FOR UPDATE");
+        verify(jdbcTemplate).queryForMap(balanceSql.capture(), eq(1L), eq((Long)null), eq(2L), eq(20L));
+        assertThat(balanceSql.getValue()).contains("location_id <=> ?").contains("FOR UPDATE");
         verify(jdbcTemplate).update("UPDATE inventory_balance SET last_event_id = ? WHERE balance_id = ?",
                 77L, 10L);
     }

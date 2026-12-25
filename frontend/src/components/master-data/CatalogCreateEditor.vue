@@ -56,7 +56,8 @@ const editorSections = [
     textField('商品名称', 'productName', { required: true, locked: infoLocked }),
     textField('商品通用名', 'genericName', { maxlength: 100, locked: infoLocked }),
     textField('商品别名', 'aliasName', { maxlength: 150, locked: infoLocked }),
-    textField('规格型号', 'specModel', { required: true, locked: infoLocked }),
+    textField('规格', 'specModel', { required: true, locked: infoLocked }),
+    textField('型号', 'catalogModel', { locked: infoLocked }),
     textField('品牌', 'brand', { locked: infoLocked }),
     textField('基本单位', 'unit', { required: true, locked: infoLocked }),
     textField('生产厂家', 'manufacturerName', { required: true, type: 'partner', locked: infoLocked }),
@@ -119,7 +120,14 @@ const visibleSections = computed(() => {
     }
   })
 })
+const modelMarker = '【型号】'
 function fieldValue(item: CreateEditorField) {
+  if (item.key === 'specModel' || item.key === 'catalogModel') {
+    const combined = String(record.value.specModel ?? '')
+    const split = combined.indexOf(modelMarker)
+    if (item.key === 'catalogModel') return split < 0 ? '' : combined.slice(split + modelMarker.length)
+    return split < 0 ? combined : combined.slice(0, split)
+  }
   const value = item.extraKey ? props.form.additionalFields?.[item.extraKey] : record.value[item.key]
   return value == null ? '' : String(value)
 }
@@ -127,6 +135,12 @@ function updateField(item: CreateEditorField, event: Event) {
   applyField(item, (event.target as HTMLInputElement).value)
 }
 function applyField(item: CreateEditorField, value: string) {
+  if (item.key === 'specModel' || item.key === 'catalogModel') {
+    const spec = item.key === 'specModel' ? value : fieldValue({ ...item, key: 'specModel' })
+    const model = item.key === 'catalogModel' ? value : fieldValue({ ...item, key: 'catalogModel' })
+    record.value.specModel = model ? spec + modelMarker + model : spec
+    return
+  }
   if (item.extraKey) {
     props.form.additionalFields = { ...props.form.additionalFields, [item.extraKey]: value || null }
     return

@@ -14,7 +14,7 @@ import java.math.BigDecimal;
 import java.util.*;
 import static org.assertj.core.api.Assertions.*;
 
-@SpringBootTest(properties="SPD_REFUND_TEST_ENABLED=true")
+@SpringBootTest(properties={"SPD_REFUND_TEST_ENABLED=true","SPD_INTERNAL_BILLING_ENABLED=true"})
 @EnabledIfEnvironmentVariable(named="SPD_MYSQL_INTEGRATION_TESTS",matches="true")
 class LowValueRefundMysqlTest {
     static IsolatedMysqlDatabase database;
@@ -43,7 +43,13 @@ class LowValueRefundMysqlTest {
         verifyRefund(true, true);
     }
 
+    @Test void internalLowValueReusesDeductionAndBindsEachBatchOnlyOnce() {
+        verifyRefund(false,false,true);
+    }
     private void verifyRefund(boolean invoiced, boolean paid) {
+        verifyRefund(invoiced,paid,false);
+    }
+    private void verifyRefund(boolean invoiced, boolean paid, boolean internal) {
         assertThat(db.queryForObject("SELECT DATABASE()",String.class)).matches("spd_test_[0-9a-f]{32}");
         var request=new MockHttpServletRequest();
         request.setAttribute("currentUserId",1L);
@@ -66,16 +72,39 @@ class LowValueRefundMysqlTest {
         db.update("INSERT INTO settlement_bill(settlement_no,supplier_id,settlement_period,settlement_mode,total_amount,status) VALUES (?,?,'2025-01','department_consumption',50,'confirmed')",code,supplier);
         long bill=value("SELECT settlement_id FROM settlement_bill WHERE settlement_no=?",code);
         long[] items=new long[2],batches=new long[2];
+        db.update("INSERT INTO warehouse_location(warehouse_id,location_code,location_type) VALUES (?,?,'普通')",warehouse,code);
+        long location=value("SELECT location_id FROM warehouse_location WHERE location_code=?",code);
         for(int i=0;i<2;i++){
             String batchNo=code+i;
             int price=10+5*i;
             db.update("INSERT INTO inventory_batch(system_batch_no,product_id,batch_unit_price,supplier_id) VALUES (?,?,99,?)",batchNo,product,supplier);
             long batch=batches[i]=value("SELECT batch_id FROM inventory_batch WHERE system_batch_no=?",batchNo);
-            db.update("INSERT INTO inventory_balance(warehouse_id,product_id,batch_id,available_qty) VALUES (?,?,?,0)",warehouse,product,batch);
-            db.update("INSERT INTO inventory_event(event_no,event_type,source_biz_type,source_biz_id,warehouse_id,product_id,batch_id,qty_change,qty_after,event_time) VALUES (?,'department_consumption_out','department_consumption',?,?,?,?,-2,0,NOW())",batchNo,consumption,warehouse,product,batch);
+            Long loc=internal && i==1 ? location : null;
+            db.update("INSERT INTO inventory_balance(warehouse_id,product_id,batch_id,available_qty,location_id) VALUES (?,?,?,0,?)",warehouse,product,batch,loc);
+            db.update("INSERT INTO inventory_event(event_no,event_type,source_biz_type,source_biz_id,warehouse_id,product_id,batch_id,qty_change,qty_after,event_time,location_id) VALUES (?,'department_consumption_out','department_consumption',?,?,?,?,-2,0,NOW(),?)",batchNo,consumption,warehouse,product,batch,loc);
             db.update("INSERT INTO department_consumption_item(consumption_id,product_id,batch_id,quantity,unit_price,amount,inventory_issue_event_id) SELECT ?,?,?,2,?,?,event_id FROM inventory_event WHERE event_no=?",consumption,product,batch,price,price*2,batchNo);
             long item=items[i]=value("SELECT item_id FROM department_consumption_item WHERE batch_id=?",batch);
             db.update("INSERT INTO settlement_bill_item(settlement_id,source_biz_type,source_biz_id,product_id,batch_id,quantity,unit_price,amount,goods_type) VALUES (?,'department_consumption_item',?,?,?,2,?,?,'loose')",bill,item,product,batch,price,price*2);
+        }
+        if(internal) {
+            db.update("UPDATE product SET retail_price=12 WHERE product_id=?",product);
+            var receipt=service.chargeLoose(code,"fixture");
+            assertThat(service.chargeLoose(code,"fixture")).isEqualTo(receipt);
+            assertThatThrownBy(()->service.chargeLoose(code,"different")).hasMessageContaining("已计费");
+            assertThat(value("SELECT SUM(available_qty) FROM inventory_balance WHERE product_id=?",product)).isZero();
+            assertThat(value("SELECT SUM(amount) FROM spd_charge_detail_all WHERE product_code=? AND charge_kind='low'",code)).isEqualTo(48);
+            var refund=new LowValueRefundRequest(receipt.get("chargeNo").toString(),code,code,List.of(line(items[1],1)));
+            db.update("UPDATE warehouse_location SET status=0 WHERE location_id=?",location);
+            assertThatThrownBy(()->service.lowValueRefund(refund,"refund")).hasMessageContaining("原扣库货位");
+            assertThat(value("SELECT SUM(available_qty) FROM inventory_balance WHERE product_id=?",product)).isZero();
+            db.update("UPDATE warehouse_location SET status=1 WHERE location_id=?",location);
+            service.lowValueRefund(refund,"refund");
+            service.lowValueRefund(refund,"refund");
+            assertThat(value("SELECT COUNT(*) FROM spd_charge_detail_all WHERE product_code=? AND status='partial_refund'",code)).isOne();
+            assertThat(value("SELECT SUM(available_qty) FROM inventory_balance WHERE product_id=?",product)).isOne();
+            assertThat(value("SELECT available_qty FROM inventory_balance WHERE location_id=?",location)).isOne();
+            assertThat(value("SELECT COUNT(*) FROM inventory_event WHERE event_type='his_refund_in' AND location_id=?",location)).isOne();
+            return;
         }
         db.update("INSERT INTO his_charge_detail(external_charge_no,dept_name,patient_no,product_code,product_name,quantity,charge_time) VALUES (?,?,'fixture',?,'低值',4,NOW())",code,code,code);
         var bind=new LowValueRefundRequest(code,code,null,null);

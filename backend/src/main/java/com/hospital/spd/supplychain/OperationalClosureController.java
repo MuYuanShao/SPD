@@ -280,6 +280,11 @@ public class OperationalClosureController {
         return ApiResponse.ok(service.receiveHighValueBillingCallback(request));
     }
 
+    @PostMapping("/high-value/low-value-internal")
+    public ApiResponse<Map<String,Object>> chargeLoose(@RequestBody Map<String,String> body) {
+        return ApiResponse.ok(service.chargeLoose(body.get("consumptionNo"),body.get("patientNo")));
+    }
+
     @PostMapping("/high-value/low-value-refunds/{action}")
     public ApiResponse<Map<String,Object>> lowValueRefund(@PathVariable String action,@RequestBody LowValueRefundRequest request) {
         return ApiResponse.ok(service.lowValueRefund(request,action));

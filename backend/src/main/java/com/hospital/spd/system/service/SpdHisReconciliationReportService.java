@@ -130,9 +130,9 @@ public class SpdHisReconciliationReportService {
         LocalDate startDate = parseDate(params.get("dateFrom"), endDate.minusDays(29));
         if (startDate.isAfter(endDate)) throw new IllegalArgumentException("开始日期不能晚于结束日期");
 
-        Scope lowValue = scope(" WHERE p.deleted = 0 AND p.is_high_value = 0", "dc.dept_id", "dc.consume_by");
+        Scope lowValue = scope(" WHERE p.deleted = 0 AND p.is_high_value = 0 AND NOT EXISTS (SELECT 1 FROM low_value_binding_line bl JOIN his_charge_detail ih USING(charge_detail_id) WHERE bl.consumption_item_id=dci.item_id AND ih.source_system='SPD_INTERNAL')", "dc.dept_id", "dc.consume_by");
         Scope highValue = scope(" WHERE p.deleted = 0", "hvc_dept.dept_id", null);
-        Scope his = scope(" WHERE p.deleted = 0 AND hcd.status <> 'refunded' AND NOT EXISTS (SELECT 1 FROM high_value_charge duplicate_hvc WHERE duplicate_hvc.external_charge_no = hcd.external_charge_no)", "his_dept.dept_id", null);
+        Scope his = scope(" WHERE p.deleted = 0 AND hcd.source_system<>'SPD_INTERNAL' AND hcd.status <> 'refunded' AND NOT EXISTS (SELECT 1 FROM high_value_charge duplicate_hvc WHERE duplicate_hvc.external_charge_no = hcd.external_charge_no)", "his_dept.dept_id", null);
         List<Object> args = new ArrayList<>();
         args.addAll(lowValue.args());
         args.addAll(highValue.args());

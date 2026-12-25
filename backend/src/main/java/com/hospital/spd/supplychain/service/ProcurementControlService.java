@@ -103,13 +103,22 @@ public class ProcurementControlService {
 
     public Map<String,Object> list(boolean shelf) {
         actor();
-        var warehouses=db.queryForList("SELECT w.warehouse_id id,w.warehouse_name name,s.mode,l.location_code FROM warehouse w LEFT JOIN warehouse_putaway_rule s ON s.warehouse_id=w.warehouse_id LEFT JOIN warehouse_location l ON l.location_id=s.location_id WHERE "+CENTRAL);
+        var warehouses=db.queryForList("SELECT w.warehouse_id id,w.warehouse_name name,w.separate_receipt,s.mode,l.location_code FROM warehouse w LEFT JOIN warehouse_putaway_rule s ON s.warehouse_id=w.warehouse_id LEFT JOIN warehouse_location l ON l.location_id=s.location_id WHERE "+CENTRAL);
         if(shelf)return Map.of("warehouses",warehouses,"tasks",db.queryForList("""
-                SELECT t.*,w.warehouse_name,p.product_code,b.system_batch_no,l.location_code
+                SELECT t.*,t.quantity-COALESCE((SELECT SUM(quantity) FROM putaway_allocation a WHERE a.batch_id=t.batch_id),0) remaining,
+                       w.warehouse_name,p.product_code,b.system_batch_no,l.location_code
                   FROM warehouse_putaway t JOIN inventory_batch b ON b.batch_id=t.batch_id
                   JOIN product p ON p.product_id=b.product_id JOIN warehouse w ON w.warehouse_id=t.warehouse_id
                   LEFT JOIN warehouse_location l ON l.location_id=t.location_id
                  ORDER BY t.completed_at IS NULL DESC,t.batch_id DESC LIMIT 500
+                """),"refusals",db.queryForList("""
+                SELECT i.item_id,r.receiving_no,r.warehouse_id,p.product_code,w.warehouse_name,f.outcome,f.reference_no,
+                       IF(r.receiving_status='rejected',i.quantity,i.unqualified_quantity) rejected
+                  FROM receiving_order_item i JOIN receiving_order r USING(receiving_order_id)
+                  JOIN product p ON p.product_id=i.product_id JOIN warehouse w ON w.warehouse_id=r.warehouse_id
+                  LEFT JOIN receipt_refusal f ON f.item_id=i.item_id
+                 WHERE r.receiving_status='rejected' OR (r.receiving_status='approved' AND i.unqualified_quantity>0)
+                 ORDER BY f.outcome IS NULL DESC,i.item_id DESC LIMIT 500
                 """));
         return Map.of("warehouses",warehouses,"rules",db.queryForList(RULES),
                 "scans",db.queryForList("SELECT a.*,w.warehouse_name,p.product_code FROM procurement_scan a JOIN warehouse w ON w.warehouse_id=a.warehouse_id JOIN product p ON p.product_id=a.product_id ORDER BY run_day DESC LIMIT 300"),
@@ -118,11 +127,35 @@ public class ProcurementControlService {
     @Transactional
     public Map<String,Object> change(boolean shelf,String action,Command c) {
         long user=actor();
-        require((shelf?List.of("mode","complete"):List.of("rule","urgent","stagnant","approve","ship")).contains(action),"操作无效");
-        if(List.of("mode","rule","urgent","stagnant").contains(action))
+        require((shelf?List.of("mode","complete","allocate","separate","combined","closed","redeliver","repool"):List.of("rule","urgent","stagnant","approve","ship")).contains(action),"操作无效");
+        if(List.of("mode","rule","urgent","stagnant","separate","combined").contains(action))
             require(!db.queryForList("SELECT warehouse_id FROM warehouse w WHERE "+CENTRAL+" AND warehouse_id=? FOR SHARE",c.warehouse()).isEmpty(),"请选择启用一级库");
         if(shelf) {
-            if("mode".equals(action)) {
+            if(List.of("separate","combined").contains(action)) {
+                db.update("UPDATE warehouse SET separate_receipt=? WHERE warehouse_id=?","separate".equals(action),c.warehouse());
+            } else if(List.of("closed","redeliver","repool").contains(action)) {
+                var row=db.queryForMap("""
+                        SELECT i.product_id,r.receiving_no,w.dept_id,
+                               IF(r.receiving_status='rejected',i.quantity,i.unqualified_quantity) refused
+                          FROM receiving_order_item i JOIN receiving_order r USING(receiving_order_id)
+                          JOIN warehouse w ON w.warehouse_id=r.warehouse_id
+                         WHERE i.item_id=? AND r.warehouse_id=? AND r.receiving_status IN ('approved','rejected') FOR UPDATE
+                        """,c.id(),c.warehouse());
+                var qty=(BigDecimal)row.get("refused");
+                require(qty.signum()>0 && db.queryForList("SELECT item_id FROM receipt_refusal WHERE item_id=? FOR UPDATE",c.id()).isEmpty(),"无拒收或已经处理");
+                String ref=null;
+                if("repool".equals(action)) {
+                    ref=support.nextNo(DocumentKind.PURCHASE_DEMAND);
+                    db.update("""
+                            INSERT INTO purchase_demand(demand_no,demand_source,demand_status,dept_id,product_id,quantity,suggested_purchase_qty,remark,create_by)
+                            VALUES (?,'shortage','draft',?,?,?,?,?,?)
+                            """,ref,row.get("dept_id"),row.get("product_id"),qty,qty,"拒收回池 "+row.get("receiving_no"),user);
+                } else if("redeliver".equals(action)) {
+                    ref=c.reference();
+                    require(ref!=null && !ref.isBlank() && ref.length()<=80,"请输入补送凭证号");
+                }
+                db.update("INSERT INTO receipt_refusal(item_id,outcome,quantity,reference_no,operator_id) VALUES(?,?,?,?,?)",c.id(),action,qty,ref,user);
+            } else if("mode".equals(action)) {
                 require(c.mode()!=null && List.of("direct","later","none").contains(c.mode()),"请选择上架方式");
                 Long location="direct".equals(c.mode())?location(c.warehouse(),c.location(),null):null;
                 db.update("INSERT INTO warehouse_putaway_rule VALUES(?,?,?) ON DUPLICATE KEY UPDATE mode=?,location_id=?",c.warehouse(),c.mode(),location,c.mode(),location);
@@ -130,8 +163,16 @@ public class ProcurementControlService {
                 var task=db.queryForMap("SELECT t.*,b.product_id FROM warehouse_putaway t JOIN inventory_batch b ON b.batch_id=t.batch_id WHERE t.batch_id=? FOR UPDATE",c.id());
                 require(task.get("completed_at")==null,"已完成上架");
                 long location=location(n(task,"warehouse_id"),c.location(),n(task,"product_id"));
-                support.releaseLockedToAvailable(n(task,"balance_id"),BigDecimal.valueOf(n(task,"quantity")));
-                db.update("UPDATE warehouse_putaway SET completed_at=NOW(),location_id=? WHERE batch_id=?",location,c.id());
+                long left=n(task,"quantity")-db.queryForObject("SELECT COALESCE(SUM(quantity),0) FROM putaway_allocation WHERE batch_id=? FOR UPDATE",Long.class,c.id());
+                boolean partial="allocate".equals(action);
+                long qty=partial?c.quantity():left;
+                require(qty>0 && qty<=left && n(task,"warehouse_id")==c.warehouse(),"库房或上架数量错误");
+                String ref=partial?c.reference():"complete-"+c.id();
+                require(ref!=null && !ref.isBlank() && ref.length()<=80,"请提供上架流水号");
+                require(db.queryForList("SELECT allocation_id FROM putaway_allocation WHERE request_no=? FOR UPDATE",ref).isEmpty(),"上架请求已处理");
+                db.update("INSERT INTO putaway_allocation(batch_id,location_id,quantity,operator_id,request_no) VALUES(?,?,?,?,?)",c.id(),location,qty,user,ref);
+                support.releaseLockedToAvailable(n(task,"balance_id"),BigDecimal.valueOf(qty));
+                if(qty==left) db.update("UPDATE warehouse_putaway SET completed_at=NOW(),location_id=? WHERE batch_id=?",location,c.id());
             }
         } else if("approve".equals(action)) {
             requirePurchasable(c.id());

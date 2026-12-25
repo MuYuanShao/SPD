@@ -51,6 +51,27 @@ class FreezeBoundaryMysqlTest {
                 """,i*5,code+i,batch);
         }
     }
+    @Test void qualityQuantityAndLossPolicy() {
+        var rules=new OperationalRules(db);
+        db.update("UPDATE system_config SET config_value=JSON_OBJECT('破损',JSON_ARRAY('supplier')) WHERE config_key='stock.loss_owners'");
+        db.update("UPDATE system_config SET config_value=JSON_OBJECT('破损/一般','quantity') WHERE config_key='quality.freeze_rules'");
+        try {
+            rules.checkOwner("破损","supplier");
+            assertThatThrownBy(()->rules.checkOwner("破损","department")).isInstanceOf(IllegalArgumentException.class);
+            var req=new HashMap<String,Object>(Map.of("businessType","isolate","qualityType","破损",
+                    "qualityLevel","一般","scope","secondary","warehouseName",code+"2","productCode",code,
+                    "batchNo",code,"reason","抽检","freezeQty","11"));
+            assertThatThrownBy(()->risks.createRecall(req)).isInstanceOf(IllegalArgumentException.class);
+            req.put("freezeQty","3");
+            var result=risks.createRecall(req);
+            assertThat(result.get("affectedQty").toString()).isEqualTo("3");
+            assertThat(db.queryForObject("SELECT SUM(available_qty) FROM inventory_balance WHERE batch_id=?",Long.class,batch)).isEqualTo(12);
+            assertThat(db.queryForObject("SELECT SUM(isolated_qty) FROM inventory_balance WHERE batch_id=?",Long.class,batch)).isEqualTo(3);
+        } finally {
+            db.update("UPDATE system_config SET config_value=JSON_OBJECT() WHERE config_key IN ('quality.freeze_rules','stock.loss_owners')");
+        }
+    }
+
     private String freeze(boolean all,String kind) {
         var doc=risks.createRecall(Map.of("businessType","isolate","freezeKind",kind,"scope",all?"all":"secondary",
             "warehouseName",all?"":code+"2","productCode",code,"batchNo",code,"reason","重叠冻结验收"));

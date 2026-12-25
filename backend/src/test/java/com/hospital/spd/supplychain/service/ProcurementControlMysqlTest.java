@@ -182,6 +182,10 @@ class ProcurementControlMysqlTest {
         service.receipt(warehouse,product,batch,BigDecimal.valueOf(4),supplier,"紧急配送#"+code);
         String qty="SELECT available_qty FROM inventory_balance WHERE batch_id=?";
         assertThat(db.queryForObject(qty,BigDecimal.class,batch)).isZero();
+        var part=new Command(batch,warehouse,code,6,12,30,"高","block",1,"分批",code+"-A","later","A");
+        service.change(true,"allocate",part);
+        assertThat(db.queryForObject(qty,BigDecimal.class,batch)).isEqualByComparingTo("1");
+        assertThatThrownBy(()->service.change(true,"allocate",part)).hasMessageContaining("已处理");
         service.change(true,"complete",command(batch));
         assertThat(db.queryForObject(qty,BigDecimal.class,batch)).isEqualByComparingTo("4");
         assertThatThrownBy(()->service.change(true,"complete",command(batch))).hasMessageContaining("已完成");

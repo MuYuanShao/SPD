@@ -166,7 +166,7 @@ public class ReceivingOrderService {
         List<Object> summaryArgs = new ArrayList<>(args);
         String sortTime = "ro.create_time";
         if (!isBlank(params.get("status"))) {
-            where.append(" AND ro.receiving_status = ?");
+            where.append(" AND (CASE WHEN ro.receiving_status='draft' AND ro.accepted_at IS NOT NULL THEN 'accepted' ELSE ro.receiving_status END) = ?");
             args.add(params.get("status").trim());
         } else if (!isBlank(params.get("statusGroup"))) {
             switch (params.get("statusGroup").trim()) {
@@ -196,7 +196,9 @@ public class ReceivingOrderService {
                 SELECT ro.receiving_order_id AS receivingOrderId, ro.receiving_no AS receivingNo,
                        po.order_no AS purchaseOrderNo, s.supplier_name AS supplierName,
                        s.supplier_id AS supplierId, w.warehouse_code AS warehouseCode,
-                       w.warehouse_name AS warehouseName, ro.receiving_status AS receivingStatus,
+                       w.warehouse_name AS warehouseName,
+                       CASE WHEN ro.receiving_status='draft' AND ro.accepted_at IS NOT NULL THEN 'accepted'
+                            ELSE ro.receiving_status END AS receivingStatus,
                        ro.source_system AS sourceSystem,ro.external_supply_no AS externalSupplyNo,
                        ro.delivery_note_no AS deliveryNoteNo, ro.original_note_no AS originalNoteNo,
                        CAST(ro.original_note_amount AS CHAR) AS originalNoteAmount,
@@ -243,7 +245,9 @@ public class ReceivingOrderService {
                 SELECT ro.receiving_order_id AS receivingOrderId, ro.receiving_no AS receivingNo,
                        po.order_no AS purchaseOrderNo, s.supplier_name AS supplierName,
                        s.supplier_id AS supplierId, w.warehouse_code AS warehouseCode,
-                       w.warehouse_name AS warehouseName, ro.receiving_status AS receivingStatus,
+                       w.warehouse_name AS warehouseName,
+                       CASE WHEN ro.receiving_status='draft' AND ro.accepted_at IS NOT NULL THEN 'accepted'
+                            ELSE ro.receiving_status END AS receivingStatus,
                        ro.source_system AS sourceSystem,ro.external_supply_no AS externalSupplyNo,
                        ro.delivery_note_no AS deliveryNoteNo, ro.original_note_no AS originalNoteNo,
                        CAST(ro.original_note_amount AS CHAR) AS originalNoteAmount,
@@ -410,7 +414,7 @@ public class ReceivingOrderService {
                 request.items().stream().map(item -> item.productCode()).toList());
         Map<String, Object> order = jdbcTemplate.queryForMap("""
                 SELECT receiving_order_id AS receivingOrderId, purchase_order_id AS purchaseOrderId,
-                       receiving_status AS receivingStatus
+                       CASE WHEN accepted_at IS NOT NULL THEN 'accepted' ELSE receiving_status END AS receivingStatus
                   FROM receiving_order
                  WHERE receiving_no = ?
                  FOR UPDATE
@@ -465,7 +469,8 @@ public class ReceivingOrderService {
         Map<String, Object> order = jdbcTemplate.queryForMap("""
                 SELECT ro.receiving_order_id AS receivingOrderId, ro.purchase_order_id AS purchaseOrderId,
                        ro.warehouse_id AS warehouseId, ro.supplier_id AS supplierId, ro.receiver_id AS receiverId,
-                       ro.remark AS receivingRemark, ro.receiving_status AS receivingStatus, ro.receiving_type AS receivingType,
+                       ro.remark AS receivingRemark, ro.receiving_status AS receivingStatus,
+                       ro.accepted_at AS acceptedAt, w.separate_receipt AS separateReceipt, ro.receiving_type AS receivingType,
                        ro.is_agent AS isAgent, ro.initial_stock AS initialStock, w.dept_id AS warehouseDeptId,
                        w.receiving_enabled AS receivingEnabled, w.warehouse_type AS warehouseType,
                        w.campus_name AS warehouseCampus, w.parent_id AS warehouseParentId,
@@ -491,6 +496,11 @@ public class ReceivingOrderService {
         if (urgent && (controls==null || referencedPurchaseOrderId!=null || asBoolean(order.get("initialStock"))))
             throw new IllegalArgumentException("紧急配送仅适用非期初临时收货");
 
+        // Keep unposted receipts draft for purchase cancellation guards. The acceptance
+        // marker is immutable and blocks edits, rejection and a second approval.
+        boolean post = action == ReceivingAction.POST;
+        if (post != (order.get("acceptedAt") != null))
+            throw new IllegalArgumentException("验收阶段已变化，请刷新后重试");
         if (action == ReceivingAction.REJECT) {
             permissionGuard.require("receiving-order:reject");
             requireStatus(status, "draft");
@@ -525,7 +535,7 @@ public class ReceivingOrderService {
                 throw new IllegalArgumentException("收货单供应商与采购订单供应商不一致");
             }
         }
-        if (!approvalFlowGuard.recordDecision("receiving-acceptance", "receiving-approval", receivingNo,
+        if (!post && !approvalFlowGuard.recordDecision("receiving-acceptance", "receiving-approval", receivingNo,
                 number(order.get("warehouseDeptId")), number(order.get("receiverId")), true))
             return Map.of("receivingNo", receivingNo, "status", "draft", "approvalRecorded", true);
         List<Long> currentProducts = jdbcTemplate.queryForList(
@@ -534,8 +544,17 @@ public class ReceivingOrderService {
         if (!lockedProducts.containsAll(currentProducts)) {
             throw new IllegalArgumentException("收货单商品已变化，请刷新后重新审核");
         }
+        boolean separate = !post && asBoolean(order.get("separateReceipt"));
         boolean hasQualifiedInventory = approveReceiving(
-                receivingOrderId, receivingNo, warehouseId, supplierId, order);
+                receivingOrderId, receivingNo, warehouseId, supplierId, order, separate);
+        if (hasQualifiedInventory && separate) {
+            requireSingleStateChange(jdbcTemplate.update("""
+                    UPDATE receiving_order SET accepted_at=NOW()
+                     WHERE receiving_order_id=? AND receiving_status='draft' AND accepted_at IS NULL
+                    """,receivingOrderId));
+            writeAudit("accept",receivingOrderId,receivingNo,"验收通过，待独立确认入库");
+            return Map.of("receivingNo",receivingNo,"status","accepted");
+        }
         if (urgent) controls.completeUrgent(receivingOrderId,warehouseId,supplierId,reference,!hasQualifiedInventory);
         if (!hasQualifiedInventory) {
             String reason = isBlank(request.opinion())
@@ -709,7 +728,7 @@ public class ReceivingOrderService {
     // ===== 私有辅助方法 =====
 
     private boolean approveReceiving(Long receivingOrderId, String receivingNo, Long warehouseId, Long supplierId,
-                                     Map<String, Object> order) {
+                                     Map<String, Object> order, boolean validateOnly) {
         Object purchaseOrderIdObject = order.get("purchaseOrderId");
         List<Map<String, Object>> items = jdbcTemplate.queryForList("""
                 SELECT roi.item_id AS itemId, roi.product_id AS productId, roi.production_batch_no AS productionBatchNo,
@@ -770,6 +789,7 @@ public class ReceivingOrderService {
         validateHighValueUdisBeforeInventoryMutation(items);
         validatePurchaseRemainingBeforeInventoryMutation(purchaseOrderIdObject, items);
         requireDesignatedWarehouse(number(order.get("purchaseOrderId")), warehouseId);
+        if (validateOnly) return true;
         Long receiptWarehouseId = resolveReceiptWarehouse(warehouseId, order);
 
         for (Map<String, Object> item : items.stream().sorted(java.util.Comparator.comparing(item -> !(item.get("purchaseOrderItemId") instanceof Number))).toList()) {

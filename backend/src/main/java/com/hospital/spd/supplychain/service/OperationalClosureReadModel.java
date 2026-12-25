@@ -770,6 +770,10 @@ public class OperationalClosureReadModel {
                        sb.settlement_id AS settlementId,
                        sb.supplier_id AS settlementSupplierId,
                        sb.settlement_no AS settlementNo,
+                       (SELECT GROUP_CONCAT(k.kind ORDER BY k.kind) FROM billing_conflict_kind k
+                         WHERE k.charge_no=hvc.charge_no AND k.occurrences>k.reviewed_count) AS billingConflicts,
+                       (SELECT SUM(k.occurrences) FROM billing_conflict_kind k
+                         WHERE k.charge_no=hvc.charge_no) AS conflictVersion,
                        COALESCE(sd.dept_name, hvc.dept_name, tc.current_department, '-') AS settlementDept,
                        COALESCE(w.warehouse_name, tc.current_location, '-') AS settlementWarehouse,
                        p.product_code AS productCode,
@@ -956,9 +960,12 @@ public class OperationalClosureReadModel {
                 """);
         List<Object> args = new ArrayList<>();
         appendChargeScope(where,args);
+        appendEquals(where,args,"hvc.source_system",params.get("sourceSystem"));
+        appendEquals(where,args,"hvc.status",params.get("chargeStatus"));
+        appendEquals(where,args,"hvc.charge_kind",params.get("chargeKind"));
         appendLike(where, args, "hvc.patient_no", params.get("patientNo"));
         appendLike(where, args, "hvc.patient_no", params.get("inpatientNo"));
-        appendLike(where, args, "utc.patient_name_masked", params.get("patientName"));
+        appendLike(where, args, "COALESCE(utc.patient_name_masked,hvc.patient_name_masked)", params.get("patientName"));
         appendLike(where, args, "p.product_code", params.get("productCode"));
         appendLike(where, args, "p.product_name", params.get("productName"));
         appendAnyLike(where, args, List.of("p.udi_code", "hvc.udi_code", "utc.udi_code"), params.get("udi"));
@@ -972,7 +979,7 @@ public class OperationalClosureReadModel {
         Object[] countArgs = args.toArray();
         Long total = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*)
-                  FROM high_value_charge hvc
+                  FROM spd_charge_detail_all hvc
                   JOIN product p ON p.product_code = hvc.product_code
                   LEFT JOIN udi_trace_code utc ON utc.trace_code_id = hvc.trace_code_id
                   LEFT JOIN supplier s ON p.supplier_id = s.supplier_id
@@ -983,7 +990,7 @@ public class OperationalClosureReadModel {
         queryArgs.add(pageReq.size());
         queryArgs.add(pageReq.offset());
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
-                SELECT hvc.charge_no AS bizNo,
+                SELECT hvc.charge_no AS bizNo,hvc.charge_kind AS chargeKind,
                        COALESCE(hvc.external_charge_no, '-') AS externalChargeNo,
                        COALESCE(hvc.source_system, '-') AS sourceSystem,
                        COALESCE(hvc.operation_no, '-') AS operationNo,
@@ -991,7 +998,7 @@ public class OperationalClosureReadModel {
                        hvc.executing_dept AS executingDept, hvc.actual_dept AS actualDept, hvc.cost_dept AS costDept,
                        (SELECT w.warehouse_name FROM warehouse w WHERE w.warehouse_id=hvc.deduction_warehouse_id) AS deductionWarehouse,
                        hvc.patient_no AS patientNo,
-                       COALESCE(utc.patient_name_masked, '-') AS patientName,
+                       COALESCE(COALESCE(utc.patient_name_masked,hvc.patient_name_masked), '-') AS patientName,
                        p.product_code AS productCode,
                        p.product_name AS productName,
                        p.spec_model AS specModel,
@@ -1011,12 +1018,12 @@ public class OperationalClosureReadModel {
                         AND hvc.status='charged' AND NULLIF(TRIM(hvc.external_charge_no),'') IS NOT NULL) AS testCandidate,
                        DATE_FORMAT(COALESCE(hvc.charge_time, hvc.create_time), '%Y-%m-%d %H:%i') AS chargeTime,
                        DATE_FORMAT(hvc.create_time, '%Y-%m-%d %H:%i') AS createTime
-                  FROM high_value_charge hvc
+                  FROM spd_charge_detail_all hvc
                   JOIN product p ON p.product_code = hvc.product_code
                   LEFT JOIN udi_trace_code utc ON utc.trace_code_id = hvc.trace_code_id
                   LEFT JOIN supplier s ON p.supplier_id = s.supplier_id
                   LEFT JOIN manufacturer m ON p.manufacturer_id = m.manufacturer_id
-                """ + where + " ORDER BY COALESCE(hvc.charge_time, hvc.create_time) DESC LIMIT ? OFFSET ?",
+                """ + where + " ORDER BY COALESCE(hvc.charge_time, hvc.create_time) DESC,hvc.charge_kind,hvc.charge_id DESC LIMIT ? OFFSET ?",
                 queryArgs.toArray());
 
         rows = rows.stream().map(row -> {
@@ -1029,7 +1036,7 @@ public class OperationalClosureReadModel {
         List<Map<String, Object>> summaryRows = jdbcTemplate.queryForList("""
                 SELECT COALESCE(SUM(hvc.quantity), 0) AS totalQuantity,
                        COALESCE(SUM(hvc.amount), 0) AS totalAmount
-                  FROM high_value_charge hvc
+                  FROM spd_charge_detail_all hvc
                   JOIN product p ON p.product_code = hvc.product_code
                   LEFT JOIN udi_trace_code utc ON utc.trace_code_id = hvc.trace_code_id
                   LEFT JOIN supplier s ON p.supplier_id = s.supplier_id

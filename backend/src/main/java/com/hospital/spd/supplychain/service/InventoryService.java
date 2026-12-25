@@ -971,6 +971,8 @@ public class InventoryService {
         List<Long> productIds = items.stream().map(item -> ((Number) item.get("productId")).longValue()).distinct().sorted().toList();
         new QuotaPackagePricingService(jdbcTemplate).lockProducts(productIds);
         for (Map<String, Object> item : items) {
+            if(item.get("diffQty") instanceof BigDecimal delta && delta.signum()<0)
+                new OperationalRules(jdbcTemplate).checkOwner(item.get("varianceReason"),item.get("responsibility"));
             requireStocktakingSnapshot(item, ((Number) doc.get("warehouseId")).longValue());
             if (item.get("scanMode") != null && !"manual".equals(item.get("scanMode")))
                 new StocktakingScanner(jdbcTemplate).verify(((Number) doc.get("stocktakingId")).longValue(), item);

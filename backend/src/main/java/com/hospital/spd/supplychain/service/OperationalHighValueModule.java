@@ -319,20 +319,22 @@ public class OperationalHighValueModule {
 
     private Map<String, Object> idempotentResult(Map<String, Object> existing, Map<String, Object> body) {
         boolean matches = text(body, "sourceSystem", "AIMS").equals(text(existing, "sourceSystem", "AIMS"));
+        var kinds=new java.util.TreeSet<String>();
+        if(!matches) kinds.add("sourceSystem");
         for (String field : List.of("uniqueCode", "udiCode", "productCode", "patientNo", "deptName", "operationNo","patientDept","orderingDept","executingDept","actualDept")) {
             String provided = text(body, field, "");
-            if (!provided.isBlank() && !provided.equals(text(existing, field, ""))) matches = false;
+            if (!provided.isBlank() && !provided.equals(text(existing, field, ""))) kinds.add(field);
         }
         BigDecimal quantity = decimal(body, "quantity", null);
-        if (quantity == null || quantity.compareTo(decimal(existing, "quantity", BigDecimal.ZERO)) != 0) matches = false;
+        if (quantity == null || quantity.compareTo(decimal(existing, "quantity", BigDecimal.ZERO)) != 0) kinds.add("quantity");
         // An omitted amount must keep the original event price, even after catalog repricing.
         BigDecimal amount = decimal(body, "amount", null);
         BigDecimal stored = decimal(existing, "amount", BigDecimal.ZERO);
         int scale = stored.stripTrailingZeros().scale() > 2 ? 4 : 2;
         if (amount != null && (amount.signum() < 0
-                || amount.setScale(scale, java.math.RoundingMode.HALF_UP).compareTo(stored) != 0)) matches = false;
-        if (!matches) {
-            if (conflicts != null) conflicts.record(String.valueOf(existing.get("chargeNo")));
+                || amount.setScale(scale, java.math.RoundingMode.HALF_UP).compareTo(stored) != 0)) kinds.add("amount");
+        if (!kinds.isEmpty()) {
+            if (conflicts != null) conflicts.record(String.valueOf(existing.get("chargeNo")),kinds);
             throw new IllegalArgumentException("外部计费流水已存在，但来源系统、唯一码、患者或计费内容不一致，请核对后重试");
         }
         return Map.of(

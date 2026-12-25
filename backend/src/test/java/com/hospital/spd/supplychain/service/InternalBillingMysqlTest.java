@@ -24,6 +24,7 @@ class InternalBillingMysqlTest {
     }
     @AfterAll static void cleanup() { if (database != null) database.close(); }
     @Autowired JdbcTemplate jdbc;
+    @Autowired BillingConflictReviewService reviews;
     @Autowired OperationalHighValueModule billing;
     String code, sourceName;
     long productId, sourceId, targetId, deptId, batchId;
@@ -131,6 +132,25 @@ class InternalBillingMysqlTest {
         assertThat(billing.receiveBillingCallback(receipt)).containsEntry("idempotent",true)
                 .containsEntry("chargeNo",result.get("chargeNo"));
         verifyPosting(unit,1);
+        receipt.put("amount",18);
+        assertThatThrownBy(()->billing.receiveBillingCallback(receipt)).hasMessageContaining("不一致");
+        long bill=id("SELECT settlement_id FROM settlement_bill_item WHERE trace_code_id=?",unit);
+        var rules=new OperationalRules(jdbc);
+        rules.guardBill(bill);
+        jdbc.update("UPDATE system_config SET config_value=JSON_ARRAY('amount') WHERE config_key='billing.block_conflicts'");
+        try {
+            assertThatThrownBy(()->rules.guardBill(bill)).hasMessageContaining("差异");
+            rules.guardBill(-1L);
+            long item=id("SELECT item_id FROM settlement_bill_item WHERE trace_code_id=?",unit);
+            assertThatThrownBy(()->reviews.review(item,2,"旧页面")).hasMessageContaining("变更");
+            reviews.review(item,1,"核对原金额无误");
+            rules.guardBill(bill);
+            assertThatThrownBy(()->billing.receiveBillingCallback(receipt)).hasMessageContaining("不一致");
+            assertThatThrownBy(()->rules.guardBill(bill)).hasMessageContaining("差异");
+        } finally {
+            jdbc.update("UPDATE system_config SET config_value=JSON_ARRAY() WHERE config_key='billing.block_conflicts'");
+        }
+        receipt.put("amount",17);
         receipt.put("sourceSystem","AIMS");
         receipt.put("externalChargeNo",code+"-retry");
         assertThatThrownBy(() -> billing.receiveBillingCallback(receipt)).isInstanceOf(IllegalArgumentException.class);

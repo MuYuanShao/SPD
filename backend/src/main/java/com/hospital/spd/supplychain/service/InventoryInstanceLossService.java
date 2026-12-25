@@ -48,6 +48,7 @@ public class InventoryInstanceLossService {
             throw new IllegalArgumentException("请选择盘亏责任方");
         if (r.code()==null || r.code().isBlank() || r.reason()==null || r.reason().isBlank() || r.reason().length()>500)
             throw new IllegalArgumentException("请核对实例编码及盘亏原因");
+        new OperationalRules(db).checkOwner(r.reason(),r.responsibility());
         var warehouses = db.queryForList("SELECT dept_id FROM warehouse WHERE warehouse_id=? AND status=1 AND deleted=0 FOR SHARE", r.warehouseId());
         if (warehouses.size()!=1) throw new IllegalArgumentException("无效库房");
         if (warehouses.get(0).get("dept_id") instanceof Number dept) access.requireDepartment(dept.longValue());

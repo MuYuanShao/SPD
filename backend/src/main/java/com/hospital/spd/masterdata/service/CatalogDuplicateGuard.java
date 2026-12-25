@@ -10,7 +10,21 @@ import static com.hospital.spd.common.SqlHelper.isBlank;
 final class CatalogDuplicateGuard {
     private final JdbcTemplate jdbcTemplate;
     CatalogDuplicateGuard(JdbcTemplate jdbcTemplate) { this.jdbcTemplate = jdbcTemplate; }
-    record Identity(String productName, String specModel, String manufacturerName, String supplierName, String registrationNo) {}
+    record Identity(String productName, String specModel, String manufacturerName, String supplierName, String registrationNo) {
+        Identity {
+            if(specModel!=null && specModel.contains("【型号】")) {
+                String[] parts=specModel.split("【型号】",-1);
+                if(parts.length!=2 || parts[0].isBlank() || parts[1].isBlank())
+                    throw new IllegalArgumentException("请核对规格和型号，规格不能为空且请勿重复填写型号标记");
+            }
+        }
+        String specification() {
+            return specModel == null ? "" : specModel.split("【型号】",2)[0].trim();
+        }
+        String model() {
+            return specModel != null && specModel.contains("【型号】") ? specModel.split("【型号】",2)[1].trim() : "";
+        }
+    }
 
     void requireCatalogAvailable(Identity request) {
         if (hospitalCatalogMatches(duplicateRuleFields(), request)) throw new IllegalArgumentException("该商品目录已存在！");
@@ -53,7 +67,7 @@ final class CatalogDuplicateGuard {
         } catch (RuntimeException ignored) {
             // Rule storage unavailable; use the documented default below.
         }
-        return List.of("product_name", "spec_model", "manufacturer_name", "supplier_name", "registration_no");
+        return List.of("product_name", "specification", "model", "manufacturer_name", "supplier_name", "registration_no");
     }
 
     private boolean hospitalCatalogMatches(List<String> fields, Identity request) {
@@ -99,6 +113,8 @@ final class CatalogDuplicateGuard {
     private static String productFieldExpression(String field) {
         return switch (field) {
             case "product_name" -> "COALESCE(TRIM(p.product_name), '')";
+            case "specification" -> "TRIM(SUBSTRING_INDEX(COALESCE(p.spec_model,''),'【型号】',1))";
+            case "model" -> "IF(LOCATE('【型号】',p.spec_model)>0,TRIM(SUBSTRING(p.spec_model,LOCATE('【型号】',p.spec_model)+4)),'')";
             case "spec_model" -> "COALESCE(TRIM(p.spec_model), '')";
             case "manufacturer_name" -> "COALESCE(TRIM(m.manufacturer_name), '')";
             case "supplier_name" -> "COALESCE(TRIM(s.supplier_name), '')";
@@ -110,6 +126,8 @@ final class CatalogDuplicateGuard {
     private static String pendingFieldExpression(String field) {
         return switch (field) {
             case "product_name" -> "TRIM(a.product_name)";
+            case "specification" -> "TRIM(SUBSTRING_INDEX(a.spec_model,'【型号】',1))";
+            case "model" -> "IF(LOCATE('【型号】',a.spec_model)>0,TRIM(SUBSTRING(a.spec_model,LOCATE('【型号】',a.spec_model)+4)),'')";
             case "spec_model" -> "TRIM(a.spec_model)";
             case "manufacturer_name" -> "TRIM(a.manufacturer_name)";
             case "supplier_name" -> "COALESCE(TRIM(s.supplier_name), TRIM(a.supplier_name))";
@@ -121,6 +139,8 @@ final class CatalogDuplicateGuard {
     private static String requestFieldValue(Identity request, String field) {
         String value = switch (field) {
             case "product_name" -> request.productName();
+            case "specification" -> request.specification();
+            case "model" -> request.model();
             case "spec_model" -> request.specModel();
             case "manufacturer_name" -> request.manufacturerName();
             case "supplier_name" -> request.supplierName();

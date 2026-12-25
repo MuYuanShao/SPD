@@ -190,6 +190,7 @@ const { submitting, submitCreate, submitCreateAndContinue, openEditModal: openEd
   })
 const statusOptions = [
   { value: '', label: '全部已完成' },
+  { value: 'accepted', label: '待入库' },
   { value: 'approved', label: '已入库' },
   { value: 'rejected', label: '已拒收' }
 ]
@@ -573,9 +574,11 @@ async function confirmAudit() {
   actionLoadingNo.value = `${row.receivingNo}:approve`
   auditError.value = ''
   try {
-    const result = await updateReceivingAction(row.receivingNo, 'approve', '验收通过')
+    const result = await updateReceivingAction(row.receivingNo, row.receivingStatus === 'accepted' ? 'post' : 'approve', '验收通过')
     if (result.status === 'approved') {
       notify.success(`${row.receivingNo} 已审核入库`)
+    } else if (result.status === 'accepted') {
+      notify.success(`${row.receivingNo} 验收通过，等待单独入库`)
     } else if (result.status === 'rejected') {
       notify.success(`${row.receivingNo} 已整单拒收`)
     } else {
@@ -943,7 +946,7 @@ ref="receivingListColSettingsPopRef"
                 <SpdButton v-if="canUpdate && row.receivingStatus === 'draft'" label="修改" tone="info" @click="openEditModal(row)">
                   <template #icon><Pencil :size="15" /></template>
                 </SpdButton>
-                <SpdButton v-if="canApprove && row.receivingStatus === 'draft'" label="审核入库" tone="success"
+                <SpdButton v-if="canApprove && ['draft','accepted'].includes(row.receivingStatus)" :label="row.receivingStatus === 'accepted' ? '确认入库' : '审核入库'" tone="success"
                     :disabled="Boolean(actionLoadingNo)" :loading="actionLoadingNo === `${row.receivingNo}:approve`" @click="openAudit(row)">
                   <template #icon><CheckCircle2 :size="15" /></template>
                 </SpdButton>

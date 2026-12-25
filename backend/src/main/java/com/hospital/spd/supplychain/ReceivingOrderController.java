@@ -51,7 +51,7 @@ public class ReceivingOrderController {
     public ApiResponse<Map<String, Object>> approve(@PathVariable String receivingNo,
                                                     @RequestBody(required = false) ReceivingActionRequest request) {
         String opinion = request == null ? null : request.opinion();
-        return ApiResponse.ok(service.action(receivingNo, new ReceivingActionRequest("approve", opinion)));
+        return ApiResponse.ok(service.action(receivingNo, new ReceivingActionRequest(request != null && "post".equals(request.action()) ? "post" : "approve", opinion)));
     }
 
     @PutMapping("/{receivingNo}/reject")

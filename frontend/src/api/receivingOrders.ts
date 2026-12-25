@@ -126,7 +126,7 @@ export async function updateReceivingOrder(receivingNo: string, payload: Receivi
  */
 export async function updateReceivingAction(receivingNo: string, action: string, opinion = '') {
   return putData<{ receivingNo: string; status: string }>(
-    `/receiving-orders/${receivingNo}/${action}`,
+    `/receiving-orders/${receivingNo}/${action === 'post' ? 'approve' : action}`,
     { action, opinion }
   )
 }

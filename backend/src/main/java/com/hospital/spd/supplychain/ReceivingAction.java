@@ -3,7 +3,7 @@ package com.hospital.spd.supplychain;
 import java.util.Locale;
 
 public enum ReceivingAction {
-    APPROVE("approve"),
+    APPROVE("approve"), POST("post"),
     REJECT("reject");
 
     private final String code;
@@ -22,6 +22,7 @@ public enum ReceivingAction {
         }
         return switch (value.trim().toLowerCase(Locale.ROOT)) {
             case "approve" -> APPROVE;
+            case "post" -> POST;
             case "reject" -> REJECT;
             default -> throw new IllegalArgumentException("收货验收仅支持审核入库或拒收操作");
         };

@@ -168,7 +168,7 @@ public class PackingTaskService {
         queryArgs.add(pageReq.size());
         queryArgs.add(pageReq.offset());
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
-                SELECT qpt.task_no AS taskNo, qpt.status, t.template_code AS templateCode,
+                SELECT qpt.task_no AS taskNo, qpt.status, qpt.planning_source AS planningSource, t.template_code AS templateCode,
                        t.template_name AS templateName, w.warehouse_name AS warehouseName,
                        p.product_code AS productCode, p.product_name AS productName,
                        qpt.package_count AS packageCount, qpt.package_quantity AS packageQuantity,
@@ -188,6 +188,83 @@ public class PackingTaskService {
                 """ + where + " GROUP BY qpt.task_id ORDER BY qpt.create_time DESC, qpt.task_id DESC LIMIT ? OFFSET ?",
                 queryArgs.toArray());
         return PageResponse.of(rows, total == null ? 0 : total, pageReq);
+    }
+
+    public Map<String,Object> currentSafety(String warehouseName,String templateCode) {
+        permissionGuard.require("quota-safety-stock:write");
+        var template=findTemplate(templateCode,false);
+        var result=jdbcTemplate.queryForList("""
+                SELECT minimum_packages AS minimum,target_packages AS target FROM quota_finished_safety
+                 WHERE warehouse_id=? AND template_id=?
+                """,findWarehouseId(warehouseName),template.get("templateId"));
+        return result.isEmpty()?Map.of("minimum",0,"target",0):result.get(0);
+    }
+
+    public record Safety(String warehouseName,String templateCode,int minimum,int target) {}
+
+    @Transactional
+    public Map<String,Object> finishedSafety(Safety input) {
+        permissionGuard.require("quota-safety-stock:write");
+        if (isBlank(input.warehouseName()) || isBlank(input.templateCode()) || input.minimum()<0
+                || input.target()<input.minimum() || (input.minimum()==0 && input.target()!=0))
+            throw new IllegalArgumentException("请选择一级库、模板并核对成品上下限");
+        var template=findTemplate(input.templateCode(),true);
+        long warehouse=findWarehouseId(input.warehouseName());
+        long id=((Number)template.get("templateId")).longValue();
+        jdbcTemplate.update("""
+            INSERT INTO quota_finished_safety(warehouse_id,template_id,minimum_packages,target_packages)
+            VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE minimum_packages=?,target_packages=?
+            """,warehouse,id,input.minimum(),input.target(),input.minimum(),input.target());
+        support.writeAudit("quota_package","finished_safety",id,input.templateCode(),input.toString());
+        return Map.of("saved",true);
+    }
+
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public void planDemand(long warehouse,long template,long product,boolean safety) {
+        quotaPricing.lockProduct(product);
+        var sizes=jdbcTemplate.queryForList("""
+            SELECT i.quantity FROM quota_package_template t JOIN quota_package_template_item i USING(template_id)
+              JOIN product p USING(product_id) JOIN warehouse w ON w.warehouse_id=?
+             WHERE t.template_id=? AND i.product_id=? AND t.deleted=0 AND i.deleted=0 AND t.status=1
+               AND t.is_current=1 AND w.deleted=0 AND w.status=1 AND p.status=1 AND p.deleted=0
+               AND (w.warehouse_type='central' OR w.warehouse_type LIKE '%一级%' OR w.warehouse_type LIKE '%中心%')
+             FOR SHARE
+            """,BigDecimal.class,warehouse,template,product);
+        if(sizes.size()!=1 || sizes.get(0).signum()<=0)return;
+        var size=sizes.get(0);
+        long required=jdbcTemplate.queryForObject("""
+            SELECT COALESCE(SUM(CEIL((i.quantity-i.picked_quantity)/i.quota_package_quantity)),0)
+              FROM department_requisition_item i JOIN department_requisition r USING(requisition_id)
+             WHERE r.source_warehouse_id=? AND i.quota_template_id=? AND i.product_id=?
+               AND i.item_type='quota_package' AND r.status IN ('approved','partial_picked')
+               AND i.quantity>i.picked_quantity AND i.quota_package_quantity=?
+            """,Long.class,warehouse,template,product,size);
+        long supply=jdbcTemplate.queryForObject("""
+            SELECT (SELECT COUNT(*) FROM quota_package_label WHERE warehouse_id=? AND template_id=?
+                     AND status IN ('pending_print','available'))
+                 + (SELECT COALESCE(SUM(package_count),0) FROM quota_packing_task
+                     WHERE warehouse_id=? AND template_id=? AND status IN ('pending_confirm','need_recalculate'))
+            """,Long.class,warehouse,template,warehouse,template);
+        if(safety) {
+            var rules=jdbcTemplate.queryForList("""
+                SELECT minimum_packages,target_packages FROM quota_finished_safety
+                 WHERE warehouse_id=? AND template_id=? AND minimum_packages>0 FOR SHARE
+                """,warehouse,template);
+            if(rules.isEmpty() || supply-required>=((Number)rules.get(0).get("minimum_packages")).longValue()) return;
+            required+=((Number)rules.get(0).get("target_packages")).longValue();
+        }
+        if(required<=supply)return;
+        new com.hospital.spd.masterdata.service.ProductTraceabilityPolicy(jdbcTemplate).requirePackageProduct(product,true);
+        var plan=packingPlan(looseStock(warehouse,product),size);
+        long count=required-supply;
+        String no=support.nextNo(QUOTA_PACKING_TASK);
+        String note=(safety?"一级库成品预警":"科室申领缺口")+"，建单时可制包数 "+plan.packableQty().divideToIntegralValue(size).toPlainString()+"，待分配";
+        jdbcTemplate.update("""
+            INSERT INTO quota_packing_task(task_no,template_id,warehouse_id,product_id,package_count,package_quantity,
+                    planned_loose_qty,reserved_loose_qty,status,remark,planning_source)
+            VALUES(?,?,?,?,?,?,?,0,'need_recalculate',?,?)
+            """,no,template,warehouse,product,count,size,size.multiply(BigDecimal.valueOf(count)),note,safety?"safety":"requisition");
+        support.writeAudit("quota_package","plan_demand",template,no,note);
     }
 
     @Transactional
@@ -314,15 +391,15 @@ public class PackingTaskService {
         permissionGuard.require("quota-packing-task:cancel");
 
         Map<String, Object> task = findPackingTaskForUpdate(taskNo);
-        if (!"pending_confirm".equals(String.valueOf(task.get("status")))) {
-            throw new IllegalArgumentException("只有待确认的打包任务可以取消");
+        if (!List.of("pending_confirm","need_recalculate").contains(String.valueOf(task.get("status")))) {
+            throw new IllegalArgumentException("只有待确认或待重算的打包任务可以取消");
         }
         Long taskId = ((Number) task.get("taskId")).longValue();
         releaseReservations(taskId);
         int updated = jdbcTemplate.update("""
                 UPDATE quota_packing_task
                    SET status = 'cancelled', reserved_loose_qty = 0, cancel_time = NOW(), remark = COALESCE(?, remark)
-                 WHERE task_id = ? AND status = 'pending_confirm'
+                 WHERE task_id = ? AND status IN ('pending_confirm','need_recalculate')
                 """, nullIfBlank(request == null ? null : request.reason()), taskId);
         if (updated != 1) throw new IllegalArgumentException("打包任务状态已变更，请刷新后重试");
         support.writeAudit("quota_package", "cancel_quota_pack_task", taskId, taskNo, "cancel packing task and release reservation");
@@ -702,6 +779,14 @@ public class PackingTaskService {
         BigDecimal packageQuantity = (BigDecimal) task.get("packageQuantity");
         PackingPlan plan = packingPlan(rows, packageQuantity);
         BigDecimal allocatedTotal = fullAllocation ? plan.packableQty() : quantity;
+        boolean automatic = List.of("safety","requisition").contains(String.valueOf(task.get("planningSource")));
+        BigDecimal planned = (BigDecimal)task.get("plannedLooseQty");
+        if (automatic) {
+            BigDecimal left = planned.subtract((BigDecimal)task.get("reservedLooseQty"));
+            if (fullAllocation) allocatedTotal = allocatedTotal.min(left);
+            if (left.signum()<=0 || allocatedTotal.compareTo(left)>0)
+                throw new IllegalArgumentException("分配数量超过自动任务的剩余计划量");
+        }
         if (allocatedTotal.signum() == 0 || allocatedTotal.compareTo(plan.packableQty()) > 0) {
             throw new IllegalArgumentException("验收单按生产批号分组后仅可分配 " + plan.packableQty() + "，不能跨批凑包");
         }
@@ -711,12 +796,14 @@ public class PackingTaskService {
         reservePlan(taskId, plan, allocatedTotal, receivingNo.trim());
         BigDecimal currentReserved = (BigDecimal) task.get("reservedLooseQty");
         BigDecimal newReserved = currentReserved.add(allocatedTotal);
+        BigDecimal newPlan = automatic ? planned : newReserved;
         jdbcTemplate.update("""
                 UPDATE quota_packing_task
                    SET reserved_loose_qty = ?, planned_loose_qty = ?, package_count = ?,
-                       status = 'pending_confirm'
+                       status = ?
                  WHERE task_id = ?
-                """, newReserved, newReserved, newReserved.divide(packageQuantity), taskId);
+                """, newReserved, newPlan, newPlan.divide(packageQuantity),
+                newReserved.compareTo(newPlan)<0 ? "need_recalculate" : "pending_confirm",taskId);
         BigDecimal taskReserved = jdbcTemplate.queryForObject(
                 "SELECT reserved_loose_qty FROM quota_packing_task WHERE task_id = ?", BigDecimal.class, taskId);
         return Map.of(
@@ -883,7 +970,7 @@ public class PackingTaskService {
                 SELECT task_id AS taskId, task_no AS taskNo, status, template_id AS templateId,
                        warehouse_id AS warehouseId, product_id AS productId,
                        package_count AS packageCount, package_quantity AS packageQuantity,
-                       planned_loose_qty AS plannedLooseQty, reserved_loose_qty AS reservedLooseQty
+                       planning_source AS planningSource, planned_loose_qty AS plannedLooseQty, reserved_loose_qty AS reservedLooseQty
                   FROM quota_packing_task
                  WHERE task_no = ?
                 """ + (forUpdate ? " FOR UPDATE" : ""), taskNo.trim());

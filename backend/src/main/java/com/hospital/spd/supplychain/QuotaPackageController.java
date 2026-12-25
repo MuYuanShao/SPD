@@ -72,6 +72,16 @@ public class QuotaPackageController {
         return ApiResponse.ok(templateService.requisitionCatalog(params));
     }
 
+    @GetMapping("/safety/finished")
+    public ApiResponse<Map<String,Object>> finishedSafety(@RequestParam String warehouseName,@RequestParam String templateCode) {
+        return ApiResponse.ok(packingTaskService.currentSafety(warehouseName,templateCode));
+    }
+
+    @PostMapping("/safety/finished")
+    public ApiResponse<Map<String,Object>> saveFinishedSafety(@RequestBody PackingTaskService.Safety request) {
+        return ApiResponse.ok(packingTaskService.finishedSafety(request));
+    }
+
     @GetMapping("/packing-tasks")
     public ApiResponse<Map<String, Object>> tasks(@RequestParam Map<String, String> params) {
         return ApiResponse.ok(packingTaskService.tasks(params));

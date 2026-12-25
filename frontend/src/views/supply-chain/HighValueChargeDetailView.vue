@@ -26,7 +26,7 @@ import BaseModal from '../../components/common/BaseModal.vue'
 import { Eye, ClipboardCheck } from '@lucide/vue'
 
 import { Columns3 } from '@lucide/vue'
-import { internalEnabled, pendingCaptures, saveCapture, type Capture, lowValueRefund, refundTestCharge, refundTestCharges, type HighValueChargeDetail } from '../../api/highValueCharges'
+import { chargeLoose, internalEnabled, pendingCaptures, saveCapture, type Capture, lowValueRefund, refundTestCharge, refundTestCharges, type HighValueChargeDetail } from '../../api/highValueCharges'
 import BaseConfirmModal from '../../components/common/BaseConfirmModal.vue'
 import { useFillHeightTable } from '../../composables/useFillHeightTable'
 
@@ -110,8 +110,24 @@ function freshCapture():Capture {
 }
 const capture = ref(freshCapture())
 const allowInternal = ref(false)
+const looseNo = ref('')
+async function postLoose() {
+  if (captureBusy.value || !window.confirm('按原消耗单全部数量和目录零售价计费，沿用已有扣库，不推送 HIS。确认继续？')) return
+  captureBusy.value = true
+  try {
+    const result = await chargeLoose(looseNo.value, capture.value.patientNo)
+    notify('success', '低值院内计费 ' + result.chargeNo + '，金额 ' + result.amount + ' 元')
+    looseNo.value = ''
+    capture.value = freshCapture()
+    captureOpen.value = false
+    await loadData()
+  } catch (e) {
+    notifyError(e instanceof Error ? e.message : '低值计费失败')
+  } finally { captureBusy.value = false }
+}
 async function editCapture(submit?:boolean,internal=false) {
   if (captureBusy.value) return
+  if (submit !== undefined && looseNo.value) return notify('warning','请使用低值院内计费按钮或清空低值原消耗单')
   captureBusy.value = true
   try {
     if (submit !== undefined) {
@@ -126,6 +142,7 @@ async function editCapture(submit?:boolean,internal=false) {
       else notify('success',result.state === 'bound' ? '已绑定，等待计费回执' : '已暂存')
     }
     capture.value = freshCapture()
+    looseNo.value = ''
     allowInternal.value = false
     pending.value = await pendingCaptures()
     allowInternal.value = await internalEnabled()
@@ -427,6 +444,11 @@ const hvChargeDetailColSettingsPop = useColSettingsPopover({
             <input v-model.trim="filters.manufacturerName" placeholder="生产厂家" />
           </label>
           <label>
+            <span>耗材类别</span><select v-model="filters.chargeKind"><option value="">全部</option><option value="high">高值</option><option value="low">低值</option></select>
+          </label>
+          <label><span>计费来源</span><input v-model.trim="filters.sourceSystem" placeholder="HIS / AIMS / SPD_INTERNAL" /></label>
+          <label><span>收费状态</span><select v-model="filters.chargeStatus"><option value="">全部</option><option value="charged">已收费</option><option value="partial_refund">部分退费</option><option value="refunded">已退费</option></select></label>
+          <label>
             <span>注册证号</span>
             <input v-model.trim="filters.registrationNo" placeholder="注册证号" />
           </label>
@@ -505,6 +527,7 @@ ref="hvChargeDetailColSettingsPopRef"
                 <template #default="{ row }">
                   <div class="ulc-cell-stack">
                     <span class="ulc-strong ulc-wrap-text">{{ row.bizNo || '-' }}</span>
+                    <span v-if="row.chargeKind">{{ row.chargeKind === 'low' ? '低值' : '高值' }} · {{ row.sourceSystem }} · {{ row.status === 'refunded' ? '已退费' : row.status === 'partial_refund' ? '部分退费' : row.status === 'charged' ? '已收费' : row.status }}</span>
                     <span class="ulc-sub ulc-wrap-text is-sub" v-if="row.externalChargeNo">外单 {{ row.externalChargeNo }}</span>
                   </div>
                 </template>
@@ -696,6 +719,11 @@ ref="hvChargeDetailColSettingsPopRef"
       <p>可先扫患者号或实物码。补采时请重新核对患者号。仅绑定时等待实际计费回执。</p>
       <el-form label-width="110px" :disabled="captureBusy" @submit.prevent>
         <el-form-item label="患者号"><el-input v-model.trim="capture.patientNo" maxlength="50" placeholder="扫码或手工录入" /></el-form-item>
+        <el-form-item v-if="allowInternal" label="低值原消耗单">
+          <el-input v-model.trim="looseNo" :disabled="!!capture.uniqueCode || !!capture.udiCode" placeholder="单一低值散货耗材，支持多批次">
+            <template #append><el-button :disabled="!capture.patientNo || !looseNo || !!capture.uniqueCode || !!capture.udiCode" @click="postLoose">低值院内计费</el-button></template>
+          </el-input>
+        </el-form-item>
         <el-form-item label="高值唯一码"><el-input v-model.trim="capture.uniqueCode" maxlength="128" /></el-form-item>
         <el-form-item label="UDI"><el-input v-model.trim="capture.udiCode" maxlength="256" placeholder="可代替唯一码" /></el-form-item>
       </el-form>

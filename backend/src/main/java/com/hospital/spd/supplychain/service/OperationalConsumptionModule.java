@@ -285,10 +285,57 @@ public class OperationalConsumptionModule {
     @org.springframework.beans.factory.annotation.Value("${SPD_REFUND_TEST_ENABLED:false}")
     private boolean allowRefundTest;
 
+    @org.springframework.beans.factory.annotation.Value("${SPD_INTERNAL_BILLING_ENABLED:false}")
+    private boolean allowInternalBilling;
+
+    @Transactional
+    public Map<String,Object> chargeLoose(String no,String patient) {
+        var actor=operatorContextProvider.current();
+        if (!allowInternalBilling || actor.userId()==null || actor.roles()==null ||
+                actor.roles().stream().anyMatch(r->"supplier".equalsIgnoreCase(r)||"ROLE_SUPPLIER".equalsIgnoreCase(r)))
+            throw new org.springframework.security.access.AccessDeniedException("院内独立计费不可用");
+        if (no==null || no.isBlank() || patient==null || patient.isBlank() || patient.length()>50)
+            throw new IllegalArgumentException("请填写原消耗单号和患者号");
+        var products=jdbcTemplate.queryForList("""
+                SELECT DISTINCT i.product_id FROM department_consumption_item i JOIN department_consumption c USING(consumption_id)
+                 WHERE c.consumption_no=?
+                """,Long.class,no);
+        if(products.size()!=1) throw new IllegalArgumentException("请选择单一耗材的原消耗单");
+        new QuotaPackagePricingService(jdbcTemplate).lockProducts(products);
+        var doc=jdbcTemplate.queryForMap("SELECT consumption_id,dept_id FROM department_consumption WHERE consumption_no=? FOR UPDATE",no);
+        new DepartmentRequisitionAccessService(jdbcTemplate,operatorContextProvider).requireDepartment(number(doc,"dept_id"));
+        String external="SPD-LV-"+doc.get("consumption_id");
+        var old=jdbcTemplate.queryForList("SELECT patient_no,source_system,status FROM his_charge_detail WHERE external_charge_no=? FOR UPDATE",external);
+        if(old.isEmpty()) {
+            int count=jdbcTemplate.update("""
+                    INSERT INTO his_charge_detail(external_charge_no,source_system,dept_name,patient_no,product_code,product_name,
+                                                  quantity,unit_price,amount,charge_time)
+                    SELECT ?,'SPD_INTERNAL',s.dept_name,?,p.product_code,p.product_name,SUM(i.quantity),p.retail_price,
+                           ROUND(SUM(i.quantity)*p.retail_price,2),NOW()
+                      FROM department_consumption c JOIN department_consumption_item i USING(consumption_id)
+                      JOIN product p ON p.product_id=i.product_id JOIN sys_dept s ON s.dept_id=c.dept_id
+                     WHERE c.consumption_id=? AND c.status='confirmed' AND p.deleted=0 AND p.status=1
+                       AND p.is_high_value=0 AND p.is_chargeable=1 AND p.retail_price>0
+                     GROUP BY s.dept_name,p.product_code,p.product_name,p.retail_price
+                    HAVING ROUND(SUM(i.quantity)*p.retail_price,2)>0
+                    """,external,patient.trim(),doc.get("consumption_id"));
+            if(count!=1) throw new IllegalArgumentException("请核对原消耗状态、计费属性和零售价");
+        } else if(!patient.trim().equals(old.get(0).get("patient_no")) || !"charged".equals(old.get(0).get("status"))
+                || !"SPD_INTERNAL".equals(old.get(0).get("source_system"))) {
+            throw new IllegalArgumentException("原消耗已计费或已退费");
+        }
+        postLoose(new com.hospital.spd.supplychain.LowValueRefundRequest(external,no,null,null),"bind");
+        return jdbcTemplate.queryForMap("SELECT external_charge_no AS chargeNo,amount FROM his_charge_detail WHERE external_charge_no=?",external);
+    }
+
     @Transactional
     public Map<String,Object> lowValueRefund(com.hospital.spd.supplychain.LowValueRefundRequest request,String action) {
-        String external=request.externalChargeNo(), no=request.consumptionNo();
         if (!allowRefundTest) throw new org.springframework.security.access.AccessDeniedException("退费测试未启用");
+        return postLoose(request,action);
+    }
+
+    private Map<String,Object> postLoose(com.hospital.spd.supplychain.LowValueRefundRequest request,String action) {
+        String external=request.externalChargeNo(), no=request.consumptionNo();
         if (external==null || external.isBlank() || no==null || no.isBlank()
                 || !List.of("check","bind","refund").contains(action)) throw new IllegalArgumentException("请核对收费明细号和消耗单号");
         var actor=operatorContextProvider.current();
@@ -302,18 +349,20 @@ public class OperationalConsumptionModule {
         var rows=jdbcTemplate.queryForList("""
                 SELECT h.charge_detail_id,h.status his_status,c.status,c.consume_by,c.dept_id,i.item_id,
                        w.warehouse_name warehouseName,b.system_batch_no batchNo,i.quantity,p.product_name productName,
-                       h.quantity charge_qty,i.product_id,i.batch_id,c.warehouse_id,i.inventory_issue_event_id
+                       h.quantity charge_qty,i.product_id,i.batch_id,c.warehouse_id,i.inventory_issue_event_id,e.location_id
                   FROM department_consumption c JOIN department_consumption_item i USING(consumption_id)
                   JOIN product p ON p.product_id=i.product_id AND p.is_high_value=0 AND p.is_chargeable=1
                   JOIN inventory_batch b ON b.batch_id=i.batch_id AND b.product_id=i.product_id
                   JOIN warehouse w ON w.warehouse_id=c.warehouse_id AND w.dept_id=c.dept_id AND w.deleted=0 AND w.status=1
                   JOIN sys_dept sd ON sd.dept_id=c.dept_id AND sd.deleted=0
                   JOIN his_charge_detail h ON h.dept_name=sd.dept_name AND h.product_code=p.product_code
-                       AND h.source_system='HIS' AND h.external_charge_no=?
+                       AND (h.source_system='HIS' OR (h.source_system='SPD_INTERNAL' AND h.external_charge_no=CONCAT('SPD-LV-',c.consumption_id)))
+                       AND h.external_charge_no=?
                   JOIN inventory_event e ON e.event_id=i.inventory_issue_event_id AND e.source_biz_type='department_consumption'
                        AND e.source_biz_id=c.consumption_id AND e.event_type='department_consumption_out'
                        AND e.qty_change=-i.quantity AND e.warehouse_id=w.warehouse_id AND e.batch_id=i.batch_id AND e.product_id=p.product_id
                  WHERE c.consumption_no=? AND c.related_biz_type='inventory' AND i.tertiary_warehouse_id IS NULL
+                   AND i.tertiary_in_event_id IS NULL
                    AND i.trace_code_id IS NULL AND i.quantity>0
                    AND (SELECT COUNT(*) FROM sys_dept u WHERE u.deleted=0 AND u.dept_name=h.dept_name)=1
                    AND COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(c.patient_info,'$.patientNo')),''),h.patient_no)=h.patient_no

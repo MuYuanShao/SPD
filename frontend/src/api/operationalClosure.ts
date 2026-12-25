@@ -323,6 +323,10 @@ export function returnTertiaryLoose(consumptionNo: string, payload: { itemId: nu
   )
 }
 
+export function reviewBillingConflict(item: number, version: number, reason: string) {
+  return putData<boolean>(`/operational-closure/settlements/items/${item}/review-conflict`, { version, reason })
+}
+
 export async function confirmSettlement(settlementNo: string) {
   return putData<Record<string, unknown>>(
     `/operational-closure/settlements/${settlementNo}/confirm`

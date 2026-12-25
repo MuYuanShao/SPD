@@ -72,6 +72,33 @@ class ReceivingBoundaryMysqlTest {
         receiving.action(no,new ReceivingActionRequest("approve","验收"));
     }
     long count(String query){return db.queryForObject(query,Long.class,product);}
+    @Test void separateAcceptanceDoesNotPostStockUntilExplicitPost() {
+        actor(1);
+        service.change(true,"separate",command(0));
+        String no=draft(line("A",3,1));
+        assertThatThrownBy(()->approve(no)).hasMessageContaining("无权审批");
+        reset(); // Same system approval fixture as the other receiving scenarios.
+        approve(no);
+        assertThat(count("SELECT COUNT(*) FROM inventory_batch WHERE product_id=?")).isZero();
+        assertThatThrownBy(()->approve(no)).isInstanceOf(IllegalArgumentException.class);
+        var post=new ReceivingActionRequest("post","入库");
+        receiving.action(no,post);
+        assertThatThrownBy(()->receiving.action(no,post)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(count("SELECT SUM(available_qty) FROM inventory_balance WHERE product_id=?")).isEqualTo(3);
+        long item=count("SELECT item_id FROM receiving_order_item WHERE product_id=?");
+        actor(1);
+        service.change(true,"closed",command(item));
+        assertThatThrownBy(()->service.change(true,"repool",command(item))).isInstanceOf(IllegalArgumentException.class);
+    }
+    @Test void rejectedLineReturnsToPoolOnce() {
+        String no=draft(line("A",2,2));
+        approve(no);
+        long item=count("SELECT item_id FROM receiving_order_item WHERE product_id=?");
+        actor(1);
+        service.change(true,"repool",command(item));
+        assertThat(count("SELECT SUM(quantity) FROM purchase_demand WHERE product_id=?")).isEqualTo(2);
+        assertThatThrownBy(()->service.change(true,"redeliver",command(item))).hasMessageContaining("已经处理");
+    }
     @Test void bothDeliveryDocumentsSurvivePartialRejectionAndReplay() {
         var items=List.of(line("A",1,1),line("B",2,0));
         var request=new ReceivingOrderRequest("temporary",null,supplier,null,code,null,"normal",false,

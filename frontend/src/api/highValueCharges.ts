@@ -2,6 +2,7 @@ import { getData, getServerPage, postData, type PageResult } from './http'
 
 /** Fields projected by the charge-detail read model; amounts are never recomputed in the UI. */
 export interface HighValueChargeDetail {
+  chargeKind?: string
   bizNo: string
   sourceSystem?: string
   status?: string
@@ -33,7 +34,14 @@ export interface HighValueChargeDetail {
   createTime?: string | null
 }
 
+export function chargeLoose(consumptionNo: string, patientNo: string) {
+  return postData<{chargeNo: string; amount: number}>('/operational-closure/high-value/low-value-internal', { consumptionNo, patientNo })
+}
+
 export interface ChargeDetailFilters {
+  sourceSystem?: string
+  chargeStatus?: string
+  chargeKind?: string
   patientNo: string
   patientName: string
   productCode: string

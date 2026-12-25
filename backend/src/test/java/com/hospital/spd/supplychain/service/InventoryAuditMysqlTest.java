@@ -95,6 +95,36 @@ class InventoryAuditMysqlTest {
         assertThatThrownBy(() -> packing.confirmTask(code)).hasMessageContaining("待确认");
     }
 
+    @Test void demandPlansWithoutStockAndReservesOnlyAfterAllocation() {
+        long template=template();
+        jdbc.update("UPDATE inventory_balance SET available_qty=0,locked_qty=0 WHERE batch_id=?",batchId);
+        packing.planDemand(warehouseId,template,productId,true);
+        assertThat(id("SELECT COUNT(*) FROM quota_packing_task WHERE product_id=?",productId)).isZero();
+        jdbc.update("INSERT INTO sys_dept(dept_code,dept_name,campus_name) VALUES (?,?,?)",code,code,"审核测试院区");
+        long dept=id("SELECT dept_id FROM sys_dept WHERE dept_code=?",code);
+        jdbc.update("""
+            INSERT INTO department_requisition(requisition_no,dept_id,warehouse_id,source_warehouse_id,requisition_type,status,applicant_id)
+            VALUES(?,?,?,?,'normal','approved',1)
+            """,code,dept,warehouseId,warehouseId);
+        jdbc.update("""
+            INSERT INTO department_requisition_item(requisition_id,product_id,quantity,unit,item_type,quota_template_id,quota_package_quantity,requested_package_count)
+            SELECT requisition_id,?,10,'个','quota_package',?,5,2 FROM department_requisition WHERE requisition_no=?
+            """,productId,template,code);
+        packing.planDemand(warehouseId,template,productId,false);
+        packing.planDemand(warehouseId,template,productId,false);
+        assertThat(id("SELECT SUM(package_count) FROM quota_packing_task WHERE product_id=?",productId)).isEqualTo(2L);
+        String task=jdbc.queryForObject("SELECT task_no FROM quota_packing_task WHERE product_id=?",String.class,productId);
+        jdbc.update("UPDATE inventory_balance SET available_qty=15 WHERE batch_id=?",batchId);
+        packing.finishedSafety(new PackingTaskService.Safety(code,code,1,2));
+        packing.planDemand(warehouseId,template,productId,true);
+        packing.planDemand(warehouseId,template,productId,true);
+        assertThat(id("SELECT SUM(package_count) FROM quota_packing_task WHERE product_id=?",productId)).isEqualTo(4L);
+        assertThat(quantity("locked_qty")).isZero();
+        packing.recalculateTask(task);
+        assertThat(quantity("locked_qty")).isEqualByComparingTo("10");
+        assertThat(quantity("available_qty")).isEqualByComparingTo("5");
+    }
+
     @Test void packingPreviewsChangedTemplateAndReservesOnlyAfterVersionConfirmation() {
         long originalId = template();
         jdbc.update("UPDATE quota_package_template SET is_current = 0, status = 0 WHERE template_id = ?", originalId);

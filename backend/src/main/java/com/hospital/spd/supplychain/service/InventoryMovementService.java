@@ -36,7 +36,19 @@ public class InventoryMovementService {
 
     public Long receiveAvailable(Long warehouseId, Long productId, Long batchId, BigDecimal quantity,
                                  String eventType, String sourceType, Long sourceId, String remark, String requisitionType) {
+        return receiveAtLocation(warehouseId,productId,batchId,quantity,eventType,sourceType,sourceId,remark,requisitionType,null);
+    }
+
+    public Long receiveAtLocation(Long warehouseId, Long productId, Long batchId, BigDecimal quantity,
+                                  String eventType, String sourceType, Long sourceId, String remark, String requisitionType, Long locationId) {
         requirePositive(quantity);
+        if (locationId!=null && jdbcTemplate.queryForList("""
+                SELECT bal.balance_id FROM inventory_balance bal
+                  JOIN warehouse_location loc ON loc.location_id=bal.location_id AND loc.warehouse_id=bal.warehouse_id
+                   AND loc.status=1 AND loc.deleted=0 AND (loc.product_id IS NULL OR loc.product_id=bal.product_id)
+                 WHERE bal.warehouse_id=? AND bal.product_id=? AND bal.batch_id=? AND bal.location_id=? FOR UPDATE
+                """,Long.class,warehouseId,productId,batchId,locationId).size()!=1)
+            throw new IllegalArgumentException("原扣库货位已变更，请核对后退费");
         // Returned stock can circulate again without reopening procurement.
         jdbcTemplate.update("""
                 UPDATE product SET status=1
@@ -45,20 +57,20 @@ public class InventoryMovementService {
         jdbcTemplate.update("""
                 INSERT INTO inventory_balance (
                   warehouse_id, location_id, product_id, batch_id, available_qty, locked_qty, in_transit_qty, isolated_qty
-                ) VALUES (?, NULL, ?, ?, ?, 0, 0, 0)
+                ) VALUES (?, ?, ?, ?, ?, 0, 0, 0)
                 ON DUPLICATE KEY UPDATE available_qty = available_qty + VALUES(available_qty)
-                """, warehouseId, productId, batchId, quantity);
+                """, warehouseId, locationId, productId, batchId, quantity);
         Map<String, Object> balance = jdbcTemplate.queryForMap("""
                 SELECT balance_id AS balanceId, available_qty AS availableQty
                  FROM inventory_balance
-                 WHERE warehouse_id = ? AND location_id IS NULL AND product_id = ? AND batch_id = ?
+                 WHERE warehouse_id = ? AND location_id <=> ? AND product_id = ? AND batch_id = ?
                  ORDER BY balance_id DESC
                  LIMIT 1
                  FOR UPDATE
-                """, warehouseId, productId, batchId);
+                """, warehouseId, locationId, productId, batchId);
         Long eventId = inventoryEventService.record(new InventoryEventCommand(eventType, sourceType, sourceId,
                 warehouseId, productId, batchId, quantity, (BigDecimal) balance.get("availableQty"),
-                remark, List.of(), null, requisitionType));
+                remark, List.of(), locationId, requisitionType));
         jdbcTemplate.update("UPDATE inventory_balance SET last_event_id = ? WHERE balance_id = ?",
                 eventId, balance.get("balanceId"));
         return eventId;

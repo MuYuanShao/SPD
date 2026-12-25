@@ -43,7 +43,14 @@ export interface QuotaSafetyRow {
   updateTime: string
 }
 
+export function readFinishedSafety(params: { warehouseName: string; templateCode: string }) {
+  return getData<{ minimum: number; target: number }>('/quota-packages/safety/finished', { params })
+}
+export function saveFinishedSafety(payload: { warehouseName: string; templateCode: string; minimum: number; target: number }) {
+  return postData<{ saved: boolean }>('/quota-packages/safety/finished', payload)
+}
 export interface PackingTaskRow {
+  planningSource?: 'manual' | 'safety' | 'requisition'
   taskNo: string
   status: string
   templateCode: string

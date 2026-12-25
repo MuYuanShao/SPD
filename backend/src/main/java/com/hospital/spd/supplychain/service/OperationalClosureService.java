@@ -337,6 +337,10 @@ public class OperationalClosureService {
         return highValueModule.receiveBillingCallback(body);
     }
 
+    public Map<String,Object> chargeLoose(String no,String patient) {
+        return consumptionModule.chargeLoose(no,patient);
+    }
+
     public Map<String,Object> lowValueRefund(com.hospital.spd.supplychain.LowValueRefundRequest request,String action) {
         return consumptionModule.lowValueRefund(request,action);
     }

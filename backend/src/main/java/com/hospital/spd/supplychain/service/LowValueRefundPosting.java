@@ -116,8 +116,8 @@ record LowValueRefundPosting(JdbcTemplate db, SupplyChainSupport stock) {
                  WHERE i.source_biz_type='department_consumption_item' AND i.source_biz_id=? FOR UPDATE
                 """,item);
         if (originals.size()>1) throw new IllegalArgumentException("原消耗结算来源不唯一");
-        long event=stock.receiveAvailable(id(row,"warehouse_id"),id(row,"product_id"),id(row,"batch_id"),
-                qty,"his_refund_in","low_value_his_refund",refund,"低值退费按原批次恢复");
+        long event=stock.receiveRefund(id(row,"warehouse_id"),id(row,"product_id"),id(row,"batch_id"),
+                qty,refund,row.get("location_id") instanceof Number loc ? loc.longValue() : null);
         BigDecimal creditQty=qty.subtract(paid),amount=BigDecimal.ZERO;
         Long original=null;
         if(!originals.isEmpty() && creditQty.signum()>0) {

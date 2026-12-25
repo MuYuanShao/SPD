@@ -40,7 +40,7 @@ import {
   confirmPicking,
   createColdChainException,
   createConsumption,
-  createRecall, releaseFreeze,
+  createRecall, releaseFreeze, reviewBillingConflict,
   fetchPendingRecallReceipts,
   receiveRecall,
   type PendingRecallReceipt,
@@ -270,6 +270,19 @@ let recallScopeRequest = 0
 const recallBatchId = ref<number | null>(null)
 const recallDialogOpen = ref(false)
 const recallSubmitting = ref(false)
+async function reviewConflict(item: number, version: number) {
+  const reason = window.prompt('请核对原计费流水与差异，填写保留原计费记录的依据。复核不会自动确认结算。')
+  if (!reason?.trim()) return
+  try {
+    await reviewBillingConflict(item, version, reason.trim())
+    notifySuccess('计费差异已复核')
+    await loadData()
+  } catch (e) { notifyError(apiErrorText(e, '复核失败')) }
+}
+const qualityType = ref('')
+const qualityLevel = ref('')
+const freezeQty = ref('')
+const freezeCode = ref('')
 const freezeKind = ref('quality')
 async function reviewFreeze(no: string, approve: boolean) {
   const title = approve ? '批准解除管理冻结' : '申请解除管理冻结'
@@ -1435,6 +1448,7 @@ async function applyRecallScope() {
 async function openRecallDialog() {
   recallDialogError.value = ''
   recallScope.value = 'secondary'
+  qualityType.value = qualityLevel.value = freezeQty.value = freezeCode.value = ''
   freezeKind.value = 'quality'
   recallBusinessType.value = 'recall'
   form.reason = ''
@@ -1677,6 +1691,8 @@ async function performAction(action: string, row?: Record<string, unknown>) {
   if (action === 'recall') {
     result = await createRecall({
       freezeKind: freezeKind.value,
+      qualityType: qualityType.value, qualityLevel: qualityLevel.value,
+      freezeQty: freezeQty.value, uniqueCode: freezeCode.value,
       businessType: recallBusinessType.value,
       scope: recallScope.value,
       deptName: recallScope.value === 'all' ? undefined : form.deptName,
@@ -2523,6 +2539,12 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
           <label><span>库房<b v-if="recallScope !== 'all'" class="req-mark">*</b></span><el-select v-model="form.warehouseName" aria-label="库房" popper-class="spd-select-popper" placeholder="请选择库房" :disabled="recallScope === 'all'"><el-option label="请选择库房" value="" /><el-option v-for="item in warehouseChoices" :key="item.warehouseName" :label="item.warehouseName" :value="item.warehouseName" /></el-select></label>
           <label class="wide"><span>商品<b class="req-mark">*</b></span><el-select v-model="form.productCode" popper-class="spd-select-popper" placeholder="请选择商品"><el-option label="请选择商品" value="" /><el-option v-for="item in options.products" :key="item.productCode" :label="`${item.productName}（${item.productCode}）`" :value="item.productCode" /></el-select></label>
           <label><span>批号<b class="req-mark">*</b></span><input v-model.trim="recallBatchNo" required placeholder="系统批号或生产批号" /></label>
+          <template v-if="recallBusinessType === 'isolate' && freezeKind === 'quality'">
+            <label><span>异常类型</span><input v-model.trim="qualityType" placeholder="按质量冻结规则填写" /></label>
+            <label><span>异常等级</span><input v-model.trim="qualityLevel" placeholder="按质量冻结规则填写" /></label>
+            <label><span>冻结数量</span><input v-model.trim="freezeQty" placeholder="仅散货数量规则填写" /></label>
+            <label><span>冻结唯一码</span><input v-model.trim="freezeCode" placeholder="仅高值单件规则填写" /></label>
+          </template>
           <label v-if="recallBusinessType === 'isolate' && frozenBatches.length">
             <span>已冻结批次</span>
             <el-select placeholder="选择叠加冻结，不重复扣减" filterable :model-value="undefined"
@@ -3989,6 +4011,8 @@ ref="ocSettlementColSettingsPopRef"
               <template #default="{ row }">
                 <div class="ulc-cell-stack settlement-cell-stack" :title="String(row.settlementNo || '-')">
                   <strong>{{ row.settlementNo || '-' }}</strong>
+                  <small v-if="row.billingConflicts">计费差异 {{ row.billingConflicts }}</small>
+                  <button v-if="row.billingConflicts && row.status === 'pending_confirm' && auth.canWrite('settlement-reconciliation')" class="ulc-action" type="button" @click.stop="reviewConflict(Number(row.settlementItemId),Number(row.conflictVersion))">复核差异</button>
                   <span class="settlement-cell-meta">ID：{{ row.settlementId || '-' }}</span>
                 </div>
               </template>

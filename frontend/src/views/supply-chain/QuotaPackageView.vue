@@ -50,7 +50,7 @@ import {
   type QuotaSafetyRow,
   type QuotaTemplateRow,
   allocatePackingTaskFromReceiving,
-  fetchPackingTaskAllocations,
+  readFinishedSafety, saveFinishedSafety, fetchPackingTaskAllocations,
   fetchReceivingLooseStock
 } from '../../api/quotaPackages'
 import { formatBusinessText, formatRemarkText, formatStatusText } from '../../utils/chineseDisplay'
@@ -303,6 +303,25 @@ watch(allocateTaskNo, () => {
   allocPacks.value = null
   void loadReceivingAllocations()
 })
+const finishedSafety = ref<{ minimum: number; target: number }>()
+const safetySaving = ref(false)
+let safetyRevision = 0
+async function persistFinishedSafety() {
+  if (!finishedSafety.value || safetySaving.value) return
+  const { minimum, target } = finishedSafety.value
+  if (!Number.isSafeInteger(minimum) || !Number.isSafeInteger(target) || minimum < 0 || target < minimum || (!minimum && target)) {
+    return notifyWarning('请填写整数包数，目标量不低于下限，关闭时两项均填 0')
+  }
+  safetySaving.value = true
+  try {
+    await saveFinishedSafety({ minimum, target, templateCode: packingForm.templateCode, warehouseName: packingForm.warehouseName })
+    notifySuccess('一级库成品预警已保存')
+  } catch (e: any) {
+    notifyError(e?.message || '保存失败')
+  } finally {
+    safetySaving.value = false
+  }
+}
 const packingForm = reactive({
   templateCode: '',
   warehouseName: '',
@@ -895,6 +914,17 @@ async function submitPackingTask() {
 }
 
 // 选中模板后清空旧的成功提示
+watch(() => [packingForm.templateCode, packingForm.warehouseName, packingCreateOpen.value] as const, async ([templateCode, warehouseName, open]) => {
+  const revision = ++safetyRevision
+  finishedSafety.value = undefined
+  if (!open || !templateCode || !warehouseName || !authStore.hasPermission('quota-safety-stock:write')) return
+  try {
+    const current = await readFinishedSafety({ templateCode, warehouseName })
+    if (revision === safetyRevision) finishedSafety.value = current
+  } catch (e: any) {
+    if (revision === safetyRevision) notifyError(e?.message || '加载一级库成品预警失败')
+  }
+})
 watch(() => packingForm.templateCode, (code) => {
   if (code && packingFeedback.value) {
     packingFeedback.value = ''
@@ -2136,6 +2166,14 @@ ref="quotaReceivingAllocColSettingsPopRef"
                       <ElOption v-for="item in warehouses" :key="item.warehouseName" :label="item.warehouseName" :value="item.warehouseName" />
                     </ElSelect>
                   </label>
+                  <template v-if="finishedSafety">
+                    <label class="ptc-field"><span>一级库成品下限（包）</span><input type="number" min="0" class="ptc-input" v-model.number="finishedSafety.minimum" /></label>
+                    <label class="ptc-field"><span>补至（包）</span><input type="number" min="0" class="ptc-input" v-model.number="finishedSafety.target" /></label>
+                    <div class="ptc-field ptc-field-wide">
+                      <SpdButton label="保存成品预警" :disabled="safetySaving" @click="persistFinishedSafety" />
+                      <span>每日 02:15 检查，均填 0 关闭。独立保存，不创建手工任务。</span>
+                    </div>
+                  </template>
                   <label class="ptc-field"><span>打包数量 <em>*</em></span><input v-integer-quantity v-model.number="packingForm.packageCount" :disabled="taskLoading" type="number" min="1" class="ptc-input" /></label>
                   <label class="ptc-field"><span>备注</span><input v-model.trim="packingForm.remark" :disabled="taskLoading" placeholder="任务说明（选填）" class="ptc-input" /></label>
                 </div>
@@ -2199,6 +2237,7 @@ ref="quotaPackingTaskColSettingsPopRef"
                   </template>
                   <template #default="{ row }">
                     <span class="ulc-wrap-text">{{ row.taskNo }}</span>
+                    <small v-if="row.planningSource && row.planningSource !== 'manual'">{{ row.planningSource === 'safety' ? '成品预警' : '申领缺口' }}{{ Number(row.reservedLooseQty) === 0 ? ' · 待分配' : '' }}</small>
                   </template>
                 </el-table-column>
                 <el-table-column

@@ -14,10 +14,14 @@ public class BillingReceiptConflictService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void record(String chargeNo) {
+    public void record(String chargeNo,java.util.Set<String> kinds) {
         jdbc.update("""
                 INSERT INTO billing_receipt_conflict(charge_no) VALUES (?)
                 ON DUPLICATE KEY UPDATE occurrences=occurrences+1,last_seen=NOW()
                 """,chargeNo);
+        for(String kind:kinds) jdbc.update("""
+                INSERT INTO billing_conflict_kind(charge_no,kind) VALUES (?,?)
+                ON DUPLICATE KEY UPDATE occurrences=occurrences+1
+                """,chargeNo,kind);
     }
 }

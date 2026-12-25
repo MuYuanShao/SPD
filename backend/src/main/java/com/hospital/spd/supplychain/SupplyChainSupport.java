@@ -148,6 +148,11 @@ public class SupplyChainSupport {
                 eventType, sourceType, sourceId, remark);
     }
 
+    public Long receiveRefund(Long warehouse, Long product, Long batch, BigDecimal quantity, long refund, Long location) {
+        return inventoryMovementService.receiveAtLocation(warehouse,product,batch,quantity,"his_refund_in",
+                "low_value_his_refund",refund,"低值退费按原批次恢复",null,location);
+    }
+
     public Long restoreConsumedInventory(Long warehouseId, Long productId, Long batchId, BigDecimal quantity,
                                          Long consumptionId, String requisitionType) {
         return inventoryMovementService.receiveAvailable(warehouseId, productId, batchId, quantity,

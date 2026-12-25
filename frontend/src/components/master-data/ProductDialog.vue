@@ -77,8 +77,10 @@ const requiredHint = computed(() => missingRequired.value.length
           </span>
         </div>
 
-        <CatalogCreateEditor :form="form" :saving="saving" :only-required="isCreate && onlyRequired"
-          :manufacturer-options="manufacturerOptions" :supplier-options="supplierOptions" />
+        <div class="hospital-create-scroll">
+          <CatalogCreateEditor :form="form" :saving="saving" :only-required="isCreate && onlyRequired"
+            :manufacturer-options="manufacturerOptions" :supplier-options="supplierOptions" />
+        </div>
       </form>
     </template>
 
@@ -99,10 +101,21 @@ const requiredHint = computed(() => missingRequired.value.length
 
 <style scoped>
 .hospital-create-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+  background: var(--spd-p-bg);
+}
+
+.hospital-create-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 12px;
+  overscroll-behavior: contain;
+  padding: 8px 12px 16px;
   background: var(--spd-p-bg);
 }
 
@@ -112,7 +125,8 @@ const requiredHint = computed(() => missingRequired.value.length
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  margin-bottom: 12px;
+  flex-shrink: 0;
+  margin: 12px 12px 0;
   padding: 10px 12px;
   border: 1px solid var(--spd-p-border);
   border-radius: 10px;
@@ -149,7 +163,8 @@ const requiredHint = computed(() => missingRequired.value.length
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-  margin-bottom: 12px;
+  flex-shrink: 0;
+  margin: 10px 12px 0;
   padding: 10px 12px;
   border: 1px solid var(--spd-p-warning-border, var(--spd-p-border));
   border-left: 3px solid var(--spd-p-warning, var(--spd-p-primary));
@@ -213,7 +228,7 @@ const requiredHint = computed(() => missingRequired.value.length
 }
 
 @media (max-width: 760px) {
-  .hospital-create-form { padding: 8px; }
+  .hospital-create-scroll { padding: 8px; }
   .hospital-create-tools { align-items: stretch; }
   .hospital-create-tools__actions { width: 100%; }
   .hospital-create-required-bar__keys { margin-left: 0; }

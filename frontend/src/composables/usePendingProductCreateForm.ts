@@ -80,7 +80,7 @@ export function usePendingProductCreateForm(options: {
     const invalid = picked.find(file => invalidUploadFilename(file.name))
     if (invalid) {
       input.value = ''
-      notifyWarning(`文件「${invalid.name}」的名称包含空格或换行，请重命名后重新选择`)
+      notifyWarning(`文件「${invalid.name}」的名称包含控制字符，请重命名后重新选择`)
       return
     }
     if (picked.length) {

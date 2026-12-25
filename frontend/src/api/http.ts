@@ -28,22 +28,23 @@ export interface PageResult<T> {
 }
 
 export const http = axios.create({
-  baseURL: '/api',
+  baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
   timeout: 10000,
 })
 
 const writeMethods = new Set(['post', 'put', 'patch', 'delete'])
 const fieldWhitespace = /[\s\u0085]/u
 
+/** 文件名允许空格，仅拦截控制字符。 */
 export function invalidUploadFilename(name: string): boolean {
-  return fieldWhitespace.test(name)
+  return /[\x00-\x1f\x7f]/u.test(name)
 }
 
 function validateWriteFields(value: unknown): void {
   if (typeof value === 'string') {
     if (fieldWhitespace.test(value)) throw new Error('不支持空格及换行符存在！')
   } else if (value instanceof File) {
-    if (invalidUploadFilename(value.name)) throw new Error('文件名不能包含空格或换行，请重命名后重新选择')
+    if (invalidUploadFilename(value.name)) throw new Error('文件名不能包含控制字符，请重命名后重新选择')
   } else if (value instanceof FormData || value instanceof URLSearchParams) {
     value.forEach(entry => validateWriteFields(entry))
   } else if (Array.isArray(value)) {

@@ -33,12 +33,19 @@ public class WebMvcConfig implements WebMvcConfigurer {
                     }
                     if (request instanceof MultipartHttpServletRequest multipart) {
                         multipart.getMultiFileMap().values().forEach(files -> files.forEach(
-                                file -> WriteFieldWhitespace.requireValid(file.getOriginalFilename())));
+                                file -> requireValidUploadFileName(file.getOriginalFilename())));
                     }
                 }
                 return true;
             }
         });
+    }
+
+    /** 附件文件名允许空格（如「营业执照 (1).pdf」），仅拦截控制字符和路径分隔符。 */
+    private static void requireValidUploadFileName(String fileName) {
+        if (fileName != null && fileName.chars().anyMatch(c -> c < 0x20 || c == 0x7F || c == '/' || c == '\\')) {
+            throw new IllegalArgumentException("附件文件名不允许包含控制字符或路径分隔符");
+        }
     }
 
     @Override

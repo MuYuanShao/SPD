@@ -3,6 +3,7 @@ import { useAuthStore } from '../../stores/auth'
 import CatalogCreateEditor from "../../components/master-data/CatalogCreateEditor.vue"
 import { catalogAdditionalColumns, displayCatalogAdditionalField } from "../../config/catalogAdditionalFields"
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
+import { usePersistentSelection } from '../../composables/usePersistentSelection'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { AlertTriangle, ArrowRight, Ban, CheckCircle2, ChevronDown, ClipboardCheck, Clock3, Columns3, Download, Eraser, FileDown, FileUp, ListFilter, Plus, Search, Send, Sparkles, Undo2, Upload, UserRound, XCircle } from '@lucide/vue'
 import { ElIcon } from 'element-plus'
@@ -173,6 +174,8 @@ const message = ref('')
 const showCreateModal = ref(false)
 const totalItems = ref(0)
 const selectedNos = ref<string[]>([])
+/** 跨分页勾选状态保留（纯状态记录，不改动表格属性/样式） */
+const persistentSelection = usePersistentSelection<string>()
 const appliedApprovalQuery = ref<PendingProductQuery | null>(null)
 const {
   createForm,
@@ -416,9 +419,8 @@ const taskGroups = computed(() => [
 
 function onApprovalRowSelect(selection: PendingProductApplicationRow[], row: PendingProductApplicationRow) {
   const selected = selection.some(item => item.no === row.no)
-  selectedNos.value = selected
-    ? [...new Set([...selectedNos.value, row.no])]
-    : selectedNos.value.filter(no => no !== row.no)
+  persistentSelection.toggle(row.no, selected)
+  selectedNos.value = persistentSelection.codes.value
 }
 
 /** 把 `selectedNos` 的状态回灌到表格勾选列 */
@@ -445,11 +447,8 @@ const { currentPage, pageSize, changePage, changePageSize, resetPage } =
   })
 
 function onApprovalSelectAll(selection: PendingProductApplicationRow[]) {
-  const visible = new Set(filteredRows.value.map(row => row.no))
-  selectedNos.value = [
-    ...selectedNos.value.filter(no => !visible.has(no)),
-    ...selection.map(row => row.no)
-  ]
+  persistentSelection.syncVisible(filteredRows.value.map(row => row.no), selection.map(row => row.no))
+  selectedNos.value = persistentSelection.codes.value
 }
 
 const {
@@ -676,7 +675,7 @@ function resetApprovalFilter() {
 }
 
 function applyApprovalFilter() {
-  selectedNos.value = []
+  selectedNos.value = []; persistentSelection.clear()
   currentPage.value = 1
   void loadApplications()
 }
@@ -811,13 +810,13 @@ onMounted(() => {
 watch([activeTypeKey, activeScope, activeMineStatus, sortKey, sortDirection], (next, previous) => {
   resetPage()
   if (next.slice(0, 3).some((value, index) => value !== previous[index])) {
-    selectedNos.value = []
+    selectedNos.value = []; persistentSelection.clear()
     approvalStatusFilter.value = ''
     approvalTypeFilter.value = ''
   }
   void loadApplications()
 })
-watch([keyword, approvalStatusFilter], () => { selectedNos.value = [] })
+watch([keyword, approvalStatusFilter], () => { selectedNos.value = []; persistentSelection.clear() })
 watch(() => refreshStore.applicationsVersion, () => {
   needsReload = true
   if (active.value && route.name === 'pending-product-catalog' && !batchApproveLoading.value) void loadApplications()

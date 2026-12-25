@@ -43,19 +43,7 @@ import { useFillHeightTable } from '../../composables/useFillHeightTable'
 const notify = useNotify()
 
 
-const productDetailOpen = ref(false)
-const activeProductDetail = ref<RequisitionCatalogItem | null>(null)
 const removingSelectedDetail = ref(false)
-
-function openProductDetail(row: RequisitionCatalogItem) {
-  activeProductDetail.value = row
-  productDetailOpen.value = true
-}
-
-function closeProductDetail() {
-  productDetailOpen.value = false
-  activeProductDetail.value = null
-}
 
 
 interface RequisitionCatalogItem extends DepartmentRequisitionCatalogRow {
@@ -519,6 +507,13 @@ function stepQuantity(item: RequisitionCatalogItem, delta: number) {
   const minimum = 1
   item.quantity = Math.max(minimum, Number(item.quantity || minimum) + delta)
   normalizeQuantity(item)
+  syncDraft(item)
+}
+
+function syncDraft(item: RequisitionCatalogItem) {
+  const draft = quantityDrafts.get(draftKey(item))
+  if (!draft) return
+  Object.assign(draft, item)
 }
 
 function normalizeQuantity(item: RequisitionCatalogItem) {
@@ -590,10 +585,20 @@ async function submitSelectedRequisitions() {
   }
 }
 
+function setProductSelected(row: RequisitionCatalogItem, checked: boolean) {
+  row.selected = checked
+  const key = draftKey(row)
+  const draft = quantityDrafts.get(key)
+  if (draft) {
+    Object.assign(draft, row, { selected: checked })
+  } else {
+    quantityDrafts.set(key, { ...row, selected: checked })
+  }
+}
 function toggleAllProducts(event: Event) {
   const checked = (event.target as HTMLInputElement).checked
   products.value.forEach((item) => {
-    item.selected = checked
+    setProductSelected(item, checked)
   })
 }
 
@@ -761,16 +766,37 @@ const deptReqOrdersColSettingsPop = useColSettingsPopover({
      - max-height 让表体成为独立滚动区，表头天然固定。
    ===================================================================== */
 const DEPTREQPRODUCTS_COL_DEFAULTS: ListColumnConfig[] = [
-  { key: 'col0', label: '', width: 48, visible: true, weight: 1, minWidth: 48, maxWidth: 48 },
-  { key: 'productName', label: '商品信息', width: 300, visible: true, weight: 5, minWidth: 300, maxWidth: 300 },
-  { key: 'available', label: '可用库存', width: 140, visible: true, weight: 2, minWidth: 140, maxWidth: 140 },
-  { key: 'defaultRequisition', label: '申领形式', width: 140, visible: true, weight: 2, minWidth: 140, maxWidth: 140 },
-  { key: 'requisitionQty', label: '申领数量', width: 210, visible: true, weight: 3, minWidth: 210, maxWidth: 210 },
-  { key: 'actions', label: '操作', width: 150, visible: true, weight: 2, minWidth: 150, maxWidth: 150 }
+  { key: 'col0', label: '', width: 52, visible: true, weight: 1, minWidth: 52, maxWidth: 52 },
+  { key: 'productCode', label: '商品编码', width: 150, visible: true, weight: 2, minWidth: 140, maxWidth: 240 },
+  { key: 'productName', label: '商品名称', width: 240, visible: true, weight: 3, minWidth: 220, maxWidth: 360 },
+  { key: 'specModel', label: '规格型号', width: 180, visible: true, weight: 2, minWidth: 160, maxWidth: 280 },
+  { key: 'manufacturerName', label: '生产厂家', width: 200, visible: true, weight: 2, minWidth: 180, maxWidth: 300 },
+  { key: 'supplierName', label: '供应商', width: 180, visible: true, weight: 2, minWidth: 160, maxWidth: 280 },
+  { key: 'baseUnit', label: '基本单位', width: 110, visible: true, weight: 1, minWidth: 100, maxWidth: 160 },
+  { key: 'purchaseUnit', label: '采购单位', width: 110, visible: true, weight: 1, minWidth: 100, maxWidth: 160 },
+  { key: 'conversionRate', label: '换算比例', width: 120, visible: true, weight: 1, minWidth: 110, maxWidth: 180 },
+  { key: 'unitPrice', label: '单价', width: 120, visible: true, weight: 1, minWidth: 110, maxWidth: 180 },
+  { key: 'requisitionStatus', label: '目录状态', width: 120, visible: true, weight: 1, minWidth: 110, maxWidth: 180 },
+  { key: 'chargeable', label: '是否收费', width: 110, visible: true, weight: 1, minWidth: 100, maxWidth: 160 },
+  { key: 'centralized', label: '是否集采', width: 110, visible: true, weight: 1, minWidth: 100, maxWidth: 160 },
+  { key: 'highValue', label: '高值耗材', width: 110, visible: true, weight: 1, minWidth: 100, maxWidth: 160 },
+  { key: 'quotaManaged', label: '定数管理', width: 110, visible: true, weight: 1, minWidth: 100, maxWidth: 160 },
+  { key: 'templateCode', label: '模板编码', width: 150, visible: true, weight: 2, minWidth: 140, maxWidth: 240 },
+  { key: 'templateName', label: '模板名称', width: 180, visible: true, weight: 2, minWidth: 160, maxWidth: 280 },
+  { key: 'packageQuantity', label: '每包数量', width: 120, visible: true, weight: 1, minWidth: 110, maxWidth: 180 },
+  { key: 'packageUnit', label: '包单位', width: 110, visible: true, weight: 1, minWidth: 100, maxWidth: 160 },
+  { key: 'looseAvailableQty', label: '散货可用', width: 120, visible: true, weight: 1, minWidth: 110, maxWidth: 180 },
+  { key: 'packageAvailableQty', label: '定数包可用', width: 130, visible: true, weight: 1, minWidth: 120, maxWidth: 200 },
+  { key: 'uniqueCodeAvailableQty', label: '唯一码可用', width: 130, visible: true, weight: 1, minWidth: 120, maxWidth: 200 },
+  { key: 'defaultMode', label: '默认申领形式', width: 150, visible: true, weight: 2, minWidth: 140, maxWidth: 240 },
+  { key: 'allowedModes', label: '可用申领形式', width: 170, visible: true, weight: 2, minWidth: 160, maxWidth: 260 },
+  { key: 'available', label: '可用库存', width: 140, visible: true, weight: 2, minWidth: 130, maxWidth: 200 },
+  { key: 'defaultRequisition', label: '申领形式', width: 150, visible: true, weight: 2, minWidth: 140, maxWidth: 220 },
+  { key: 'requisitionQty', label: '申领数量', width: 190, visible: true, weight: 3, minWidth: 180, maxWidth: 260 }
 ]
 
 const deptReqProductsCols = useListColumns({
-  storageKey: 'spd-dept-req-products-cols-v3',
+  storageKey: 'spd-dept-req-products-cols-v5',
   defaults: DEPTREQPRODUCTS_COL_DEFAULTS,
   fitMode: 'fixed',
   reservedWidth: 4
@@ -1113,8 +1139,7 @@ ref="deptReqOrdersColSettingsPopRef"
     <BaseModal
       :open="requisitionStarted"
       title="新增科室申领"
-      subtitle="先选择申领条件，再从当前科室库房目录中选择商品"
-      size="xl"
+      width="calc(100vw - 48px)"
       body-flex
       body-max-height="none"
       :close-on-overlay="false"
@@ -1236,16 +1261,16 @@ ref="deptReqOrdersColSettingsPopRef"
           </SpdButton>
         </div>
 
-    <div class="dept-req-catalog-body">
-      <div class="dept-req-catalog-scroll">
-        <div class="ulc-table-wrap">
-          <el-table
+        <div class="dept-req-catalog-body">
+          <div class="dept-req-catalog-scroll">
+            <div class="ulc-table-wrap">
+              <el-table
               ref="deptReqProductsTableRef"
               v-loading="loading"
               :data="filteredProducts"
               border
               class="ulc-table is-sticky spd-modal-el-table dept-req-catalog-table"
-              max-height="420"
+              max-height="360"
               style="width: 100%"
               :empty-text="'暂无可申领商品'"
               @header-dragend="(width: number, oldWidth: number, column: any) => deptReqProductsCols.handleHeaderDragEnd(width, oldWidth, column)"
@@ -1260,7 +1285,7 @@ ref="deptReqOrdersColSettingsPopRef"
                   <span class="ulc-th-text"></span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-wrap-text"><input v-model="row.selected" :disabled="submitting" type="checkbox" /></span>
+                  <span class="ulc-wrap-text"><el-checkbox v-model="row.selected" :disabled="submitting" @change="setProductSelected(row, row.selected)" /></span>
                 </template>
               </el-table-column>
               <el-table-column
@@ -1288,8 +1313,280 @@ ref="deptReqOrdersColSettingsPopRef"
                 <template #default="{ row }">
                   <div class="ulc-cell-stack dept-req-product-cell">
                     <strong>{{ row.productName }}</strong>
-                    <small>{{ row.productCode }} · {{ row.specModel }}</small>
                   </div>
+                </template>
+              </el-table-column>
+              <el-table-column
+                column-key="specModel"
+                v-if="isDeptReqProductsColVisible('specModel')"
+                label="规格型号"
+                v-bind="deptReqProductsColBinding('specModel')"
+              >
+                <template #header>
+                  <span class="ulc-th-text">规格型号</span>
+                </template>
+                <template #default="{ row }">
+                  <span class="ulc-wrap-text">{{ row.specModel || '-' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                column-key="manufacturerName"
+                v-if="isDeptReqProductsColVisible('manufacturerName')"
+                label="生产厂家"
+                v-bind="deptReqProductsColBinding('manufacturerName')"
+              >
+                <template #header>
+                  <span class="ulc-th-text">生产厂家</span>
+                </template>
+                <template #default="{ row }">
+                  <span class="ulc-wrap-text">{{ row.manufacturerName || '-' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                column-key="supplierName"
+                v-if="isDeptReqProductsColVisible('supplierName')"
+                label="供应商"
+                v-bind="deptReqProductsColBinding('supplierName')"
+              >
+                <template #header>
+                  <span class="ulc-th-text">供应商</span>
+                </template>
+                <template #default="{ row }">
+                  <span class="ulc-wrap-text">{{ row.supplierName || '-' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                column-key="baseUnit"
+                v-if="isDeptReqProductsColVisible('baseUnit')"
+                label="基本单位"
+                v-bind="deptReqProductsColBinding('baseUnit')"
+              >
+                <template #header>
+                  <span class="ulc-th-text">基本单位</span>
+                </template>
+                <template #default="{ row }">
+                  <span class="ulc-wrap-text">{{ row.baseUnit || '-' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                column-key="purchaseUnit"
+                v-if="isDeptReqProductsColVisible('purchaseUnit')"
+                label="采购单位"
+                v-bind="deptReqProductsColBinding('purchaseUnit')"
+              >
+                <template #header>
+                  <span class="ulc-th-text">采购单位</span>
+                </template>
+                <template #default="{ row }">
+                  <span class="ulc-wrap-text">{{ row.purchaseUnit || '-' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                column-key="conversionRate"
+                v-if="isDeptReqProductsColVisible('conversionRate')"
+                label="换算比例"
+                v-bind="deptReqProductsColBinding('conversionRate')"
+              >
+                <template #header>
+                  <span class="ulc-th-text">换算比例</span>
+                </template>
+                <template #default="{ row }">
+                  <span class="ulc-wrap-text">{{ row.conversionRate ?? '-' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                column-key="unitPrice"
+                v-if="isDeptReqProductsColVisible('unitPrice')"
+                label="单价"
+                v-bind="deptReqProductsColBinding('unitPrice')"
+              >
+                <template #header>
+                  <span class="ulc-th-text">单价</span>
+                </template>
+                <template #default="{ row }">
+                  <span class="ulc-wrap-text">{{ row.unitPrice ?? '-' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                column-key="requisitionStatus"
+                v-if="isDeptReqProductsColVisible('requisitionStatus')"
+                label="目录状态"
+                v-bind="deptReqProductsColBinding('requisitionStatus')"
+              >
+                <template #header>
+                  <span class="ulc-th-text">目录状态</span>
+                </template>
+                <template #default="{ row }">
+                  <span class="ulc-wrap-text">{{ formatStatusText(row.requisitionStatus) }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                column-key="chargeable"
+                v-if="isDeptReqProductsColVisible('chargeable')"
+                label="是否收费"
+                v-bind="deptReqProductsColBinding('chargeable')"
+              >
+                <template #header>
+                  <span class="ulc-th-text">是否收费</span>
+                </template>
+                <template #default="{ row }">
+                  <span class="ulc-wrap-text">{{ Number(row.chargeable) === 1 ? '是' : '否' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                column-key="centralized"
+                v-if="isDeptReqProductsColVisible('centralized')"
+                label="是否集采"
+                v-bind="deptReqProductsColBinding('centralized')"
+              >
+                <template #header>
+                  <span class="ulc-th-text">是否集采</span>
+                </template>
+                <template #default="{ row }">
+                  <span class="ulc-wrap-text">{{ Number(row.centralized) === 1 ? '是' : '否' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                column-key="highValue"
+                v-if="isDeptReqProductsColVisible('highValue')"
+                label="高值耗材"
+                v-bind="deptReqProductsColBinding('highValue')"
+              >
+                <template #header>
+                  <span class="ulc-th-text">高值耗材</span>
+                </template>
+                <template #default="{ row }">
+                  <span class="ulc-wrap-text">{{ Number(row.highValue) === 1 ? '是' : '否' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                column-key="quotaManaged"
+                v-if="isDeptReqProductsColVisible('quotaManaged')"
+                label="定数管理"
+                v-bind="deptReqProductsColBinding('quotaManaged')"
+              >
+                <template #header>
+                  <span class="ulc-th-text">定数管理</span>
+                </template>
+                <template #default="{ row }">
+                  <span class="ulc-wrap-text">{{ Number(row.quotaManaged) === 1 ? '是' : '否' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                column-key="templateCode"
+                v-if="isDeptReqProductsColVisible('templateCode')"
+                label="模板编码"
+                v-bind="deptReqProductsColBinding('templateCode')"
+              >
+                <template #header>
+                  <span class="ulc-th-text">模板编码</span>
+                </template>
+                <template #default="{ row }">
+                  <span class="ulc-wrap-text">{{ row.templateCode || '-' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                column-key="templateName"
+                v-if="isDeptReqProductsColVisible('templateName')"
+                label="模板名称"
+                v-bind="deptReqProductsColBinding('templateName')"
+              >
+                <template #header>
+                  <span class="ulc-th-text">模板名称</span>
+                </template>
+                <template #default="{ row }">
+                  <span class="ulc-wrap-text">{{ row.templateName || '-' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                column-key="packageQuantity"
+                v-if="isDeptReqProductsColVisible('packageQuantity')"
+                label="每包数量"
+                v-bind="deptReqProductsColBinding('packageQuantity')"
+              >
+                <template #header>
+                  <span class="ulc-th-text">每包数量</span>
+                </template>
+                <template #default="{ row }">
+                  <span class="ulc-wrap-text">{{ row.packageQuantity ?? '-' }} {{ row.packageUnit || '' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                column-key="packageUnit"
+                v-if="isDeptReqProductsColVisible('packageUnit')"
+                label="包单位"
+                v-bind="deptReqProductsColBinding('packageUnit')"
+              >
+                <template #header>
+                  <span class="ulc-th-text">包单位</span>
+                </template>
+                <template #default="{ row }">
+                  <span class="ulc-wrap-text">{{ row.packageUnit || '-' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                column-key="looseAvailableQty"
+                v-if="isDeptReqProductsColVisible('looseAvailableQty')"
+                label="散货可用"
+                v-bind="deptReqProductsColBinding('looseAvailableQty')"
+              >
+                <template #header>
+                  <span class="ulc-th-text">散货可用</span>
+                </template>
+                <template #default="{ row }">
+                  <span class="ulc-wrap-text">{{ row.looseAvailableQty ?? '-' }} {{ row.baseUnit || '' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                column-key="packageAvailableQty"
+                v-if="isDeptReqProductsColVisible('packageAvailableQty')"
+                label="定数包可用"
+                v-bind="deptReqProductsColBinding('packageAvailableQty')"
+              >
+                <template #header>
+                  <span class="ulc-th-text">定数包可用</span>
+                </template>
+                <template #default="{ row }">
+                  <span class="ulc-wrap-text">{{ row.packageAvailableQty ?? '-' }} 包</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                column-key="uniqueCodeAvailableQty"
+                v-if="isDeptReqProductsColVisible('uniqueCodeAvailableQty')"
+                label="唯一码可用"
+                v-bind="deptReqProductsColBinding('uniqueCodeAvailableQty')"
+              >
+                <template #header>
+                  <span class="ulc-th-text">唯一码可用</span>
+                </template>
+                <template #default="{ row }">
+                  <span class="ulc-wrap-text">{{ row.uniqueCodeAvailableQty ?? '-' }} 件</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                column-key="defaultMode"
+                v-if="isDeptReqProductsColVisible('defaultMode')"
+                label="默认申领形式"
+                v-bind="deptReqProductsColBinding('defaultMode')"
+              >
+                <template #header>
+                  <span class="ulc-th-text">默认申领形式</span>
+                </template>
+                <template #default="{ row }">
+                  <span class="ulc-wrap-text">{{ modeLabel(row.defaultMode) }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column
+                column-key="allowedModes"
+                v-if="isDeptReqProductsColVisible('allowedModes')"
+                label="可用申领形式"
+                v-bind="deptReqProductsColBinding('allowedModes')"
+              >
+                <template #header>
+                  <span class="ulc-th-text">可用申领形式</span>
+                </template>
+                <template #default="{ row }">
+                  <span class="ulc-wrap-text">{{ row.allowedModes?.map(modeLabel).join('、') || '-' }}</span>
                 </template>
               </el-table-column>
               <el-table-column
@@ -1315,7 +1612,7 @@ ref="deptReqOrdersColSettingsPopRef"
                   <span class="ulc-th-text">默认申领</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-wrap-text"><el-select v-model="row.mode" :disabled="submitting" popper-class="spd-select-popper" @change="normalizeQuantity(row)">
+                  <span class="ulc-wrap-text"><el-select v-model="row.mode" :disabled="submitting" popper-class="spd-select-popper" @change="syncDraft(row)">
                       <el-option v-if="row.allowedModes.includes('loose')" label="散货" value="loose" />
                       <el-option v-if="row.allowedModes.includes('quota_package')" label="定数包" value="quota_package" />
                       <el-option v-if="row.allowedModes.includes('high_value')" label="高值耗材" value="high_value" />
@@ -1345,28 +1642,13 @@ ref="deptReqOrdersColSettingsPopRef"
                       inputmode="numeric"
                       aria-label="申领数量"
                       :disabled="submitting"
-                      @input="normalizeQuantity(row)"
+                      @input="normalizeQuantity(row); syncDraft(row)"
                     />
                     <SpdButton variant="text" :icon-only="true" aria-label="增加申领数量" :disabled="submitting" @click="stepQuantity(row, 1)">
                       <template #icon><Plus :size="12" /></template>
                     </SpdButton>
                   </div>
                   <small class="qty-hint">{{ unitByMode(row) }}<template v-if="row.quantity > availableByMode(row)"> · 超可用库存</template></small>
-                </template>
-              </el-table-column>
-              <el-table-column
-                column-key="actions"
-                v-if="isDeptReqProductsColVisible('actions')"
-                label="操作"
-                v-bind="deptReqProductsColBinding('actions')"
-              >
-                <template #header>
-                  <span class="ulc-th-text">操作</span>
-                </template>
-                <template #default="{ row }">
-                  <SpdButton label="查看详情" tone="primary" variant="ghost" :disabled="submitting" @click="openProductDetail(row)">
-                    <template #icon><Eye :size="14" /></template>
-                  </SpdButton>
                 </template>
               </el-table-column>
               <template #empty>
@@ -1377,86 +1659,28 @@ ref="deptReqOrdersColSettingsPopRef"
                   hint="可调整查询条件后重新检索"
                 />
               </template>
-            </el-table>
+              </el-table>
+            </div>
           </div>
         </div>
-        <MdPagination
-            :page="currentPage"
-            :total-pages="Math.max(1, Math.ceil(totalItems / pageSize))"
-            :total="totalItems"
-            :size="pageSize"
-            :loading="loading"
-            @update:page="changePage"
-            @update:size="changePageSize"
-          />
+        <div class="dept-req-catalog-pagination">
+          <MdPagination
+              :page="currentPage"
+              :total-pages="Math.max(1, Math.ceil(totalItems / pageSize))"
+              :total="totalItems"
+              :size="pageSize"
+              :loading="loading"
+              @update:page="changePage"
+              @update:size="changePageSize"
+            />
+          </div>
         </div>
-      </div>
       </template>
       <template #footer>
         <SpdButton label="取消" tone="neutral" :disabled="submitting" @click="leaveRequisition" />
         <SpdButton tone="primary" :disabled="loading || submitting || selectedItems.length === 0" @click="submitSelectedRequisitions">
           <template #icon><ShoppingCart :size="16" /></template>提交申领{{ selectedItems.length ? `（${selectedItems.length}）` : '' }}
         </SpdButton>
-      </template>
-    </BaseModal>
-
-    <BaseModal
-      :open="productDetailOpen"
-      title="申领商品详情"
-      :subtitle="activeProductDetail ? `${activeProductDetail.productCode} · ${activeProductDetail.productName}` : ''"
-      width="840px"
-      @close="closeProductDetail"
-    >
-      <template #body>
-        <div v-if="activeProductDetail" class="dept-req-product-detail">
-          <section>
-            <h4>基础信息</h4>
-            <dl>
-              <div><dt>商品编码</dt><dd>{{ activeProductDetail.productCode || '-' }}</dd></div>
-              <div><dt>商品名称</dt><dd>{{ activeProductDetail.productName || '-' }}</dd></div>
-              <div><dt>规格型号</dt><dd>{{ activeProductDetail.specModel || '-' }}</dd></div>
-              <div><dt>生产厂家</dt><dd>{{ activeProductDetail.manufacturerName || '-' }}</dd></div>
-              <div><dt>供应商</dt><dd>{{ activeProductDetail.supplierName || '-' }}</dd></div>
-              <div><dt>目录状态</dt><dd>{{ formatStatusText(activeProductDetail.requisitionStatus) }}</dd></div>
-            </dl>
-          </section>
-          <section>
-            <h4>单位与价格</h4>
-            <dl>
-              <div><dt>基本单位</dt><dd>{{ activeProductDetail.baseUnit || '-' }}</dd></div>
-              <div><dt>采购单位</dt><dd>{{ activeProductDetail.purchaseUnit || '-' }}</dd></div>
-              <div><dt>换算比例</dt><dd>{{ activeProductDetail.conversionRate || '-' }}</dd></div>
-              <div><dt>单价</dt><dd>{{ activeProductDetail.unitPrice ?? '-' }}</dd></div>
-              <div><dt>是否收费</dt><dd>{{ Number(activeProductDetail.chargeable) === 1 ? '是' : '否' }}</dd></div>
-              <div><dt>是否集采</dt><dd>{{ Number(activeProductDetail.centralized) === 1 ? '是' : '否' }}</dd></div>
-            </dl>
-          </section>
-          <section>
-            <h4>申领与库存</h4>
-            <dl>
-              <div><dt>默认申领形式</dt><dd>{{ modeLabel(activeProductDetail.defaultMode) }}</dd></div>
-              <div><dt>可用申领形式</dt><dd>{{ activeProductDetail.allowedModes.map(modeLabel).join('、') || '-' }}</dd></div>
-              <div><dt>散货可用</dt><dd>{{ activeProductDetail.looseAvailableQty ?? '-' }} {{ activeProductDetail.baseUnit }}</dd></div>
-              <div><dt>定数包可用</dt><dd>{{ activeProductDetail.packageAvailableQty ?? '-' }} 包</dd></div>
-              <div><dt>唯一码可用</dt><dd>{{ activeProductDetail.uniqueCodeAvailableQty ?? '-' }} 件</dd></div>
-              <div><dt>高值耗材</dt><dd>{{ Number(activeProductDetail.highValue) === 1 ? '是' : '否' }}</dd></div>
-            </dl>
-          </section>
-          <section>
-            <h4>定数包模板</h4>
-            <dl>
-              <div><dt>模板编码</dt><dd>{{ activeProductDetail.templateCode || '-' }}</dd></div>
-              <div><dt>模板名称</dt><dd>{{ activeProductDetail.templateName || '-' }}</dd></div>
-              <div><dt>每包数量</dt><dd>{{ activeProductDetail.packageQuantity ?? '-' }} {{ activeProductDetail.packageUnit }}</dd></div>
-              <div><dt>定数包管理</dt><dd>{{ Number(activeProductDetail.quotaManaged) === 1 ? '是' : '否' }}</dd></div>
-              <div><dt>源库房</dt><dd>{{ selectedWarehouse?.name || '-' }}</dd></div>
-              <div><dt>申领科室</dt><dd>{{ selectedDepartment?.deptName || '-' }}</dd></div>
-            </dl>
-          </section>
-        </div>
-      </template>
-      <template #footer>
-        <SpdButton label="关闭" tone="neutral" @click="closeProductDetail" />
       </template>
     </BaseModal>
 
@@ -2917,6 +3141,9 @@ ref="deptReqOrdersColSettingsPopRef"
   background: var(--spd-p-bg);
   /* 输入文字：深色（此前误用边框浅色作文字，几乎不可见） */
   color: var(--spd-p-text);
+  /* 统计周期选择框加宽：让「近 30 天 / 近 90 天」等选项文字完整展示 */
+  min-width: 168px;
+  width: 168px;
 }
 
 .smart-toolbar span {
@@ -3472,7 +3699,8 @@ ref="deptReqOrdersColSettingsPopRef"
 .base-modal .dept-req-filterbar .el-select { border: 0 !important; box-shadow: none !important; background: transparent !important; }
 .base-modal .dept-req-filterbar .el-select__wrapper { background: var(--spd-p-bg, #fff) !important; }
 .base-modal .dept-req-selected { background: var(--spd-p-bg, #fff) !important; border: 0 !important; box-shadow: none !important; margin: 0 0 12px !important; padding: 0 !important; }
-.dept-req-catalog-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 0; padding: 0 0 6px; }
+/* 工具条：按钮与目录区边框之间留出内边距，不贴边 */
+.dept-req-catalog-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 0; padding: 8px 12px 6px; }
 :global(.base-modal:has(.dept-req-filterbar) .el-table.dept-req-catalog-table .el-table__cell) {
   padding-top: 4px !important;
   padding-bottom: 4px !important;
@@ -3520,51 +3748,6 @@ ref="deptReqOrdersColSettingsPopRef"
 }
 :global(.base-modal:has(.dept-req-filterbar) .el-table.dept-req-catalog-table .cell .qty-stepper input) {
   width: 100px;
-}
-.dept-req-product-detail {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-}
-.dept-req-product-detail section {
-  padding: 14px 16px;
-  background: var(--spd-p-bg-muted, #f7f9fa);
-  border: 1px solid var(--spd-p-border-subtle, #dbe4e9);
-  border-radius: 8px;
-}
-.dept-req-product-detail h4 {
-  margin: 0 0 12px;
-  padding-left: 8px;
-  border-left: 3px solid var(--primary, #1f6f6d);
-  color: var(--spd-text-strong, #1f2d37);
-  font-size: var(--spd-font-size-base, 14px);
-  font-weight: 600;
-}
-.dept-req-product-detail dl {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px 12px;
-  margin: 0;
-}
-.dept-req-product-detail dl > div {
-  display: grid;
-  grid-template-columns: 92px minmax(0, 1fr);
-  gap: 10px;
-  align-items: baseline;
-  min-width: 0;
-}
-.dept-req-product-detail dt {
-  color: var(--spd-text-muted, #6b7c88);
-  font-size: var(--spd-font-size-sm, 13px);
-}
-.dept-req-product-detail dd {
-  margin: 0;
-  color: var(--spd-text, #24333d);
-  font-size: var(--spd-font-size-sm, 13px);
-  overflow-wrap: anywhere;
-}
-@media (max-width: 720px) {
-  .dept-req-product-detail { grid-template-columns: minmax(0, 1fr); }
 }
 :global(.base-modal:has(.dept-req-filterbar) .el-table.dept-req-catalog-table .cell .ulc-joined) {
   white-space: nowrap;

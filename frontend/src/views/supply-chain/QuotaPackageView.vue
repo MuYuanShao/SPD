@@ -674,10 +674,6 @@ function toggleAllTemplates(event: Event) {
   selectedTemplateCodes.value = checked ? templates.value.map((item) => item.templateCode) : []
 }
 
-function templateRowClass({ row }: { row: QuotaTemplateRow }) {
-  return selectedTemplateCodes.value.includes(row.templateCode) ? 'tpl-row-selected' : ''
-}
-
 /** 是否填写了模板查询条件（用于禁用「重置」） */
 const hasTemplateQuery = computed(() =>
   ['templateCode', 'templateName', 'productCode', 'productName'].some((key) =>
@@ -1506,7 +1502,6 @@ ref="quotaTemplateColSettingsPopRef"
               stripe
               class="ulc-table is-sticky"
               :height="fillHeightQuotaTemplate.maxHeight"
-              :row-class-name="templateRowClass"
               style="width: 100%"
               :empty-text="'暂无符合条件的定数包模板'"
               @header-dragend="(width: number, oldWidth: number, column: any) => quotaTemplateCols.handleHeaderDragEnd(width, oldWidth, column)"
@@ -3448,10 +3443,6 @@ ref="quotaSafetyColSettingsPopRef"
   font: inherit;
   text-decoration: underline;
   cursor: pointer;
-}
-
-.quota-template-list :deep(.tpl-row-selected > td.el-table__cell) {
-  background: color-mix(in srgb, var(--spd-p-primary) 6%, var(--spd-p-bg)) !important;
 }
 
 /* 模板编码不能溢出到相邻的选择列。 */

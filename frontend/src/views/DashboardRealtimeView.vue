@@ -37,7 +37,7 @@ import { featureRouteTarget, findFeature } from '../config/featureCatalog'
 const authStore = useAuthStore()
 const { auth, groups } = useLayoutNavigation()
 const {
-  error: homeError, refresh: refreshHome, loading: homeLoading,
+  error: homeError, refresh: refreshHome,
   todos, todoTotal, notices, labels, movementSeries, usageSeries, alerts
 } = useHomeWorkbench()
 
@@ -49,11 +49,10 @@ const data = ref<DashboardData>({
   trend: [], departments: [], exceptions: [], notices: []
 })
 
-async function refreshAll(manual = false) {
+async function refreshAll() {
   if (loading.value) return
   loading.value = true
   error.value = ''
-  if (manual) refreshHome()
   try {
     data.value = await fetchDashboard()
     updatedAt.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
@@ -64,7 +63,7 @@ async function refreshAll(manual = false) {
   }
 }
 
-onMounted(() => refreshAll())
+onMounted(refreshAll)
 
 /* =========================================================
  * 指标条
@@ -329,7 +328,6 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
         </div>
       </div>
       <div class="wb-head-actions">
-        <SpdButton label="刷新数据" tone="primary" :loading="loading || homeLoading" @click="refreshAll(true)" />
         <div class="wb-notice-ticker" aria-label="系统公告轮播">
           <button class="wb-notice-entry" type="button" @click="noticeOpen = true">
             <Bell :size="14" aria-hidden="true" />
@@ -396,7 +394,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
             <p v-else class="wb-empty">暂无待办事项</p>
             <div class="wb-rail-foot">
               <span>共 {{ todoTotal }} 项待处理</span>
-              <RouterLink v-if="todoShortcut" class="wb-link" :to="todoShortcut.routeTarget">前往{{ todoShortcut.title }} →</RouterLink>
+              <RouterLink v-if="todoShortcut" class="wb-link" :to="todoShortcut.routeTarget">查看全部 →</RouterLink>
             </div>
           </div>
         </section>
@@ -542,7 +540,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
                 <span class="wb-pill" data-tone="info">科</span>
                 <h2>科室耗材成本 TOP 5</h2><p>本月 · 万元</p>
               </div>
-              <RouterLink v-if="authStore.canAccessMenu('department-consumption')" class="wb-link" :to="featureRouteTarget('department-consumption')">查看科室消耗 →</RouterLink>
+              <RouterLink v-if="authStore.canAccessMenu('department-consumption')" class="wb-link" :to="featureRouteTarget('department-consumption')">全部科室</RouterLink>
             </header>
             <div class="wb-card-body">
               <ul v-if="deptTop.length" class="wb-dept-list">
@@ -556,6 +554,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
               <p v-else class="wb-empty">暂无科室消耗数据</p>
               <div v-if="deptTop.length" class="wb-dept-foot">
                 <span>合计 <b class="wb-num">{{ formatMoney(deptTotal) }}</b> 元</span>
+                <RouterLink v-if="authStore.canAccessMenu('department-consumption')" class="wb-link" :to="featureRouteTarget('department-consumption')">查看全部科室 →</RouterLink>
               </div>
             </div>
           </section>
@@ -999,18 +998,25 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
 /* ---------- 异常 ---------- */
 .wb-alert-list { flex: 1; display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 0; list-style: none; }
 .wb-alert-list li {
-  display: grid; grid-template-columns: 52px minmax(0, 1fr) auto auto;
-  align-items: center; gap: 8px; padding: 6px 9px;
+  display: grid; grid-template-columns: 72px minmax(0, 1fr) auto auto;
+  align-items: center; gap: 8px; padding: 6px 9px; min-width: 0;
   border-radius: 6px;
   background: var(--spd-p-warning-bg);
   border: 1px solid var(--spd-p-warning-border);
 }
-.wb-alert-type { font-size: 11.5px; font-weight: 600; line-height: 1.2; color: var(--spd-p-warning-text); white-space: nowrap; }
-.wb-alert-reason {
-  font-size: 12px; line-height: 1.2; color: var(--spd-p-text-secondary);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.wb-alert-type {
+  font-size: var(--spd-list-font-size, 11.5px); font-weight: 600; line-height: 1.2; letter-spacing: -0.02em;
+  color: var(--spd-p-warning-text); white-space: nowrap;
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
 }
-.wb-alert-no { font-size: 10.5px; line-height: 1.2; color: var(--spd-p-text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wb-alert-reason {
+  font-size: var(--spd-list-font-size, 12px); line-height: 1.2; color: var(--spd-p-text-secondary);
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.wb-alert-no {
+  font-size: var(--spd-list-font-size, 10.5px); line-height: 1.2;
+  color: var(--spd-p-text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
 
 /* ---------- 科室 TOP5 ---------- */
 .wb-dept-list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }

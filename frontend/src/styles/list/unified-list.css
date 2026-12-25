@@ -439,8 +439,17 @@
   background: var(--ulc-row-stripe);
 }
 
+/* 斑马纹行的悬停：必须带 !important。
+   ---------------------------------------------------------------------
+   【根因】spd-override.css 里有一条带 !important 的斑马纹规则
+     `.el-table--striped .el-table__body tr.el-table__row--striped td.el-table__cell`
+   它与这里的悬停规则「特异度相同、但都带 !important」时按源顺序取胜；
+   而不带 !important 的悬停规则永远输给它。
+   → 偶数行（striped）悬停后底色仍是斑马纹底色，看起来「没有悬停效果」，
+     奇数行正常。加 !important 后两者回到同一起跑线，悬停规则在
+     本文件中排在斑马纹之后，因此稳定生效。 */
 .spd-unified-list .ulc-table .el-table__row--striped:hover td.el-table__cell {
-  background: var(--ulc-row-hover);
+  background: var(--ulc-row-hover) !important;
 }
 
 .spd-unified-list .ulc-table .el-table__row:hover > td.el-table__cell {

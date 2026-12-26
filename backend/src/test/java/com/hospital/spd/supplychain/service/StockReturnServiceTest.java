@@ -367,7 +367,7 @@ class StockReturnServiceTest {
         when(db.queryForObject("SELECT LAST_INSERT_ID()",Long.class)).thenReturn(20L);
         when(db.queryForList(contains("FROM settlement_bill_item i"), eq(4L), eq(3L), eq(8L)))
                 .thenReturn(List.of(Map.of("item_id",21L,"settlement_id",22L,"unit_price",TEN,"quantity",ONE,"amount",TEN)));
-        when(db.queryForMap(contains("FROM supplier_return_credit_line"), eq(21L))).thenReturn(Map.of("qty",ZERO,"amt",ZERO));
+        when(db.queryForList(contains("FROM supplier_return_credit_line"), eq(21L))).thenReturn(List.of());
         when(db.queryForObject(contains("SELECT total_amount"), eq(BigDecimal.class), eq(22L))).thenReturn(TEN);
         assertEquals("S", service.approveCredit("R","2026-10","C").get("settlementNo"));
         verify(db).update(contains("UPDATE settlement_bill SET total_amount"), eq(new BigDecimal("-10.00")), eq(20L));

@@ -49,10 +49,16 @@ class JobWatchMysqlTest {
             .containsExactly("alarm","recovery");
     }
 
+    private void configureExpiryRecipient() {
+        String account="watch-"+UUID.randomUUID();
+        db.update("INSERT INTO sys_user(username,password,status) VALUES(?,'disabled',1)",account);
+        Long user=db.queryForObject("SELECT user_id FROM sys_user WHERE username=?",Long.class,account);
+        watch.configure("expiry",user,user);
+    }
+
     @Test void failedTaskHasEvidenceEscalatesAndRecoversOnce() {
         actor(1);
-        Long user=db.queryForObject("SELECT user_id FROM sys_user WHERE username='admin'",Long.class);
-        watch.configure("expiry",user,user);
+        configureExpiryRecipient();
         String period="2026-01-03";
         assertThatThrownBy(()->watch.run("expiry",period,()->{throw new IllegalArgumentException("private-data");}))
             .isInstanceOf(IllegalArgumentException.class);
@@ -83,6 +89,7 @@ class JobWatchMysqlTest {
 
     @Test void previousDayRetryUsesOriginalExpiryHorizon() {
         long included=fixture(),excluded=fixture();
+        configureExpiryRecipient();
         db.update("""
             UPDATE inventory_batch b JOIN inventory_balance i USING(batch_id)
             SET b.expire_date=IF(i.warehouse_id=?,CURRENT_DATE+INTERVAL 29 DAY,CURRENT_DATE+INTERVAL 30 DAY)

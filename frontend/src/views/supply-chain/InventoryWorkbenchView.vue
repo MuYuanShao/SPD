@@ -5,6 +5,7 @@ import { useRoute } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
 import { Eye, Plus, CheckCircle2, Save } from '@lucide/vue'
 import InventoryEventLedger from '../../components/inventory/InventoryEventLedger.vue'
+import PriceImportDialog from '../../components/inventory/PriceImportDialog.vue'
 import MdPageHeader from '../../components/master-data/MdPageHeader.vue'
 import BaseModal from '../../components/common/BaseModal.vue'
 import type { SpdStatusChipTone } from '../../components/common/SpdStatusChip.vue'
@@ -704,7 +705,7 @@ async function submitPriceAdjustment() {
 
 async function approvePriceRow(no: string) {
   const result = await approveBatchPriceAdjustment(no)
-  notify.success(`${result.adjustmentNo} 已审批通过`)
+  notify.success(result.status === 'approved' ? `${result.adjustmentNo} 已审批通过` : `${result.adjustmentNo} 已记录审批，等待后续节点`)
   await loadData()
 }
 
@@ -2293,10 +2294,11 @@ ref="invStocktakingColSettingsPopRef"
     <section v-if="mode === 'price'" class="hospital-catalog-panel price-adjust-panel">
       <SpdFilterBar>
         <label><span>系统批次</span><input v-model="priceForm.systemBatchNo" /></label>
-        <label><span>新批次单价</span><input v-model.number="priceForm.newUnitPrice" type="number" step="0.01" /></label>
+        <label><span>新批次单价</span><input v-model.number="priceForm.newUnitPrice" type="number" min="0.000001" step="0.000001" /></label>
         <label class="wide-field"><span>调价原因</span><input v-model="priceForm.reason" /></label>
         <template #actions>
-          <SpdButton label="保存" tone="success" @click="submitPriceAdjustment">
+          <PriceImportDialog v-if="auth.canWrite('batch-price-adjustment')" @saved="loadData()" />
+          <SpdButton v-if="auth.canWrite('batch-price-adjustment')" label="保存" tone="success" @click="submitPriceAdjustment">
             <template #icon><Save :size="18" /></template>
           </SpdButton>
         </template>
@@ -2455,7 +2457,7 @@ ref="invPriceAdjustColSettingsPopRef"
               </template>
               <template #default="{ row }">
               <div class="ulc-actions">
-                <button v-if="row.status === 'draft'" @click="approvePriceRow(String(row.adjustmentNo))" class="ulc-action is-success" type="button"><CheckCircle2 :size="14" /> 审批</button>
+                <button v-if="row.status === 'draft' && auth.canWrite('batch-price-adjustment')" @click="approvePriceRow(String(row.adjustmentNo))" class="ulc-action is-success" type="button"><CheckCircle2 :size="14" /> 审批</button>
               </div>
               </template>
             </el-table-column>

@@ -898,7 +898,7 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
                     autocomplete="off"
                     :type="f.inputType || 'text'"
                     :maxlength="f.key === 'genericName' ? 100 : f.key === 'aliasName' ? 150 : undefined"
-                    :step="f.inputType === 'number' ? (['minPurchaseQty', 'conversionRate', 'purchasePackageQty'].includes(f.key) ? '1' : '0.0001') : undefined"
+                    :step="f.inputType === 'number' ? (['minPurchaseQty', 'conversionRate', 'purchasePackageQty'].includes(f.key) ? '1' : '0.000001') : undefined"
                     :min="f.inputType === 'number' && ['minPurchaseQty', 'conversionRate', 'purchasePackageQty'].includes(f.key) ? 1 : undefined"
                   />
                 </div>
@@ -1207,7 +1207,7 @@ function handleBeforeUnload(e: BeforeUnloadEvent) {
               </el-select>
             </label>
             <label><span>单位</span><input :disabled="submitting || saving || !canChangeField('unit')" v-model.trim="resubmitForm.unit" required /></label>
-            <label><span>采购价</span><input :disabled="submitting || saving || !canChangeField('purchasePrice')" v-model.number="resubmitForm.purchasePrice" type="number" min="0" step="0.0001" /></label>
+            <label><span>采购价</span><input :disabled="submitting || saving || !canChangeField('purchasePrice')" v-model.number="resubmitForm.purchasePrice" type="number" min="0" step="0.000001" /></label>
             <label><span>中包装数量</span><input v-integer-quantity :disabled="submitting || saving || !canChangeField('conversionRate')" v-model.number="resubmitForm.conversionRate" type="number" min="1" step="1" /></label>
             <label><span>采购包装数量</span><input v-integer-quantity :disabled="submitting || saving || !canChangeField('purchasePackageQty')" v-model.number="resubmitForm.purchasePackageQty" type="number" min="1" step="1" /></label>
             <label><span>注册证号</span><input :disabled="submitting || saving || !canChangeField('registrationNo')" v-model.trim="resubmitForm.registrationNo" /></label>

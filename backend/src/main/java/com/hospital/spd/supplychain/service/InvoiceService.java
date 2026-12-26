@@ -234,6 +234,11 @@ public class InvoiceService {
                 SELECT c.amount FROM supplier_return_credit_line c
                 JOIN settlement_bill_item i ON i.item_id=c.original_item_id WHERE i.settlement_id=? FOR UPDATE
                 """,BigDecimal.class,settlement).stream().reduce(BigDecimal.ZERO,BigDecimal::add);
+        BigDecimal financeCredits = db.queryForList("""
+                SELECT c.amount FROM finance_credit c
+                JOIN settlement_bill_item i ON i.item_id=c.original_item_id
+                WHERE i.settlement_id=? AND c.status='approved' FOR UPDATE
+                """,BigDecimal.class,settlement).stream().reduce(BigDecimal.ZERO,BigDecimal::add);
         BigDecimal departmentCredits = db.queryForList("""
                 SELECT c.amount FROM (SELECT amount,original_item_id FROM department_return_credit_line UNION ALL SELECT amount,original_item_id FROM his_refund UNION ALL SELECT amount,original_item_id FROM low_value_refund_line) c
                 JOIN settlement_bill_item i ON i.item_id=c.original_item_id WHERE i.settlement_id=? FOR UPDATE
@@ -243,7 +248,7 @@ public class InvoiceService {
                 LEFT JOIN invoice_settlement_allocation a ON a.invoice_id=i.invoice_id
                  WHERE COALESCE(a.settlement_id,i.settlement_id)=? AND i.status IN ('pending_verification','verified') FOR UPDATE
                 """,BigDecimal.class,settlement).stream().reduce(BigDecimal.ZERO,BigDecimal::add);
-        if (gross==null || gross.subtract(credits).subtract(departmentCredits).compareTo(invoiced.add(additional))<0)
+        if (gross==null || gross.subtract(credits).subtract(departmentCredits).subtract(financeCredits).compareTo(invoiced.add(additional))<0)
             throw new IllegalArgumentException("开票金额超出冲减后应付余额，请先核对发票与红冲金额");
     }
 

@@ -22,7 +22,7 @@ function yesNo(value?: boolean) {
 
 function money(value?: number) {
   if (value === undefined || value === null) return '-'
-  return `¥ ${Number(value).toFixed(2)}`
+  return `¥ ${Number(value).toFixed(6)}`
 }
 
 export function approvalWideField(row: PendingProductApplicationRow, field: string) {

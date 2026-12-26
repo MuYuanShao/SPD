@@ -42,7 +42,9 @@ class InvoiceServiceTest {
         when(jdbcTemplate.queryForList(contains("department_return_credit_line"),eq(BigDecimal.class),eq(9L)))
                 .thenReturn(List.of(BigDecimal.ONE));
         when(jdbcTemplate.queryForList(contains("supplier_invoice"),eq(BigDecimal.class),eq(9L)))
-                .thenReturn(List.of(new BigDecimal("5.50")));
+                .thenReturn(List.of(new BigDecimal("5.25")));
+        when(jdbcTemplate.queryForList(contains("FROM finance_credit"),eq(BigDecimal.class),eq(9L)))
+                .thenReturn(List.of(new BigDecimal("0.25")));
         InvoiceService.requireNetPayable(jdbcTemplate,9L,BigDecimal.ONE);
         org.assertj.core.api.Assertions.assertThatThrownBy(() ->
                 InvoiceService.requireNetPayable(jdbcTemplate,9L,new BigDecimal("1.01")))

@@ -1003,8 +1003,14 @@ public class OperationalClosureReadModel {
                        COALESCE(hvc.external_charge_no, '-') AS externalChargeNo,
                        COALESCE(hvc.source_system, '-') AS sourceSystem,
                        COALESCE(hvc.operation_no, '-') AS operationNo,
-                       hvc.dept_name AS deptName, hvc.patient_dept AS patientDept, hvc.ordering_dept AS orderingDept,
-                       hvc.executing_dept AS executingDept, hvc.actual_dept AS actualDept, hvc.cost_dept AS costDept,
+                       hvc.dept_name AS deptName,
+                       IF(lvb.cost_basis='patient',lvb.cost_dept,hvc.patient_dept) AS patientDept,
+                       IF(lvb.cost_basis='ordering',lvb.cost_dept,hvc.ordering_dept) AS orderingDept,
+                       IF(lvb.cost_basis='executing',lvb.cost_dept,hvc.executing_dept) AS executingDept,
+                       CASE WHEN hvc.charge_kind='low' AND hvc.deduction_warehouse_id IS NOT NULL
+                            THEN hvc.dept_name ELSE hvc.actual_dept END AS actualDept,
+                       COALESCE(lvb.cost_dept,hvc.cost_dept) AS costDept,
+                       (lvb.cost_basis IS NOT NULL AND lvb.cost_dept_id IS NULL AND low_charge.status='charged') AS costPending,
                        (SELECT w.warehouse_name FROM warehouse w WHERE w.warehouse_id=hvc.deduction_warehouse_id) AS deductionWarehouse,
                        hvc.patient_no AS patientNo,
                        COALESCE(COALESCE(utc.patient_name_masked,hvc.patient_name_masked), '-') AS patientName,
@@ -1017,10 +1023,16 @@ public class OperationalClosureReadModel {
                        COALESCE(m.manufacturer_name, '-') AS manufacturerName,
                        p.registration_no AS registrationNo,
                        DATE_FORMAT(p.registration_expire_date, '%Y-%m-%d') AS registrationExpireDate,
-                       COALESCE(hvc.udi_code, p.udi_code, '-') AS udiCode,
-                       COALESCE(hvc.unique_code, '-') AS uniqueCode,
+                       COALESCE(NULLIF(hvc.udi_code, ''), NULLIF(utc.udi_code, ''), p.udi_code, '-') AS udiCode,
+                       COALESCE(NULLIF(hvc.unique_code, ''), utc.unique_code, '-') AS uniqueCode,
                        hvc.quantity AS chargeQuantity,
-                       CASE WHEN hvc.quantity = 0 THEN 0 ELSE ROUND(hvc.amount / hvc.quantity, 6) END AS unitPrice,
+                       low_charge.unit_price AS recordedUnitPrice,
+                       CASE WHEN low_charge.unit_price > 0 THEN 'recorded'
+                            WHEN low_charge.unit_price = 0 AND hvc.amount = 0 THEN 'zero'
+                            WHEN hvc.quantity = 0 THEN 'unavailable'
+                            ELSE 'derived' END AS unitPriceSource,
+                       CASE WHEN low_charge.unit_price > 0 THEN low_charge.unit_price
+                            WHEN hvc.quantity = 0 THEN 0 ELSE ROUND(hvc.amount / hvc.quantity, 6) END AS unitPrice,
                        hvc.amount AS chargeAmount,
                        hvc.status,
                        (hvc.trace_code_id IS NOT NULL AND hvc.quantity=1 AND hvc.source_system='HIS'
@@ -1028,6 +1040,8 @@ public class OperationalClosureReadModel {
                        DATE_FORMAT(COALESCE(hvc.charge_time, hvc.create_time), '%Y-%m-%d %H:%i') AS chargeTime,
                        DATE_FORMAT(hvc.create_time, '%Y-%m-%d %H:%i') AS createTime
                   FROM spd_charge_detail_all hvc
+                  LEFT JOIN his_charge_detail low_charge ON hvc.charge_kind='low' AND low_charge.charge_detail_id=hvc.charge_id
+                  LEFT JOIN low_value_his_binding lvb ON lvb.charge_detail_id=low_charge.charge_detail_id
                   JOIN product p ON p.product_code = hvc.product_code
                   LEFT JOIN udi_trace_code utc ON utc.trace_code_id = hvc.trace_code_id
                   LEFT JOIN supplier s ON p.supplier_id = s.supplier_id

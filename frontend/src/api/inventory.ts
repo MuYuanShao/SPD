@@ -385,3 +385,14 @@ export async function approveBatchPriceAdjustment(adjustmentNo: string) {
 export async function fetchBatchPriceAdjustments(params: Record<string, string> = {}) {
   return getData<PageResult<Record<string, unknown>>>('/inventory/batch-price-adjustments', { params })
 }
+
+export type PriceImportLine = { systemBatchNo: string; newUnitPrice: string; reason: string }
+export type PricePreviewLine = PriceImportLine & { oldUnitPrice: string; affectedQty: number }
+
+export function previewPriceDrafts(lines: PriceImportLine[]) {
+  return postData<PricePreviewLine[]>('/inventory/batch-price-adjustments/preview', lines)
+}
+
+export function importPriceDrafts(lines: PricePreviewLine[]) {
+  return postData<{ adjustmentNo: string }[]>('/inventory/batch-price-adjustments/import', lines)
+}

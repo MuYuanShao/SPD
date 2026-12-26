@@ -105,7 +105,7 @@ async function submitBatchEdit() {
           </label>
           <label>
             <span>单价</span>
-            <input v-model="form.purchasePrice" type="number" min="0" step="0.0001" placeholder="不填写则不修改" />
+            <input v-model="form.purchasePrice" type="number" min="0" step="0.000001" placeholder="不填写则不修改" />
           </label>
           <label>
             <span>单位</span>

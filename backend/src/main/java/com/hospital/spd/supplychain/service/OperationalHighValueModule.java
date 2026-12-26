@@ -458,6 +458,8 @@ public class OperationalHighValueModule {
             """,id,trace);
         if (bills.size()>1) throw new IllegalArgumentException("原结算来源不唯一");
         for (var line:bills) {
+            if (!jdbcTemplate.queryForList("SELECT id FROM finance_credit WHERE original_item_id=? AND status='approved' FOR UPDATE",
+                    line.get("item_id")).isEmpty()) throw new IllegalArgumentException("原结算行已财务冲销，不能重复退费冲销");
             jdbcTemplate.update("UPDATE his_refund SET original_item_id=?,amount=? WHERE charge_id=?",line.get("item_id"),line.get("amount"),id);
             String bill=support.nextNo(com.hospital.spd.common.service.DocumentKind.SETTLEMENT_BILL);
             jdbcTemplate.update("""

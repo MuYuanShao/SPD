@@ -9,6 +9,13 @@ import java.util.*;
 public class ChargeCostController {
     private final ChargeCostService service;
     public ChargeCostController(ChargeCostService service){this.service=service;}
+    @GetMapping("/pending") public ApiResponse<List<Map<String,Object>>> pending(){
+        return ApiResponse.ok(service.pending());
+    }
+    @PostMapping("/complete") public ApiResponse<Boolean> complete(@RequestBody ChargeCostService.Completion input){
+        service.complete(input);
+        return ApiResponse.ok(true);
+    }
     @GetMapping public ApiResponse<List<Map<String,Object>>> list(){return ApiResponse.ok(service.rules());}
     @PostMapping public ApiResponse<Boolean> save(@RequestBody ChargeCostService.Rule rule){
         service.save(rule);

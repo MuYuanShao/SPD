@@ -136,7 +136,7 @@ test('首页仅显示有权的业务入口，点击刷新重取两组数据', as
     trend: Array.from({ length: 30 }, (_, i) => ({ ...day, date: '2026-01-' + String(i + 1).padStart(2, '0') }))
   }))
   await page.goto('/')
-  const refresh = page.getByRole('button', { name: '刷新数据' })
+  const refresh = page.getByRole('main').getByRole('button', { name: '刷新数据' })
   await expect(refresh).toBeEnabled()
   await expect(page.locator('.wb-rail-foot a, .wb-rail-foot button')).toHaveCount(0)
   await expect(page.getByText(/查看科室消耗|全部科室|查看库存流水/)).toHaveCount(0)

@@ -33,7 +33,19 @@ record LowValueRefundPosting(JdbcTemplate db, SupplyChainSupport stock) {
         if(!done && (!"charged".equals(first.get("his_status")) || !"confirmed".equals(first.get("status"))))
             throw new IllegalArgumentException("收费或原消耗已失效");
         if ("bind".equals(action) && !bound) {
-            db.update("INSERT INTO low_value_his_binding(charge_detail_id,consumption_item_id,bound_by) VALUES (?,?,?)",charge,ids.first(),actor);
+            // Snapshot once per original charge, even when consumption spans multiple batches.
+            String basis=db.queryForObject("SELECT basis FROM charge_cost_rule WHERE scenario='low_value' FOR SHARE",String.class);
+            int inserted=db.update("""
+                    INSERT INTO low_value_his_binding(charge_detail_id,consumption_item_id,bound_by,cost_basis,cost_dept_id,cost_dept)
+                    SELECT ?,?,?,?,d.dept_id,d.dept_name
+                      FROM department_consumption_item i JOIN department_consumption c USING(consumption_id)
+                      LEFT JOIN sys_dept d ON d.dept_id=CASE WHEN ?='actual' THEN c.dept_id ELSE
+                        (SELECT IF(COUNT(*)=1,MIN(s.dept_id),NULL) FROM sys_dept s
+                          WHERE s.deleted=0 AND s.status=1 AND s.dept_name=NULLIF(TRIM(JSON_UNQUOTE(
+                            JSON_EXTRACT(c.patient_info,CONCAT('$.',?,'Dept')))),'')) END
+                     WHERE i.item_id=?
+                    """,charge,ids.first(),actor,basis,basis,basis,ids.first());
+            if(inserted!=1)throw new IllegalArgumentException("无法绑定原消耗成本");
             for (long item:ids) db.update("INSERT INTO low_value_binding_line(charge_detail_id,consumption_item_id) VALUES (?,?)",charge,item);
             stock.writeAudit("his_charge_detail","bind_consumption",charge,request.consumptionNo(),"绑定原消耗明细 "+ids);
             bound=true;
@@ -125,10 +137,7 @@ record LowValueRefundPosting(JdbcTemplate db, SupplyChainSupport stock) {
             if(!List.of("pending_confirm","confirmed").contains(line.get("status")) || id(line,"batch_id")!=id(row,"batch_id"))
                 throw new IllegalArgumentException("原结算批次或状态异常");
             original=id(line,"item_id");
-            var prior=db.queryForMap("""
-                    SELECT COALESCE(SUM(quantity-paid_quantity),0) qty,COALESCE(SUM(amount),0) amt
-                      FROM low_value_refund_line WHERE original_item_id=?
-                    """,original);
+            var prior=FinanceCreditService.usedCredits(db,original);
             amount=StockReturnService.creditAmount(creditQty,(BigDecimal)line.get("unit_price"),line,prior);
         }
         db.update("""

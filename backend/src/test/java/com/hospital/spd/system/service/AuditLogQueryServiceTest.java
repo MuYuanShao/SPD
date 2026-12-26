@@ -15,6 +15,22 @@ import static org.mockito.Mockito.*;
 
 class AuditLogQueryServiceTest {
     @Test
+    void summaryAndBothFacetsHaveOnlyOneWhereClause() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForObject(anyString(), eq(Long.class), any(Object[].class))).thenReturn(0L);
+        var service = new AuditLogQueryService(jdbc);
+        service.list(Map.of());
+        service.operationTypes();
+        service.bizTypes();
+        var counts = ArgumentCaptor.forClass(String.class);
+        var facets = ArgumentCaptor.forClass(String.class);
+        verify(jdbc, times(5)).queryForObject(counts.capture(), eq(Long.class), any(Object[].class));
+        verify(jdbc, times(2)).queryForList(facets.capture(), any(Object[].class));
+        for (var sql : counts.getAllValues()) assertThat(sql).containsOnlyOnce("WHERE 1=1");
+        for (var sql : facets.getAllValues()) assertThat(sql).containsOnlyOnce("WHERE 1=1");
+    }
+
+    @Test
     void keywordFiltersRemarksOrIpAndPaginationKeepsBoundParameters() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         when(jdbc.queryForObject(anyString(), eq(Long.class))).thenReturn(7L);

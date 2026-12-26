@@ -66,24 +66,84 @@ public class BatchPriceAdjustmentService {
             throw new org.springframework.security.access.AccessDeniedException("无权调整该批次全部库房的价格");
     }
 
+    public record ImportLine(String systemBatchNo, BigDecimal newUnitPrice, String reason,
+                             @com.fasterxml.jackson.annotation.JsonFormat(shape = com.fasterxml.jackson.annotation.JsonFormat.Shape.STRING)
+                             BigDecimal oldUnitPrice, BigDecimal affectedQty) {}
+
+    @Transactional(readOnly = true)
+    public List<ImportLine> preview(List<ImportLine> lines) {
+        return inspect(lines, false);
+    }
+
+    private List<ImportLine> inspect(List<ImportLine> lines, boolean lock) {
+        if (lines == null || lines.isEmpty() || lines.size() > 100)
+            throw new IllegalArgumentException("每次请导入 1 至 100 个批次");
+        var seen = new java.util.HashSet<Object>();
+        var result = new java.util.ArrayList<ImportLine>();
+        for (ImportLine line : lines) {
+            if (line == null) throw new IllegalArgumentException("调价明细不能为空");
+            var request = new BatchPriceAdjustmentRequest(line.systemBatchNo(), line.newUnitPrice(), line.reason());
+            var batch = loadBatch(request, lock);
+            Object id = batch.get("batchId");
+            if (!seen.add(id)) throw new IllegalArgumentException("重复批次：" + line.systemBatchNo());
+            BigDecimal old = (BigDecimal) batch.get("oldUnitPrice");
+            BigDecimal qty = balance(id);
+            if (lock && (line.oldUnitPrice() == null || line.affectedQty() == null ||
+                    old.compareTo(line.oldUnitPrice()) != 0 || qty.compareTo(line.affectedQty()) != 0))
+                throw new IllegalArgumentException("价格或库存已变化，请重新预览");
+            if (lock && !jdbcTemplate.queryForList(
+                    "SELECT adjustment_id FROM batch_price_adjustment WHERE batch_id=? AND status='draft' FOR UPDATE",
+                    Long.class, id).isEmpty())
+                throw new IllegalArgumentException("批次已有调价草稿：" + line.systemBatchNo());
+            result.add(new ImportLine(line.systemBatchNo().trim(), line.newUnitPrice(), line.reason(), old, qty));
+        }
+        return result;
+    }
+
     @Transactional
-    public Map<String, Object> create(BatchPriceAdjustmentRequest request) {
+    public List<Map<String, Object>> importDrafts(List<ImportLine> lines) {
+        return inspect(lines, true).stream().map(line -> create(new BatchPriceAdjustmentRequest(
+                line.systemBatchNo(), line.newUnitPrice(), line.reason()))).toList();
+    }
+
+    private Map<String,Object> loadBatch(BatchPriceAdjustmentRequest request, boolean lock) {
         if (request.systemBatchNo() == null || request.systemBatchNo().isBlank()) {
             throw new IllegalArgumentException("系统批次号不能为空");
         }
         if (request.newUnitPrice() == null || request.newUnitPrice().compareTo(BigDecimal.ZERO) <= 0) {
             throw new IllegalArgumentException("新批次单价必须大于 0");
         }
-        Map<String, Object> batch = jdbcTemplate.queryForMap("""
+        if (request.newUnitPrice().scale() > 6 || request.newUnitPrice().precision() - request.newUnitPrice().scale() > 14)
+            throw new IllegalArgumentException("单价最多 14 位整数和 6 位小数");
+        if (request.reason() != null && request.reason().length() > 500)
+            throw new IllegalArgumentException("调价原因不能超过 500 字");
+        Map<String, Object> batch;
+        try {
+            batch = jdbcTemplate.queryForMap("""
                 SELECT batch_id AS batchId, system_batch_no AS systemBatchNo,
                        batch_unit_price AS oldUnitPrice
                   FROM inventory_batch
                  WHERE system_batch_no = ?
-                """, request.systemBatchNo().trim());
+                """ + (lock ? " FOR UPDATE" : ""), request.systemBatchNo().trim());
+        } catch (org.springframework.dao.EmptyResultDataAccessException ex) {
+            throw new IllegalArgumentException("未找到系统批次：" + request.systemBatchNo());
+        }
         requireBatchScope(batch.get("batchId"));
-        BigDecimal affectedQty = jdbcTemplate.queryForObject(
+        if (lock) jdbcTemplate.queryForList("SELECT balance_id FROM inventory_balance WHERE batch_id = ? FOR UPDATE",
+                Long.class, batch.get("batchId"));
+        return batch;
+    }
+
+    private BigDecimal balance(Object batchId) {
+        return jdbcTemplate.queryForObject(
                 "SELECT COALESCE(SUM(available_qty + locked_qty + in_transit_qty + isolated_qty), 0) FROM inventory_balance WHERE batch_id = ?",
-                BigDecimal.class, batch.get("batchId"));
+                BigDecimal.class, batchId);
+    }
+
+    @Transactional
+    public Map<String, Object> create(BatchPriceAdjustmentRequest request) {
+        var batch = loadBatch(request, false);
+        BigDecimal affectedQty = balance(batch.get("batchId"));
         String adjustmentNo = support.nextNo(BATCH_PRICE_ADJUSTMENT);
         jdbcTemplate.update("""
                 INSERT INTO batch_price_adjustment (

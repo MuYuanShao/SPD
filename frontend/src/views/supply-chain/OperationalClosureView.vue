@@ -79,6 +79,7 @@ import { csvCell, downloadCsvContent } from '../../utils/downloadCsv'
 import type { PageResult } from '../../api/http'
 import { postData as postReplenish } from '../../api/http'
 import { useAuthStore } from '../../stores/auth'
+import FinanceCreditDialog from '../../components/supply-chain/FinanceCreditDialog.vue'
 import { useListColumns, type ListColumnConfig } from '../../composables/useListColumns'
 import { useActionColumnFix } from '../../composables/useActionColumnFix'
 import { useColSettingsPopover } from '../../composables/useColSettingsPopover'
@@ -104,6 +105,8 @@ const deliverySubmitting = ref(false)
 const confirmingWarehouseReturn = ref('')
 const reversingConsumption = ref(false)
 const auth = useAuthStore()
+const financeCredit = ref<InstanceType<typeof FinanceCreditDialog>>()
+const canCredit = computed(() => auth.currentUser?.dataScope === 1 && auth.canWrite('settlement-reconciliation'))
 
 /** 各业务动作的兜底失败文案，避免一律显示"操作失败" */
 const ACTION_FAILURE_TEXT: Record<string, string> = {
@@ -2526,7 +2529,7 @@ const ocClosureDocColSettingsPop = useColSettingsPopover({
             <thead><tr><th>原结算单号</th><th class="is-num">撤销金额（元）</th></tr></thead>
             <tbody>
               <tr v-for="bill in redFlushDetail.settlements" :key="bill.settlementNo">
-                <td>{{ bill.settlementNo }}</td><td class="is-num">{{ Number(bill.removedAmount).toFixed(2) }}</td>
+                <td>{{ bill.settlementNo }}</td><td class="is-num">{{ Number(bill.removedAmount).toFixed(4).replace(/(\.\d{2})00$/, '$1') }}</td>
               </tr>
             </tbody>
           </table>
@@ -3965,6 +3968,7 @@ ref="ocRecallQueueColSettingsPopRef"
         <SpdButton label="导出" tone="info" :loading="settlementExporting" :disabled="loading || !totalItems" @click="exportSettlementDetails">
           <template #icon><Download :size="16" /></template>
         </SpdButton>
+        <FinanceCreditDialog v-if="canCredit" ref="financeCredit" @changed="loadSettlement()" />
         <div class="ulc-col-settings">
           <SpdButton label="列设置" variant="ghost" ref="ocSettlementColSettingsAnchorRef"
             @click="ocSettlementCols.settingsOpen.value = !ocSettlementCols.settingsOpen.value">
@@ -4022,6 +4026,8 @@ ref="ocSettlementColSettingsPopRef"
               <template #default="{ row }">
                 <div class="ulc-cell-stack settlement-cell-stack" :title="String(row.settlementNo || '-')">
                   <strong>{{ row.settlementNo || '-' }}</strong>
+                  <button v-if="canCredit && row.status === 'confirmed' && row.settlementItemId && row.settlementQuantity > 0 && row.settlementAmount > 0"
+                    class="ulc-action" type="button" @click.stop="financeCredit?.apply(row)">申请冲销</button>
                   <small v-if="row.billingConflicts" :title="conflictText(row.billingConflicts)">计费差异 {{ conflictText(row.billingConflicts) }}</small>
                   <button v-if="row.billingConflicts && row.status === 'pending_confirm' && auth.canWrite('settlement-reconciliation')" class="ulc-action" type="button" @click.stop="reviewConflict(Number(row.settlementItemId),Number(row.conflictVersion),row.billingConflicts)">复核差异</button>
                   <span class="settlement-cell-meta">ID：{{ row.settlementId || '-' }}</span>
@@ -4727,6 +4733,10 @@ ref="ocRecallHistoryColSettingsPopRef"
               <template #icon><Smartphone :size="16" /></template>
             </SpdButton>
             <div v-if="type === 'shortage'" class="replenishment-list-meta">
+              <span class="replenishment-query-scope">
+                {{ [appliedReplenishmentFilters.deptName, appliedReplenishmentFilters.warehouseName].filter(Boolean).join(' · ') || '全院' }}
+                · {{ appliedReplenishmentFilters.periodDays ? `周期 ${appliedReplenishmentFilters.periodDays} 天` : '全部周期' }}
+              </span>
               <SpdButton v-if="canAnalyzeShortage" label="智能补货分析" tone="primary"
                 :disabled="analysisLoading || loading" @click="openSmartAnalysis">
                 <template #icon><Sparkles :size="16" /></template>

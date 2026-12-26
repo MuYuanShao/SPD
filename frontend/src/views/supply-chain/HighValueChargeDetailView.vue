@@ -248,11 +248,21 @@ const summary = computed(() => [
   { label: '总条数', value: String(totalItems.value) }
 ])
 
+function priceSource(row: HighValueChargeDetail) {
+  switch (row.unitPriceSource) {
+    case 'recorded': return '原始单价'
+    case 'zero': return '记录为零'
+    case 'derived': return '按金额和数量反算'
+    case 'unavailable': return '数量为零，无法反算'
+    default: return ''
+  }
+}
+
 function exportRows() {
   if (!rows.value.length) {
     return
   }
-  const header = ['计费单号', '外部单号', '患者号', '患者姓名', '科室', '商品编码', '商品名称', '规格', '单位', '供应商', '厂家', '注册证', '注册证到期', '唯一码', 'UDI', '收费数量', '单价', '金额', '计费时间']
+  const header = ['计费单号', '外部单号', '患者号', '患者姓名', '科室', '商品编码', '商品名称', '规格', '单位', '供应商', '厂家', '注册证', '注册证到期', '唯一码', 'UDI', '收费数量', '单价', '金额', '计费时间', '单价来源', '原始记录单价']
   const escape = (val: unknown) => {
     const s = val === null || val === undefined ? '' : String(val)
     if (/[",\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"'
@@ -275,9 +285,11 @@ function exportRows() {
     row.uniqueCode,
     row.udiCode,
     row.chargeQuantity,
-    row.unitPrice,
+    row.unitPriceSource === 'unavailable' ? '' : row.unitPrice,
     row.chargeAmount,
-    row.chargeTime || row.createTime
+    row.chargeTime || row.createTime,
+    priceSource(row),
+    row.recordedUnitPrice
   ].map(escape).join(','))
   const csv = '\uFEFF' + header.join(',') + '\n' + lines.join('\n')
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
@@ -381,8 +393,7 @@ const hvChargeDetailColSettingsPop = useColSettingsPopover({
           role="search"
           collapsible
           :expanded="showAllFilters"
-          :loading="loading"
-          @submit="submitChargeSearch"
+          :aria-busy="loading"
           @reset="reset"
           @toggle="(v: boolean) => { showAllFilters = v }"
         >
@@ -659,7 +670,10 @@ ref="hvChargeDetailColSettingsPopRef"
                   <span class="ulc-th-text">单价</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-number ulc-wrap-text"><span>{{ money(row.unitPrice, 4) }}</span></span>
+                  <span class="ulc-number ulc-wrap-text">
+                    <span>{{ row.unitPriceSource === 'unavailable' ? '—' : money(row.unitPrice, 6) }}</span>
+                    <small v-if="row.unitPriceSource === 'derived'">反算</small>
+                  </span>
                 </template>
               </el-table-column>
               <el-table-column
@@ -789,7 +803,7 @@ ref="hvChargeDetailColSettingsPopRef"
               <div><dt>开单科室</dt><dd>{{ detailRow.orderingDept || '-' }}</dd></div>
               <div><dt>执行科室</dt><dd>{{ detailRow.executingDept || '-' }}</dd></div>
               <div><dt>实际使用科室</dt><dd>{{ detailRow.actualDept || '-' }}</dd></div>
-              <div><dt>成本归属</dt><dd>{{ detailRow.costDept || '-' }}</dd></div>
+              <div><dt>成本归属</dt><dd>{{ detailRow.costPending ? '挂起待补' : detailRow.costDept || '-' }}</dd></div>
               <div><dt>扣减仓库</dt><dd>{{ detailRow.deductionWarehouse || '-' }}</dd></div>
               <div><dt>计费时间</dt><dd>{{ detailRow.chargeTime || detailRow.createTime || '-' }}</dd></div>
             </dl>
@@ -813,7 +827,9 @@ ref="hvChargeDetailColSettingsPopRef"
             <h4 class="charge-detail-section-title">收费金额</h4>
             <dl class="charge-detail-modal-grid">
               <div><dt>数量</dt><dd>{{ detailRow.chargeQuantity ?? '-' }}</dd></div>
-              <div><dt>单价</dt><dd>¥{{ money(detailRow.unitPrice, 4) }}</dd></div>
+              <div><dt>单价</dt><dd>{{ detailRow.unitPriceSource === 'unavailable' ? '—' : '¥' + money(detailRow.unitPrice, 6) }}</dd></div>
+              <div v-if="priceSource(detailRow)"><dt>单价来源</dt><dd>{{ priceSource(detailRow) }}</dd></div>
+              <div v-if="detailRow.recordedUnitPrice != null"><dt>原始记录单价</dt><dd>¥{{ money(detailRow.recordedUnitPrice, 6) }}</dd></div>
               <div><dt>金额</dt><dd class="charge-amount-strong">¥{{ money(detailRow.chargeAmount) }}</dd></div>
             </dl>
           </section>

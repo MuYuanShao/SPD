@@ -437,7 +437,7 @@ ref="ledgerColSettingsPopRef"
                 <span class="ulc-th-text">事件单价</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-number">¥ {{ number(row.unitPrice) }}</span>
+                <span class="ulc-number">¥ {{ number(row.unitPrice, 6) }}</span>
               </template>
             </el-table-column>
             <el-table-column
@@ -549,7 +549,7 @@ ref="ledgerColSettingsPopRef"
             <div><dt>厂家</dt><dd>{{ detail.manufacturerName || '-' }}</dd></div>
             <div><dt>供应商</dt><dd>{{ detail.supplierName || '-' }}</dd></div>
             <div><dt>注册证号</dt><dd>{{ detail.registrationNo || '-' }}</dd></div>
-            <div><dt>事件单价</dt><dd>¥ {{ number(detail.unitPrice) }}</dd></div>
+            <div><dt>事件单价</dt><dd>¥ {{ number(detail.unitPrice, 6) }}</dd></div>
           </dl>
         </section>
 
@@ -561,7 +561,7 @@ ref="ledgerColSettingsPopRef"
             <div><dt>系统批次</dt><dd>{{ Number(detail.initialStock) === 1 ? '期初 · ' : '' }}{{ detail.batchNo || '-' }}</dd></div>
             <div><dt>生产批号</dt><dd>{{ detail.productionBatchNo || '-' }}</dd></div>
             <template v-if="detail.eventCategory === 'valuation'">
-              <div><dt>调价前 / 后</dt><dd>¥ {{ number(detail.oldUnitPrice) }} → ¥ {{ number(detail.newUnitPrice) }}</dd></div>
+              <div><dt>调价前 / 后</dt><dd>¥ {{ number(detail.oldUnitPrice, 6) }} → ¥ {{ number(detail.newUnitPrice, 6) }}</dd></div>
               <div><dt>影响数量</dt><dd>{{ number(detail.affectedQty, 4) }}</dd></div>
             </template>
           </dl>

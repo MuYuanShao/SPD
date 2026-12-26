@@ -119,9 +119,17 @@ class DeliveryBoundaryMysqlTest {
     @Test void electronicRequiresAuthenticatedAccount() {
         String no=pickLoose(4);
         change(no,"policy","electronic",null);
+        jdbc.update("INSERT INTO sys_user(username,password,dept_id,status) VALUES(?,'disabled',?,0)",code,deptId);
+        long signer=id("SELECT user_id FROM sys_user WHERE username=?",code);
+        var request=((org.springframework.web.context.request.ServletRequestAttributes)
+                org.springframework.web.context.request.RequestContextHolder.currentRequestAttributes()).getRequest();
+        request.setAttribute("currentUserId",signer);
+        request.setAttribute("currentUsername",code);
+        assertThatThrownBy(()->delivery.signDelivery(no,Map.of("signature",code))).hasMessageContaining("电子签名");
+        jdbc.update("UPDATE sys_user SET status=1 WHERE user_id=?",signer);
         assertThatThrownBy(()->delivery.signDelivery(no,Map.of("signature","wrong"))).hasMessageContaining("电子签名");
-        String user=jdbc.queryForObject("SELECT username FROM sys_user WHERE user_id=1",String.class);
-        delivery.signDelivery(no,Map.of("signature",user,"signMode","all"));
+        delivery.signDelivery(no,Map.of("signature",code,"signMode","all"));
+        assertThat(id("SELECT actual_signer FROM spd_delivery_order WHERE delivery_no=?",no)).isEqualTo(signer);
         assertThat(stock(targetId)).isEqualByComparingTo("4");
     }
 }

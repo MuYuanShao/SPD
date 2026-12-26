@@ -19,18 +19,66 @@ const pageResult = (route: Route, code: string) => {
   return result(code, Number(query.get('page') || 1), Number(query.get('size') || 20))
 }
 
-test('收费查询入口独立、零值保留、横向滚动按钮可用', async ({ page }) => {
+const chargeBody = (page: Page) => page.locator('.charge-table-panel .el-table__body-wrapper tbody')
+const chargeScroller = (page: Page) => page.locator('.charge-table-panel .el-table__body-wrapper .el-scrollbar__wrap')
+
+test('收费查询入口独立、零值保留、横向滚动可用', async ({ page }) => {
   await prepare(page)
   await page.route('**/api/operational-closure/lists/high-value?**', route => route.fulfill({ json: pageResult(route, 'INITIAL') }))
   await page.goto('/features/high-value-consumables')
-  const refresh = page.getByRole('button', { name: '刷新', exact: true })
+  const refresh = page.getByRole('button', { name: '刷新数据', exact: true })
   await expect(refresh).toBeVisible()
   await expect(refresh.locator('a')).toHaveCount(0)
   await expect(page.getByRole('tab', { name: '高值耗材计费操作' })).toBeVisible()
-  await expect(page.locator('tbody .charge-data-row td').nth(6)).toHaveText('0')
-  await expect(page.locator('tbody .charge-data-row td').nth(8)).toHaveText('¥0.00')
-  await page.getByRole('button', { name: '向右滚动', exact: true }).click()
-  await expect.poll(() => page.locator('.charge-detail-scroll').evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+  await expect(chargeBody(page).locator('tr').first().getByRole('cell').nth(6)).toHaveText('0')
+  await expect(chargeBody(page).locator('tr').first().getByRole('cell').nth(8)).toHaveText('¥0.00')
+  await chargeScroller(page).hover()
+  await page.mouse.wheel(500, 0)
+  await expect.poll(() => chargeScroller(page).evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+})
+
+test('低值部分退费按来源查询，显示原单价、实际使用科室和扣减仓库', async ({ page }) => {
+  await prepare(page)
+  await page.route('**/api/operational-closure/lists/high-value?**', route => {
+    const params = new URL(route.request().url()).searchParams
+    const matches = params.get('chargeKind') === 'low' && params.get('sourceSystem') === 'SPD_INTERNAL'
+      && params.get('chargeStatus') === 'partial_refund'
+    const rows = matches ? [{ bizNo: 'LV-1', chargeKind: 'low', sourceSystem: 'SPD_INTERNAL', status: 'partial_refund',
+      actualDept: '实际消耗科室', deductionWarehouse: '二级耗材库', chargeQuantity: 4, unitPrice: 12.000123, chargeAmount: 48 }] : []
+    return route.fulfill({ json: envelope({ rows, total: rows.length, page: 1, size: 20 }) })
+  })
+  await page.goto('/features/high-value-consumables')
+  await page.getByRole('button', { name: '更多', exact: true }).click()
+  await page.getByLabel('耗材类别').selectOption('low')
+  await page.getByLabel('计费来源').fill('SPD_INTERNAL')
+  await page.getByLabel('收费状态').selectOption('partial_refund')
+  await page.getByRole('button', { name: '查询', exact: true }).click()
+  await expect(chargeBody(page)).toContainText('部分退费')
+  await expect(chargeBody(page)).toContainText('12.000123')
+  await chargeBody(page).getByRole('button', { name: '详情' }).click()
+  const detail = page.locator('.charge-detail-sections')
+  await expect(detail).toContainText('实际消耗科室')
+  await expect(detail).toContainText('二级耗材库')
+  await expect(detail).toContainText('¥12.000123')
+})
+
+test('历史低值原价为零时区分金额反算与零金额，并保留原始记录', async ({ page }) => {
+  await prepare(page)
+  const rows = [
+    { bizNo: 'LV-1', chargeKind: 'low', chargeQuantity: 4, chargeAmount: 13, unitPrice: 3.25, unitPriceSource: 'derived', recordedUnitPrice: 0 },
+    { bizNo: 'LV-2', chargeKind: 'low', chargeQuantity: 4, chargeAmount: 0, unitPrice: 0, unitPriceSource: 'zero', recordedUnitPrice: 0 }
+  ]
+  await page.route('**/api/operational-closure/lists/high-value?**', route =>
+    route.fulfill({ json: envelope({ rows, total: 2, page: 1, size: 20 }) }))
+  await page.goto('/features/high-value-consumables')
+  const first = chargeBody(page).locator('tr').first()
+  await expect(first).toContainText('反算')
+  await expect(chargeBody(page).locator('tr').nth(1)).not.toContainText('反算')
+  await first.getByRole('button', { name: '详情' }).click()
+  const detail = page.locator('.charge-detail-sections')
+  await expect(detail).toContainText('按金额和数量反算')
+  await expect(detail).toContainText('¥3.250000')
+  await expect(detail).toContainText('¥0.000000')
 })
 
 test('最新查询胜出，翻页只使用已提交条件，失败不残留旧结果', async ({ page }) => {
@@ -52,26 +100,28 @@ test('最新查询胜出，翻页只使用已提交条件，失败不残留旧�
     if (code === 'SLOW') slowFinished()
   })
   await page.goto('/features/high-value-consumables')
-  await expect(page.locator('tbody')).toContainText('INITIAL')
-  const input = page.getByRole('textbox', { name: '商品编码', exact: true })
+  await expect(chargeBody(page)).toContainText('INITIAL')
+  const input = page.getByPlaceholder('医院目录编码')
   await input.fill('SLOW')
   await page.getByRole('button', { name: '查询', exact: true }).click()
   await started
   await input.fill('LATEST')
   await page.getByRole('button', { name: '查询', exact: true }).click()
-  await expect(page.locator('tbody')).toContainText('LATEST')
+  await expect(chargeBody(page)).toContainText('LATEST')
   releaseSlow()
   await finished
-  await expect(page.locator('tbody')).toContainText('LATEST')
+  await expect(chargeBody(page)).toContainText('LATEST')
+  expect(queries).toEqual(['INITIAL', 'SLOW', 'LATEST'])
   await input.fill('DRAFT')
   await page.getByRole('button', { name: '下一页', exact: true }).click()
-  await expect(page.locator('tbody')).toContainText('LATEST')
+  await expect(chargeBody(page)).toContainText('LATEST')
   expect(queries.at(-1)).toBe('LATEST')
   await input.fill('FAIL')
   await page.getByRole('button', { name: '查询', exact: true }).click()
   await expect(page.getByRole('alert')).toBeVisible()
-  await expect(page.locator('tbody')).not.toContainText('LATEST')
-  await expect(page.locator('tbody .charge-state-cell.is-empty')).toBeVisible()
+  await expect(chargeBody(page)).not.toContainText('LATEST')
+  await expect(chargeBody(page).getByRole('row')).toHaveCount(0)
+  await expect(page.getByText(/显示 0-0 条，共 0 条/)).toBeVisible()
 })
 
 test('登录后用户接口失败必须留在登录页并说明原因', async ({ page }) => {
@@ -144,10 +194,10 @@ test('认证初始化只请求一次，业务401清理缓存并保留返回路�
     ? route.fulfill({ status: 401, json: { message: '登录已失效' } })
     : route.fulfill({ json: pageResult(route, 'INITIAL') }))
   await page.goto('/features/high-value-consumables')
-  await expect(page.locator('tbody')).toContainText('INITIAL')
+  await expect(chargeBody(page)).toContainText('INITIAL')
   expect(meReads).toBe(1)
   expired = true
-  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await page.getByRole('button', { name: '刷新数据', exact: true }).click()
   await expect(page).toHaveURL(/login\?redirect=/)
   expect(await page.evaluate(() => [localStorage.getItem('spd.token'), localStorage.getItem('spd.user')])).toEqual([null, null])
 })
@@ -157,15 +207,16 @@ test('窄屏和宽屏下滚动条末端对齐且只读用户不显示计费入�
   await page.route('**/api/auth/me', route => route.fulfill({ json: envelope({ ...user, roles: [], permissionCodes: [], menuCodes: ['high-value-consumables'] }) }))
   await page.route('**/api/operational-closure/lists/high-value?**', route => route.fulfill({ json: pageResult(route, 'INITIAL') }))
   await page.goto('/features/high-value-consumables')
-  await expect(page.locator('tbody')).toContainText('INITIAL')
+  await expect(chargeBody(page)).toContainText('INITIAL')
   await expect(page.getByRole('tab', { name: '高值耗材计费操作' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '计费采集与补采' })).toHaveCount(0)
   for (const width of [1366, 900, 1920]) {
     await page.setViewportSize({ width, height: 900 })
-    const scroll = page.locator('.charge-detail-scroll')
-    const right = page.getByRole('button', { name: '向右滚动', exact: true })
-    for (let attempt = 0; attempt < 8 && await right.isEnabled(); attempt++) await right.click()
+    const scroll = chargeScroller(page)
+    await scroll.hover()
+    await page.mouse.wheel(5000, 0)
     await expect.poll(() => scroll.evaluate(el => Math.abs(el.scrollWidth - el.clientWidth - el.scrollLeft))).toBeLessThan(2)
   }
-  await page.getByRole('heading', { name: '收费明细' }).click()
+  await expect(page.getByRole('heading', { name: '收费耗材明细查询' })).toBeVisible()
   await page.screenshot({ path: 'output/playwright/charge-detail-pilot.png', fullPage: true })
 })

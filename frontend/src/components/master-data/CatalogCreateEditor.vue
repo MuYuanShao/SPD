@@ -68,8 +68,8 @@ const editorSections = [
     extraField('materialCategory')
   ] },
   { title: '采购与价格', fields: [
-    textField('采购价', 'purchasePrice', { type: 'number', step: '0.0001', locked: priceLocked }),
-    textField('零售价', 'retailPrice', { type: 'number', step: '0.0001' }),
+    textField('采购价', 'purchasePrice', { type: 'number', step: '0.000001', locked: priceLocked }),
+    textField('零售价', 'retailPrice', { type: 'number', step: '0.000001' }),
     textField('最小采购量', 'minPurchaseQty', { type: 'number', step: '1' }),
     textField('采购单位', 'purchaseUnit'),
     textField('中包装数量', 'conversionRate', { type: 'number', step: '1' }),

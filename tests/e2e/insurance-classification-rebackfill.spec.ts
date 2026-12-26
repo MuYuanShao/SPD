@@ -145,7 +145,9 @@ test('新增待审批目录按前15位回填、换码清旧值、未匹配提示
   await expect(dialog.getByRole('heading', { name: '医保分类与支付' })).toBeVisible()
   await dialog.getByLabel('商品编码', { exact: true }).fill('P001')
   await dialog.getByLabel(/商品名称/).fill('一次性使用无菌医用吻合器')
-  await dialog.getByLabel(/规格型号/).fill('标准型')
+  await dialog.getByLabel('规格', { exact: true }).fill('10ml')
+  await dialog.getByLabel('型号', { exact: true }).fill('标准型')
+  await dialog.getByLabel('采购价', { exact: true }).fill('0.000004')
   await dialog.getByLabel('基本单位', { exact: true }).fill('把')
   for (const name of ['生产厂家', '供应商']) {
     await dialog.locator('.el-select__wrapper').filter({ has: page.getByRole('combobox', { name, exact: true }) }).click()
@@ -198,6 +200,7 @@ test('新增待审批目录按前15位回填、换码清旧值、未匹配提示
   await expect(dialog).toBeHidden()
   expect(pageErrors).toEqual([])
   expect(submittedBody).not.toBeNull()
+  expect(submittedBody).toMatchObject({ specModel: '10ml【型号】标准型', purchasePrice: 0.000004 })
   const additional = (submittedBody as { additionalFields?: Record<string, string | null> }).additionalFields
   expect(additional).toEqual(expect.objectContaining({
     medicalInsuranceCode: fullB,

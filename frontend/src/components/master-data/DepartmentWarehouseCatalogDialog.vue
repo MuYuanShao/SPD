@@ -418,7 +418,7 @@ async function submit() {
                     </td>
                     <td>{{ product.specModel || '—' }}</td>
                     <td class="dept-catalog-cell-unit">{{ product.unit || '—' }}</td>
-                    <td class="dept-catalog-price">{{ product.purchasePrice == null ? '—' : `¥ ${Number(product.purchasePrice).toFixed(2)}` }}</td>
+                    <td class="dept-catalog-price">{{ product.purchasePrice == null ? '—' : `¥ ${Number(product.purchasePrice).toFixed(6)}` }}</td>
                   </tr>
                 </tbody>
               </table>

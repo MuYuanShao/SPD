@@ -225,6 +225,7 @@ public class PeerStockService {
             if (units.size()!=1) throw new IllegalArgumentException("该唯一码不可换货，请核对批次、库房和使用状态");
             trace=units.get(0);
             if (!db.queryForList("SELECT trace_code_id FROM udi_trace_code WHERE udi_code=? FOR UPDATE",req.replacementUdi.trim()).isEmpty()
+                    || !db.queryForList("SELECT correction_id FROM low_unit_correction WHERE old_code=? AND state='approved' FOR UPDATE",req.replacementUdi.trim()).isEmpty()
                     || !db.queryForList("SELECT exchange_id FROM free_exchange WHERE original_udi=? FOR UPDATE",req.replacementUdi.trim()).isEmpty())
                 throw new IllegalArgumentException("新 UDI 已使用");
         } else {

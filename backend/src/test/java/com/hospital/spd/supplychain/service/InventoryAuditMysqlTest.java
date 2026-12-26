@@ -34,6 +34,7 @@ class InventoryAuditMysqlTest {
     @AfterAll static void cleanup() { if (database != null) database.close(); }
     @Autowired JdbcTemplate jdbc;
     @Autowired InventoryService inventory;
+    @Autowired BatchPriceAdjustmentService prices;
     @Autowired OperationalRiskModule risk;
     @Autowired SupplyChainSupport supplyChainSupport;
     @Autowired DailyInventorySummaryService daily;
@@ -59,6 +60,24 @@ class InventoryAuditMysqlTest {
         jdbc.update("INSERT INTO inventory_batch (system_batch_no, product_id, batch_unit_price) VALUES (?, ?, 10)", code, productId);
         batchId = id("SELECT batch_id FROM inventory_batch WHERE system_batch_no = ?", code);
         jdbc.update("INSERT INTO inventory_balance (warehouse_id, product_id, batch_id, available_qty, locked_qty) VALUES (?, ?, ?, 2, 8)", warehouseId, productId, batchId);
+    }
+
+    @Test void priceImportChecksEveryBatchAndOnlyCreatesDrafts() {
+        var line = new BatchPriceAdjustmentService.ImportLine(code, new BigDecimal("10.000001"), "核价", null, null);
+        var rows = prices.preview(List.of(line));
+        assertThat(rows.get(0).affectedQty()).isEqualByComparingTo("10");
+        assertThat(rows.get(0).oldUnitPrice()).isEqualByComparingTo("10");
+        assertThatThrownBy(() -> prices.preview(List.of(line, line))).hasMessageContaining("重复批次");
+        assertThatThrownBy(() -> prices.preview(List.of(new BatchPriceAdjustmentService.ImportLine(
+                code, new BigDecimal("0.0000001"), "", null, null)))).hasMessageContaining("6 位");
+        jdbc.update("UPDATE inventory_balance SET available_qty=3 WHERE batch_id=?",batchId);
+        assertThatThrownBy(() -> prices.importDrafts(rows)).hasMessageContaining("重新预览");
+        assertThat(id("SELECT COUNT(*) FROM batch_price_adjustment WHERE batch_id=?",batchId)).isZero();
+        var refreshed = prices.preview(List.of(line));
+        assertThat(prices.importDrafts(refreshed)).hasSize(1);
+        assertThatThrownBy(() -> prices.importDrafts(refreshed)).hasMessageContaining("已有调价草稿");
+        assertThat(id("SELECT COUNT(*) FROM batch_price_adjustment WHERE batch_id=? AND status='draft' AND new_unit_price=10.000001",batchId)).isOne();
+        assertThat(jdbc.queryForObject("SELECT batch_unit_price FROM inventory_batch WHERE batch_id=?",BigDecimal.class,batchId)).isEqualByComparingTo("10");
     }
 
     @Test void cannotCountReservedPhysicalStockAsProfit() {

@@ -25,7 +25,10 @@ test.beforeEach(async ({ page }) => {
 
 test('财务逐笔录入回执和期间', async ({ page }) => {
   await page.goto('/features/stock-return')
-  await page.locator('input[type=month]').fill('2026-01')
+  await page.getByRole('tab', { name: '退货记录' }).click()
+  const month = page.getByPlaceholder('红冲期间')
+  await month.fill('2026-01')
+  await month.press('Enter')
   await page.getByRole('button', { name: '审核红冲' }).first().click()
   await page.locator('.el-message-box input').fill('RC01')
   const sent = page.waitForRequest('**/api/stock-returns/TH01/credit')
@@ -40,11 +43,12 @@ test('实例盘亏使用所选库房主键和包标签', async ({ page }) => {
   await page.locator('.stocktaking-loss-panel .stocktaking-loss-type').click()
   await page.getByRole('option', { name: '定数包' }).click()
   await page.getByLabel('唯一码或包标签').fill('LBL01')
+  await page.getByRole('combobox', { name: '责任方' }).selectOption('hospital')
   await page.getByLabel('盘亏原因').fill('复盘缺失')
   page.once('dialog', dialog => dialog.accept())
   const sent = page.waitForRequest('**/api/inventory/stocktaking/instances/loss')
   await page.getByRole('button', { name: '确认实例盘亏' }).click()
-  expect((await sent).postDataJSON()).toEqual({ warehouseId: 42, code: 'LBL01', reason: '复盘缺失', quotaPackage: true })
+  expect((await sent).postDataJSON()).toEqual({ warehouseId: 42, code: 'LBL01', reason: '复盘缺失', quotaPackage: true, responsibility: 'hospital' })
 })
 
 test('盘点建单防重复提交，异常重试复用同一请求标识', async ({ page }) => {

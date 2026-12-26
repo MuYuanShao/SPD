@@ -142,7 +142,7 @@ async function openAttachment(file: ProductAttachment) {
 function money(value: ProductDetail['purchasePrice'] | null) {
   const text = displayValue(value)
   const amount = Number(text)
-  return text && Number.isFinite(amount) ? `¥ ${amount.toFixed(2)}` : ''
+  return text && Number.isFinite(amount) ? `¥ ${amount.toFixed(6)}` : ''
 }
 
 function yesNo(label: string, value: boolean): DetailField {
@@ -159,7 +159,7 @@ function editable(label: string, key: EditableKey, value: unknown, editor: Edito
     ...field(label, value, copyable),
     key,
     editor,
-    step: editor === 'number' ? (quantity ? '1' : '0.0001') : undefined,
+    step: editor === 'number' ? (quantity ? '1' : '0.000001') : undefined,
     maxlength: key === 'genericName' ? 100 : key === 'aliasName' ? 150 : undefined
   }
 }

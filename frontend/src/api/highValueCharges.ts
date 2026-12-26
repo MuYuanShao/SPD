@@ -14,6 +14,7 @@ export interface HighValueChargeDetail {
   executingDept?: string
   actualDept?: string
   costDept?: string
+  costPending?: boolean
   deductionWarehouse?: string
   patientNo?: string | null
   patientName?: string | null
@@ -29,6 +30,8 @@ export interface HighValueChargeDetail {
   udiCode?: string | null
   chargeQuantity: number | null
   unitPrice: number | null
+  recordedUnitPrice?: number | null
+  unitPriceSource?: 'recorded' | 'zero' | 'derived' | 'unavailable'
   chargeAmount: number | null
   chargeTime?: string | null
   createTime?: string | null

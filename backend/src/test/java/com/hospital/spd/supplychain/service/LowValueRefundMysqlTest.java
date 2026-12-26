@@ -25,6 +25,8 @@ class LowValueRefundMysqlTest {
     @AfterAll static void cleanup(){if(database!=null)database.close();}
     @AfterEach void reset(){RequestContextHolder.resetRequestAttributes();}
     @Autowired OperationalConsumptionModule service;
+    @Autowired OperationalClosureReadModel readModel;
+    @Autowired ChargeCostService costs;
     @Autowired JdbcTemplate db;
 
     private long value(String sql,Object... args){return db.queryForObject(sql,Long.class,args);}
@@ -87,9 +89,28 @@ class LowValueRefundMysqlTest {
             db.update("INSERT INTO settlement_bill_item(settlement_id,source_biz_type,source_biz_id,product_id,batch_id,quantity,unit_price,amount,goods_type) VALUES (?,'department_consumption_item',?,?,?,2,?,?,'loose')",bill,item,product,batch,price,price*2);
         }
         if(internal) {
-            db.update("UPDATE product SET retail_price=12 WHERE product_id=?",product);
-            var receipt=service.chargeLoose(code,"fixture");
+            db.update("UPDATE product SET retail_price=12.000123 WHERE product_id=?",product);
+            costs.save(new ChargeCostService.Rule("low_value","ordering"));
+            Map<String,Object> receipt;
+            try {
+                receipt=service.chargeLoose(code,"fixture");
+            } finally {
+                costs.save(new ChargeCostService.Rule("low_value","actual"));
+            }
             assertThat(service.chargeLoose(code,"fixture")).isEqualTo(receipt);
+            long charge=value("SELECT charge_detail_id FROM his_charge_detail WHERE external_charge_no=?",receipt.get("chargeNo"));
+            assertThat(value("SELECT COUNT(*) FROM low_value_his_binding WHERE charge_detail_id=? AND cost_basis='ordering' AND cost_dept IS NULL",charge)).isOne();
+            request.setAttribute("currentUserId",Long.MAX_VALUE);
+            request.setAttribute("currentRoles",List.of("ROLE_VIEWER"));
+            assertThatThrownBy(costs::pending).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+            request.setAttribute("currentUserId",1L);
+            request.setAttribute("currentRoles",List.of("ROLE_ADMIN"));
+            assertThat(costs.pending()).anyMatch(r->("LV-"+charge).equals(r.get("chargeNo")));
+            assertThatThrownBy(()->costs.complete(new ChargeCostService.Completion(charge,"INVALID-"+code))).isInstanceOf(IllegalArgumentException.class);
+            var completion=new ChargeCostService.Completion(charge,code);
+            costs.complete(completion);
+            assertThatThrownBy(()->costs.complete(completion)).isInstanceOf(IllegalArgumentException.class);
+            assertThat(costs.pending()).noneMatch(r->("LV-"+charge).equals(r.get("chargeNo")));
             assertThatThrownBy(()->service.chargeLoose(code,"different")).hasMessageContaining("已计费");
             assertThat(value("SELECT SUM(available_qty) FROM inventory_balance WHERE product_id=?",product)).isZero();
             assertThat(value("SELECT SUM(amount) FROM spd_charge_detail_all WHERE product_code=? AND charge_kind='low'",code)).isEqualTo(48);
@@ -101,15 +122,63 @@ class LowValueRefundMysqlTest {
             service.lowValueRefund(refund,"refund");
             service.lowValueRefund(refund,"refund");
             assertThat(value("SELECT COUNT(*) FROM spd_charge_detail_all WHERE product_code=? AND status='partial_refund'",code)).isOne();
+            var page=readModel.list("high-value",Map.of("productCode",code,"chargeKind","low",
+                    "sourceSystem","SPD_INTERNAL","chargeStatus","partial_refund"));
+            assertThat(page.get("total")).isEqualTo(1L);
+            var row=(Map<?,?>)((List<?>)page.get("rows")).get(0);
+            assertThat(row.get("actualDept")).isEqualTo(code);
+            assertThat(row.get("costDept")).isEqualTo(code);
+            assertThat(row.get("orderingDept")).isEqualTo(code);
+            assertThat(row.get("deductionWarehouse")).isEqualTo(code);
+            assertThat(row.get("patientDept")).isNull();
+            assertThat((BigDecimal) row.get("unitPrice")).isEqualByComparingTo("12.000123");
+            assertThat(row.get("unitPriceSource")).isEqualTo("recorded");
+            assertThat((BigDecimal) row.get("chargeAmount")).isEqualByComparingTo("48.00");
             assertThat(value("SELECT SUM(available_qty) FROM inventory_balance WHERE product_id=?",product)).isOne();
             assertThat(value("SELECT available_qty FROM inventory_balance WHERE location_id=?",location)).isOne();
             assertThat(value("SELECT COUNT(*) FROM inventory_event WHERE event_type='his_refund_in' AND location_id=?",location)).isOne();
             return;
         }
         db.update("INSERT INTO his_charge_detail(external_charge_no,dept_name,patient_no,product_code,product_name,quantity,charge_time) VALUES (?,?,'fixture',?,'低值',4,NOW())",code,code,code);
+        var unbound=readModel.list("high-value",Map.of("productCode",code,"chargeKind","low"));
+        var unboundRow=(Map<?,?>)((List<?>)unbound.get("rows")).get(0);
+        assertThat(unboundRow.get("actualDept")).isNull();
+        assertThat(unboundRow.get("costDept")).isNull();
+        assertThat(unboundRow.get("deductionWarehouse")).isNull();
+        assertThat(unboundRow.get("unitPriceSource")).isEqualTo("zero");
+        assertThat((BigDecimal)unboundRow.get("unitPrice")).isZero();
         var bind=new LowValueRefundRequest(code,code,null,null);
         var first=new LowValueRefundRequest(code,code,code+"A",List.of(line(items[1],1)));
         assertThatThrownBy(()->service.lowValueRefund(first,"refund")).hasMessageContaining("绑定");
+        if (!invoiced) {
+            String other="B"+code;
+            db.update("INSERT INTO sys_dept(dept_code,dept_name,campus_name) VALUES (?,?,'异地院区')",other,other);
+            long otherDept=value("SELECT dept_id FROM sys_dept WHERE dept_code=?",other);
+            db.update("UPDATE his_charge_detail SET dept_name=?,amount=13 WHERE external_charge_no=?",other,code);
+            assertThatThrownBy(()->service.lowValueRefund(bind,"bind")).hasMessageContaining("不匹配");
+            assertThat(value("SELECT COUNT(*) FROM low_value_his_binding b JOIN his_charge_detail h USING(charge_detail_id) WHERE h.external_charge_no=?",code)).isZero();
+            assertThat(value("SELECT SUM(available_qty) FROM inventory_balance WHERE product_id=?",product)).isZero();
+            db.update("UPDATE his_charge_detail SET dept_name=? WHERE external_charge_no=?",code,code);
+            service.lowValueRefund(bind,"bind");
+            request.setAttribute("currentDataScope",2);
+            request.setAttribute("currentRoles",List.of("ROLE_DEPT"));
+            request.setAttribute("currentDeptId",otherDept);
+            var params=Map.of("productCode",code,"chargeKind","low");
+            var denied=readModel.list("high-value",params);
+            assertThat(denied.get("total")).isEqualTo(0L);
+            assertThat((List<?>)denied.get("rows")).isEmpty();
+            assertThat((BigDecimal)((Map<?,?>)denied.get("summary")).get("totalAmount")).isZero();
+            request.setAttribute("currentDeptId",dept);
+            var allowed=readModel.list("high-value",params);
+            var row=(Map<?,?>)((List<?>)allowed.get("rows")).get(0);
+            assertThat(row.get("unitPriceSource")).isEqualTo("derived");
+            assertThat((BigDecimal)row.get("recordedUnitPrice")).isZero();
+            assertThat((BigDecimal)row.get("unitPrice")).isEqualByComparingTo("3.25");
+            assertThat(row.get("actualDept")).isEqualTo(code);
+            assertThat(row.get("costDept")).isEqualTo(code);
+            request.setAttribute("currentDataScope",1);
+            request.setAttribute("currentRoles",List.of("ROLE_ADMIN"));
+        }
         if(invoiced) {
             db.update("""
                     INSERT INTO supplier_invoice(invoice_no,supplier_id,invoice_code,invoice_number,invoice_date,amount,settlement_id,status)

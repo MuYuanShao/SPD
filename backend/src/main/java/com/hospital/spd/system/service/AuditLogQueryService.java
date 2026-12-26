@@ -107,7 +107,7 @@ public class AuditLogQueryService {
     }
 
     public Map<String, Object> operationTypes() {
-        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        StringBuilder where = new StringBuilder();
         List<Object> args = new ArrayList<>();
         dataScopeService.appendScope(where, args, "u.dept_id", "u.user_id");
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
@@ -117,7 +117,7 @@ public class AuditLogQueryService {
     }
 
     public Map<String, Object> bizTypes() {
-        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        StringBuilder where = new StringBuilder();
         List<Object> args = new ArrayList<>();
         dataScopeService.appendScope(where, args, "u.dept_id", "u.user_id");
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
@@ -217,7 +217,7 @@ public class AuditLogQueryService {
     }
 
     private Map<String, Object> buildSummary() {
-        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        StringBuilder where = new StringBuilder();
         List<Object> args = new ArrayList<>();
         dataScopeService.appendScope(where, args, "u.dept_id", "u.user_id");
         long total = jdbcTemplate.queryForObject("SELECT COUNT(*) " + FROM_SQL + where, Long.class, args.toArray());

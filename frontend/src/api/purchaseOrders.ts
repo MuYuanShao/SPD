@@ -49,7 +49,8 @@ export interface PurchaseOrderDetailItem {
   udiCode?: string
   receivedQuantity?: number
   latestCatalogPrice?: number
-  priceDiff?: number
+  /** 后端返回是否调价的标记，不是价差金额。 */
+  priceDiff?: 0 | 1
 }
 
 export interface PurchaseOrderAttachment {

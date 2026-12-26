@@ -335,6 +335,8 @@ public class SurgeryService {
             throw new IllegalArgumentException("唯一码追溯状态已变化，请复核");
     }
     private void rejectExchanged(String code) {
+        if (!db.queryForList("SELECT correction_id FROM low_unit_correction WHERE old_code=? AND state='approved' FOR SHARE",code).isEmpty())
+            throw new IllegalArgumentException("该 UDI 已修正，不可用于跟台");
         if (!db.queryForList("SELECT exchange_id FROM free_exchange WHERE original_udi=? FOR SHARE",code).isEmpty())
             throw new IllegalArgumentException("该 UDI 已有换货历史，不可用于跟台");
     }

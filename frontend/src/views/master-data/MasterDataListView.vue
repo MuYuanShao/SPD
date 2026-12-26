@@ -485,7 +485,7 @@ function hospitalAttrTags(row: Record<string, unknown>) {
  * 单价是「金额」，必须带上货币单位「元」，
  * 否则「15 个」会被误读成数量而不是单价（用户反馈：看起来是错的）。
  *
- * - 后端返回 DECIMAL，JSON 里是形如 `15.0000` 的字符串/数字，统一裁成最多 2 位小数；
+ * - 最小单位单价保留最多 6 位小数，省略末尾的零；
  * - 0 元保留为 `0`（不是 `-`），因为 0 是一个真实的价格，不是缺失值；
  * - 缺失 / 非数值才回退成 `-`。
  */
@@ -493,7 +493,7 @@ function formatHospitalPrice(value: unknown) {
   if (value === null || value === undefined || String(value).trim() === '') return '-'
   const amount = Number(value)
   if (!Number.isFinite(amount)) return String(value)
-  return amount.toFixed(2).replace(/\.?0+$/, '')
+  return amount.toFixed(6).replace(/\.?0+$/, '')
 }
 
 /**

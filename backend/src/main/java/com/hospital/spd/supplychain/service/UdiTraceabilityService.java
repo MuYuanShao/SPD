@@ -270,7 +270,10 @@ public class UdiTraceabilityService {
             where.append("""
                      AND (tc.udi_code LIKE ? OR tc.unique_code LIKE ? OR tc.package_label_no LIKE ?
                           OR tc.template_code LIKE ? OR tc.template_name LIKE ? OR tc.product_code LIKE ?
-                          OR tc.product_name LIKE ? OR tc.batch_no LIKE ?)
+                          OR tc.product_name LIKE ? OR tc.batch_no LIKE ?
+                          OR EXISTS (SELECT 1 FROM low_unit_correction c
+                                      WHERE c.trace_code_id = tc.trace_code_id
+                                        AND c.state = 'approved' AND c.old_code = ?))
                     """);
             String like = "%" + keyword.trim() + "%";
             args.add(like);
@@ -281,6 +284,7 @@ public class UdiTraceabilityService {
             args.add(like);
             args.add(like);
             args.add(like);
+            args.add(keyword.trim());
         }
         appendDataScope(where, args);
         appendExact(where, args, "tc.trace_scope", params.get("traceScope"));

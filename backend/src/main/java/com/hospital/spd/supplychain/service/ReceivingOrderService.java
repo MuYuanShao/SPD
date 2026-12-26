@@ -897,6 +897,8 @@ public class ReceivingOrderService {
                     "SELECT COUNT(*) FROM udi_trace_code WHERE udi_code = ? FOR SHARE", Integer.class, udiCode);
             if (!jdbcTemplate.queryForList("SELECT exchange_id FROM free_exchange WHERE original_udi=? FOR SHARE",udiCode).isEmpty())
                 throw new IllegalArgumentException("该 UDI 已有换货历史，请勿重复验收入库");
+            if (!jdbcTemplate.queryForList("SELECT correction_id FROM low_unit_correction WHERE old_code=? AND state='approved' FOR SHARE",udiCode).isEmpty())
+                throw new IllegalArgumentException("该 UDI 已修正，请勿重复验收入库");
             if (existing != null && existing > 0) {
                 throw new IllegalArgumentException("高值耗材 UDI 已存在，请勿重复验收入库");
             }

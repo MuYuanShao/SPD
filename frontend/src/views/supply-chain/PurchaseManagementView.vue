@@ -530,7 +530,7 @@ const orderDetailTotal = computed(() => (detail.value?.items ?? []).reduce((tota
 }), { quantity: 0, amount: 0 }))
 function formatOrderDetailCell(line: OrderDetailLine, column: OrderDetailColumn) {
   const value = line[column.key]
-  if (column.currency) return `¥ ${Number(value || 0).toFixed(2)}`
+  if (column.currency) return value == null ? '—' : `¥ ${Number(value).toFixed(column.key === 'estimatedUnitPrice' ? 6 : 2)}`
   return value ?? (column.key === 'supplierName' ? detail.value?.order.supplierName : null) ?? '—'
 }
 function exportOrderDetail() {
@@ -1166,16 +1166,16 @@ ref="purchaseOrderColSettingsPopRef"
                       <th class="trk-num">订单数量</th>
                       <th class="trk-num">订单价</th>
                       <th class="trk-num">最新目录价</th>
-                      <th class="trk-num">价差</th>
+                      <th class="trk-num">价差（目录价减订单价）</th>
                     </tr>
                   </thead>
                   <tbody>
                     <tr v-for="item in detail.items" :key="String(item.itemId)">
                       <td>{{ item.productName }}</td>
                       <td class="trk-num">{{ item.quantity }} {{ item.unit }}</td>
-                      <td class="trk-num">¥ {{ Number(item.estimatedUnitPrice || 0).toFixed(6) }}</td>
-                      <td class="trk-num">¥ {{ Number(item.latestCatalogPrice || 0).toFixed(6) }}</td>
-                      <td class="trk-num">{{ Number(item.priceDiff || 0).toFixed(6) }}</td>
+                      <td class="trk-num">{{ item.estimatedUnitPrice == null ? '—' : '¥ ' + Number(item.estimatedUnitPrice).toFixed(6) }}</td>
+                      <td class="trk-num">{{ item.latestCatalogPrice == null ? '—' : '¥ ' + Number(item.latestCatalogPrice).toFixed(6) }}</td>
+                      <td class="trk-num">{{ item.latestCatalogPrice == null || item.estimatedUnitPrice == null ? '—' : (item.latestCatalogPrice - item.estimatedUnitPrice).toFixed(6) }}</td>
                     </tr>
                     <tr v-if="!detail.items.length"><td colspan="5" class="tracking-empty-cell">暂无明细</td></tr>
                   </tbody>

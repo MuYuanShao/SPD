@@ -568,10 +568,7 @@ public class StockReturnService {
             var original=originals.get(0);
             BigDecimal quantity=(BigDecimal)item.get("quantity");
             BigDecimal price=(BigDecimal)original.get("unit_price");
-            var used=jdbc.queryForMap("""
-                    SELECT COALESCE(SUM(quantity),0) qty,COALESCE(SUM(amount),0) amt
-                    FROM supplier_return_credit_line WHERE original_item_id=? FOR UPDATE
-                    """,original.get("item_id"));
+            var used=FinanceCreditService.usedCredits(jdbc,original.get("item_id"));
             BigDecimal amount=creditAmount(quantity,price,original,used);
             if (amount.signum()<0 || quantity.add((BigDecimal)used.get("qty")).compareTo((BigDecimal)original.get("quantity"))>0
                     || amount.add((BigDecimal)used.get("amt")).compareTo((BigDecimal)original.get("amount"))>0)
@@ -643,10 +640,7 @@ public class StockReturnService {
                     """, item.get("batch_id"), item.get("product_id"), source, supplier.longValue()));
             for (var original : originals) {
                 if (remaining.signum() == 0) break;
-                var used = jdbc.queryForMap("""
-                        SELECT COALESCE(SUM(quantity),0) qty,COALESCE(SUM(amount),0) amt
-                          FROM department_return_credit_line WHERE original_item_id=? FOR UPDATE
-                        """, original.get("item_id"));
+                var used = FinanceCreditService.usedCredits(jdbc,original.get("item_id"));
                 BigDecimal ceiling=(BigDecimal) original.get("quantity");
                 if (original.get("returned_qty") instanceof BigDecimal returned) ceiling=ceiling.min(returned);
                 BigDecimal available = ceiling.subtract((BigDecimal) used.get("qty"));

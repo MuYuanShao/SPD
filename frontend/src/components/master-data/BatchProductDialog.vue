@@ -53,7 +53,7 @@ defineEmits<{
           </label>
           <label>
             <span>单价</span>
-            <input :disabled="saving" v-model="form.purchasePrice" type="number" min="0" step="0.0001" />
+            <input :disabled="saving" v-model="form.purchasePrice" type="number" min="0" step="0.000001" />
           </label>
           <label>
             <span>单位</span>

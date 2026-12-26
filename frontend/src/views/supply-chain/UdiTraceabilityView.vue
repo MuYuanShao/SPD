@@ -506,7 +506,7 @@ const udiTraceColSettingsPop = useColSettingsPopover({
           <input
             v-model.trim="query.keyword"
             type="search"
-            placeholder="UDI / 唯一码 / 定数包码 / 批号 / 商品"
+            placeholder="UDI / 完整旧码 / 唯一码 / 定数包码 / 批号 / 商品"
             @keyup.enter="submitSearch"
           />
         </label>
@@ -651,6 +651,8 @@ const udiTraceColSettingsPop = useColSettingsPopover({
         <template v-if="auth.hasPermission('udi-traceability:write')">
           <SpdButton v-if="activeRecord?.traceScope === 'low_value_quota_pack' && !selected?.relations?.length && ['pending_print','available'].includes(activeRecord.packageStatus || '')" label="登记包内单件" @click="showUnit('register')" />
           <SpdButton v-if="activeRecord?.traceScope === 'low_value_unit'" label="申请修正单件码" @click="showUnit('correct')" />
+          <SpdButton v-if="isHighValue && activeRecord?.udiCode && activeRecord.riskLevel === 'normal' && ['in_stock', 'signed'].includes(activeRecord.currentStatus)"
+            label="申请修正高值 UDI" @click="showUnit('correct')" />
         </template>
         <SpdButton v-if="activeRecord" label="复制唯一码" tone="neutral" @click="copyText(activeRecord.uniqueCode)" />
         <SpdButton label="关闭" tone="primary" @click="closeDetail" />
@@ -695,10 +697,12 @@ const udiTraceColSettingsPop = useColSettingsPopover({
     </BaseModal>
 
     <!-- ============ 唯一码记录表 ============ -->
-    <el-dialog :model-value="!!unitMode" append-to-body :close-on-click-modal="false" :show-close="!unitBusy"
-      :title="unitMode === 'review' ? '单件码修正审核' : unitMode === 'register' ? '登记包内单件' : '申请修正单件码'"
-      width="min(760px,95vw)" @close="unitMode = ''">
+    <BaseModal :open="!!unitMode"
+      :title="unitMode === 'review' ? '单件码修正审核' : unitMode === 'register' ? '登记包内单件' : isHighValue ? '申请修正高值 UDI' : '申请修正单件码'"
+      width="760px" @close="!unitBusy && (unitMode = '')">
+      <template #body>
       <el-table v-if="unitMode === 'review'" :data="applications" max-height="360" empty-text="暂无待审核申请">
+        <el-table-column label="类型" width="100"><template #default="{row}">{{ row.traceScope === 'high_value' ? '高值 UDI' : '低值单件' }}</template></el-table-column>
         <el-table-column prop="productName" label="耗材" />
         <el-table-column prop="oldCode" label="原码" />
         <el-table-column prop="proposedCode" label="新码" />
@@ -714,14 +718,16 @@ const udiTraceColSettingsPop = useColSettingsPopover({
       </template>
       <template v-else>
         <p>原码 {{ activeRecord?.udiCode }} · 审核通过后生效</p>
+        <p v-if="isHighValue">仅限在库、未使用、未计费且未占用的耗材。由另一人审核，院内唯一码不变，保留原码历史。</p>
         <el-input v-model="scans" placeholder="修正后的单件码" maxlength="120" />
         <el-input v-model="unitReason" type="textarea" placeholder="修正原因" maxlength="200" />
+      </template>
       </template>
       <template #footer>
         <el-button :disabled="unitBusy" @click="unitMode = ''">关闭</el-button>
         <el-button v-if="unitMode !== 'review'" type="primary" :disabled="!scans.trim() || (unitMode === 'correct' && !unitReason.trim())" :loading="unitBusy" @click="saveUnits()">提交</el-button>
       </template>
-    </el-dialog>
+    </BaseModal>
     <section class="record-table">
       <MdDataTableCard>
         <template #toolbar>

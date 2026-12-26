@@ -57,6 +57,13 @@ class SurgeryP2MysqlTest {
         return service.act(action,request(key,"P",code,unit,true));
     }
 
+    @Test void correctedUdiCannotReenterThroughSurgery() {
+        long key=act("admit",null,0);
+        db.update("INSERT INTO udi_trace_code(udi_code,unique_code,trace_scope,product_code,product_name,current_location,current_status,risk_level,last_event_time) VALUES (?,?,'high_value',?,?,?,'in_stock','normal',NOW())",code+"-2",code,code,code,code);
+        db.update("INSERT INTO low_unit_correction(trace_code_id,old_code,proposed_code,reason,applicant,reviewer,state) SELECT trace_code_id,?,udi_code,'修正',1,2,'approved' FROM udi_trace_code WHERE unique_code=?",code+"-1",code);
+        assertThatThrownBy(()->act("prepare",key,1)).hasMessageContaining("已修正");
+    }
+
     @Test void twentyPreparedThreeUsedSeventeenReturned() {
         long key=act("admit",null,0);
         for(int i=1;i<=20;i++) act(i==20?"add":"prepare",key,i);

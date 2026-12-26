@@ -121,6 +121,16 @@ public class InventoryController {
         return ApiResponse.ok(service.approveStocktaking(stocktakingNo, round));
     }
 
+    @PostMapping("/batch-price-adjustments/preview")
+    public ApiResponse<?> previewPrices(@RequestBody java.util.List<BatchPriceAdjustmentService.ImportLine> lines) {
+        return ApiResponse.ok(priceAdjustments.preview(lines));
+    }
+
+    @PostMapping("/batch-price-adjustments/import")
+    public ApiResponse<?> importPrices(@RequestBody java.util.List<BatchPriceAdjustmentService.ImportLine> lines) {
+        return ApiResponse.ok(priceAdjustments.importDrafts(lines));
+    }
+
     @PostMapping("/batch-price-adjustments")
     public ApiResponse<Map<String, Object>> createPriceAdjustment(@jakarta.validation.Valid @RequestBody BatchPriceAdjustmentRequest request) {
         return ApiResponse.ok(priceAdjustments.create(request));

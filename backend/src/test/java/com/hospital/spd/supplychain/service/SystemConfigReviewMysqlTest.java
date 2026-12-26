@@ -66,9 +66,12 @@ class SystemConfigReviewMysqlTest {
         actor(2);
         reviews.decide(disable,true);
         assertThat(db.queryForObject("SELECT status FROM system_config WHERE config_id=?",Integer.class,id)).isZero();
-        actor(1);
+        String account="config-"+UUID.randomUUID();
+        db.update("INSERT INTO sys_user(username,password,status) VALUES(?,'disabled',1)",account);
+        long applicant=db.queryForObject("SELECT user_id FROM sys_user WHERE username=?",Long.class,account);
+        actor(applicant);
         reviews.submit(null,request(key+".normal","low"),null);
-        assertThat(db.queryForObject("SELECT COUNT(*) FROM system_notice WHERE content LIKE ? AND recipient_id=1",Integer.class,"%"+key+".normal%")).isPositive();
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM system_notice WHERE content LIKE ? AND recipient_id=?",Integer.class,"%"+key+".normal%",applicant)).isPositive();
     }
 
     @Autowired com.hospital.spd.system.service.SystemConfigScheduleJob job;

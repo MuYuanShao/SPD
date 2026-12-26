@@ -69,7 +69,7 @@ async function setup(page: Page, failPdfOnce = false) {
 async function fillForm(page: Page, label: string) {
   await page.getByRole('button', { name: label, exact: true }).click()
   await page.getByRole('button', { name: `新增${label}`, exact: true }).click()
-  const dialog = page.locator('.license-form-dialog')
+  const dialog = page.getByRole('dialog', { name: `新增${label}` })
   await dialog.getByLabel('证照名称', { exact: false }).fill('新增附件测试证照')
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(dialog.getByText('未关联有效主体，请选择后保存')).toBeVisible()
@@ -98,14 +98,14 @@ for (const label of ['商品证照', '供应商证照', '厂家证照', '合同�
     if (label === '商品证照') {
       await row.getByRole('button', { name: '历史', exact: true }).click()
       await expect(page.getByText('暂无历史版本', { exact: true })).toBeVisible()
-      await page.locator('.lh-dialog').getByRole('button', { name: '关闭' }).click()
+      await page.getByRole('dialog', { name: /证照历史/ }).getByRole('button', { name: /^关闭证照历史/ }).click()
     }
     await row.getByRole('button', { name: '附件', exact: true }).click()
     await expect(page.locator('.la-attachment-items li')).toHaveCount(2)
     const thumbnail = page.getByRole('button', { name: '放大 scan.png' })
     await expect(thumbnail.getByRole('img')).toHaveAttribute('src', /^blob:/)
     await thumbnail.click()
-    const viewer = page.getByRole('dialog', { name: '附件图片大图' })
+    const viewer = page.getByRole('dialog', { name: 'scan.png' })
     await expect(viewer.getByRole('img', { name: 'scan.png' })).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(viewer).toBeHidden()

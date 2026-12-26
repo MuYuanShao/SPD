@@ -1843,11 +1843,12 @@ class DeliveryMysqlAcceptanceTest {
     @EnabledIfEnvironmentVariable(named = "SPD_QUOTA_UI_TESTS", matches = "true")
     void businessPagesAndPackingAgainstTemporaryDatabase() throws Exception {
         assertThat(jdbc.queryForObject("SELECT DATABASE()",String.class)).matches("spd_test_[0-9a-f]{32}");
-        String reviewTag=prepareReviewAndTransferBrowserData();
         var receivingApprover = account("receipt", "approver");
         String password = UUID.randomUUID().toString();
         jdbc.update("UPDATE sys_user SET password=?,status=1,deleted=0 WHERE username='admin'",
                 new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder().encode(password));
+        // Notifications are sent only to active reviewers at submission time.
+        String reviewTag=prepareReviewAndTransferBrowserData();
         jdbc.update("""
                 INSERT INTO supplier(supplier_code,supplier_name,credit_code,supplier_type,contact_name,contact_phone,approval_status,status)
                 VALUES (?,?,?,'配送商','测试','00000000000','approved',1)

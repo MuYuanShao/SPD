@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## 主控分支
+
+`20261224` 是项目唯一主控分支。所有代理以该分支作为会议核查、开发、修复、测试、验收和合并的基线。`main` 仅保留为历史基线，未经用户明确要求不得向其合并。详见 `docs/git-workflow.md`。
+
 ## Project Positioning
 
 This repository is an in-hospital SPD supply chain management platform.

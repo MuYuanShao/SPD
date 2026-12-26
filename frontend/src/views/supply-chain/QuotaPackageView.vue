@@ -3,8 +3,9 @@ import { computed, onActivated, onDeactivated, onMounted, reactive, ref, watch }
 import { Teleport } from 'vue'
 import { fetchLabelWarehouses, fetchPackableLooseStock, fetchQuotaTemplates } from '../../api/quotaPackages'
 import { packageReferencePrice } from '../../utils/quotaPackagePricing'
+import type { QuotaPrintMode } from '../../utils/zebraBrowserPrint'
 import { useRoute, useRouter } from 'vue-router'
-import { ElOption, ElSelect } from 'element-plus'
+import { ElOption, ElRadio, ElRadioGroup, ElSelect } from 'element-plus'
 import { notifyError as notifyErrorShared, notifySuccess as notifySuccessShared, notifyWarning } from '../../composables/useNotify'
 import {
   ArrowRight,
@@ -96,6 +97,7 @@ const labelPrintTemplates = ref<PrintTemplateRow[]>([])
 const labelPrintTemplateId = ref<number | ''>('')
 const labelPrintTemplateError = ref('')
 const labelPrintPending = ref(false)
+const labelPrintMode = ref<QuotaPrintMode>('browser')
 const printDialogOpen = ref(false)
 const printDialogRow = ref<PackageLabelRow | null>(null)
 let labelPrintCatalogVersion = 0
@@ -848,6 +850,7 @@ const {
 function openPrintDialog(row: PackageLabelRow) {
   if (labelPrintPending.value || !canPrintLabel(row)) return
   printDialogRow.value = row
+  labelPrintMode.value = 'browser'
   labelPrintTemplateId.value = ''
   labelPrintTemplateError.value = ''
   printDialogOpen.value = true
@@ -870,7 +873,7 @@ async function confirmPrintLabel() {
       labelPrintTemplateError.value = '所选打印模板已停用或不可用，请重新选择'
       return
     }
-    await printLabel(row, template)
+    await printLabel(row, template, labelPrintMode.value)
     printDialogOpen.value = false
     printDialogRow.value = null
   } finally {
@@ -2549,6 +2552,13 @@ ref="quotaPackingTaskColSettingsPopRef"
                 <div><dt>模板</dt><dd>{{ printDialogRow.templateName || '-' }}</dd></div>
                 <div><dt>包数量</dt><dd>{{ printDialogRow.packageQuantity }}</dd></div>
               </dl>
+              <div class="lbl-print-field">
+                <span>打印方式</span>
+                <el-radio-group v-model="labelPrintMode" aria-label="打印方式" :disabled="labelPrintPending">
+                  <el-radio value="browser">浏览器打印</el-radio>
+                  <el-radio value="zebra">Zebra 本地打印</el-radio>
+                </el-radio-group>
+              </div>
               <label class="lbl-print-field">
                 <span>打印模板</span>
                 <el-select v-model="labelPrintTemplateId" :disabled="labelPrintPending" popper-class="spd-select-popper" placeholder="默认打印模板" @change="labelPrintTemplateError = ''">

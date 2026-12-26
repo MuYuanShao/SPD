@@ -16,7 +16,7 @@ import {
   type PackingTemplateVersion,
   type PackingTaskRow
 } from '../api/quotaPackages'
-import { printQuotaLabel } from '../utils/zebraBrowserPrint'
+import { printQuotaLabel, type QuotaPrintMode } from '../utils/zebraBrowserPrint'
 import type { PrintTemplateRow } from '../api/printTemplates'
 import { useAuthStore } from '../stores/auth'
 
@@ -264,7 +264,7 @@ export function useQuotaPackingTaskActions(options: {
     }
   }
 
-  async function printLabel(row: PackageLabelRow, template?: PrintTemplateRow) {
+  async function printLabel(row: PackageLabelRow, template: PrintTemplateRow | undefined, mode: QuotaPrintMode) {
     try {
       // 实际出纸先于服务器记账，不能沿用打开弹窗时的标签状态。
       const latest = await fetchPackageLabels({ labelNo: row.labelNo, page: '1', size: '20' })
@@ -278,7 +278,7 @@ export function useQuotaPackingTaskActions(options: {
       }
       const operator = auth.currentUser?.realName?.trim() || auth.username
       const expected = row.printCount
-      const printer = await printQuotaLabel(current, operator, template)
+      const printer = await printQuotaLabel(current, operator, template, mode)
       if (!window.confirm(`${printer.name} · ${row.labelNo}\n请核实标签已实际出纸且内容清晰。取消打印、未出纸或打印失败请点“取消”。确认登记本次${expected ? '补打' : '打印'}？`)) {
         setResult('未确认出纸，未登记打印次数或更改标签状态', 'warning')
         return

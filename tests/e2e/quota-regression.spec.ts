@@ -40,6 +40,7 @@ test('取消出纸不登记，确认出纸携带原打印次数，库房按 ID �
   const callbacks: string[] = []
   page.on('request', req => { if (req.method() === 'PUT' && req.url().includes('/print?')) callbacks.push(req.url()) })
   await page.addInitScript(() => {
+    Object.assign(window, { BrowserPrint: { getDefaultDevice() { throw new Error('默认打印不应调用 Zebra') } } })
     window.print = () => {}
     window.open = () => ({ document: document.implementation.createHTMLDocument(), focus() {}, print() {}, close() {} }) as Window
   })
@@ -60,6 +61,17 @@ test('取消出纸不登记，确认出纸携带原打印次数，库房按 ID �
   const filtered = page.waitForRequest(req => req.url().includes('/labels?') && req.url().includes('warehouseId=6'))
   await page.getByRole('button', { name: '查询', exact: true }).click()
   await filtered
+})
+
+test('未安装 Zebra 时显式选择本地打印不降级、不登记', async ({ page }) => {
+  const registrations: string[] = []
+  page.on('request', req => { if (req.method() === 'PUT' && req.url().includes('/print?')) registrations.push(req.url()) })
+  await page.goto('/features/quota-label-unpack')
+  await page.getByRole('button', { name: '打印', exact: true }).first().click()
+  await page.getByText('Zebra 本地打印', { exact: true }).click()
+  await page.getByRole('dialog', { name: '打印标签' }).getByRole('button', { name: '确认打印' }).click()
+  await expect(page.getByText(/Zebra 本地打印服务不可用/).first()).toBeVisible()
+  expect(registrations).toEqual([])
 })
 
 test('Zebra 发送失败不登记，恢复后确认补打只登记一次', async ({ page }) => {
@@ -91,11 +103,14 @@ test('Zebra 发送失败不登记，恢复后确认补打只登记一次', async
   await page.goto('/features/quota-label-unpack')
   const print = page.getByRole('button', { name: '重打', exact: true }).first()
   await print.click()
+  await page.getByText('Zebra 本地打印', { exact: true }).click()
   await page.getByRole('dialog', { name: '打印标签' }).getByRole('button', { name: '确认打印' }).click()
   await expect(page.getByText(/打印机连接中断/).first()).toBeVisible()
   expect(registrations).toEqual([])
   page.once('dialog', dialog => dialog.accept())
   await print.click()
+  await expect(page.getByRole('radio', { name: '浏览器打印' })).toBeChecked()
+  await page.getByText('Zebra 本地打印', { exact: true }).click()
   await page.getByRole('dialog', { name: '打印标签' }).getByRole('button', { name: '确认打印' }).click()
   await expect.poll(() => registrations).toEqual(['2'])
 })

@@ -77,13 +77,12 @@ function switchValue(code: string, row: PackageLabelRow) {
   }
 }
 
-/**
- * 优先使用工作站已注入的 Zebra Browser Print；未安装时降级为浏览器打印。
- * 打印字段与纸张尺寸取自打印模板调整中的配置。
- */
-export async function printQuotaLabel(row: PackageLabelRow, operator: string, template?: PrintTemplateRow) {
+export type QuotaPrintMode = 'browser' | 'zebra'
+
+export async function printQuotaLabel(row: PackageLabelRow, operator: string, template?: PrintTemplateRow, mode: QuotaPrintMode = 'browser') {
   const config = quotaLabelPrintConfig(template)
-  if (window.BrowserPrint) {
+  if (mode === 'zebra') {
+    if (!window.BrowserPrint) throw new Error('Zebra 本地打印服务不可用，请检查服务或选择浏览器打印')
     const printer = await getDefaultPrinter(window.BrowserPrint)
     await sendToPrinter(printer, buildQuotaLabelZpl(row, config, operator))
     return { name: printer.name || printer.uid || 'Zebra 打印机', browser: false }

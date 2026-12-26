@@ -3181,3 +3181,52 @@ test('混批包禁打，按原生产批号核验拆包后建立重组任务并�
   await expect(mixed.getByRole('button', { name: /^(打印|重打|解包|混批拆包)$/ })).toHaveCount(0)
   expect(calls).toEqual(['PUT rework', 'PUT repack'])
 })
+
+test('只读大屏仅访问脱敏接口，轮播暂停时仍定时刷新，权限失效清空数据', async ({ page }) => {
+  const endpoint = '/api/operation-cockpit/display'
+  const calls: string[] = []
+  let denied = false
+  await page.clock.install()
+  await page.route(url => url.pathname.startsWith('/api/operation-cockpit'), route => {
+    const path = new URL(route.request().url()).pathname
+    calls.push(route.request().method() + ' ' + path)
+    if (path !== endpoint || denied) {
+      return route.fulfill({ status: 403, json: { code: 403, message: '权限已收回' } })
+    }
+    return route.fulfill({ json: { code: 0, data: {
+      month: '2026-12', statisticsDate: '2026-12-21', generatedAt: '2026-12-21 09:00:00',
+      departmentCount: calls.length === 1 ? 137 : 142, warningCount: 9,
+      categories: [{ category: '高值耗材', share: 60 }, { category: '低值收费耗材', share: 40 }],
+      trend: [{ month: '2026-11', index: 74 }, { month: '2026-12', index: 100 }],
+      // 即使响应意外带上明细，大屏也不应透传。
+      departments: [{ name: '敏感科室样例', currentAmount: 883912 }],
+      focusedProducts: [{ name: '敏感耗材样例', code: 'PRIVATE-001' }]
+    } } })
+  })
+  await page.goto('/features/operation-display')
+  await login(page)
+  const screen = page.getByTestId('operation-display')
+  const categories = page.getByTestId('display-categories')
+  const trend = page.getByTestId('display-trend')
+  await expect(screen).toContainText('运营只读大屏')
+  await expect(screen).toContainText('137')
+  await expect(categories).toContainText('高值耗材')
+  await expect(page.locator('body')).not.toContainText(/敏感科室样例|敏感耗材样例|PRIVATE-001|883912/)
+  await page.clock.fastForward(21_000)
+  await expect(trend).toBeVisible()
+  await expect(trend).toContainText('月度消耗金额指数')
+  await screen.getByRole('button', { name: '暂停轮播' }).click()
+  await page.clock.fastForward(41_000)
+  await expect(screen).toContainText('142')
+  await expect(trend).toBeVisible()
+  await expect(page.locator('body')).not.toContainText(/敏感科室样例|敏感耗材样例|PRIVATE-001|883912/)
+  await screen.getByRole('button', { name: '上一屏' }).click()
+  await expect(categories).toBeVisible()
+  denied = true
+  await screen.getByRole('button', { name: '立即刷新' }).click()
+  await expect(screen).toContainText('暂无大屏查看权限')
+  await expect(screen).not.toContainText(/142|高值耗材/)
+  await expect(categories).toBeHidden()
+  await expect(trend).toBeHidden()
+  expect(calls).toEqual(Array(3).fill('GET ' + endpoint))
+})

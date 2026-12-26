@@ -31,3 +31,17 @@ export interface OperationCockpitData {
 export function fetchOperationCockpit(month: string) {
   return getData<OperationCockpitData>('/operation-cockpit', { params: { month } })
 }
+
+export interface OperationDisplayData {
+  month: string
+  statisticsDate: string | null
+  generatedAt: string | null
+  departmentCount: number
+  warningCount: number
+  categories: Array<{ category: string; share: number }>
+  trend: Array<{ month: string; index: number }>
+}
+
+export function fetchOperationDisplay(signal: AbortSignal) {
+  return getData<OperationDisplayData>('/operation-cockpit/display', { signal })
+}

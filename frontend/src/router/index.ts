@@ -252,6 +252,12 @@ export const router = createRouter({
       meta: { requiresAuth: true }
     },
     {
+      path: featureRouteTarget('operation-display'),
+      name: 'operation-display',
+      component: () => import('../views/operations/OperationDisplayView.vue'),
+      meta: { requiresAuth: true }
+    },
+    {
       path: featureRouteTarget('operation-cockpit'),
       name: 'operation-cockpit',
       component: OperationCockpitView,
@@ -331,11 +337,17 @@ router.beforeEach(async (to) => {
     }
   }
 
+  if (authStore.displayOnly && to.name !== 'operation-display') {
+    return { name: 'operation-display', replace: true }
+  }
   if (to.name === 'login' && authStore.isAuthenticated) {
     return { name: 'dashboard' }
   }
 
   const requiredPermission = permissionCodeForRoute(to)
+  if (requiredPermission === 'operation-display' && !authStore.hasPermission('operation-display:read')) {
+    return { name: 'forbidden' }
+  }
   if (requiredPermission === 'supplier-manufacturer-management') {
     const supplier = authStore.canAccessMenu('supplier-management')
     const manufacturer = authStore.canAccessMenu('manufacturer-management')

@@ -22,6 +22,12 @@ public class OperationCockpitController {
         this.operationCockpitService = operationCockpitService;
     }
 
+    @GetMapping("/display")
+    public ApiResponse<Map<String, Object>> display(jakarta.servlet.http.HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        return ApiResponse.ok(operationCockpitService.display());
+    }
+
     @GetMapping
     public ApiResponse<Map<String, Object>> cockpit(@RequestParam(required = false) String month) {
         return ApiResponse.ok(operationCockpitService.cockpit(month));

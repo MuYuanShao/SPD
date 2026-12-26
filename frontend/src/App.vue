@@ -8,8 +8,8 @@ const route = useRoute()
 </script>
 <template>
   <el-config-provider :locale="zhCn">
-    <RouterView v-if="route.name === 'login'" />
-    <AppMain v-else />
-    <LoginNoticeDialog />
+    <RouterView v-if="route.name === 'login' || route.name === 'operation-display'" />
+    <AppMain v-else-if="route.matched.length" />
+    <LoginNoticeDialog v-if="route.name !== 'operation-display'" />
   </el-config-provider>
 </template>

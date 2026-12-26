@@ -22,8 +22,23 @@ public class RbacAuthorizationService {
         this.jdbcTemplate = jdbcTemplate;
     }
 
+    /** Display-only accounts must not inherit shared workbench and announcement APIs. */
+    static boolean displaySessionAllows(List<String> roles, List<String> permissions, String method, String requestPath) {
+        if (roles.contains("ROLE_ADMIN") || !permissions.contains("operation-display")
+                || permissions.stream().anyMatch(code -> !code.contains(":")
+                    && !List.of("operation-display", "operations-decision", "dashboard").contains(code))) return true;
+        String path = normalizePath(requestPath);
+        return ("GET".equalsIgnoreCase(method) && (path.equals("/operation-cockpit/display") || path.equals("/auth/me")))
+                || ("PUT".equalsIgnoreCase(method) && path.equals("/auth/password"));
+    }
+
     public boolean isAllowed(Long userId, List<String> roles, String method, String requestPath) {
         String path = normalizePath(requestPath);
+        if (path.equals("/operation-cockpit/display")) {
+            if (userId == null || !"GET".equalsIgnoreCase(method)) return false;
+            if (roles != null && roles.contains("ROLE_ADMIN")) return true;
+            return permissionCodes(userId).containsAll(List.of("operation-display", "operation-display:read"));
+        }
         if (path.equals("/dashboard") || path.equals("/dashboard/workbench")) {
             return userId != null && "GET".equalsIgnoreCase(method);
         }
@@ -128,6 +143,7 @@ public class RbacAuthorizationService {
 
     private static String requiredPermission(String method, String path) {
         String verb = method == null ? "GET" : method.toUpperCase(Locale.ROOT);
+        if (path.equals("/operation-cockpit/display")) return "GET".equals(verb) ? "operation-display:read" : null;
         if (path.equals("/surgery") || path.startsWith("/surgery/"))
             return isRead(verb) ? "high-value-consumables" : "high-value-consumables:write";
         if (path.startsWith("/receiving-orders/ocr/") || path.equals("/receiving-orders/ocr"))

@@ -99,7 +99,8 @@ public class SecurityConfig {
                 }
                 List<String> roles = operatorAccess.roles();
                 List<String> permissions = rbacAuthorizationService.permissionCodes(userId);
-                if (!rbacAuthorizationService.isAllowed(userId, roles, request.getMethod(), path)) {
+                if (!RbacAuthorizationService.displaySessionAllows(roles, permissions, request.getMethod(), path)
+                        || !rbacAuthorizationService.isAllowed(userId, roles, request.getMethod(), path)) {
                     response.setStatus(403);
                     response.setContentType("application/json;charset=UTF-8");
                     response.getWriter().write("{\"code\":403,\"message\":\"无权访问该功能\",\"data\":null,\"timestamp\":\"\"}");

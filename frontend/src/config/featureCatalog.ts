@@ -545,6 +545,7 @@ export const featureCatalog = [
     nodeKind: 'navigation',
     children: [
       'operation-cockpit',
+      'operation-display',
       'spd-his-reconciliation-report',
       'supplier-delivery-ledger-report',
       'supplier-performance',
@@ -558,6 +559,14 @@ export const featureCatalog = [
     title: '运营驾驶舱',
     icon: 'trending-up',
     routeTarget: '/features/operation-cockpit',
+    viewFamily: 'feature',
+    nodeKind: 'business'
+  },
+  {
+    code: 'operation-display',
+    title: '运营只读大屏',
+    icon: 'bar-chart-3',
+    routeTarget: '/features/operation-display',
     viewFamily: 'feature',
     nodeKind: 'business'
   },

@@ -27,6 +27,11 @@ export const useAuthStore = defineStore('auth', () => {
   const currentUser = ref<UserInfo | null>(null)
 
   const isAuthenticated = computed(() => Boolean(token.value && currentUser.value))
+  const displayOnly = computed(() => {
+    const menus = currentUser.value?.menuCodes ?? []
+    return !isAdministrator() && menus.includes('operation-display') && hasPermission('operation-display:read')
+      && menus.every(code => ['operation-display', 'operations-decision', 'dashboard'].includes(code))
+  })
   const username = computed(() => currentUser.value?.username || '')
   const initializationError = ref('')
   const completedLogins = ref(0)
@@ -166,6 +171,7 @@ export const useAuthStore = defineStore('auth', () => {
     token,
     currentUser,
     isAuthenticated,
+    displayOnly,
     initializationError,
     completedLogins,
     username,

@@ -33,6 +33,15 @@ class OperationCockpitSnapshotServiceTest {
         service = new OperationCockpitSnapshotService(jdbcTemplate, new ObjectMapper(), sourceService);
     }
 
+    @Test void displayUsesOnlyWhitelistedLabelsAndRelativeValues() throws Exception {
+        var month=YearMonth.now(java.time.ZoneId.of("Asia/Shanghai"));
+        when(jdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(Map.of(
+                "categoriesJson","[{\"category\":\"高值耗材\",\"currentAmount\":7500},{\"category\":\"低值收费耗材\",\"currentAmount\":2500},{\"category\":\"SECRET\",\"currentAmount\":9000}]",
+                "trendJson","[{\"month\":\""+month+"\",\"amount\":7500},{\"month\":\"SECRET\",\"amount\":9000}]")));
+        assertThat(new ObjectMapper().writeValueAsString(service.display()))
+                .contains("\"share\":75.0","\"index\":100.0").doesNotContain("SECRET","7500","2500","currentAmount");
+    }
+
     @Test
     void cockpitReadsOnlyPersistedSnapshot() {
         when(jdbcTemplate.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(Map.ofEntries(

@@ -37,7 +37,7 @@ import { featureRouteTarget, findFeature } from '../config/featureCatalog'
 const authStore = useAuthStore()
 const { auth, groups } = useLayoutNavigation()
 const {
-  error: homeError, refresh: refreshHome,
+  error: homeError, refresh: refreshHome, loading: homeLoading,
   todoGroup, todoGroups, todos, todoTotal, notices, labels, movementSeries, usageSeries, alerts
 } = useHomeWorkbench()
 
@@ -328,6 +328,8 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
         </div>
       </div>
       <div class="wb-head-actions">
+        <SpdButton label="刷新数据" tone="primary" :loading="loading || homeLoading"
+          @click="refreshAll(); refreshHome()" />
         <div class="wb-notice-ticker" aria-label="系统公告轮播">
           <button class="wb-notice-entry" type="button" @click="noticeOpen = true">
             <Bell :size="14" aria-hidden="true" />

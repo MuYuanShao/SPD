@@ -73,6 +73,49 @@ public class OperationCockpitSnapshotService {
         return result;
     }
 
+    /** Public-area screen only reads aggregates. Never forward arbitrary snapshot labels or monetary values. */
+    public Map<String,Object> display() {
+        YearMonth month = YearMonth.now(java.time.ZoneId.of("Asia/Shanghai"));
+        var rows = jdbcTemplate.queryForList("""
+                SELECT department_count AS departmentCount, warning_count AS warningCount,
+                       CAST(categories_json AS CHAR) AS categoriesJson, CAST(trend_json AS CHAR) AS trendJson,
+                       statistics_date AS statisticsDate, generated_at AS generatedAt
+                  FROM operation_cockpit_snapshot WHERE statistics_month=?
+                """, Date.valueOf(month.atDay(1)));
+        Map<String,Object> row = rows.isEmpty() ? Map.of() : rows.get(0);
+        Map<String,BigDecimal> amounts = new LinkedHashMap<>();
+        for (var item : readList(row.get("categoriesJson"))) {
+            if (item.get("category") instanceof String name && CATEGORY_ORDER.contains(name)) {
+                amounts.put(name, decimal(item.get("currentAmount")).max(BigDecimal.ZERO));
+            }
+        }
+        BigDecimal total = amounts.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+        var categories = CATEGORY_ORDER.stream().map(name -> Map.of("category", name,
+                "share", percent(amounts.getOrDefault(name, BigDecimal.ZERO), total))).toList();
+        Map<String,BigDecimal> months = new LinkedHashMap<>();
+        for (int i=11; i>=0; i--) months.put(month.minusMonths(i).toString(), BigDecimal.ZERO);
+        for (var item : readList(row.get("trendJson"))) {
+            if (item.get("month") instanceof String key) months.replace(key, decimal(item.get("amount")).max(BigDecimal.ZERO));
+        }
+        BigDecimal peak = months.values().stream().max(BigDecimal::compareTo).orElse(BigDecimal.ZERO);
+        var trend = months.entrySet().stream().map(e -> Map.of("month", e.getKey(),
+                "index", percent(e.getValue(), peak))).toList();
+        Map<String,Object> result = new LinkedHashMap<>();
+        result.put("month", month.toString());
+        result.put("statisticsDate", java.util.Objects.toString(row.get("statisticsDate"), null));
+        result.put("generatedAt", java.util.Objects.toString(row.get("generatedAt"), null));
+        result.put("departmentCount", longValue(row.get("departmentCount")));
+        result.put("warningCount", longValue(row.get("warningCount")));
+        result.put("categories", categories);
+        result.put("trend", trend);
+        return result;
+    }
+
+    private static BigDecimal percent(BigDecimal value, BigDecimal base) {
+        return base.signum() == 0 ? BigDecimal.ZERO
+                : value.movePointRight(2).divide(base, 1, java.math.RoundingMode.HALF_UP);
+    }
+
     public boolean snapshotExists(YearMonth month) {
         Long count = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM operation_cockpit_snapshot WHERE statistics_month = ?",

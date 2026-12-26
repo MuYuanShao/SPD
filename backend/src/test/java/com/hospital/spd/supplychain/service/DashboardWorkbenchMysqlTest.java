@@ -27,6 +27,31 @@ class DashboardWorkbenchMysqlTest {
     @AfterEach void clearContext() { RequestContextHolder.resetRequestAttributes(); }
     @Autowired JdbcTemplate jdbc;
     @Autowired DashboardWorkbenchService service;
+    @Autowired com.hospital.spd.common.JwtUtil jwt;
+
+    @Test void displayOnlyReadsAggregatesAndRevocationAppliesImmediately() throws Exception {
+        jdbc.update("INSERT INTO sys_user(username,password,dept_id,status) VALUES(?,'disabled',?,1)",key,dept);
+        jdbc.update("INSERT INTO sys_role(role_code,role_name,data_scope,status) VALUES(?,?,4,1)",key,key);
+        long user=id("SELECT user_id FROM sys_user WHERE username=?",key);
+        long role=id("SELECT role_id FROM sys_role WHERE role_code=?",key);
+        jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(?,?)",user,role);
+        assertThat(jdbc.update("INSERT INTO sys_role_perm(role_id,perm_id) SELECT ?,perm_id FROM sys_permission WHERE perm_code IN ('operation-display','operation-display:read')",role)).isEqualTo(2);
+        var client=java.net.http.HttpClient.newHttpClient();
+        String token=jwt.generateToken(user,key);
+        String display="/operation-cockpit/display";
+        boolean revoked=false;
+        for(String path:List.of("/operation-cockpit","/dashboard/workbench",display,display)){
+            var req=java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:"+port+"/api"+path))
+                    .header("Authorization","Bearer "+token).build();
+            var res=client.send(req,java.net.http.HttpResponse.BodyHandlers.ofString());
+            if(path.equals(display) && !revoked){
+                assertThat(res.statusCode()).isEqualTo(200);
+                assertThat(res.body()).contains("categories","trend").doesNotContain("currentAmount","departments","focusedProducts","alerts","productName");
+                jdbc.update("DELETE FROM sys_role_perm WHERE role_id=? AND perm_id=(SELECT perm_id FROM sys_permission WHERE perm_code='operation-display:read')",role);
+                revoked=true;
+            }else assertThat(res.statusCode()).as(path).isEqualTo(403);
+        }
+    }
     @Autowired InventoryMovementService movement;
     @LocalServerPort int port;
     String key;

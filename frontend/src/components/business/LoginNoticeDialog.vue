@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { acknowledgeSystemNotice, claimSystemNotice, type SystemNotice } from '../../api/systemNotices'
 import { useAuthStore } from '../../stores/auth'
 import StatusMessage from '../common/StatusMessage.vue'
 
 const auth = useAuthStore()
+const route = useRoute()
 const notice = ref<SystemNotice | null>(null)
 const loading = ref(false)
 const saving = ref(false)
@@ -29,6 +31,7 @@ watch(() => [auth.completedLogins, auth.token] as const, ([completed, token], pr
   loadError.value = ''
   confirmError.value = ''
   if (!token || !completed || completed === previous?.[0]) return
+  if (auth.displayOnly || route.query.redirect === '/features/operation-display') return
   loginId = newLoginId()
   void loadNotice()
 })

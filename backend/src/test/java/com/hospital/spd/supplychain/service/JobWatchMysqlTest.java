@@ -97,13 +97,19 @@ class JobWatchMysqlTest {
             """,Long.class,period,included,excluded)).containsExactly(included);
     }
 
-    @Test void twoReadDaysMakeSettledLossHospitalResponsibilityWithoutReversingBill() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"false,0","true,0","true,3"})
+    void twoReadDaysMakeSettledLossHospitalResponsibilityWithoutReversingBill(boolean located,int locked) {
         long wh=fixture();
+        if(located) {
+            db.update("INSERT INTO warehouse_location(warehouse_id,location_code,location_type) VALUES (?,'B','散货位')",wh);
+            db.update("UPDATE inventory_balance b JOIN warehouse_location l USING(warehouse_id) SET b.location_id=l.location_id WHERE b.warehouse_id=?",wh);
+        }
         String code=UUID.randomUUID().toString().replace("-","");
         db.update("INSERT INTO supplier(supplier_code,supplier_name,credit_code,supplier_type,contact_name,contact_phone,approval_status,status) VALUES (?,?,?,'配送商','测试','00000000000','approved',1)",code,code,code.substring(0,18));
         db.update("""
-            INSERT INTO inventory_event(event_no,event_type,source_biz_type,source_biz_id,warehouse_id,product_id,batch_id,qty_change,qty_after,event_time)
-            SELECT ?,'delivery_sign_in','spd_delivery_order',1,warehouse_id,product_id,batch_id,5,5,CURRENT_DATE-INTERVAL 7 DAY
+            INSERT INTO inventory_event(event_no,event_type,source_biz_type,source_biz_id,warehouse_id,product_id,batch_id,location_id,qty_change,qty_after,event_time)
+            SELECT ?,'delivery_sign_in','spd_delivery_order',1,warehouse_id,product_id,batch_id,location_id,5,5,CURRENT_DATE-INTERVAL 7 DAY
               FROM inventory_balance WHERE warehouse_id=?
             """,code,wh);
         db.update("""
@@ -126,10 +132,32 @@ class JobWatchMysqlTest {
             db.update("INSERT INTO system_notice_read(user_id,notice_id,read_at) SELECT 1,notice_id,CURRENT_DATE-INTERVAL ? DAY FROM system_notice WHERE title=?",day,title);
         }
         long balance=db.queryForObject("SELECT balance_id FROM inventory_balance WHERE warehouse_id=?",Long.class,wh);
-        losses.report(new ExpiryLossService.Request(balance,"过期",null,java.math.BigDecimal.valueOf(5)));
-        assertThat(db.queryForObject("SELECT responsibility FROM spd_expiry_loss WHERE warehouse_id=? AND evidence_count=2",String.class,wh)).isEqualTo("hospital");
-        assertThat(db.queryForObject("SELECT SUM(qty) FROM loose_settled_delta WHERE warehouse_id=?",Integer.class,wh)).isZero();
-        assertThat(db.queryForObject("SELECT COALESCE(SUM(available_qty),0) FROM inventory_balance WHERE warehouse_id=?",Integer.class,wh)).isZero();
+        if(located) {
+            db.update("INSERT INTO warehouse_location(warehouse_id,location_code,location_type) VALUES (?,'A','散货位')",wh);
+            db.update("""
+                INSERT INTO inventory_balance(warehouse_id,product_id,batch_id,location_id,available_qty)
+                SELECT i.warehouse_id,i.product_id,i.batch_id,l.location_id,3 FROM inventory_balance i
+                  JOIN warehouse_location l ON l.warehouse_id=i.warehouse_id AND l.location_code='A'
+                 WHERE i.warehouse_id=?
+                """,wh);
+            assertThat((List<?>)losses.list().get("stock")).anyMatch(r -> ((Map<?,?>)r).get("balance_id").toString().equals(""+balance)
+                    && "B".equals(((Map<?,?>)r).get("location_code")));
+        }
+        db.update("UPDATE inventory_balance SET locked_qty=? WHERE balance_id=?",locked,balance);
+        var request=new ExpiryLossService.Request(balance,"过期",null,java.math.BigDecimal.valueOf(5));
+        losses.report(request);
+        assertThatThrownBy(()->losses.report(request)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(db.queryForObject("SELECT responsibility FROM spd_expiry_loss WHERE warehouse_id=? AND evidence_count=2",String.class,wh)).isEqualTo(locked==0?"hospital":"investigation");
+        assertThat(db.queryForObject("SELECT SUM(qty) FROM loose_settled_delta WHERE warehouse_id=?",Integer.class,wh)).isEqualTo(locked);
+        assertThat(db.queryForObject("SELECT COALESCE(SUM(available_qty),0) FROM inventory_balance WHERE warehouse_id=?",Integer.class,wh)).isEqualTo(located?3:0);
+        if(located) {
+            assertThat(db.queryForObject("""
+                    SELECT e.qty_change FROM inventory_event e JOIN warehouse_location l USING(location_id)
+                     WHERE e.warehouse_id=? AND e.source_biz_type='expiry_loss' AND l.location_code='B'
+                    """,Integer.class,wh)).isEqualTo(-5);
+            assertThat((List<?>)losses.list().get("losses")).anyMatch(r -> ((Map<?,?>)r).get("warehouse_id").toString().equals(""+wh)
+                    && "B".equals(((Map<?,?>)r).get("location_code")));
+        }
         assertThat(db.queryForObject("SELECT SUM(amount) FROM settlement_bill_item JOIN settlement_bill USING(settlement_id) WHERE settlement_no=? AND status='confirmed'",Integer.class,code)).isEqualTo(50);
     }
 

@@ -201,10 +201,26 @@ public class InventoryMovementService {
                  FOR UPDATE
                 """.formatted("tertiary_loose_return".equals(sourceType)
                         ? "AND bal.location_id IS NULL AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)"
-                        : "expiry_loss".equals(sourceType) && "stocktaking_loss".equals(eventType)
-                        ? "AND bal.location_id IS NULL AND ib.expire_date<CURRENT_DATE"
                         : "recall_event".equals(sourceType) && "warehouse_transfer_out".equals(eventType)
-                        ? "" : "AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)"), warehouseId, productId, batchId);
+                        ? "AND bal.location_id IS NULL" : "AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)"), warehouseId, productId, batchId);
+        return deductSelected(rows, warehouseId, productId, batchId, quantity, eventType, sourceType, sourceId, remark);
+    }
+
+    InventoryDeductionEvent writeOffExpiredBalance(long balanceId, long warehouseId, long productId, long batchId,
+                                                   BigDecimal quantity, long lossId, String remark) {
+        requirePositive(quantity);
+        var rows = jdbcTemplate.queryForList("""
+                SELECT bal.balance_id AS balanceId, bal.location_id AS locationId, ib.batch_unit_price AS unitPrice
+                  FROM inventory_balance bal JOIN inventory_batch ib ON ib.batch_id=bal.batch_id
+                 WHERE bal.balance_id=? AND bal.warehouse_id=? AND bal.product_id=? AND bal.batch_id=?
+                   AND ib.expire_date<CURRENT_DATE AND bal.available_qty=? FOR UPDATE
+                """,balanceId,warehouseId,productId,batchId,quantity);
+        return deductSelected(rows, warehouseId, productId, batchId, quantity, "stocktaking_loss", "expiry_loss", lossId, remark);
+    }
+
+    private InventoryDeductionEvent deductSelected(List<Map<String,Object>> rows, Long warehouseId, Long productId,
+                                                   Long batchId, BigDecimal quantity, String eventType,
+                                                   String sourceType, Long sourceId, String remark) {
         if (rows.isEmpty()) {
             throw new IllegalArgumentException(INSUFFICIENT_INVENTORY_MESSAGE);
         }
@@ -220,8 +236,9 @@ public class InventoryMovementService {
         }
         BigDecimal qtyAfter = jdbcTemplate.queryForObject(
                 "SELECT available_qty FROM inventory_balance WHERE balance_id = ?", BigDecimal.class, balanceId);
-        Long eventId = recordEvent(eventType, sourceType, sourceId, warehouseId, productId,
-                batchId, quantity.negate(), qtyAfter, remark);
+        Long locationId = balance.get("locationId") instanceof Number n ? n.longValue() : null;
+        Long eventId = inventoryEventService.record(new InventoryEventCommand(eventType, sourceType, sourceId,
+                warehouseId, productId, batchId, quantity.negate(), qtyAfter, remark, List.of(), locationId, null));
         finalizeBalanceMutation(balanceId, eventId);
         return new InventoryDeductionEvent(
                 new InventoryDeduction(batchId, quantity, (BigDecimal) balance.get("unitPrice")), eventId);
@@ -325,6 +342,7 @@ public class InventoryMovementService {
                   FROM inventory_balance bal
                   JOIN inventory_batch ib ON ib.batch_id = bal.batch_id
                  WHERE bal.warehouse_id = ? AND bal.product_id = ? AND bal.batch_id = ?
+                   AND bal.location_id IS NULL
                  LIMIT 1
                  FOR UPDATE
                 """, warehouseId, productId, batchId);
@@ -439,8 +457,10 @@ public class InventoryMovementService {
                 "SELECT available_qty FROM inventory_balance WHERE balance_id = ?",
                 BigDecimal.class,
                 balanceId);
-        Long eventId = recordEvent(eventType, sourceType, sourceId, warehouseId, productId,
-                batchId, quantity.negate(), qtyAfter, remark);
+        Long locationId = jdbcTemplate.queryForObject(
+                "SELECT location_id FROM inventory_balance WHERE balance_id = ?", Long.class, balanceId);
+        Long eventId = inventoryEventService.record(new InventoryEventCommand(eventType, sourceType, sourceId,
+                warehouseId, productId, batchId, quantity.negate(), qtyAfter, remark, List.of(), locationId, null));
         finalizeBalanceMutation(balanceId, eventId);
         return eventId;
     }

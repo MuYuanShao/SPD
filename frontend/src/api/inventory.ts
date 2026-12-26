@@ -25,6 +25,7 @@ export interface InventoryBalanceRow {
   updateTime?: string
 }
 export interface LooseStockRow {
+  locationCode?: string | null
   ownershipType?: string
   settlementMode?: string
   initialStock?: boolean | number

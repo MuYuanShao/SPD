@@ -9,6 +9,11 @@ public record SystemConfigRequest(
         String effectiveMode,
         String expireTime,
         String riskLevel,
-        Integer status
+        Integer status,
+        String scheduledAt
 ) {
+    public SystemConfigRequest(String configType,String scopeType,String scopeId,String configKey,String configValue,
+                               String effectiveMode,String expireTime,String riskLevel,Integer status) {
+        this(configType,scopeType,scopeId,configKey,configValue,effectiveMode,expireTime,riskLevel,status,null);
+    }
 }

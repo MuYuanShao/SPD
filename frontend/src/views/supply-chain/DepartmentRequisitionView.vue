@@ -47,6 +47,9 @@ const removingSelectedDetail = ref(false)
 
 
 interface RequisitionCatalogItem extends DepartmentRequisitionCatalogRow {
+  factoryBarcode?: string
+  factoryVersionId?: number
+  factoryScan?: string
   selected: boolean
   quantity: number | string
   mode: RequisitionMode
@@ -344,7 +347,8 @@ async function loadCatalog() {
       const draft = quantityDrafts.get(draftKey(row))
       const mode = draft && allowedModes.includes(draft.mode)
         ? draft.mode : allowedModes.includes(row.defaultMode) ? row.defaultMode : allowedModes[0]
-      const item = { ...row, allowedModes, selected: draft?.selected ?? false, quantity: draft?.quantity ?? 1, mode }
+      const item = { ...row, allowedModes, selected: draft?.selected ?? false, quantity: draft?.quantity ?? 1, mode,
+        factoryBarcode: draft?.factoryBarcode, factoryVersionId: draft?.factoryVersionId, factoryScan: draft?.factoryScan }
       if (draft && draft.mode !== mode) normalizeQuantity(item)
       quantityDrafts.set(draftKey(row), item)
       return item
@@ -503,9 +507,29 @@ function baseQtyByMode(item: RequisitionCatalogItem) {
   return Number(item.quantity || 1)
 }
 
+function chooseFactory(item: RequisitionCatalogItem, barcode = '') {
+  const level = item.factoryPackaging?.levels.find(l => l.barcodes.includes(barcode))
+  if (barcode && !level) {
+    notify.warning('条码与该商品的当前原厂包装不匹配，请重新扫码')
+    return
+  }
+  item.factoryBarcode = barcode
+  item.factoryVersionId = level ? item.factoryPackaging?.versionId : undefined
+  item.factoryScan = ''
+  item.quantity = level?.baseQty ?? 1
+  syncDraft(item)
+}
+
+function changeMode(item: RequisitionCatalogItem) {
+  if (item.factoryBarcode || item.factoryScan) chooseFactory(item)
+  normalizeQuantity(item)
+  syncDraft(item)
+}
+
 function stepQuantity(item: RequisitionCatalogItem, delta: number) {
-  const minimum = 1
-  item.quantity = Math.max(minimum, Number(item.quantity || minimum) + delta)
+  const level = item.factoryPackaging?.levels.find(l => l.barcodes.includes(item.factoryBarcode || ''))
+  const minimum = !item.factoryPackaging?.allowPartial && level ? level.baseQty : 1
+  item.quantity = Math.max(minimum, Number(item.quantity || minimum) + delta * minimum)
   normalizeQuantity(item)
   syncDraft(item)
 }
@@ -542,6 +566,16 @@ async function submitSelectedRequisitions() {
     notify.warning("申领数量必须为正整数，不支持小数")
     return
   }
+  for (const item of selectedItems.value) {
+    if (item.mode !== 'loose') continue
+    if (item.factoryScan?.trim()) return notify.warning('请先按回车确认原厂条码或清空扫码框')
+    if (!item.factoryBarcode) continue
+    const level = item.factoryPackaging?.levels.find(l => l.barcodes.includes(item.factoryBarcode!))
+    if (!level || item.factoryVersionId !== item.factoryPackaging?.versionId)
+      return notify.warning(item.productName + ' 的原厂包装已变更，请重新选择包装')
+    if (!item.factoryPackaging?.allowPartial && Number(item.quantity) % level.baseQty)
+      return notify.warning(item.productName + ' 须按整' + level.unit + '申领，请输入 ' + level.baseQty + ' 的整数倍')
+  }
   submitting.value = true
   notify.success('')
   error.value = ''
@@ -557,6 +591,9 @@ async function submitSelectedRequisitions() {
       if (item.mode === 'quota_package') {
         payload.templateCode = item.templateCode
         payload.packageCount = item.quantity
+      } else if (item.mode === 'loose' && item.factoryBarcode) {
+        payload.factoryVersionId = item.factoryVersionId
+        payload.factoryBarcode = item.factoryBarcode
       }
       items.push(payload)
     }
@@ -1232,7 +1269,7 @@ ref="deptReqOrdersColSettingsPopRef"
             <small class="selected-spec">{{ item.specModel }}</small>
             <label>
               <span>默认申领</span>
-              <el-select v-model="item.mode" popper-class="spd-select-popper" :disabled="submitting" @change="normalizeQuantity(item)">
+              <el-select v-model="item.mode" popper-class="spd-select-popper" :disabled="submitting" @change="changeMode(item)">
                 <el-option v-if="item.allowedModes.includes('loose')" value="loose" label="散货" />
                 <el-option v-if="item.allowedModes.includes('quota_package')" value="quota_package" label="定数包" />
                 <el-option v-if="item.allowedModes.includes('high_value')" value="high_value" label="高值耗材" />
@@ -1251,6 +1288,24 @@ ref="deptReqOrdersColSettingsPopRef"
             <SpdButton label="移除" :disabled="submitting" tone="danger" variant="text" @click="item.selected = false">
               <template #icon><X :size="14" /></template>
             </SpdButton>
+            <div v-if="item.mode === 'loose' && (item.factoryPackaging || item.factoryBarcode)" class="factory-order">
+              <span>原厂包装</span>
+              <el-select :model-value="item.factoryBarcode || ''" placeholder="最小单位" aria-label="原厂包装"
+                :disabled="submitting" style="width:260px" @change="chooseFactory(item, $event)">
+                <el-option value="" label="最小单位" />
+                <template v-for="level in item.factoryPackaging?.levels" :key="level.unit">
+                  <el-option v-for="bar in level.barcodes" :key="bar" :value="bar"
+                    :label="level.unit + '（' + level.baseQty + item.baseUnit + '）' + bar" />
+                </template>
+              </el-select>
+              <el-input v-if="item.factoryPackaging" v-model="item.factoryScan" clearable :disabled="submitting"
+                style="width:210px" placeholder="扫描原厂条码" @keydown.enter.prevent="chooseFactory(item, item.factoryScan?.trim())" />
+              <span v-if="item.factoryBarcode && item.factoryVersionId !== item.factoryPackaging?.versionId" role="alert">
+                版本已变化，请重新选择
+                <button type="button" :disabled="submitting" @click="chooseFactory(item)">清除</button>
+              </span>
+              <span v-else-if="item.factoryPackaging">V{{ item.factoryPackaging.versionNo }} · {{ item.factoryPackaging.allowPartial ? '允许拆零' : '按所选包装整包申领' }} · 数量按{{ item.baseUnit }}填写</span>
+            </div>
           </li>
         </ul>
       </div>
@@ -1406,7 +1461,7 @@ ref="deptReqOrdersColSettingsPopRef"
                   <span class="ulc-th-text">单价</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-wrap-text">{{ row.unitPrice ?? '-' }}</span>
+                  <span class="ulc-wrap-text">{{ row.unitPrice == null ? '-' : Number(row.unitPrice).toFixed(6) }}</span>
                 </template>
               </el-table-column>
               <el-table-column
@@ -1614,7 +1669,7 @@ ref="deptReqOrdersColSettingsPopRef"
                   <span class="ulc-th-text">默认申领</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-wrap-text"><el-select v-model="row.mode" :disabled="submitting" popper-class="spd-select-popper" @change="syncDraft(row)">
+                  <span class="ulc-wrap-text"><el-select v-model="row.mode" :disabled="submitting" popper-class="spd-select-popper" @change="changeMode(row)">
                       <el-option v-if="row.allowedModes.includes('loose')" label="散货" value="loose" />
                       <el-option v-if="row.allowedModes.includes('quota_package')" label="定数包" value="quota_package" />
                       <el-option v-if="row.allowedModes.includes('high_value')" label="高值耗材" value="high_value" />
@@ -1755,7 +1810,8 @@ ref="deptReqOrdersColSettingsPopRef"
                   <span class="ulc-th-text">模板</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-wrap-text">{{ row.templateCode ? `${row.templateCode} v${row.templateVersion}` : '-' }}</span>
+                  <span v-if="row.factoryBarcode" class="ulc-wrap-text">原厂 V{{ row.factoryVersionNo }} · {{ row.factoryBarcode }}</span>
+                  <span v-else class="ulc-wrap-text">{{ row.templateCode ? `${row.templateCode} v${row.templateVersion}` : '-' }}</span>
                 </template>
               </el-table-column>
               <el-table-column
@@ -1768,7 +1824,8 @@ ref="deptReqOrdersColSettingsPopRef"
                   <span class="ulc-th-text">换算</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-joined">{{ row.packageCount ? `${row.packageCount} 包 × ${row.packageQuantity} ${row.packageUnit}` : '-' }}</span>
+                  <span v-if="row.factoryBarcode" class="ulc-wrap-text">1 {{ row.factoryUnit }} = {{ row.factoryBaseQty }} {{ row.baseUnit || row.unit }}</span>
+                  <span v-else class="ulc-joined">{{ row.packageCount ? `${row.packageCount} 包 × ${row.packageQuantity} ${row.packageUnit}` : '-' }}</span>
                 </template>
               </el-table-column>
               <el-table-column
@@ -1794,7 +1851,7 @@ ref="deptReqOrdersColSettingsPopRef"
                   <span class="ulc-th-text">单价</span>
                 </template>
                 <template #default="{ row }">
-                  <span class="ulc-number">{{ money(row.unitPrice) }}</span>
+                  <span class="ulc-number">{{ row.unitPrice == null ? '-' : Number(row.unitPrice).toFixed(6) }}</span>
                 </template>
               </el-table-column>
               <el-table-column
@@ -2450,6 +2507,9 @@ ref="deptReqOrdersColSettingsPopRef"
   line-height: var(--spd-lh-tight);
 }
 
+.dept-req-selected-list li:has(.factory-order) { flex-wrap: wrap; }
+.factory-order { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-basis: 100%; grid-column: 1 / -1; }
+.factory-order [role=alert] { color: var(--el-color-danger); }
 .dept-req-selected-list .selected-code {
   font-family: var(--spd-font-family-mono);
   /* 浅底深字（此前是近黑底配蓝字，几乎不可见且偏蓝） */

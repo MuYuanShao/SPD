@@ -19,7 +19,7 @@ const props = defineProps<{
   productOptions: WarehouseProductOption[]
 }>()
 
-const LOCATION_TYPES = ['整件货位', '散货货位', '试剂货位'] as const
+const LOCATION_TYPES = ['整件货位', '散货货位', '试剂货位', '待上架'] as const
 
 const productResultsOpen = ref(false)
 const locationKeyword = ref('')

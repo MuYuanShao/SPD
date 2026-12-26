@@ -992,6 +992,220 @@ class DeliveryMysqlAcceptanceTest {
                 """, String.class, labelId)).isEqualTo("urgent");
     }
 
+    @Autowired ProcurementControlService putaway;
+
+    private void preparePutaway(String mode) {
+        financeOperator();
+        for (String slot : List.of("A","B")) {
+            jdbc.update("INSERT INTO warehouse_location(warehouse_id,location_code,location_type) VALUES (?,?,'散货位')",sourceId,slot);
+        }
+        putaway.change(true,"mode",new ProcurementControlService.Command(
+                0,sourceId,null,0,0,0,null,null,0,null,null,mode,"A"));
+        putaway.receipt(sourceId,productId,batchId,BigDecimal.TEN,1,null);
+    }
+
+    private void allocateSlot(String slot,int qty,String requestNo) {
+        putaway.change(true,"allocate",new ProcurementControlService.Command(
+                batchId,sourceId,null,0,0,0,null,null,qty,null,requestNo,null,slot));
+    }
+
+    private void assertSlot(String slot,int available,int locked) {
+        assertThat(id("""
+                SELECT COALESCE(SUM(b.available_qty),0)=? AND COALESCE(SUM(b.locked_qty),0)=?
+                FROM inventory_balance b
+                LEFT JOIN warehouse_location l ON l.location_id=b.location_id
+                WHERE b.warehouse_id=? AND b.batch_id=? AND b.product_id=? AND l.location_code <=> ?
+                """,available,locked,sourceId,batchId,productId,slot)).as("货位 "+slot).isOne();
+        assertThat(id("""
+                SELECT SUM(available_qty+locked_qty+in_transit_qty+isolated_qty)
+                FROM inventory_balance WHERE batch_id=? AND product_id=?
+                """,batchId,productId)).isEqualTo(10);
+    }
+
+    @Test void putawaySplitPickingCancelsToOriginalSlotsAndSignsOnce() {
+        preparePutaway("later");
+        assertThatThrownBy(()->pickLoose(4)).isInstanceOf(IllegalArgumentException.class);
+        assertSlot(null,0,10);
+        allocateSlot("A",2,code+"-A");
+        assertThatThrownBy(() -> allocateSlot("B",2,code+"-A")).isInstanceOf(IllegalArgumentException.class);
+        allocateSlot("B",2,code+"-B");
+        assertThat(id("""
+                SELECT COUNT(*) FROM inventory_event
+                 WHERE warehouse_id=? AND batch_id=? AND source_biz_type='putaway_allocation'
+                   AND ((event_type='warehouse_putaway_in' AND location_id IS NOT NULL AND qty_change=2)
+                     OR (event_type='warehouse_putaway_out' AND location_id IS NULL AND qty_change=-2))
+                """,sourceId,batchId)).isEqualTo(4);
+        assertSlot(null,0,6);
+        assertSlot("A",2,0);
+        assertSlot("B",2,0);
+        var filters = Map.of("warehouseName",sourceName,"productCode",code);
+        var summary = (Map<?,?>) counts.balances(filters).get("summary");
+        assertThat(((Number) summary.get("availableQty")).intValue()).isEqualTo(4);
+        assertThat(((Number) summary.get("lockedQty")).intValue()).isEqualTo(6);
+        assertThat(((Number) summary.get("batchCount")).intValue()).isOne();
+        var slots = counts.looseStock(filters);
+        assertThat(slots.rows()).extracting(row -> row.get("locationCode")).containsExactlyInAnyOrder("A","B");
+        String first = pickLoose(4);
+        assertSlot("A",0,2);
+        assertSlot("B",0,2);
+        assertSlot(null,0,6);
+        delivery.cancelPick(first,first,BigDecimal.valueOf(4),"按货位核对退回");
+        assertSlot("A",2,0);
+        assertSlot("B",2,0);
+        assertSlot(null,0,6);
+        String second = pickLoose(4);
+        delivery.signDelivery(second);
+        delivery.signDelivery(second);
+        assertSlot("A",0,0);
+        assertSlot("B",0,0);
+        assertSlot(null,0,6);
+        assertThat(stock(targetId)).isEqualByComparingTo("4");
+        assertThat(id("""
+                SELECT COUNT(DISTINCT e.location_id) FROM inventory_event e
+                JOIN spd_delivery_order d ON d.delivery_id=e.source_biz_id
+                WHERE e.source_biz_type='spd_delivery_order' AND d.delivery_no=?
+                  AND e.warehouse_id=? AND e.event_type='delivery_loose_out' AND e.qty_change=-2
+                """,second,sourceId)).isEqualTo(2);
+        assertThat(events(first,"delivery_loose_out")).isZero();
+    }
+
+    @Test void putawayOverlappingFreezesRestorePendingLocksOnlyAfterLastRelease() {
+        preparePutaway("later");
+        jdbc.update("UPDATE warehouse_location SET location_type='待上架' WHERE warehouse_id=? AND location_code='A'",sourceId);
+        allocateSlot("B",4,code+"-partial");
+        var local=risks.createRecall(Map.of("businessType","isolate","freezeKind","management","scope","primary",
+                "warehouseName",sourceName,"productCode",code,"batchNo",code,"reason","部分已上架"));
+        var all=risks.createRecall(Map.of("businessType","isolate","freezeKind","management","scope","all",
+                "productCode",code,"batchNo",code,"reason","全院冻结"));
+        for (var doc : List.of(local,all)) {
+            assertThat((BigDecimal)doc.get("affectedQty")).isEqualByComparingTo("10");
+            assertThat(id("SELECT SUM(isolated_qty) FROM inventory_balance WHERE batch_id=?",batchId)).isEqualTo(10);
+            assertSlot(null,0,0);
+            assertSlot("B",0,0);
+            assertThatThrownBy(()->allocateSlot("B",1,code+"-blocked")).hasMessageContaining("冻结");
+            assertThatThrownBy(()->exceptionalPutaway("急救领用")).hasMessageContaining("冻结");
+            String no=doc.get("recallNo").toString();
+            risks.releaseFreeze(no,"request");
+            org.springframework.web.context.request.RequestContextHolder.currentRequestAttributes()
+                    .setAttribute("currentUserId",2L,0);
+            risks.releaseFreeze(no,"approve");
+            financeOperator();
+        }
+        assertSlot(null,0,6);
+        assertSlot("B",4,0);
+        exceptionalPutaway("急救领用");
+        assertSlot(null,0,2);
+        assertSlot("A",4,0);
+        allocateSlot("B",2,code+"-done");
+        assertSlot("B",6,0);
+    }
+
+    @Test void putawayQualityFreezeBlocksAllPendingUnits() {
+        preparePutaway("later");
+        var doc=risks.createRecall(Map.of("businessType","isolate","scope","primary",
+                "warehouseName",sourceName,"productCode",code,"batchNo",code,"reason","质量冻结"));
+        assertSlot(null,0,0);
+        assertThat(id("SELECT SUM(isolated_qty) FROM inventory_balance WHERE batch_id=?",batchId)).isEqualTo(10);
+        assertThatThrownBy(()->allocateSlot("A",1,code+"-blocked")).hasMessageContaining("冻结");
+        assertThatThrownBy(()->risks.releaseFreeze(doc.get("recallNo").toString(),"request"))
+                .hasMessageContaining("质量冻结");
+    }
+
+    @Test void putawayFreezeRestoresBothLocations() {
+        preparePutaway("later");
+        allocateSlot("A",4,code+"-freeze-A");
+        allocateSlot("B",6,code+"-freeze-B");
+        var doc=risks.createRecall(Map.of("businessType","isolate","freezeKind","management","scope","primary",
+                "warehouseName",sourceName,"productCode",code,"batchNo",code,"reason","分货位库存核对"));
+        String no=doc.get("recallNo").toString();
+        assertSlot("A",0,0);
+        assertSlot("B",0,0);
+        assertThatThrownBy(()->pickLoose(4)).isInstanceOf(IllegalArgumentException.class);
+        risks.releaseFreeze(no,"request");
+        org.springframework.web.context.request.RequestContextHolder.currentRequestAttributes()
+                .setAttribute("currentUserId",2L,0);
+        risks.releaseFreeze(no,"approve");
+        assertSlot("A",4,0);
+        assertSlot("B",6,0);
+    }
+
+    @Test void putawayDirectPartialReturnRestoresOnlyRejectedUnits() {
+        preparePutaway("direct");
+        assertSlot("A",10,0);
+        String no=pickLoose(4);
+        delivery.signDelivery(no,Map.of("signedQuantity",2));
+        assertSlot("A",6,2);
+        delivery.verifyReturn(no,code,BigDecimal.valueOf(2));
+        assertSlot("A",8,0);
+        assertThat(stock(targetId)).isEqualByComparingTo("2");
+        assertThat(stock(sourceId)).isEqualByComparingTo("8");
+    }
+
+    private void exceptionalPutaway(String reason) {
+        putaway.change(true,"exception",new ProcurementControlService.Command(
+                batchId,sourceId,null,0,0,0,null,null,4,reason,code,null,"A"));
+    }
+
+    @Test void putawayExceptionRequiresAuthorityAndReasonAndReleasesOnlyApprovedQuantity() {
+        preparePutaway("later");
+        jdbc.update("UPDATE warehouse_location SET location_type='待上架' WHERE warehouse_id=? AND location_code='A'",sourceId);
+        assertThatThrownBy(()->allocateSlot("A",4,code+"-normal")).isInstanceOf(IllegalArgumentException.class);
+        var request=org.springframework.web.context.request.RequestContextHolder.currentRequestAttributes();
+        request.setAttribute("currentUserId",999999999L,0);
+        request.setAttribute("currentRoles",List.of("ROLE_PICKER"),0);
+        assertThatThrownBy(()->exceptionalPutaway("急救领用"))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        financeOperator();
+        assertThatThrownBy(()->exceptionalPutaway("  ")).isInstanceOf(IllegalArgumentException.class);
+        assertSlot(null,0,10);
+        exceptionalPutaway("急救领用");
+        assertThatThrownBy(()->exceptionalPutaway("急救领用")).isInstanceOf(IllegalArgumentException.class);
+        assertSlot(null,0,6);
+        assertSlot("A",4,0);
+        String no=pickLoose(4);
+        assertSlot("A",0,4);
+        delivery.signDelivery(no);
+        assertSlot("A",0,0);
+        assertSlot(null,0,6);
+        assertThat(stock(targetId)).isEqualByComparingTo("4");
+        allocateSlot("B",6,code+"-rest");
+        assertSlot(null,0,0);
+        assertSlot("B",6,0);
+        assertThat(id("SELECT COUNT(*) FROM warehouse_putaway WHERE batch_id=? AND completed_at IS NOT NULL",batchId)).isOne();
+    }
+
+    @Test void putawayOccupiedSlotStillCountsTowardsCapacity() {
+        preparePutaway("later");
+        jdbc.update("UPDATE warehouse_location SET capacity_limit=4 WHERE warehouse_id=? AND location_code='A'",sourceId);
+        allocateSlot("A",4,code+"-initial");
+        String no=pickLoose(4);
+        assertThatThrownBy(()->allocateSlot("A",1,code+"-extra")).hasMessageContaining("容量");
+        assertSlot("A",0,4);
+        assertSlot(null,0,6);
+        delivery.signDelivery(no);
+        allocateSlot("A",1,code+"-extra");
+        assertSlot("A",1,0);
+        assertSlot(null,0,5);
+        assertThat(stock(targetId)).isEqualByComparingTo("4");
+    }
+
+    @Test void putawayConcurrentAllocationsCannotOverdraw() throws Exception {
+        preparePutaway("later");
+        var calls=new java.util.concurrent.atomic.AtomicInteger();
+        var results=concurrent(() -> {
+            financeOperator();
+            try {
+                int n=calls.incrementAndGet();
+                allocateSlot(n==1?"A":"B",6,code+"-"+n);
+                return n;
+            } finally {clearOperator();}
+        });
+        assertThat(results.stream().filter(Integer.class::isInstance).count()).isOne();
+        assertSlot(null,0,4);
+        assertThat(stock(sourceId)).isEqualByComparingTo("6");
+        assertThat(id("SELECT SUM(quantity) FROM putaway_allocation WHERE batch_id=?",batchId)).isEqualTo(6);
+    }
+
     @Test void partialSigningRequiresVerifiedReturn() throws Exception {
         String no = pickLoose(4);
         assertThat(stock(sourceId)).isEqualByComparingTo("6");
@@ -1581,10 +1795,55 @@ class DeliveryMysqlAcceptanceTest {
         assertThat(id("SELECT COUNT(*) FROM quota_package_label WHERE warehouse_id = ? AND status = 'available'", sourceId)).isEqualTo(2);
     }
 
+    private String prepareReviewAndTransferBrowserData() {
+        var maker=account("termsMaker","admin");
+        var reviewer=account("termsReviewer","admin");
+        String tag=code.substring(3,15).toUpperCase(java.util.Locale.ROOT);
+        String key="test.browser."+tag;
+        var submitted=command(maker,HttpMethod.POST,"/system-config",Map.of("configType","parameter",
+                "scopeType","global","scopeId","default","configKey",key,"configValue","true",
+                "effectiveMode","realtime","riskLevel","high","status",1),0);
+        assertThat(submitted.path("data").path("pending").asBoolean()).isTrue();
+        assertThat(id("SELECT COUNT(*) FROM system_config WHERE config_key=?",key)).isZero();
+        String origin="FROM_"+tag, destination="TO_"+tag;
+        String product="UI-"+tag;
+        jdbc.update("""
+                INSERT INTO product(product_code,product_name,spec_model,category_id,unit)
+                SELECT ?,'结算核验耗材','测试',category_id,'件' FROM product WHERE product_id=?
+                """,product,productId);
+        long item=id("SELECT product_id FROM product WHERE product_code=?",product);
+        String path="/master-data/warehouses/institution-transfers";
+        for (String org:List.of(origin,destination)) {
+            boolean from=org.equals(origin);
+            jdbc.update("INSERT INTO campus(campus_code,campus_name,institution_code) VALUES(?,?,?)",org,org,org);
+            jdbc.update("""
+                    INSERT INTO warehouse(warehouse_code,warehouse_name,warehouse_type,campus_name,manager_user_id)
+                    VALUES(?,?,'中心库',?,?)
+                    """,org,org,org,from?maker.id():reviewer.id());
+            command(maker,HttpMethod.POST,path+"/terms",Map.of("org",org,"productCode",product,
+                    "price",from?"12.333333":"15","scope",from?"campus":"institution"),0);
+        }
+        long from=id("SELECT warehouse_id FROM warehouse WHERE warehouse_code=?",origin);
+        long to=id("SELECT warehouse_id FROM warehouse WHERE warehouse_code=?",destination);
+        jdbc.update("INSERT INTO inventory_batch(system_batch_no,product_id,batch_unit_price) VALUES (?,?,10)",product,item);
+        jdbc.update("""
+                INSERT INTO inventory_balance(warehouse_id,product_id,batch_id,available_qty)
+                SELECT ?,product_id,batch_id,3 FROM inventory_batch WHERE system_batch_no=?
+                """,from,product);
+        long transfer=command(maker,HttpMethod.POST,path,Map.of("sourceId",from,"targetId",to,"productCode",product,
+                "quantity",3,"validUntil",java.time.LocalDate.now().plusDays(2).toString()),0).path("data").asLong();
+        command(reviewer,HttpMethod.PUT,path+"/"+transfer+"/approve",Map.of(),0);
+        command(maker,HttpMethod.PUT,path+"/"+transfer+"/send",Map.of(),0);
+        command(reviewer,HttpMethod.PUT,path+"/"+transfer+"/receive",Map.of(),0);
+        assertThat(id("SELECT COUNT(*) FROM institution_transfer_settlement WHERE transfer_id=?",transfer)).isEqualTo(2);
+        return tag;
+    }
+
     @Test
     @EnabledIfEnvironmentVariable(named = "SPD_QUOTA_UI_TESTS", matches = "true")
     void businessPagesAndPackingAgainstTemporaryDatabase() throws Exception {
         assertThat(jdbc.queryForObject("SELECT DATABASE()",String.class)).matches("spd_test_[0-9a-f]{32}");
+        String reviewTag=prepareReviewAndTransferBrowserData();
         var receivingApprover = account("receipt", "approver");
         String password = UUID.randomUUID().toString();
         jdbc.update("UPDATE sys_user SET password=?,status=1,deleted=0 WHERE username='admin'",
@@ -1598,6 +1857,11 @@ class DeliveryMysqlAcceptanceTest {
         template(code,2);
         // The handled queue is actor-specific. Include a second page to exercise sorting and export.
         Long admin = id("SELECT user_id FROM sys_user WHERE username=?", "admin");
+        // Consume only this fixture's notification so unrelated login scenarios see no approval overlay.
+        assertThat(jdbc.update("""
+                INSERT INTO system_notice_read(user_id,notice_id)
+                SELECT recipient_id,notice_id FROM system_notice WHERE recipient_id=? AND INSTR(content,?)>0
+                """,admin,"test.browser."+reviewTag)).isOne();
         assertThat(receivingApprover.id()).isNotEqualTo(admin);
         for (int n=0; n<12; n++) {
             String number = "TEST-" + code + "-" + n;
@@ -1625,6 +1889,7 @@ class DeliveryMysqlAcceptanceTest {
         env.put("SPD_E2E_PASSWORD",password);
         env.put("SPD_E2E_APPROVER_USERNAME", receivingApprover.username());
         env.put("SPD_E2E_APPROVER_PASSWORD", receivingApprover.password());
+        env.put("SPD_E2E_REVIEW_TAG",reviewTag);
         env.put("SPD_E2E_PACK_TEMPLATE",code);
         env.put("SPD_E2E_PACK_WAREHOUSE",sourceName);
         env.put("VITE_API_PROXY_TARGET","http://127.0.0.1:"+port);
@@ -1632,6 +1897,11 @@ class DeliveryMysqlAcceptanceTest {
         try {
             assertThat(browser.waitFor(12,TimeUnit.MINUTES)).as("Business browser regression timed out").isTrue();
             assertThat(browser.exitValue()).as("Check output/playwright/quota-business-browser.log").isZero();
+            assertThat(id("""
+                    SELECT COUNT(*) FROM system_config_review r JOIN system_config c ON c.config_key=r.config_key
+                     WHERE r.config_key=? AND r.state='approved' AND r.applicant<>r.reviewer AND r.reviewer=?
+                       AND c.status=1 AND c.risk_level='high' AND JSON_UNQUOTE(c.config_value)='true'
+                    ""","test.browser."+reviewTag,admin)).isOne();
             assertThat(jdbc.queryForList("""
                     SELECT vote.operator_id FROM receiving_order ro
                     JOIN business_approval_vote vote

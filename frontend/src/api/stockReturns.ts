@@ -2,7 +2,7 @@ import { getServerPage, getData, postData, putData, type PageResult } from './ht
 
 export interface ReturnWarehouse { id: number; name: string; type?: string; campus: string }
 export interface ReturnCandidate {
-  id: number; code: string; batchNo: string; productCode: string; productName: string
+  id: number; locationCode?: string; code: string; batchNo: string; productCode: string; productName: string
   availableQuantity: number; packageQuantity?: number
   specModel?: string | null; registrationNo?: string | null; manufacturerName?: string | null
   unit?: string | null; unitPrice?: number | null
@@ -38,7 +38,7 @@ export const setFinancePeriod = (period: string, open: boolean) =>
   putData('/stock-returns/periods/' + encodeURIComponent(period), { open })
 export const approveReturnCredit = (no: string, period: string, receiptNo: string) =>
   putData<{ settlementNo?: string; status?: string }>('/stock-returns/' + encodeURIComponent(no) + '/credit', { period, receiptNo })
-export interface ReturnHandoffLine { type: ReturnSelection; productCode: string; productName: string; quantity: number }
+export interface ReturnHandoffLine { locations?: string; type: ReturnSelection; productCode: string; productName: string; quantity: number }
 const handoffPath = (no: string) => '/stock-returns/' + encodeURIComponent(no) + '/handoff'
 export const fetchReturnHandoff = (no: string) => getData<{ rows: ReturnHandoffLine[] }>(handoffPath(no))
 export const submitReturnHandoff = (no: string, scans: { code: string; quantity: number }[]) =>

@@ -850,6 +850,7 @@ const invStocktakingColSettingsPop = useColSettingsPopover({
    ===================================================================== */
 const INVLOOSESTOCK_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'warehouseName', label: '库房', width: 150, visible: true, weight: 4, minWidth: 110, maxWidth: 240 },
+  { key: 'locationCode', label: '货位', width: 120, visible: true, weight: 3, minWidth: 90, maxWidth: 200 },
   { key: 'productCode', label: '商品编码', width: 140, visible: true, weight: 3, minWidth: 110, maxWidth: 220 },
   { key: 'productName', label: '商品名称', width: 200, visible: true, flexible: true, idealWidth: 280, weight: 8, minWidth: 130, maxWidth: 460 },
   { key: 'spec', label: '规格型号', width: 160, visible: true, flexible: true, idealWidth: 190, weight: 5, minWidth: 104, maxWidth: 280 },
@@ -1940,6 +1941,14 @@ ref="invLooseStockColSettingsPopRef"
                 <template #default="{ row }">
                   <span class="ulc-wrap-text">{{ row.warehouseName }}</span>
                 </template>
+              </el-table-column>
+              <el-table-column
+                column-key="locationCode"
+                v-if="isInvLooseStockColVisible('locationCode')"
+                label="货位"
+                v-bind="invLooseStockColBinding('locationCode')"
+              >
+                <template #default="{ row }">{{ row.locationCode || '未指定' }}</template>
               </el-table-column>
               <el-table-column
                 column-key="productCode"

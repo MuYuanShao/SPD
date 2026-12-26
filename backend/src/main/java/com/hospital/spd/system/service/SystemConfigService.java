@@ -291,7 +291,7 @@ public class SystemConfigService {
         }
     }
 
-    private static void validate(SystemConfigRequest request) {
+    static void validate(SystemConfigRequest request) {
         if (isBlank(request.configType()) || isBlank(request.scopeType()) || isBlank(request.scopeId()) ||
                 isBlank(request.configKey()) || isBlank(request.configValue())) {
             throw new IllegalArgumentException("配置类型、适用范围、适用对象、配置键、配置值为必填项");
@@ -353,7 +353,7 @@ public class SystemConfigService {
         };
     }
 
-    private static void validateMcpConnection(SystemConfigRequest request) {
+    static void validateMcpConnection(SystemConfigRequest request) {
         if (!com.hospital.spd.integration.McpConnectionAddress.CONFIG_KEY.equals(request.configKey().trim())) return;
         if (!"integration".equals(request.configType()) || !"global".equals(request.scopeType()) || !"default".equals(request.scopeId()) || !"realtime".equals(request.effectiveMode()))
             throw new IllegalArgumentException("MCP-UI连接必须使用全局默认范围和实时生效模式");

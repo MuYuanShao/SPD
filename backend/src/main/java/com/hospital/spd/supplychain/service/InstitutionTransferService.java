@@ -33,6 +33,37 @@ public class InstitutionTransferService {
             this(source,target,product,qty,until,List.of());
         }
     }
+    public record Terms(String org,String productCode,BigDecimal price,String scope) {}
+
+    public void publish(Terms terms) {
+        requireAdmin();
+        if (terms.org==null || !terms.org.matches("[A-Z0-9_-]{1,48}") ||
+                terms.price==null || terms.price.signum()<=0 || terms.price.scale()>6
+                || terms.price.compareTo(BigDecimal.TEN.pow(12))>=0 ||
+                !("campus".equals(terms.scope)||"institution".equals(terms.scope)))
+            throw new IllegalArgumentException("请核对机构、最小单位正单价（最多六位小数）及结算范围");
+        if(db.queryForList("SELECT campus_id FROM campus WHERE institution_code=? AND deleted=0 AND status=1 FOR SHARE",
+                Long.class,terms.org).isEmpty()) throw new IllegalArgumentException("机构无有效院区");
+        var ids=db.queryForList("SELECT product_id FROM product WHERE product_code=? AND status=1 AND deleted=0 FOR UPDATE",
+                Long.class,terms.productCode);
+        if(ids.size()!=1) throw new IllegalArgumentException("请核对医院耗材编码");
+        db.update("""
+                INSERT INTO institution_transfer_terms(institution_code,product_id,unit_price,settlement_scope,operator_id)
+                VALUES (?,?,?,?,?)
+                """,terms.org,ids.get(0),terms.price,terms.scope,users.current().userId());
+        audit.record("institution_transfer","publish_terms",ids.get(0),terms.productCode,
+                terms.org+" / "+terms.price.toPlainString()+" / "+terms.scope);
+    }
+
+    private long version(String org,long product) {
+        var ids=db.queryForList("""
+                SELECT terms_id FROM institution_transfer_terms WHERE institution_code=? AND product_id=?
+                ORDER BY terms_id DESC LIMIT 1 FOR SHARE
+                """,Long.class,org,product);
+        if(ids.isEmpty()) throw new IllegalArgumentException("请先维护机构 "+org+" 的调拨单价及结算范围");
+        return ids.get(0);
+    }
+
     private record Site(long warehouse,String org,Long manager) {}
     private record Route(Site source,Site target) {}
 
@@ -80,6 +111,7 @@ public class InstitutionTransferService {
         if (db.update("""
                 UPDATE institution_transfer SET executed_at=NOW()
                  WHERE transfer_id=? AND source_id=? AND target_id=? AND product_id=? AND quantity=?
+                   AND source_terms_id IS NOT NULL AND target_terms_id IS NOT NULL
                    AND high_value=? AND source_org=? AND target_org=? AND source_manager=? AND target_manager=?
                    AND approved_by IS NOT NULL AND source_confirmed_by=source_manager AND target_confirmed_by=target_manager
                    AND executed_at IS NULL AND cancelled_at IS NULL AND valid_until>=CURRENT_DATE
@@ -93,6 +125,13 @@ public class InstitutionTransferService {
         result.put("admin",admin());
         result.put("userId",users.current().userId());
         if (admin()) {
+            result.put("terms",db.queryForList("""
+                    SELECT v.institution_code org,p.product_code productCode,v.unit_price price,v.settlement_scope scope
+                      FROM institution_transfer_terms v JOIN product p ON p.product_id=v.product_id
+                      JOIN (SELECT MAX(terms_id) terms_id FROM institution_transfer_terms
+                              GROUP BY institution_code,product_id) latest ON latest.terms_id=v.terms_id
+                     ORDER BY v.terms_id DESC
+                    """));
             result.put("campuses",db.queryForList("""
                     SELECT campus_id id,campus_name name,institution_code org FROM campus WHERE deleted=0 AND status=1
                     """));
@@ -105,14 +144,18 @@ public class InstitutionTransferService {
         var rows=db.queryForList("""
                 SELECT t.transfer_id id,s.warehouse_name sourceName,d.warehouse_name targetName,
                        t.source_org sourceOrg,t.target_org targetOrg,p.product_code productCode,p.product_name productName,
+                       a.unit_price sourcePrice,a.settlement_scope sourceScope,ROUND(a.unit_price*t.quantity,2) sourceAmount,
+                       b.unit_price targetPrice,b.settlement_scope targetScope,ROUND(b.unit_price*t.quantity,2) targetAmount,
                        t.quantity,t.valid_until validUntil,t.source_manager sourceManager,t.target_manager targetManager,
                        t.authorized_by author,t.approved_by approver,t.source_confirmed_by sent,t.target_confirmed_by accepted,
                        t.executed_at executed,t.cancelled_at cancelled,t.valid_until<CURRENT_DATE expired
                   FROM institution_transfer t JOIN warehouse s ON s.warehouse_id=t.source_id
                   JOIN warehouse d ON d.warehouse_id=t.target_id JOIN product p ON p.product_id=t.product_id
+                  LEFT JOIN institution_transfer_terms a ON a.terms_id=t.source_terms_id AND (? OR t.source_manager=?)
+                  LEFT JOIN institution_transfer_terms b ON b.terms_id=t.target_terms_id AND (? OR t.target_manager=?)
                  WHERE ? OR (t.source_manager=? AND s.manager_user_id=?) OR (t.target_manager=? AND d.manager_user_id=?)
                  ORDER BY (t.executed_at IS NULL AND t.cancelled_at IS NULL AND t.valid_until>=CURRENT_DATE) DESC,t.transfer_id DESC
-                """,admin(),users.current().userId(),users.current().userId(),users.current().userId(),users.current().userId());
+                """,admin(),users.current().userId(),admin(),users.current().userId(),admin(),users.current().userId(),users.current().userId(),users.current().userId(),users.current().userId());
         if (!rows.isEmpty()) {
             var codes=new HashMap<Long,List<String>>();
             String keys=String.join(",", Collections.nCopies(rows.size(),"?"));
@@ -122,6 +165,18 @@ public class InstitutionTransferService {
             }
             rows.forEach(row->row.put("uniqueCodes",codes.getOrDefault(number(row,"id"),List.of())));
         }
+        result.put("settlements",db.queryForList("""
+                SELECT v.institution_code org,l.direction,v.settlement_scope scope,
+                       IF(v.settlement_scope='campus',l.campus_name,NULL) campus,
+                       COUNT(*) lineCount,SUM(l.amount) amount
+                  FROM institution_transfer_settlement l
+                  JOIN institution_transfer_terms v USING(terms_id)
+                  JOIN warehouse w ON w.warehouse_id=l.warehouse_id
+                 WHERE ? OR (l.manager_id=? AND w.manager_user_id=? AND w.status=1 AND w.deleted=0)
+                 GROUP BY v.institution_code,l.direction,v.settlement_scope,
+                          IF(v.settlement_scope='campus',l.campus_name,NULL)
+                 ORDER BY org,l.direction,campus
+                """,admin(),users.current().userId(),users.current().userId()));
         result.put("rows",rows);
         return result;
     }
@@ -156,9 +211,10 @@ public class InstitutionTransferService {
         if (products.size()!=1) throw new IllegalArgumentException("请核对耗材编码，高值须逐件扫码，散货无需唯一码");
         db.update("""
                 INSERT INTO institution_transfer(source_id,target_id,source_org,target_org,source_manager,target_manager,
-                    product_id,quantity,authorized_by,valid_until,high_value) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                    product_id,quantity,authorized_by,valid_until,high_value,source_terms_id,target_terms_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,request.sourceId,request.targetId,route.source.org,route.target.org,route.source.manager,route.target.manager,
-                products.get(0),quantity,users.current().userId(),request.validUntil,high);
+                products.get(0),quantity,users.current().userId(),request.validUntil,high,
+                version(route.source.org,products.get(0)),version(route.target.org,products.get(0)));
         long id=db.queryForObject("SELECT LAST_INSERT_ID()",Long.class);
         for (String code:codes) {
             var unit=lockUnit(code,products.get(0),request.sourceId);
@@ -192,6 +248,11 @@ public class InstitutionTransferService {
                     || !Objects.equals(route.source.manager,number(row,"source_manager"))
                     || !Objects.equals(route.target.manager,number(row,"target_manager")))
                 throw new IllegalArgumentException("机构或仓库负责人已变更，请重新授权");
+            long item=number(row,"product_id");
+            if (row.get("source_terms_id")==null || row.get("target_terms_id")==null
+                    || version(route.source.org,item)!=number(row,"source_terms_id")
+                    || version(route.target.org,item)!=number(row,"target_terms_id"))
+                throw new IllegalArgumentException("机构调拨单价或结算配置缺失或已变更，请撤销后重新授权");
             if ("approve".equals(action)) {
                 requireAdmin();
                 if (number(row,"authorized_by")==user || row.get("approved_by")!=null)
@@ -213,6 +274,19 @@ public class InstitutionTransferService {
                     if (high) moveUnits(id,route,product,(BigDecimal)row.get("quantity"));
                     else movements.transferAvailableFifo(source,target,product,(BigDecimal)row.get("quantity"),
                             "institution_transfer",id,"跨机构调拨");
+                    for(String direction:List.of("out","in")) {
+                        boolean out=direction.equals("out");
+                        if(db.update("""
+                                INSERT INTO institution_transfer_settlement
+                                  (transfer_id,direction,terms_id,warehouse_id,campus_name,manager_id,amount)
+                                SELECT t.transfer_id,?,v.terms_id,w.warehouse_id,w.campus_name,w.manager_user_id,
+                                       ROUND(v.unit_price*t.quantity,2)
+                                  FROM institution_transfer t JOIN institution_transfer_terms v ON v.terms_id=?
+                                  JOIN warehouse w ON w.warehouse_id=?
+                                 WHERE t.transfer_id=? AND t.executed_at IS NOT NULL AND v.product_id=t.product_id
+                                """,direction,row.get(out?"source_terms_id":"target_terms_id"),out?source:target,id)!=1)
+                            throw new IllegalArgumentException("双方结算明细生成失败，调拨已回滚");
+                    }
                 }
             }
         }

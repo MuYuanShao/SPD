@@ -201,6 +201,38 @@ class PickingWaveMysqlTest {
         }
     }
 
+    @Test
+    @org.springframework.transaction.annotation.Transactional(propagation=org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    void concurrentScanAndLostResponseRetryReserveOnlyOnce() throws Exception {
+        var scan=new PickingWaveService.Scan(sourceId,code,"loose",
+                List.of(new PickingWaveService.Expected(itemId,BigDecimal.valueOf(4),null)),List.of(code),BigDecimal.ONE);
+        var pool=Executors.newFixedThreadPool(2);
+        var start=new CyclicBarrier(2);
+        try {
+            List<Future<Integer>> results=new ArrayList<>();
+            for(long user:List.of(1L,2L)) results.add(pool.submit(()->{
+                financeOperator();
+                try {
+                    var ctx=org.springframework.web.context.request.RequestContextHolder.currentRequestAttributes();
+                    ctx.setAttribute("currentUserId",user,0);
+                    ctx.setAttribute("currentUsername","picker-"+user,0);
+                    start.await(10,TimeUnit.SECONDS);
+                    waves.allocate(scan);
+                    return 1;
+                } catch(IllegalArgumentException conflict) {
+                    assertThat(conflict).hasMessageContaining("变化");
+                    return 0;
+                } finally { clearOperator(); }
+            }));
+            assertThat(results.get(0).get(20,TimeUnit.SECONDS)+results.get(1).get(20,TimeUnit.SECONDS)).isOne();
+            clearOperator();
+            financeOperator();
+            assertThatThrownBy(()->waves.allocate(scan)).hasMessageContaining("变化");
+            assertThat(stock(sourceId)).isEqualByComparingTo("9");
+            assertThat(id("SELECT COUNT(*) FROM spd_delivery_order WHERE requisition_no=?",requisitionNo)).isOne();
+        } finally { pool.shutdownNow(); }
+    }
+
     @Test void exclusiveClaimsDoNotReserveInventory(){
         var items=new PickingWaveService.Change(null,null,List.of(itemId));
         waves.change("create",items);

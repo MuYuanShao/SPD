@@ -180,7 +180,7 @@ class ProcurementControlMysqlTest {
         assertThatThrownBy(()->service.change(false,"ship",command(id))).hasMessageContaining("超限");
         service.change(true,"mode",command(0));
         service.receipt(warehouse,product,batch,BigDecimal.valueOf(4),supplier,"紧急配送#"+code);
-        String qty="SELECT available_qty FROM inventory_balance WHERE batch_id=?";
+        String qty="SELECT SUM(available_qty) FROM inventory_balance WHERE batch_id=?";
         assertThat(db.queryForObject(qty,BigDecimal.class,batch)).isZero();
         var part=new Command(batch,warehouse,code,6,12,30,"高","block",1,"分批",code+"-A","later","A");
         service.change(true,"allocate",part);
@@ -188,6 +188,43 @@ class ProcurementControlMysqlTest {
         assertThatThrownBy(()->service.change(true,"allocate",part)).hasMessageContaining("已处理");
         service.change(true,"complete",command(batch));
         assertThat(db.queryForObject(qty,BigDecimal.class,batch)).isEqualByComparingTo("4");
+        assertThat(db.queryForObject("SELECT available_qty+locked_qty FROM inventory_balance WHERE batch_id=? AND location_id IS NULL",BigDecimal.class,batch)).isZero();
+        assertThat(db.queryForObject("SELECT available_qty FROM inventory_balance WHERE batch_id=? AND location_id IS NOT NULL",BigDecimal.class,batch)).isEqualByComparingTo("4");
         assertThatThrownBy(()->service.change(true,"complete",command(batch))).hasMessageContaining("已完成");
+    }
+
+    @Autowired SlotMoveService slots;
+    @Test void recommendAndMoveOnlyAvailableStockOnce() {
+        service.change(true,"mode",command(0));
+        service.receipt(warehouse,product,batch,BigDecimal.valueOf(4),supplier,null);
+        db.update("INSERT INTO warehouse_location(warehouse_id,location_code,location_type,capacity_limit) VALUES (?,'B','普通',2),(?,'C','待上架',10)",warehouse,warehouse);
+        assertThat(slots.recommend(warehouse,batch,4)).isEqualTo("A");
+        service.change(true,"complete",command(batch));
+        var move=new SlotMoveService.Move(warehouse,code,"A","B",2,code);
+        assertThatThrownBy(()->slots.move(new SlotMoveService.Move(warehouse,code,"A","C",1,code)))
+                .isInstanceOf(IllegalArgumentException.class);
+        var receipt=db.queryForMap("""
+                SELECT source.event_id AS outId,target.event_id AS inId
+                FROM inventory_event source JOIN inventory_event target ON target.source_biz_id=source.source_biz_id
+                WHERE source.batch_id=? AND target.batch_id=? AND source.event_type='warehouse_putaway_out'
+                AND target.event_type='warehouse_putaway_in'
+                """,batch,batch);
+        db.update("INSERT INTO loose_settled_issue(event_id,settled_qty,transfer_in_event_id) VALUES(?,1,?)",
+                receipt.get("outId"),receipt.get("inId"));
+        db.update("UPDATE warehouse SET warehouse_type='科室库' WHERE warehouse_id=?",warehouse);
+        assertThatThrownBy(()->slots.move(move)).isInstanceOf(IllegalArgumentException.class);
+        db.update("UPDATE warehouse SET warehouse_type='中心库' WHERE warehouse_id=?",warehouse);
+        long id=slots.move(move);
+        assertThat(db.queryForObject("""
+                SELECT SUM(d.qty) FROM loose_settled_delta d JOIN warehouse_location l USING(location_id)
+                 WHERE d.batch_id=? AND l.location_code='B'
+                """,BigDecimal.class,batch)).isEqualByComparingTo("1");
+        assertThatThrownBy(()->slots.move(move)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(()->slots.move(new SlotMoveService.Move(warehouse,code,"A","B",1,code+"-2")))
+                .hasMessageContaining("容量");
+        assertThat(db.queryForList("SELECT available_qty FROM inventory_balance WHERE batch_id=? AND location_id IS NOT NULL",Integer.class,batch))
+                .containsExactlyInAnyOrder(2,2);
+        assertThat(db.queryForList("SELECT qty_change FROM inventory_event WHERE source_biz_type='warehouse_slot_move' AND source_biz_id=?",Integer.class,id))
+                .containsExactlyInAnyOrder(-2,2);
     }
 }

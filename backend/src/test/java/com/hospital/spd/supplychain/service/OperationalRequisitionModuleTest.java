@@ -91,7 +91,7 @@ class OperationalRequisitionModuleTest {
         verify(jdbcTemplate).update(contains("INSERT INTO department_requisition_item"),
                 eq(99L), eq(100L), eq(BigDecimal.valueOf(2)), eq("high_value"),
                 isNull(), isNull(), isNull(), isNull(), isNull(), eq("piece"), eq(BigDecimal.TEN),
-                eq(new BigDecimal("20.00")), eq("department requisition"));
+                eq(new BigDecimal("20.00")), eq("department requisition"), isNull(), isNull());
         verifyNoInteractions(traceFlowService);
     }
 
@@ -129,7 +129,7 @@ class OperationalRequisitionModuleTest {
         verify(jdbcTemplate).update(contains("INSERT INTO department_requisition_item"),
                 eq(99L), eq(100L), eq(BigDecimal.valueOf(5)), eq("loose"),
                 isNull(), isNull(), isNull(), isNull(), isNull(), eq("piece"), eq(BigDecimal.TEN),
-                eq(new BigDecimal("50.00")), eq("department requisition"));
+                eq(new BigDecimal("50.00")), eq("department requisition"), isNull(), isNull());
     }
 
     @Test
@@ -189,7 +189,7 @@ class OperationalRequisitionModuleTest {
                 eq(99L), eq(100L), eq(BigDecimal.valueOf(20)), eq("quota_package"),
                 eq(50L), eq(3), eq(BigDecimal.TEN), eq("piece"), eq(BigDecimal.valueOf(2)),
                 eq("piece"), eq(BigDecimal.TEN), eq(new BigDecimal("200.00")),
-                eq("department requisition"));
+                eq("department requisition"), isNull(), isNull());
     }
 
     @Test
@@ -244,7 +244,7 @@ class OperationalRequisitionModuleTest {
         verify(jdbcTemplate, times(1)).update(any(PreparedStatementCreator.class), any(KeyHolder.class));
         verify(jdbcTemplate, times(3)).update(contains("INSERT INTO department_requisition_item"),
                 eq(99L), any(), any(), anyString(), any(), any(), any(), any(), any(), any(), any(), any(),
-                eq("department requisition"));
+                eq("department requisition"), isNull(), isNull());
     }
 
     @Test

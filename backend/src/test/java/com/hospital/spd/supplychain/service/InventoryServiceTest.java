@@ -144,6 +144,8 @@ class InventoryServiceTest {
 
     @Test
     void refusesStaleSnapshotEvenWhenTheBalanceRemainsNonNegative() {
+        when(jdbcTemplate.queryForList(contains("FROM system_config"), eq(String.class), eq("stock.loss_owners")))
+                .thenReturn(List.of());
         when(jdbcTemplate.queryForMap(contains("FROM inventory_stocktaking"), eq("PD-STALE")))
                 .thenReturn(Map.of("stocktakingId", 301L, "warehouseId", 10L, "status", "pending", "reviewRound", 1));
         when(jdbcTemplate.queryForList(contains("FROM inventory_stocktaking_item"), eq(301L)))
@@ -258,7 +260,7 @@ class InventoryServiceTest {
             assertThat(result.get("rows")).asList().hasSize(1);
             assertThat(result.get("summary")).isNotNull();
             verify(jdbcTemplate).queryForList(
-                    argThat((String sql) -> sql.contains("location_id IS NULL")
+                    argThat((String sql) -> !sql.contains("location_id IS NULL")
                             && sql.contains("SUM(available_qty)")
                             && sql.contains("quota_package_label")
                             && sql.contains("package_quantity")

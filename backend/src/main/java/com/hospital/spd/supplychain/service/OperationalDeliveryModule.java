@@ -274,7 +274,7 @@ public class OperationalDeliveryModule {
     private void reserveActualLooseStock(Long warehouseId, Long productId, BigDecimal quantity, Long deliveryId,
                                          Long itemId, String deliveryNo) {
         List<Map<String, Object>> balances = jdbcTemplate.queryForList("""
-                SELECT bal.batch_id AS batchId,
+                SELECT bal.balance_id AS balanceId, bal.batch_id AS batchId,
                        GREATEST(bal.available_qty - COALESCE(packaged.package_qty, 0), 0) AS looseQty, %s
                   FROM inventory_balance bal
                   LEFT JOIN (
@@ -283,10 +283,14 @@ public class OperationalDeliveryModule {
                       JOIN quota_package_label_source src ON src.label_id = qpl.label_id
                      WHERE qpl.status = 'signed'
                      GROUP BY qpl.warehouse_id, qpl.product_id, src.batch_id
-                  ) packaged ON packaged.warehouse_id = bal.warehouse_id
+                  ) packaged ON bal.location_id IS NULL AND packaged.warehouse_id = bal.warehouse_id
                     AND packaged.product_id = bal.product_id AND packaged.batch_id = bal.batch_id
                   JOIN inventory_batch ib ON ib.batch_id = bal.batch_id
-                 WHERE bal.warehouse_id = ? AND bal.product_id = ? AND bal.location_id IS NULL
+                 WHERE bal.warehouse_id = ? AND bal.product_id = ? AND (bal.location_id IS NULL OR EXISTS (
+                        SELECT 1 FROM warehouse_location loc WHERE loc.location_id=bal.location_id
+                          AND loc.warehouse_id=bal.warehouse_id AND loc.status=1 AND loc.deleted=0
+                          AND (loc.product_id IS NULL OR loc.product_id=bal.product_id)
+                          AND loc.location_type NOT REGEXP '待验|待检|隔离|不合格|quarantine|pending|reject'))
                    AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)
                  HAVING looseQty > 0
                  ORDER BY %s
@@ -321,13 +325,18 @@ public class OperationalDeliveryModule {
             if (remaining.signum() <= 0) break;
             BigDecimal deduct = ((BigDecimal) balance.get("looseQty")).min(remaining);
             Long batchId = ((Number) balance.get("batchId")).longValue();
-            SupplyChainSupport.InventoryReservation reservation = support.reserveSpecificBatch(
-                    warehouseId, productId, batchId, deduct);
+            Long balanceId = ((Number) balance.get("balanceId")).longValue();
+            if (jdbcTemplate.update("""
+                    UPDATE inventory_balance SET available_qty=available_qty-?,locked_qty=locked_qty+?
+                     WHERE balance_id=? AND warehouse_id=? AND product_id=? AND batch_id=? AND available_qty>=?
+                    """, deduct, deduct, balanceId, warehouseId, productId, batchId, deduct) != 1) {
+                throw new IllegalArgumentException("货位可用库存不足，请重新拣货");
+            }
             jdbcTemplate.update("""
                     INSERT INTO spd_delivery_reservation
                       (delivery_id, warehouse_id, product_id, batch_id, balance_id, quantity, status)
                     VALUES (?, ?, ?, ?, ?, ?, 'reserved')
-                    """, deliveryId, warehouseId, productId, batchId, reservation.balanceId(), deduct);
+                    """, deliveryId, warehouseId, productId, batchId, balanceId, deduct);
             support.writeAudit("delivery", "reserve_loose_stock", deliveryId, deliveryNo,
                     "预占一级库散货：批次 " + batchId + "，数量 " + deduct.toPlainString());
             remaining = remaining.subtract(deduct);

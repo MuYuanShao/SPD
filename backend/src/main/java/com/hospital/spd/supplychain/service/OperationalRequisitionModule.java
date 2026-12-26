@@ -127,8 +127,18 @@ public class OperationalRequisitionModule {
                 quantity = packageCount.multiply(snapshot.packageQuantity());
             }
             validateModePayload(itemBody, product, mode, snapshot, quantity);
+            Long version = optionalLong(itemBody.get("factoryVersionId"), "factoryVersionId");
+            String barcode = text(itemBody.get("factoryBarcode"));
+            Long levelId = null;
+            if (version != null || barcode != null) {
+                if (mode != RequisitionItemMode.LOOSE || version == null || barcode == null) {
+                    throw new IllegalArgumentException("原厂包装仅适用于散货，请同时选择版本和条码");
+                }
+                levelId = com.hospital.spd.masterdata.service.ProductPackagingService.validateLine(
+                        jdbcTemplate, product, deptId, barcode, version, quantity);
+            }
             items.add(new PreparedRequisitionItem(itemBody, product, quantity, packageCount, unitPrice,
-                    quantity.multiply(unitPrice).setScale(2,java.math.RoundingMode.HALF_UP), mode.code(), snapshot));
+                    quantity.multiply(unitPrice).setScale(2,java.math.RoundingMode.HALF_UP), mode.code(), snapshot, levelId, barcode));
         }
         OperatorContext operator = operatorContextProvider.current();
         String requisitionNo = support.nextNo(DEPARTMENT_REQUISITION);
@@ -161,15 +171,15 @@ public class OperationalRequisitionModule {
                     INSERT INTO department_requisition_item (
                       requisition_id, product_id, quantity, item_type,
                       quota_template_id, quota_template_version, quota_package_quantity, quota_package_unit,
-                      requested_package_count, unit, unit_price, amount, remark
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                      requested_package_count, unit, unit_price, amount, remark, factory_level_id, factory_barcode
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, requisitionId, item.product().get("productId"), item.quantity(), item.itemType(),
                     item.snapshot() == null ? null : item.snapshot().templateId(),
                     item.snapshot() == null ? null : item.snapshot().versionNo(),
                     item.snapshot() == null ? null : item.snapshot().packageQuantity(),
                     item.snapshot() == null ? null : item.snapshot().packageUnit(),
                     item.packageCount(),
-                    item.product().get("unit"), item.unitPrice(), item.amount(), "department requisition");
+                    item.product().get("unit"), item.unitPrice(), item.amount(), "department requisition", item.levelId(), item.barcode());
         }
         approvalFlowGuard.snapshotOnSubmit("department-requisition", "requisition-approval", requisitionNo,
                 deptId, operator.userId());
@@ -201,7 +211,7 @@ public class OperationalRequisitionModule {
 
     private record PreparedRequisitionItem(Map<String, Object> body, Map<String, Object> product,
                                            BigDecimal quantity, BigDecimal packageCount, BigDecimal unitPrice,
-                                           BigDecimal amount, String itemType, TemplateSnapshot snapshot) {
+                                           BigDecimal amount, String itemType, TemplateSnapshot snapshot, Long levelId, String barcode) {
     }
 
     private record TemplateSnapshot(Long templateId, Integer versionNo,
@@ -277,8 +287,11 @@ public class OperationalRequisitionModule {
             }
             List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
                     SELECT i.quantity, i.item_type, i.quota_package_quantity, i.picked_quantity,
-                           COALESCE(NULLIF(i.unit_price, 0), p.purchase_price, 0) AS price
+                           IF(i.factory_level_id IS NULL, COALESCE(NULLIF(i.unit_price, 0), p.purchase_price, 0), i.unit_price) AS price,
+                           IF(fv.allow_partial=0,fl.base_qty,1) AS factoryStep
                       FROM department_requisition_item i JOIN product p ON p.product_id = i.product_id
+                      LEFT JOIN factory_pack_level fl ON fl.level_id=i.factory_level_id
+                      LEFT JOIN factory_pack_version fv ON fv.version_id=fl.version_id
                      WHERE i.requisition_id = ? AND i.item_id = ? FOR UPDATE
                     """, requisitionId, edit.itemId());
             if (rows.isEmpty()) throw new IllegalArgumentException("审批明细不属于当前申领单");
@@ -294,6 +307,10 @@ public class OperationalRequisitionModule {
                 BigDecimal packageQuantity = QuantityRules.positive((BigDecimal) row.get("quota_package_quantity"), "定数包换算数量");
                 packageCount = quantity;
                 quantity = QuantityRules.positive(packageCount.multiply(packageQuantity), "折算数量");
+            }
+            if (row.get("factoryStep") instanceof Number step && step.longValue()>1
+                    && quantity.remainder(BigDecimal.valueOf(step.longValue())).signum()!=0) {
+                throw new IllegalArgumentException("请按原申领包装的整包倍数审批");
             }
             if (quantity.compareTo(original) == 0) continue;
             if (((BigDecimal) row.get("picked_quantity")).signum() > 0) {

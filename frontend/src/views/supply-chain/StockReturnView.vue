@@ -591,7 +591,7 @@ ref="stockReturnCandidatesColSettingsPopRef"
                 <span class="ulc-th-text">批号</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-wrap-text">{{ row.batchNo }}</span>
+                <span class="ulc-wrap-text">{{ row.batchNo }}<span v-if="row.locationCode" class="return-confirm-detail">货位 {{ row.locationCode }}</span></span>
               </template>
             </el-table-column>
             <el-table-column
@@ -819,6 +819,7 @@ ref="stockReturnListColSettingsPopRef"
         <el-table :data="handoff.lines" max-height="200">
           <el-table-column prop="productCode" label="耗材编码" /><el-table-column prop="productName" label="耗材名称" />
           <el-table-column label="扫码类型"><template #default="{ row }">{{ scanKinds[(row as ReturnHandoffLine).type] }}</template></el-table-column>
+          <el-table-column v-if="handoff.lines.some(line => line.locations)" prop="locations" label="货位及数量" />
           <el-table-column prop="quantity" label="退货数量" />
         </el-table>
         <p>整单核验后扣账。散货按系统批号录入总数，唯一码、定数包每码录入 1 件或 1 包。</p>
@@ -891,7 +892,7 @@ ref="stockReturnListColSettingsPopRef"
                 <span class="ulc-th-text">批号 / 库存码</span>
               </template>
               <template #default="{ row }">
-                <span class="ulc-wrap-text">{{ row.batchNo || '—' }}<span v-if="row.code !== row.batchNo" class="return-confirm-detail">{{ row.code }}</span></span>
+                <span class="ulc-wrap-text">{{ row.batchNo || '—' }}<span v-if="row.locationCode" class="return-confirm-detail">货位 {{ row.locationCode }}</span><span v-if="row.code !== row.batchNo" class="return-confirm-detail">{{ row.code }}</span></span>
               </template>
             </el-table-column>
             <el-table-column

@@ -172,11 +172,15 @@ public class MobilePickingRepository {
     public List<Balance> looseBalances(Data data,boolean lock) {
         return jdbc.query("""
                 SELECT GREATEST(b.available_qty-COALESCE((SELECT SUM(s.source_qty) FROM quota_package_label q
-                  JOIN quota_package_label_source s ON s.label_id=q.label_id WHERE q.status='signed'
+                  JOIN quota_package_label_source s ON s.label_id=q.label_id WHERE b.location_id IS NULL AND q.status='signed'
                   AND q.warehouse_id=b.warehouse_id AND q.product_id=b.product_id AND s.batch_id=b.batch_id),0),0) AS qty,
                   ib.expire_date<CURRENT_DATE AS expired
                 FROM inventory_balance b JOIN inventory_batch ib ON ib.batch_id=b.batch_id
-                WHERE b.warehouse_id=? AND b.product_id=? AND b.location_id IS NULL AND b.available_qty>0
+                WHERE b.warehouse_id=? AND b.product_id=? AND (b.location_id IS NULL OR EXISTS (
+                        SELECT 1 FROM warehouse_location loc WHERE loc.location_id=b.location_id
+                          AND loc.warehouse_id=b.warehouse_id AND loc.status=1 AND loc.deleted=0
+                          AND (loc.product_id IS NULL OR loc.product_id=b.product_id)
+                          AND loc.location_type NOT REGEXP '待验|待检|隔离|不合格|quarantine|pending|reject')) AND b.available_qty>0
                 ORDER BY ib.batch_id
                 """+(lock?" FOR UPDATE":""),(rs,n)->new Balance(rs.getBigDecimal(1),rs.getBoolean(2)),
                 data.task().sourceWarehouseId(),data.task().productId());

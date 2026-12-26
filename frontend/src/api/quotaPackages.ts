@@ -94,6 +94,7 @@ export interface PackageLabelRow {
 }
 
 export interface DepartmentRequisitionCatalogRow {
+  factoryPackaging?: import('./factoryPackaging').FactoryPackaging
   productId: number
   sourceWarehouseId: number
   productCode: string

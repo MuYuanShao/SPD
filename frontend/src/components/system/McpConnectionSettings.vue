@@ -11,6 +11,7 @@ const notify = useNotify()
 
 const emit = defineEmits<{ saved: [] }>()
 const configKey = 'integration.mcp-ui.connection'
+const riskLevel = ref('low')
 const protocol = ref('http')
 const host = ref('')
 const port = ref(8080)
@@ -44,6 +45,7 @@ async function load() {
       port.value = value.port
       phase2Enabled.value = value.phase2Enabled === true
       phase3Enabled.value = value.phase3Enabled === true
+      riskLevel.value = row.riskLevel || 'low'
       configId.value = row.configId
     }
   } catch (e) {
@@ -59,10 +61,13 @@ async function save() {
   try {
     const payload = { configType: 'integration', scopeType: 'global', scopeId: 'default', configKey,
       configValue: JSON.stringify({ protocol: protocol.value, host: host.value.trim(), port: Number(port.value), phase2Enabled: phase2Enabled.value, phase3Enabled: phase3Enabled.value }),
-      effectiveMode: 'realtime', expireTime: '', riskLevel: 'low', status: 1 }
-    if (configId.value === null) await createSystemConfig(payload)
-    else await updateSystemConfig(configId.value, payload)
+      effectiveMode: 'realtime', expireTime: '', riskLevel: riskLevel.value, status: 1 }
+    const result = configId.value === null ? await createSystemConfig(payload) : await updateSystemConfig(configId.value, payload)
     await load()
+    if (result?.pending) {
+      notify.success('对接地址变更已提交审批，通过前仍使用原地址')
+      return
+    }
     notify.success('MCP-UI对接地址已保存，下一次上传任务自动使用新地址')
     emit('saved')
   } catch (e) { error.value = e instanceof Error ? e.message : '连接配置保存失败' }

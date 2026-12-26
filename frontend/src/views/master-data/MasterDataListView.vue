@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import PeerStockDialog from '../../components/master-data/PeerStockDialog.vue'
+import FactoryPackagingDialog from '../../components/master-data/FactoryPackagingDialog.vue'
 import { catalogAdditionalColumns, displayCatalogAdditionalField } from "../../config/catalogAdditionalFields"
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { usePersistentSelection } from '../../composables/usePersistentSelection'
@@ -398,6 +399,8 @@ const {
   loadPage
 })
 
+const packagingProduct = ref('')
+
 function editHospitalProduct(productCode: string) {
   void router.push({ name: 'hospital-product-edit', params: { productCode }, query: route.query })
 }
@@ -446,7 +449,7 @@ const HOSPITAL_COL_DEFAULTS: ListColumnConfig[] = [
   { key: 'createTime', label: '创建时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
   { key: 'updateTime', label: '修改时间', width: 150, visible: true, weight: 3, minWidth: 130, maxWidth: 200 },
   ...catalogAdditionalColumns,
-  { key: 'actions', label: '操作', width: 270, visible: true, fill: true, minWidth: 160, maxWidth: 340 }
+  { key: 'actions', label: '操作', width: 348, visible: true, fill: true, minWidth: 328, maxWidth: 420 }
 ]
 const hospitalCols = useListColumns({
   storageKey: 'spd-hospital-catalog-cols-v1',
@@ -1273,6 +1276,7 @@ ref="hospitalColSettingsPopRef"
               <template #default="{ row }">
                 <div class="ulc-actions">
                   <RouterLink class="ulc-action is-neutral" :to="{ name: 'hospital-product-detail', params: { productCode: String((row as Record<string, unknown>).code) } }"><Eye :size="14" aria-hidden="true" />查看</RouterLink>
+                  <button type="button" class="ulc-action" @click="packagingProduct = String(row.code)">原厂包装</button>
                   <button v-if="authStore.canWrite(code)" type="button" class="ulc-action" @click="editHospitalProduct(String((row as Record<string, unknown>).code))"><Pencil :size="14" aria-hidden="true" />修改</button>
                   <template v-if="authStore.canWrite(code)">
                     <button v-if="canStopPurchase(row)" type="button"
@@ -3505,6 +3509,8 @@ ref="warehouseColSettingsPopRef"
     </SpdConfirmDialog>
 
     <!-- 函数式确认弹窗 host（院区/科室/库房/目录/货位 删除等共用） -->
+    <FactoryPackagingDialog v-if="packagingProduct && isHospitalCatalog" :product-code="packagingProduct"
+      :writable="authStore.canWrite(code)" @close="packagingProduct = ''" />
     <SpdConfirmHost />
   </section>
 </template>

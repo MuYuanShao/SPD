@@ -189,18 +189,39 @@ const processOpen = ref(false)
  * 常用功能（保持原有本地偏好逻辑）
  * ========================================================= */
 const availablePages = computed(() => flattenMenu(groups.value).filter(item => !item.children?.length))
-const selectedCodes = ref<string[]>([])
 const configuring = ref(false)
 const detail = ref<{ title: string; content: string }>()
-
-watch(availablePages, pages => {
-  const allowed = new Set(pages.map(item => item.code))
-  selectedCodes.value = selectedCodes.value.length
-    ? selectedCodes.value.filter(code => allowed.has(code))
-    : pages.slice(0, 6).map(item => item.code)
+// 仅改变已授权菜单的展示次序，岗位来自服务端授权后的待办分组。
+const postEntries: Record<string, string[]> = {
+  采购岗: ['purchase-management', 'shortage-reminder', 'hospital-product-catalog', 'receiving-acceptance'],
+  验收岗: ['receiving-acceptance', 'inventory-management', 'cold-chain-monitoring', 'recall-isolation'],
+  申领岗: ['department-requisition', 'picking-delivery', 'picking-records', 'inventory-management']
+}
+const postKey = computed(() => `spd-workbench-shortcuts-v1:${auth.currentUser?.userId}:${todoGroup.value || 'all'}`)
+const preference = ref<string[]>()
+watch(postKey, key => {
+  configuring.value = false
+  detail.value = undefined
+  preference.value = undefined
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(key) ?? 'null')
+    if (Array.isArray(saved) && saved.every(code => typeof code === 'string')) preference.value = saved
+  } catch { /* 禁用本地存储时仍可切换岗位 */ }
 }, { immediate: true })
-
-const shortcuts = computed(() => availablePages.value.filter(item => selectedCodes.value.includes(item.code)))
+const selectedCodes = computed<string[]>({
+  get() {
+    const allowed = new Set(availablePages.value.map(item => item.code))
+    if (preference.value) return preference.value.filter(code => allowed.has(code))
+    const entries = postEntries[todoGroup.value]
+    return entries ? entries.filter(code => allowed.has(code)) : [...allowed].slice(0, 6)
+  },
+  set(codes) {
+    preference.value = codes
+    try { localStorage.setItem(postKey.value, JSON.stringify(codes)) } catch { /* 本次会话继续可用 */ }
+  }
+})
+const shortcuts = computed(() => selectedCodes.value.flatMap(code =>
+  availablePages.value.filter(item => item.code === code)))
 
 /* =========================================================
  * 公告发布
@@ -298,7 +319,7 @@ const deptMax = computed(() => Math.max(1, ...deptTop.value.map(item => Number(i
 const deptTotal = computed(() => deptTop.value.reduce((sum, item) => sum + (Number(item.amount) || 0), 0))
 
 const todoShortcut = computed(() => {
-  const code = ['purchase-management', 'receiving-acceptance', 'department-requisition']
+  const code = (todoGroup.value ? (postEntries[todoGroup.value] ?? []).slice(0, 1) : ['purchase-management', 'receiving-acceptance', 'department-requisition'])
     .find(item => authStore.canAccessMenu(item))
   return code ? findFeature(code) : undefined
 })
@@ -350,7 +371,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
 
     <p v-if="error || homeError" class="wb-banner-error">{{ error || homeError }}</p>
 
-    <div class="wb-shell">
+    <div class="wb-shell" :data-post="todoGroup">
       <!-- ============ 左侧栏：入口与上下文 ============ -->
       <aside class="wb-rail" aria-label="快捷入口与公告">
         <section class="wb-card">
@@ -362,7 +383,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
             </div>
           </div>
           <header class="wb-card-head">
-            <div class="wb-card-title"><h2>常用功能</h2><p>按角色推荐</p></div>
+            <div class="wb-card-title"><h2>常用功能</h2><p>{{ todoGroup || '全部岗位' }}</p></div>
             <button class="wb-link" type="button" @click="configuring = true">设置</button>
           </header>
           <div class="wb-card-body">
@@ -377,7 +398,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
           </div>
         </section>
 
-        <section class="wb-card">
+        <section class="wb-card wb-post-todos">
           <header class="wb-card-head">
             <div class="wb-card-title">
               <span class="wb-pill"><ListChecks :size="13" /></span>
@@ -824,6 +845,10 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncViewport))
   top: 12px;
   min-width: 0;
 }
+/* 采购侧重趋势，验收侧重业务异常，申领侧重科室成本。 */
+.wb-shell:not([data-post=""]) .wb-post-todos { order: -1; }
+.wb-shell:is([data-post="验收岗"], [data-post="申领岗"]) .wb-duo--queue { order: -1; }
+.wb-shell[data-post="申领岗"] .wb-duo--queue > :last-child { order: -1; }
 .wb-main { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 
 /* ---------- 卡片 ---------- */

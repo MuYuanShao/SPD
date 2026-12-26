@@ -218,6 +218,29 @@ class ReceivingApprovalMysqlAcceptanceTest {
         verify(no,"approved",7);
         System.out.println("APPROVE "+no+" HTTP confirmed; repeat rejected, stock=7 once");
     }
+    @Test @Order(1) void desktopAndHandsetRaceAtSameApprovalEndpoint() throws Exception {
+        var no=create();
+        String endpoint="http://127.0.0.1:"+port+"/api"+base+"/"+no+"/approve";
+        var barrier=new java.util.concurrent.CyclicBarrier(2);
+        var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var results=new java.util.ArrayList<java.util.concurrent.Future<Integer>>();
+            for(String agent:java.util.List.of("Mozilla/5.0 (Windows NT 10.0)", "Mozilla/5.0 (Linux; Android 14) Mobile")) {
+                results.add(pool.submit(()->{
+                    var r=HttpRequest.newBuilder(URI.create(endpoint)).timeout(Duration.ofSeconds(15))
+                            .header("User-Agent",agent).header("Authorization","Bearer "+approver)
+                            .header("Content-Type","application/json").PUT(HttpRequest.BodyPublishers.ofString("{}")).build();
+                    barrier.await(10,java.util.concurrent.TimeUnit.SECONDS);
+                    var reply=client.send(r,HttpResponse.BodyHandlers.ofString());
+                    assertThat(reply.statusCode()).isEqualTo(200);
+                    return json.readTree(reply.body()).path("code").asInt(-1);
+                }));
+            }
+            assertThat(java.util.List.of(results.get(0).get(),results.get(1).get())).containsExactlyInAnyOrder(0,400);
+            verify(no,"approved",7);
+        } finally {pool.shutdownNow();}
+    }
+
     @Test @Order(2) void rejectRequiresReasonAndDoesNotStock() throws Exception {
         var no=create();
         var endpoint=base+"/"+no+"/reject";

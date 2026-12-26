@@ -114,32 +114,42 @@ public class StockReturnService {
                 """, from, queue ? " ORDER BY r.create_time DESC, r.return_id DESC" : " ORDER BY r.return_id DESC", args);
     }
 
+    private static String returnableLocation(boolean department) {
+        // Only primary warehouses have located loose stock. Signed packages remain on the unlocated balance.
+        return department ? "bal.location_id IS NULL" : """
+                (bal.location_id IS NULL OR (loc.warehouse_id=bal.warehouse_id
+                    AND loc.deleted=0 AND loc.status=1 AND (loc.product_id IS NULL OR loc.product_id=bal.product_id)
+                    AND loc.location_type NOT REGEXP '待验|待检|隔离|不合格|quarantine|pending|reject'))
+                """;
+    }
+
     public List<Map<String, Object>> candidates(long warehouseId, String type, Long supplierId, String batchNo, String keyword) {
-        sourceWarehouse(warehouseId);
+        boolean department=isDepartmentWarehouse(String.valueOf(sourceWarehouse(warehouseId).get("type")));
         String batch = batchNo == null ? "" : batchNo.trim();
         String code = "%" + (keyword == null ? "" : keyword.trim()) + "%";
         return switch (type) {
             case "batch" -> jdbc.queryForList("""
-                    SELECT bal.balance_id AS id, b.system_batch_no AS batchNo, p.product_code AS productCode,
+                    SELECT bal.balance_id AS id, loc.location_code AS locationCode, b.system_batch_no AS batchNo, p.product_code AS productCode,
                            p.product_name AS productName, b.system_batch_no AS code,
                            p.spec_model AS specModel, p.registration_no AS registrationNo, p.unit,
                            m.manufacturer_name AS manufacturerName, b.batch_unit_price AS unitPrice,
                            GREATEST(bal.available_qty - (
                                SELECT COALESCE(SUM(s.source_qty),0) FROM quota_package_label_source s
                                JOIN quota_package_label q ON q.label_id=s.label_id
-                               WHERE s.batch_id=bal.batch_id AND q.warehouse_id=bal.warehouse_id AND q.status='signed'
+                               WHERE bal.location_id IS NULL AND s.batch_id=bal.batch_id AND q.warehouse_id=bal.warehouse_id AND q.status='signed'
                            ),0) AS availableQuantity
                       FROM inventory_balance bal JOIN inventory_batch b ON b.batch_id=bal.batch_id
                       JOIN product p ON p.product_id=bal.product_id
                       LEFT JOIN manufacturer m ON m.manufacturer_id=p.manufacturer_id
-                     WHERE bal.warehouse_id=? AND bal.location_id IS NULL AND bal.available_qty>0
+                      LEFT JOIN warehouse_location loc ON loc.location_id=bal.location_id
+                     WHERE bal.warehouse_id=? AND %s AND bal.available_qty>0
                        AND COALESCE(p.is_high_value,0)=0
                        AND NOT EXISTS (SELECT 1 FROM inventory_batch_trace_code tc WHERE tc.batch_id=b.batch_id)
                        AND (? IS NULL OR b.supplier_id=?)
                        AND (?='' OR b.system_batch_no=? OR b.production_batch_no=?)
                        AND (p.product_code LIKE ? OR p.product_name LIKE ? OR b.system_batch_no LIKE ?)
-                    HAVING availableQuantity>0 ORDER BY b.batch_id
-                    """, warehouseId, supplierId, supplierId, batch, batch, batch, code, code, code);
+                    HAVING availableQuantity>0 ORDER BY b.batch_id,bal.balance_id
+                    """.formatted(returnableLocation(department)), warehouseId, supplierId, supplierId, batch, batch, batch, code, code, code);
             case "trace" -> jdbc.queryForList("""
                     SELECT t.trace_code_id AS id, b.system_batch_no AS batchNo, p.product_code AS productCode,
                            p.product_name AS productName, u.unique_code AS code, 1 AS availableQuantity,
@@ -288,9 +298,12 @@ public class StockReturnService {
                 SELECT CASE WHEN i.label_id IS NOT NULL THEN 'package' WHEN i.trace_code_id IS NOT NULL THEN 'trace' ELSE 'batch' END type,
                        p.product_code productCode,p.product_name productName,
                        CASE WHEN i.label_id IS NOT NULL THEN q.label_no WHEN i.trace_code_id IS NOT NULL THEN u.unique_code ELSE b.system_batch_no END scanCode,
+                       GROUP_CONCAT(CONCAT(loc.location_code,' × ',i.quantity) ORDER BY i.balance_id SEPARATOR '、') AS locations,
                        IF(i.label_id IS NOT NULL,1,SUM(i.quantity)) quantity
                   FROM stock_return_item i JOIN product p ON p.product_id=i.product_id
                   JOIN inventory_batch b ON b.batch_id=i.batch_id
+                  LEFT JOIN inventory_balance bal ON bal.balance_id=i.balance_id
+                  LEFT JOIN warehouse_location loc ON loc.location_id=bal.location_id
                   LEFT JOIN quota_package_label q ON q.label_id=i.label_id
                   LEFT JOIN udi_trace_code u ON u.trace_code_id=i.trace_code_id
                  WHERE i.return_id=?
@@ -399,15 +412,16 @@ public class StockReturnService {
 
     private void reserveLoose(ReturnRequest request, long returnId, Selection selection, boolean fromDepartment) {
         var row = requireRow("""
-                SELECT bal.balance_id AS balanceId, bal.product_id AS productId, bal.batch_id AS batchId,
+                SELECT bal.balance_id AS balanceId, bal.location_id AS locationId, bal.product_id AS productId, bal.batch_id AS batchId,
                        b.supplier_id AS supplierId, bal.available_qty AS available,
                        b.ownership_type AS ownership, b.settlement_mode AS settlementMode,
                        COALESCE(p.is_high_value,0) AS highValue,
                        EXISTS(SELECT 1 FROM inventory_batch_trace_code tc WHERE tc.batch_id=b.batch_id) AS hasTraces
                   FROM inventory_balance bal JOIN inventory_batch b ON b.batch_id=bal.batch_id
                   JOIN product p ON p.product_id=bal.product_id
-                 WHERE bal.balance_id=? AND bal.warehouse_id=? AND bal.location_id IS NULL FOR UPDATE
-                """, selection.id(), request.sourceWarehouseId());
+                  LEFT JOIN warehouse_location loc ON loc.location_id=bal.location_id
+                 WHERE bal.balance_id=? AND bal.warehouse_id=? AND %s FOR UPDATE
+                """.formatted(returnableLocation(fromDepartment)), selection.id(), request.sourceWarehouseId());
         requireSupplier(request, row.get("supplierId"));
         if (fromDepartment && "supplier".equals(request.kind()) && "consignment".equals(row.get("ownership"))
                 && ("department_receipt".equals(row.get("settlementMode")) || "department_consumption".equals(row.get("settlementMode")))) {
@@ -417,7 +431,7 @@ public class StockReturnService {
             throw new IllegalArgumentException("高值耗材请按唯一码选择退货");
         }
         long batch = number(row, "batchId");
-        BigDecimal packageStock = jdbc.queryForObject("""
+        BigDecimal packageStock = row.get("locationId") != null ? BigDecimal.ZERO : jdbc.queryForObject("""
                 SELECT COALESCE(SUM(s.source_qty),0) FROM quota_package_label_source s
                   JOIN quota_package_label q ON q.label_id=s.label_id
                  WHERE s.batch_id=? AND q.warehouse_id=? AND q.status='signed' FOR SHARE

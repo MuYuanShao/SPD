@@ -44,11 +44,18 @@ final class OperationalRules {
                   JOIN billing_conflict_kind k ON k.charge_no=h.charge_no
                  WHERE i.settlement_id=? AND k.occurrences>k.reviewed_count FOR SHARE
                 """,String.class,id);
-        if(kinds.isEmpty()) return;
+        var lowKinds=db.queryForList("""
+                SELECT k.kind FROM settlement_bill_item i
+                  JOIN low_value_binding_line l ON i.source_biz_type='department_consumption_item'
+                     AND l.consumption_item_id=i.source_biz_id
+                  JOIN low_value_billing_conflict k ON k.charge_detail_id=l.charge_detail_id
+                 WHERE i.settlement_id=? AND k.occurrences>k.reviewed_count FOR SHARE
+                """,String.class,id);
+        if(kinds.isEmpty() && lowKinds.isEmpty()) return;
         var blocked=read("billing.block_conflicts");
         if(blocked==null) return;
         if(!blocked.isArray()) throw new IllegalArgumentException("计费异常拦截规则应为数组");
-        for(var kind:blocked) if(kinds.contains(kind.asText()) || "*".equals(kind.asText()))
+        for(var kind:blocked) if(kinds.contains(kind.asText()) || lowKinds.contains(kind.asText()) || "*".equals(kind.asText()))
             throw new IllegalArgumentException("本单涉及计费差异，暂不可确认，请先核对计费流水");
     }
 

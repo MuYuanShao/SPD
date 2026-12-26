@@ -20,19 +20,25 @@ public class ExpiryLossService {
     }
 
     private static final String STOCK="""
-        SELECT i.balance_id,w.warehouse_id,w.warehouse_name,b.batch_id,b.product_id,p.product_name,
-               b.system_batch_no,b.expire_date,i.available_qty,i.last_event_id
+        SELECT i.balance_id,i.location_id,COALESCE(slot.location_code,'未指定') location_code,w.warehouse_id,w.warehouse_name,b.batch_id,b.product_id,p.product_name,
+               b.system_batch_no,b.expire_date,i.available_qty,i.locked_qty,i.last_event_id
           FROM inventory_balance i JOIN inventory_batch b USING(batch_id)
           JOIN product p ON p.product_id=b.product_id JOIN warehouse w ON w.warehouse_id=i.warehouse_id
-         WHERE i.location_id IS NULL AND p.is_high_value=0 AND i.available_qty>0 AND b.expire_date<CURRENT_DATE
+          LEFT JOIN warehouse_location slot ON slot.location_id=i.location_id AND slot.warehouse_id=i.warehouse_id
+         WHERE (i.location_id IS NULL OR slot.location_id IS NOT NULL)
+           AND b.product_id=i.product_id AND p.is_high_value=0 AND i.available_qty>0 AND b.expire_date<CURRENT_DATE
            AND w.status=1 AND w.deleted=0
-           AND NOT EXISTS (SELECT 1 FROM quota_package_label q JOIN quota_package_label_source x USING(label_id)
-                 WHERE x.batch_id=i.batch_id AND q.warehouse_id=i.warehouse_id AND q.status IN ('signed','available'))
+           AND (i.location_id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM quota_package_label q JOIN quota_package_label_source x USING(label_id)
+                 WHERE x.batch_id=i.batch_id AND q.warehouse_id=i.warehouse_id AND q.status IN ('signed','available')))
         """;
     private static final String LOSS="""
-        SELECT l.*,w.warehouse_name,p.product_name,b.system_batch_no FROM spd_expiry_loss l
+        SELECT l.*,e.location_id,COALESCE(slot.location_code,'未指定') location_code,w.warehouse_name,p.product_name,b.system_batch_no FROM spd_expiry_loss l
           JOIN warehouse w ON w.warehouse_id=l.warehouse_id JOIN product p ON p.product_id=l.product_id
-          JOIN inventory_batch b ON b.batch_id=l.batch_id WHERE 1=1
+          JOIN inventory_batch b ON b.batch_id=l.batch_id
+          LEFT JOIN inventory_event e ON e.source_biz_type='expiry_loss' AND e.source_biz_id=l.loss_id
+              AND e.event_type='stocktaking_loss' AND e.warehouse_id=l.warehouse_id AND e.batch_id=l.batch_id
+          LEFT JOIN warehouse_location slot ON slot.location_id=e.location_id AND slot.warehouse_id=l.warehouse_id
+         WHERE 1=1
         """;
 
     private List<Map<String,Object>> scoped(String query,String order,Object... values) {
@@ -69,15 +75,16 @@ public class ExpiryLossService {
             """,Integer.class,warehouse,batch);
         var settled=db.queryForObject("""
             SELECT COALESCE(SUM(qty),0) FROM loose_settled_delta
-             WHERE warehouse_id=? AND batch_id=? AND location_id IS NULL
-            """,BigDecimal.class,warehouse,batch);
+             WHERE warehouse_id=? AND batch_id=? AND location_id <=> ?
+            """,BigDecimal.class,warehouse,batch,r.get("location_id"));
+        settled=settled.subtract((BigDecimal)r.get("locked_qty")).max(BigDecimal.ZERO);
         String owner=evidence>=2 && settled.compareTo(qty)>=0?"hospital":"investigation";
         db.update("""
             INSERT INTO spd_expiry_loss(warehouse_id,product_id,batch_id,quantity,operator_id,reason,evidence_count,responsibility)
             VALUES (?,?,?,?,?,?,?,?)
             """,warehouse,id(r,"product_id"),batch,qty,audit.currentOperator().userId(),cmd.reason,evidence,owner);
         long loss=db.queryForObject("SELECT LAST_INSERT_ID()",Long.class);
-        var issue=movement.consumeSpecificBatchEvent(warehouse,id(r,"product_id"),batch,qty,"stocktaking_loss","expiry_loss",loss,cmd.reason);
+        var issue=movement.writeOffExpiredBalance(cmd.id,warehouse,id(r,"product_id"),batch,qty,loss,cmd.reason);
         db.update("INSERT INTO loose_settled_issue(event_id,settled_qty) VALUES (?,?)",
                 issue.eventId(),settled.max(BigDecimal.ZERO).min(qty));
         audit.record("expiry_loss","report",loss,String.valueOf(batch),cmd.reason);

@@ -16,6 +16,11 @@ public class InstitutionTransferController {
         service.assign(id,body.get("code"));
         return ApiResponse.ok(true);
     }
+    @PostMapping("/terms")
+    public ApiResponse<Boolean> terms(@RequestBody InstitutionTransferService.Terms body) {
+        service.publish(body);
+        return ApiResponse.ok(true);
+    }
     @PostMapping public ApiResponse<Long> authorize(@RequestBody InstitutionTransferService.Request request) {
         return ApiResponse.ok(service.authorize(request));
     }

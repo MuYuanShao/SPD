@@ -336,7 +336,7 @@ class OperationalClosureReadModelTest {
     @Test
     @DisplayName("high-value list returns charge details with catalog and patient filters")
     void shouldReturnHighValueChargeDetails() {
-        when(jdbcTemplate.queryForObject(contains("FROM high_value_charge hvc"), eq(Long.class), eq("%MZ001%"),
+        when(jdbcTemplate.queryForObject(contains("FROM spd_charge_detail_all hvc"), eq(Long.class), eq("%MZ001%"),
                 eq("%UID001%"), eq("%UID001%"), eq("%ACME%"), eq("%REG001%"), eq("2026-07-01 00:00:00"),
                 eq("2026-07-07 23:59:59"))).thenReturn(1L);
         when(jdbcTemplate.queryForList(argThat(sql -> sql.contains("p.registration_no AS registrationNo")

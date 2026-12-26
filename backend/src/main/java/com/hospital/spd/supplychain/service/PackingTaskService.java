@@ -31,6 +31,14 @@ import java.util.Objects;
  */
 @Service
 public class PackingTaskService {
+    // 待上架区仅供特批拣货。历史无货位散货与正常上架散货均按余额行预占。
+    private static final String PACKING_LOCATION = """
+            LEFT JOIN warehouse_location slot ON slot.location_id=bal.location_id
+             AND slot.warehouse_id=bal.warehouse_id AND slot.status=1 AND slot.deleted=0
+             AND (slot.product_id IS NULL OR slot.product_id=bal.product_id)
+             AND slot.location_type NOT REGEXP '待验|待检|隔离|不合格|quarantine|pending|reject|待上架|staging'
+            """;
+    private static final String VALID_LOCATION = " AND (bal.location_id IS NULL OR slot.location_id IS NOT NULL)\n";
 
     private final JdbcTemplate jdbcTemplate;
     private final SupplyChainSupport support;
@@ -99,6 +107,7 @@ public class PackingTaskService {
                        SUM(bal.available_qty) AS availableQty, SUM(COALESCE(r.qty,0)) AS reservedQty,
                 """ + projection + """
                   FROM inventory_balance bal
+                """ + PACKING_LOCATION + """
                   JOIN warehouse w ON w.warehouse_id = bal.warehouse_id
                   JOIN product p ON p.product_id = bal.product_id
                   JOIN inventory_batch ib ON ib.batch_id = bal.batch_id AND ib.product_id=bal.product_id
@@ -114,7 +123,7 @@ public class PackingTaskService {
                    AND p.deleted = 0 AND p.status = 1
                    AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)
                    AND (bal.available_qty > 0 OR r.qty > 0)
-                """ + filters + " GROUP BY w.warehouse_id, p.product_id" + (summary ? """
+                """ + VALID_LOCATION + filters + " GROUP BY w.warehouse_id, p.product_id" + (summary ? """
                        , CAST(TRIM(ib.production_batch_no) AS BINARY), ib.supplier_id,
                          ib.ownership_type, ib.settlement_mode,
                          CASE WHEN NULLIF(TRIM(ib.production_batch_no),'') IS NULL OR ib.supplier_id IS NULL
@@ -855,6 +864,7 @@ public class PackingTaskService {
         }
         return jdbcTemplate.queryForList("""
                 SELECT ro.receiving_no AS receivingNo, roi.item_id AS receivingItemId,
+                       bal.location_id AS locationId, slot.location_code AS locationCode,
                        ib.supplier_id AS supplierId, ib.ownership_type AS ownershipType, ib.settlement_mode AS settlementMode,
                        roi.product_id AS productId, ro.warehouse_id AS warehouseId,
                        p.product_code AS productCode, p.product_name AS productName,
@@ -868,14 +878,15 @@ public class PackingTaskService {
                   JOIN inventory_balance bal ON bal.batch_id = ib.batch_id
                    AND bal.warehouse_id = ro.warehouse_id
                    AND bal.product_id = roi.product_id
-                   AND bal.location_id IS NULL
+                """ + PACKING_LOCATION + """
                   JOIN product p ON p.product_id = roi.product_id
                   JOIN warehouse w ON w.warehouse_id=ro.warehouse_id AND w.status=1 AND w.deleted=0
                    AND (w.warehouse_type='central' OR w.warehouse_type LIKE '%一级%' OR w.warehouse_type LIKE '%中心%')
                  WHERE ro.receiving_no = ? AND bal.available_qty > 0 AND p.status=1 AND p.deleted=0
                    AND p.is_quota_managed=1 AND p.is_high_value=0 AND p.is_cold_chain=0
                    AND ib.product_id=p.product_id AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)
-                 ORDER BY ib.expire_date IS NULL, ib.expire_date, ib.batch_id
+                """ + VALID_LOCATION + """
+                 ORDER BY ib.expire_date IS NULL, ib.expire_date, ib.batch_id, bal.balance_id
                 """ + (lock ? " FOR UPDATE" : ""), receivingNo.trim());
     }
 
@@ -1011,8 +1022,10 @@ public class PackingTaskService {
                        ib.ownership_type AS ownershipType, ib.settlement_mode AS settlementMode,
                        ib.batch_unit_price AS unitPrice
                   FROM inventory_balance bal JOIN inventory_batch ib ON ib.batch_id=bal.batch_id AND ib.product_id=bal.product_id
+                """ + PACKING_LOCATION + """
                  WHERE bal.warehouse_id = ? AND bal.product_id = ? AND bal.available_qty > 0
                    AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)
+                """ + VALID_LOCATION + """
                  ORDER BY ib.expire_date IS NULL, ib.expire_date, ib.batch_id, bal.balance_id
                  FOR UPDATE
                 """, warehouseId, productId);
@@ -1120,15 +1133,19 @@ public class PackingTaskService {
                        AND task.warehouse_id=bal.warehouse_id
                   JOIN inventory_batch ib ON ib.batch_id=bal.batch_id AND ib.product_id=bal.product_id
                        AND (ib.expire_date IS NULL OR ib.expire_date >= CURRENT_DATE)
+                """ + PACKING_LOCATION + """
                  WHERE qptr.task_id = ? AND qptr.status = 'reserved'
+                """ + VALID_LOCATION + """
                  ORDER BY qptr.reservation_id
                  FOR UPDATE
                 """, taskId);
         BigDecimal reservedTotal = BigDecimal.ZERO;
+        Map<Object, BigDecimal> requiredByBalance = new LinkedHashMap<>();
         for (Map<String, Object> reservation : reservations) {
             BigDecimal reservedQty = (BigDecimal) reservation.get("reservedQty");
             BigDecimal lockedQty = (BigDecimal) reservation.get("lockedQty");
-            if (lockedQty.compareTo(reservedQty) < 0) {
+            BigDecimal required = requiredByBalance.merge(reservation.get("balanceId"), reservedQty, BigDecimal::add);
+            if (lockedQty.compareTo(required) < 0) {
                 throw new IllegalArgumentException("预占散货未锁定，请先重算打包任务");
             }
             reservedTotal = reservedTotal.add(reservedQty);

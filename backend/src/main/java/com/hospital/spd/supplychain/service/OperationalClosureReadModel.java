@@ -337,12 +337,14 @@ public class OperationalClosureReadModel {
                        p.spec_model AS specModel,
                        p.spec_model AS model,
                        COALESCE(m.manufacturer_name, '-') AS manufacturerName,
-                       COALESCE(NULLIF(dri.unit_price, 0), p.purchase_price) AS unitPrice,
+                       IF(dri.factory_level_id IS NULL,COALESCE(NULLIF(dri.unit_price, 0), p.purchase_price),dri.unit_price) AS unitPrice,
                        dri.quantity AS applyQuantity,
                        dri.item_type AS itemType,
                        (SELECT qpt.template_code FROM quota_package_template qpt
                          WHERE qpt.template_id = dri.quota_template_id) AS templateCode,
                        dri.quota_template_version AS templateVersion,
+                       fv.version_no AS factoryVersionNo,dri.factory_barcode AS factoryBarcode,
+                       fl.unit AS factoryUnit,fl.base_qty AS factoryBaseQty,
                        dri.quota_package_quantity AS packageQuantity,
                        dri.quota_package_unit AS packageUnit,
                        dri.requested_package_count AS packageCount,
@@ -352,11 +354,13 @@ public class OperationalClosureReadModel {
                           FROM department_requisition_trace_code rtc
                           JOIN udi_trace_code tc ON tc.trace_code_id = rtc.trace_code_id
                          WHERE rtc.requisition_item_id = dri.item_id) AS uniqueCodes,
-                       COALESCE(NULLIF(dri.amount, 0), dri.quantity * p.purchase_price) AS applyAmount,
+                       IF(dri.factory_level_id IS NULL,COALESCE(NULLIF(dri.amount, 0), dri.quantity * p.purchase_price),dri.amount) AS applyAmount,
                        CASE WHEN p.is_volume_based = 1 THEN '是' ELSE '否' END AS volumeBased,
                        COALESCE(p.registration_no, '-') AS registrationNo
                   FROM department_requisition dr
                   JOIN department_requisition_item dri ON dri.requisition_id = dr.requisition_id
+                  LEFT JOIN factory_pack_level fl ON fl.level_id=dri.factory_level_id
+                  LEFT JOIN factory_pack_version fv ON fv.version_id=fl.version_id
                   JOIN product p ON p.product_id = dri.product_id
                   LEFT JOIN manufacturer m ON m.manufacturer_id = p.manufacturer_id
                   LEFT JOIN (
@@ -770,10 +774,14 @@ public class OperationalClosureReadModel {
                        sb.settlement_id AS settlementId,
                        sb.supplier_id AS settlementSupplierId,
                        sb.settlement_no AS settlementNo,
-                       (SELECT GROUP_CONCAT(k.kind ORDER BY k.kind) FROM billing_conflict_kind k
-                         WHERE k.charge_no=hvc.charge_no AND k.occurrences>k.reviewed_count) AS billingConflicts,
-                       (SELECT SUM(k.occurrences) FROM billing_conflict_kind k
-                         WHERE k.charge_no=hvc.charge_no) AS conflictVersion,
+                       COALESCE((SELECT GROUP_CONCAT(k.kind ORDER BY k.kind) FROM billing_conflict_kind k
+                         WHERE k.charge_no=hvc.charge_no AND k.occurrences>k.reviewed_count),
+                         (SELECT GROUP_CONCAT(k.kind ORDER BY k.kind) FROM low_value_billing_conflict k
+                         WHERE k.charge_detail_id=lv.charge_detail_id AND k.occurrences>k.reviewed_count)) AS billingConflicts,
+                       COALESCE((SELECT SUM(k.occurrences) FROM billing_conflict_kind k
+                         WHERE k.charge_no=hvc.charge_no),
+                         (SELECT SUM(k.occurrences) FROM low_value_billing_conflict k
+                         WHERE k.charge_detail_id=lv.charge_detail_id)) AS conflictVersion,
                        COALESCE(sd.dept_name, hvc.dept_name, tc.current_department, '-') AS settlementDept,
                        COALESCE(w.warehouse_name, tc.current_location, '-') AS settlementWarehouse,
                        p.product_code AS productCode,
@@ -876,6 +884,7 @@ public class OperationalClosureReadModel {
                   LEFT JOIN high_value_charge hvc
                     ON sbi.source_biz_type = 'high_value_charge'
                    AND hvc.charge_id = sbi.source_biz_id
+                  LEFT JOIN low_value_binding_line lv ON lv.consumption_item_id=dci.item_id
                   LEFT JOIN udi_trace_code tc ON tc.trace_code_id = sbi.trace_code_id
                   LEFT JOIN audit_log al
                     ON al.audit_id = (

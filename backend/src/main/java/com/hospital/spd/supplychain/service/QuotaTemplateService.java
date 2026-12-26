@@ -424,6 +424,7 @@ public class QuotaTemplateService {
                     : hasTemplate ? List.of("loose", "quota_package") : List.of("loose");
             row.put("allowedModes", modes);
         }
+        com.hospital.spd.masterdata.service.ProductPackagingService.enrich(jdbcTemplate,deptId,rows);
         return PageResponse.of(rows, total == null ? 0 : total, pageReq);
     }
 

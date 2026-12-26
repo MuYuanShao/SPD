@@ -32,6 +32,8 @@ class OperationalRiskModuleTest {
     @BeforeEach
     void setUp() {
         module = new OperationalRiskModule(jdbcTemplate, support, mock(com.hospital.spd.common.DataScopeService.class));
+        org.mockito.Mockito.lenient().when(jdbcTemplate.queryForList(contains("FROM system_config"),eq(String.class),eq("quality.freeze_rules")))
+                .thenReturn(java.util.List.of());
         org.mockito.Mockito.lenient().when(jdbcTemplate.queryForMap(contains("FROM product WHERE product_id = ?"), org.mockito.ArgumentMatchers.anyLong()))
                 .thenReturn(Map.of("productId", 100L));
         org.mockito.Mockito.lenient().when(jdbcTemplate.queryForList(contains("FROM spd_delivery_reservation r"), any(Object[].class)))

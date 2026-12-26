@@ -7,6 +7,10 @@ import java.util.Map;
 /** Defines the stable inventory-ledger transaction taxonomy exposed by the API. */
 public enum InventoryTransactionType {
     RECEIVING_IN("receiving_in", "验收入库", "quantity"),
+    SLOT_MOVE_OUT("slot_move_out", "移位转出", "quantity"),
+    SLOT_MOVE_IN("slot_move_in", "移位转入", "quantity"),
+    PUTAWAY_OUT("warehouse_putaway_out", "上架转出", "quantity"),
+    PUTAWAY_IN("warehouse_putaway_in", "上架转入", "quantity"),
     QUOTA_PACK_IN("quota_pack_in", "打包出库", "quantity"),
     QUOTA_UNPACK("quota_unpack", "解包", "quantity"),
     SECONDARY_IN("secondary_in", "二级库入库", "quantity"),
@@ -35,6 +39,10 @@ public enum InventoryTransactionType {
         if ("batch_price_adjustment".equals(eventType)) return BATCH_PRICE_ADJUSTMENT;
         if ("supplier_return_out".equals(eventType)) return SUPPLIER_RETURN_OUT;
         if ("purchase_receive_in".equals(eventType)) return RECEIVING_IN;
+        if ("slot_move_in".equals(eventType)) return SLOT_MOVE_IN;
+        if ("slot_move_out".equals(eventType)) return SLOT_MOVE_OUT;
+        if ("warehouse_putaway_in".equals(eventType)) return PUTAWAY_IN;
+        if ("warehouse_putaway_out".equals(eventType)) return PUTAWAY_OUT;
         if ("warehouse_transfer_out".equals(eventType) && warehouseType != null
                 && (warehouseType.contains("一级") || warehouseType.contains("中心"))) return PRIMARY_OUT;
         if ("quota_pack_out".equals(eventType)) return QUOTA_PACK_IN;

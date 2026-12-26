@@ -421,6 +421,7 @@ test('账户菜单修改密码支持校验、失败重试和重新登录', async
     })
   })
 
+  await page.route('**/api/system-notices/login-delivery?*', route => route.fulfill({ json: { code: 0, data: null } }))
   await page.goto('/')
   await login(page)
   await page.locator('.spd-user-btn').click()
@@ -3229,4 +3230,122 @@ test('只读大屏仅访问脱敏接口，轮播暂停时仍定时刷新，权�
   await expect(categories).toBeHidden()
   await expect(trend).toBeHidden()
   expect(calls).toEqual(Array(3).fill('GET ' + endpoint))
+})
+
+test('医院目录原厂包装支持多码发布，并按历史版本单价换算', async ({ page }) => {
+  const code = 'SMOKE-PACK-24'
+  const path = '/api/master-data/hospital-products/' + code + '/packaging'
+  const ok = (data: unknown) => ({ json: { code: 0, data } })
+  const levels = [
+    { unit: '支', factor: 1, baseQty: 1, barcodes: ['U-24'] },
+    { unit: '盒', factor: 10, baseQty: 10, barcodes: ['A-24', 'B-24'] }
+  ]
+  const old = { versionId: 101, versionNo: 1, deptCode: '', deptName: '全院', unit: '支',
+    active: false, allowPartial: false, createdAt: '2026-12-01', reason: '历史包装', unitPrice: 1.25, levels }
+  let submitted: unknown
+  let lookup: URLSearchParams | undefined
+  await page.route('**/api/master-data/hospital-products?*', route => route.fulfill(ok({
+    columns: ['商品编码', '商品名称', '状态'], page: 1, size: 20, total: 1,
+    rows: [{ code, name: '原厂包装验收耗材', unit: '支', status: '启用' }]
+  })))
+  await page.route(url => url.pathname === path, route => {
+    if (route.request().method() === 'POST') {
+      submitted = route.request().postDataJSON()
+      return route.fulfill(ok({ versionId: 102, versionNo: 2 }))
+    }
+    const versions = submitted
+      ? [{ ...old, active: true, versionId: 102, versionNo: 2, unitPrice: 2, reason: '新增箱码',
+        levels: [...levels, { unit: '箱', factor: 3, baseQty: 30, barcodes: ['C-24', 'D-24'] }] }, old]
+      : [{ ...old, active: true }]
+    return route.fulfill(ok({ unit: '支', unitPrice: 2, departments: [], versions }))
+  })
+  await page.route(url => url.pathname === path + '/convert', route => {
+    lookup = new URL(route.request().url()).searchParams
+    return route.fulfill(ok({ quantity: 10, packageUnit: '盒', baseQty: 10, unit: '支',
+      versionNo: 1, amount: 12.5, unitPrice: 1.25, deptCode: '' }))
+  })
+  await page.goto('/features/hospital-product-catalog')
+  await login(page)
+  await page.getByRole('row').filter({ hasText: code }).getByRole('button', { name: '原厂包装' }).click()
+  const dialog = page.getByRole('dialog', { name: /原厂包装管理/ })
+  await dialog.getByRole('button', { name: '增加层级' }).click()
+  await dialog.getByLabel('第3层单位').fill('箱')
+  await dialog.getByLabel('第3层倍数').fill('3')
+  await dialog.getByLabel('第3层条码').fill('C-24，D-24')
+  await dialog.getByPlaceholder('填写变更原因').fill('新增箱码')
+  await dialog.getByRole('button', { name: '发布新版本' }).click()
+  await expect(dialog).toContainText('当前 V2')
+  expect(submitted).toMatchObject({ expectedVersion: 1, deptCode: '', reason: '新增箱码',
+    levels: [{ unit: '支' }, { unit: '盒', barcodes: ['A-24', 'B-24'] },
+      { unit: '箱', factor: 3, barcodes: ['C-24', 'D-24'] }] })
+  await dialog.getByRole('button', { name: /全院 · V1/ }).click()
+  await expect(dialog.getByRole('button', { name: '发布新版本' })).toHaveCount(0)
+  await dialog.getByPlaceholder('扫码或输入条码').fill('B-24')
+  await dialog.getByRole('button', { name: '换算', exact: true }).click()
+  await expect(dialog.locator('output')).toContainText('10 支 × ¥1.250000 = ¥12.50')
+  expect(lookup?.get('versionId')).toBe('101')
+  expect(lookup?.get('barcode')).toBe('B-24')
+})
+
+test('首页切换岗位联动授权待办、快捷入口和业务布局', async ({ page }) => {
+  await page.goto('/')
+  const response = page.waitForResponse(r => r.url().includes('/api/dashboard/workbench') && r.ok())
+  await login(page)
+  const { todos } = (await (await response).json()).data
+  const post = page.getByLabel('待办岗位')
+  const panel = page.locator('.wb-post-todos')
+  const queue = page.locator('.wb-duo--queue')
+  for (const [name, code] of [['采购岗', 'purchase-management'], ['验收岗', 'receiving-acceptance'], ['申领岗', 'department-requisition']]) {
+    await post.selectOption(name)
+    const group = todos.groups[name]
+    await expect(panel.locator('.wb-rail-foot')).toContainText(`共 ${group.total} 项待处理`)
+    await expect(panel.locator('.wb-rail-todo-title')).toHaveText(group.rows.map((row: { id: string }) => row.id))
+    await expect(panel.getByRole('link')).toHaveAttribute('href', `/features/${code}`)
+    await expect(page.locator('.wb-shortcut-list a').first()).toHaveAttribute('href', `/features/${code}`)
+    await expect(queue).toHaveCSS('order', name === '采购岗' ? '0' : '-1')
+    await expect(queue.locator(':scope > section').last()).toHaveCSS('order', name === '申领岗' ? '-1' : '0')
+  }
+  await post.selectOption('')
+  await expect(panel.locator('.wb-rail-foot')).toContainText(`共 ${todos.total} 项待处理`)
+  await expect(queue).toHaveCSS('order', '0')
+})
+
+test.describe('隔离业务验收：参数审批与机构结算', () => {
+  const tag = process.env.SPD_E2E_REVIEW_TAG
+  test.skip(!tag || !/^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.VITE_API_PROXY_TARGET || ''), '仅运行于隔离验收库')
+
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/')
+    const ready = page.waitForResponse(r => r.url().includes('/api/dashboard/workbench') && r.ok())
+    await login(page)
+    await ready
+  })
+
+  test('第二名管理员通过高风险参数申请后，待审列表不再包含该键', async ({ page }) => {
+    await page.goto('/features/system-config')
+    await page.getByRole('button', { name: '参数审批', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '高风险参数审批' })
+    const row = dialog.locator('tbody tr').filter({ hasText: 'test.browser.' + tag })
+    await expect(row).toContainText('新增')
+    const reviewed = page.waitForResponse(r => r.request().method() === 'POST' && r.url().includes('/api/system-config/reviews/'))
+    page.once('dialog', popup => popup.accept())
+    await row.getByRole('button', { name: /^通\s*过$/ }).click()
+    expect((await (await reviewed).json()).code).toBe(0)
+    await expect(row).toHaveCount(0)
+  })
+
+  test('跨机构调拨按调出院区和调入机构独立汇总已执行金额', async ({ page }) => {
+    await page.goto('/features/warehouse-location-management')
+    await page.getByRole('button', { name: '跨机构调拨' }).click()
+    const dialog = page.getByRole('dialog', { name: '跨机构调拨' })
+    const line = dialog.locator('tbody tr').filter({ hasText: 'UI-' + tag }).filter({ hasText: '低值散货' })
+    await expect(line).toContainText('调出 12.333333 / 37 / 按院区')
+    await expect(line).toContainText('调入 15 / 45 / 机构汇总')
+    await dialog.getByText('调拨结算汇总', { exact: false }).click()
+    const summary = dialog.locator('.el-collapse-item').filter({ hasText: '调拨结算汇总' })
+    await expect(summary.locator('tbody tr').filter({ hasText: 'FROM_' + tag }).locator('td'))
+      .toHaveText(['FROM_' + tag, '调出', 'FROM_' + tag, '1', '37.00'])
+    await expect(summary.locator('tbody tr').filter({ hasText: 'TO_' + tag }).locator('td'))
+      .toHaveText(['TO_' + tag, '调入', '机构汇总', '1', '45.00'])
+  })
 })

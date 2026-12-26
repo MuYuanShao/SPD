@@ -3,12 +3,26 @@ package com.hospital.spd.supplychain;
 import com.hospital.spd.common.ApiResponse;
 import com.hospital.spd.supplychain.service.ProcurementControlService;
 import org.springframework.web.bind.annotation.*;
-import java.util.Map;
+import com.hospital.spd.supplychain.service.SlotMoveService;
 
 @RestController
 public class ProcurementControlController {
     private final ProcurementControlService service;
-    public ProcurementControlController(ProcurementControlService service) {this.service=service;}
+    private final SlotMoveService slots;
+    public ProcurementControlController(ProcurementControlService service, SlotMoveService slots) {
+        this.service=service;
+        this.slots=slots;
+    }
+
+    @GetMapping("/receiving-orders/putaway/recommend")
+    public ApiResponse<?> recommend(@RequestParam long warehouse,@RequestParam long batch,@RequestParam int quantity) {
+        return ApiResponse.ok(slots.recommend(warehouse,batch,quantity));
+    }
+
+    @PostMapping("/receiving-orders/putaway/move")
+    public ApiResponse<?> move(@RequestBody SlotMoveService.Move request) {
+        return ApiResponse.ok(slots.move(request));
+    }
     @GetMapping("/purchase-orders/control")
     public ApiResponse<?> controls(){return ApiResponse.ok(service.list(false));}
     @GetMapping("/receiving-orders/putaway")

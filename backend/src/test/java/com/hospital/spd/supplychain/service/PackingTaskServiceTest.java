@@ -267,6 +267,27 @@ class PackingTaskServiceTest {
     }
 
     @Test
+    void receivingReservesOnlyRequiredQuantitiesAcrossLocationsOfSameBatch() {
+        mockPackingTask("pending_confirm");
+        var first = stock(200L, "A", 4);
+        var second = stock(200L, "A", 8);
+        first.put("balanceId", 301L);
+        second.put("balanceId", 302L);
+        mockLoose(List.of(first, second));
+        when(jdbcTemplate.queryForObject(contains("SELECT reserved_loose_qty"), eq(BigDecimal.class), anyLong()))
+                .thenReturn(BigDecimal.valueOf(30));
+        assertThat(service.allocateFromReceiving("DB2026060800001", "R1", BigDecimal.TEN))
+                .containsEntry("allocatedQty", BigDecimal.TEN);
+        verify(jdbcTemplate).queryForList(contains("bal.location_id IS NULL OR slot.location_id IS NOT NULL"), eq("R1"));
+        verify(jdbcTemplate, times(2)).update(contains("UPDATE inventory_balance"), any(Object[].class));
+        for (long balanceId : List.of(301L, 302L)) {
+            BigDecimal qty = BigDecimal.valueOf(balanceId == 301L ? 4 : 6);
+            verify(jdbcTemplate).update(contains("WHERE balance_id = ? AND batch_id = ? AND available_qty >= ?"),
+                    eq(qty), eq(qty), eq(balanceId), eq(200L), eq(qty));
+        }
+    }
+
+    @Test
     void receivingAllocatesWholePackagesPerLotOnly() {
         mockPackingTask("pending_confirm");
         mockLoose(List.of(stock(200L, "A", 5), stock(201L, "B", 15)));
@@ -336,6 +357,18 @@ class PackingTaskServiceTest {
         assertThatThrownBy(() -> service.confirmTask("DB2026060800001"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("只有待确认的打包任务可以确认");
+    }
+
+    @Test
+    void rejectsTwoReservationsCountingTheSameLockedQuantityTwice() {
+        mockPackingTask("pending_confirm");
+        when(jdbcTemplate.queryForList(contains("FROM quota_packing_task_reservation"), anyLong()))
+                .thenReturn(List.of(reservation(1L, 50L, 200L, BigDecimal.TEN),
+                        reservation(2L, 50L, 200L, BigDecimal.TEN)));
+        assertThatThrownBy(() -> service.confirmTask("DB2026060800001"))
+                .hasMessageContaining("预占散货未锁定");
+        verify(support, never()).consumeLocked(anyLong(), anyLong(), anyLong(), anyLong(), any(BigDecimal.class),
+                anyString(), anyString(), anyLong(), anyString());
     }
 
     @Test

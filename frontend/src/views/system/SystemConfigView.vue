@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useAuthStore } from '../../stores/auth'
+import { ElMessage } from 'element-plus'
+import { configReviews, decideConfig, previewConfig, configSchedules, type ParameterImpact } from '../../api/systemConfig'
 import ChargeCostDialog from './ChargeCostDialog.vue'
 import JobWatchDialog from '../system/JobWatchDialog.vue'
 import DepartmentPolicyDialog from '../../components/supply-chain/DepartmentPolicyDialog.vue'
@@ -246,18 +249,63 @@ function openEdit(row: SystemConfigRow) {
   dialogOpen.value = true
 }
 
+const configAuth = useAuthStore()
+const showReviews = ref(false)
+const reviewRows = ref<Record<string, string>[]>([])
+async function reviewConfig(id?: string, approve = false) {
+  try {
+    if (id) {
+      if (!window.confirm(approve ? '确认通过此配置？未到期的计划仍需等待生效。' : '确认驳回此申请？')) return
+      await decideConfig(id, approve)
+      await loadConfigs()
+    }
+    reviewRows.value = await configReviews()
+    showReviews.value = true
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '审批操作失败')
+  }
+}
+const impact = ref<ParameterImpact>()
+const schedules = ref<Record<string,string>[]>([])
+const showSchedules = ref(false)
+const scheduleLabels: Record<string,string> = {
+  pending: '待审批', scheduled: '待生效', rejected: '已驳回', approved: '已生效',
+  applied: '已生效', failed: '生效失败，请核实原配置及有效期'
+}
+watch(form, () => { impact.value = undefined }, { deep: true })
+async function loadSchedules() {
+  try {
+    schedules.value = await configSchedules()
+    showSchedules.value = true
+  } catch (e) { ElMessage.error(e instanceof Error ? e.message : '查询失败') }
+}
+async function inspectImpact() {
+  try {
+    const submitted = JSON.stringify(form.value)
+    const result = await previewConfig(editingId.value, form.value)
+    if (submitted === JSON.stringify(form.value)) impact.value = result
+  } catch (e) { ElMessage.error(e instanceof Error ? e.message : '预览失败') }
+}
 async function saveConfig() {
   actionError.value = ''
   actionMessage.value = ''
 
   try {
     if (!['inventory.issue_strategy','settlement.campus_basis','settlement.campus_grouping'].includes(form.value.configKey)) JSON.parse(form.value.configValue)
+    if (form.value.effectiveMode === 'scheduled') {
+      const submitted = JSON.stringify(form.value)
+      const preview = await previewConfig(editingId.value, form.value)
+      if (submitted !== JSON.stringify(form.value) || !preview?.due || preview.due !== form.value.scheduledAt) {
+        throw new Error('未确认计划时间，请检查服务版本及生效时间')
+      }
+      if (preview.blocked) throw new Error('已有待审或待生效的变更')
+    }
     if (dialogMode.value === 'create') {
-      await createSystemConfig(form.value)
-      actionMessage.value = '系统配置已新增'
+      const result = await createSystemConfig(form.value)
+      actionMessage.value = result.pending ? '已提交高风险审批，待其他人员审核' : result.scheduled ? '已加入定时计划' : '系统配置已新增'
     } else if (editingId.value != null) {
-      await updateSystemConfig(editingId.value, form.value)
-      actionMessage.value = '系统配置已更新'
+      const result = await updateSystemConfig(editingId.value, form.value)
+      actionMessage.value = result.pending ? '已提交高风险审批，待其他人员审核' : result.scheduled ? '已加入定时计划' : '系统配置已更新'
     }
     dialogOpen.value = false
     await loadConfigs()
@@ -270,8 +318,8 @@ async function toggleStatus(row: SystemConfigRow) {
   actionError.value = ''
   actionMessage.value = ''
   try {
-    await updateSystemConfigStatus(row.configId, row.status === '启用' ? 0 : 1)
-    actionMessage.value = `${row.configName} 已${row.status === '启用' ? '停用' : '启用'}`
+    const result = await updateSystemConfigStatus(row.configId, row.status === '启用' ? 0 : 1)
+    actionMessage.value = result.pending ? '已提交高风险审批，待其他人员审核' : `${row.configName} 已${row.status === '启用' ? '停用' : '启用'}`
     await loadConfigs()
   } catch (err) {
     actionError.value = err instanceof Error ? err.message : '状态更新失败'
@@ -332,6 +380,8 @@ onMounted(loadConfigs)
         <JobWatchDialog />
         <ChargeCostDialog />
         <DepartmentPolicyDialog />
+          <SpdButton v-if="configAuth.canWrite('system-config')" label="定时计划" @click="loadSchedules" />
+          <SpdButton v-if="configAuth.hasPermission('system-config:approve') && configAuth.canWrite('system-config')" label="参数审批" @click="reviewConfig()" />
           <SpdButton label="新增配置" tone="primary" @click="openCreate">
           <template #icon><Plus :size="16" /></template>
         </SpdButton>
@@ -582,6 +632,10 @@ onMounted(loadConfigs)
               <el-option label="手动发布" value="manual" />
             </el-select>
           </label>
+          <label v-if="form.effectiveMode === 'scheduled'"><span>定时生效时间（医院时间）</span>
+            <el-date-picker v-model="form.scheduledAt" type="datetime" value-format="YYYY-MM-DD HH:mm:ss"
+              placeholder="请选择未来时间" class="md-input" />
+          </label>
           <label><span>风险等级</span>
             <el-select v-model="form.riskLevel" popper-class="spd-select-popper" placeholder="请选择风险等级">
               <el-option label="低" value="low" />
@@ -617,10 +671,24 @@ onMounted(loadConfigs)
             </el-select>
           </label>
           <label v-else class="wide"><span>配置值 JSON</span><textarea v-model.trim="form.configValue" class="md-textarea" rows="3" /></label>
+          <div v-if="impact" class="wide" aria-live="polite">
+            <strong>变更影响预览</strong>
+            <p v-if="impact.original.config_key">原范围 {{ impact.original.config_key }} / {{ impact.original.scope_type }} / {{ impact.original.scope_id }}（{{ impact.original.status ? '启用' : '停用' }}）</p>
+            <p>拟变更为 {{ form.configKey }} / {{ form.scopeType }} / {{ form.scopeId }}（{{ form.status ? '启用' : '停用' }}），{{ impact.approval ? '须他人审批' : '无需审批' }}，{{ impact.due }}生效。</p>
+            <p v-if="impact.blocked">已有待审批或待生效变更，当前不可重复提交。</p>
+            <p v-if="impact.approval">审批晚于指定时间时，通过后生效。审批前保留原配置。</p>
+            <p>同类型同键已有 {{ impact.scopes.length }} 条配置，局部配置可能覆盖全局值。</p>
+            <el-table v-if="impact.scopes.length" :data="impact.scopes" border max-height="160">
+              <el-table-column prop="scope_type" label="范围" />
+              <el-table-column prop="scope_id" label="对象" />
+              <el-table-column label="状态"><template #default="{ row }">{{ row.status ? '启用' : '停用' }}</template></el-table-column>
+            </el-table>
+          </div>
         </div>
       </template>
       <template #footer>
         <SpdButton label="取消" tone="neutral" @click="dialogOpen = false" />
+        <SpdButton label="影响预览" @click="inspectImpact" />
         <SpdButton label="保存" tone="success" @click="saveConfig">
           <template #icon><CheckCircle2 :size="15" /></template>
         </SpdButton>
@@ -628,6 +696,34 @@ onMounted(loadConfigs)
     </BaseModal>
 
   </div>
+  <el-dialog v-model="showSchedules" title="定时计划（最多 300 条）" width="80%" append-to-body>
+    <el-table :data="schedules" border max-height="460">
+      <el-table-column prop="config_key" label="配置键" min-width="170" />
+      <el-table-column prop="applicant" label="申请人编号" />
+      <el-table-column prop="reviewer" label="审核人编号" />
+      <el-table-column prop="scheduled_at" label="计划生效时间" min-width="180" />
+      <el-table-column prop="applied_at" label="实际生效时间" min-width="180" />
+      <el-table-column label="状态"><template #default="{ row }">{{ scheduleLabels[row.state] }}</template></el-table-column>
+    </el-table>
+  </el-dialog>
+  <el-dialog v-model="showReviews" title="高风险参数审批" width="85%" append-to-body>
+    <el-table :data="reviewRows" border max-height="500">
+      <el-table-column prop="config_key" label="配置键" min-width="150" />
+      <el-table-column prop="applicant" label="申请人编号" width="105" />
+      <el-table-column label="原配置" min-width="170">
+        <template #default="{ row }">{{ row.old_key ? [row.old_key,row.scope_type,row.scope_id,row.risk_level,row.status,row.config_value].join(' / ') : '新增' }}</template>
+      </el-table-column>
+      <el-table-column label="申请内容" min-width="240">
+        <template #default="{ row }">{{ row.action_kind === 'status' ? (Number(row.proposed) ? '启用' : '停用') : row.proposed }}</template>
+      </el-table-column>
+      <el-table-column label="操作" width="140">
+        <template #default="{ row }">
+          <el-button link type="primary" @click="reviewConfig(row.review_id,true)">通过</el-button>
+          <el-button link type="danger" @click="reviewConfig(row.review_id,false)">驳回</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+  </el-dialog>
 </template>
 
 <style scoped>

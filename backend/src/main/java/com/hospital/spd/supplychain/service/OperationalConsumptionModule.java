@@ -288,6 +288,9 @@ public class OperationalConsumptionModule {
     @org.springframework.beans.factory.annotation.Value("${SPD_INTERNAL_BILLING_ENABLED:false}")
     private boolean allowInternalBilling;
 
+    @Autowired
+    private BillingReceiptConflictService billingConflicts;
+
     @Transactional
     public Map<String,Object> chargeLoose(String no,String patient) {
         var actor=operatorContextProvider.current();
@@ -302,9 +305,13 @@ public class OperationalConsumptionModule {
                 """,Long.class,no);
         if(products.size()!=1) throw new IllegalArgumentException("请选择单一耗材的原消耗单");
         new QuotaPackagePricingService(jdbcTemplate).lockProducts(products);
-        var doc=jdbcTemplate.queryForMap("SELECT consumption_id,dept_id FROM department_consumption WHERE consumption_no=? FOR UPDATE",no);
+        var doc=jdbcTemplate.queryForMap("SELECT consumption_id,dept_id,consume_by FROM department_consumption WHERE consumption_no=? FOR UPDATE",no);
         new DepartmentRequisitionAccessService(jdbcTemplate,operatorContextProvider).requireDepartment(number(doc,"dept_id"));
+        if(Objects.equals(actor.dataScope(),OperatorContext.DATA_SCOPE_SELF)
+                && !Objects.equals(actor.userId(),doc.get("consume_by")))
+            throw new org.springframework.security.access.AccessDeniedException("只能操作本人消耗单");
         String external="SPD-LV-"+doc.get("consumption_id");
+        checkLowReplay(no,external,"SPD_INTERNAL",patient.trim(),null,null);
         var old=jdbcTemplate.queryForList("SELECT patient_no,source_system,status FROM his_charge_detail WHERE external_charge_no=? FOR UPDATE",external);
         if(old.isEmpty()) {
             int count=jdbcTemplate.update("""
@@ -328,6 +335,40 @@ public class OperationalConsumptionModule {
         return jdbcTemplate.queryForMap("SELECT external_charge_no AS chargeNo,amount FROM his_charge_detail WHERE external_charge_no=?",external);
     }
 
+    // The original consumption is the identity. Never compare an old receipt to today's catalog price.
+    private void checkLowReplay(String no,String incomingNo,String source,String patient,
+                                BigDecimal incomingQuantity,BigDecimal incomingAmount) {
+        var rows=jdbcTemplate.queryForList("""
+                SELECT h.charge_detail_id,h.external_charge_no,h.patient_no,h.source_system,
+                       h.quantity,h.amount,h.unit_price,h.status,i.quantity AS used_qty
+                  FROM department_consumption c JOIN department_consumption_item i USING(consumption_id)
+                  JOIN low_value_binding_line l ON l.consumption_item_id=i.item_id
+                  JOIN his_charge_detail h ON h.charge_detail_id=l.charge_detail_id
+                 WHERE c.consumption_no=? ORDER BY h.charge_detail_id,i.item_id FOR UPDATE
+                """,no);
+        if(rows.isEmpty()) return;
+        var original=rows.get(0);
+        long charge=number(original,"charge_detail_id");
+        if(rows.stream().anyMatch(r->number(r,"charge_detail_id")!=charge))
+            throw new IllegalArgumentException("原消耗存在多笔收费绑定，请先核对");
+        if(!"charged".equals(original.get("status"))) throw new IllegalArgumentException("原消耗已退费，不能重新计费");
+        var kinds=new java.util.TreeSet<String>();
+        if(!source.equals(original.get("source_system"))) kinds.add("sourceSystem");
+        if(!incomingNo.equals(original.get("external_charge_no"))) kinds.add("externalChargeNo");
+        if(!patient.equals(original.get("patient_no"))) kinds.add("patientNo");
+        BigDecimal quantity=rows.stream().map(r->(BigDecimal)r.get("used_qty")).reduce(BigDecimal.ZERO,BigDecimal::add);
+        if(quantity.compareTo((BigDecimal)original.get("quantity"))!=0 ||
+                incomingQuantity!=null && quantity.compareTo(incomingQuantity)!=0) kinds.add("quantity");
+        if(incomingAmount!=null && incomingAmount.compareTo((BigDecimal)original.get("amount"))!=0) kinds.add("amount");
+        if("SPD_INTERNAL".equals(original.get("source_system")) &&
+                quantity.multiply((BigDecimal)original.get("unit_price")).setScale(2,java.math.RoundingMode.HALF_UP)
+                        .compareTo((BigDecimal)original.get("amount"))!=0) kinds.add("amount");
+        if(!kinds.isEmpty()) {
+            billingConflicts.recordLow(charge,kinds);
+            throw new IllegalArgumentException("原消耗已计费，重复提交存在差异，请核对原收费明细");
+        }
+    }
+
     @Transactional
     public Map<String,Object> lowValueRefund(com.hospital.spd.supplychain.LowValueRefundRequest request,String action) {
         if (!allowRefundTest) throw new org.springframework.security.access.AccessDeniedException("退费测试未启用");
@@ -347,7 +388,8 @@ public class OperationalConsumptionModule {
         if(products.isEmpty()) throw new IllegalArgumentException("未找到原消耗明细");
         new QuotaPackagePricingService(jdbcTemplate).lockProducts(products);
         var rows=jdbcTemplate.queryForList("""
-                SELECT h.charge_detail_id,h.status his_status,c.status,c.consume_by,c.dept_id,i.item_id,
+                SELECT h.charge_detail_id,h.status his_status,h.source_system,h.external_charge_no,h.patient_no,
+                       h.amount AS charge_amount,c.status,c.consume_by,c.dept_id,i.item_id,
                        w.warehouse_name warehouseName,b.system_batch_no batchNo,i.quantity,p.product_name productName,
                        h.quantity charge_qty,i.product_id,i.batch_id,c.warehouse_id,i.inventory_issue_event_id,e.location_id
                   FROM department_consumption c JOIN department_consumption_item i USING(consumption_id)
@@ -368,13 +410,19 @@ public class OperationalConsumptionModule {
                    AND COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(c.patient_info,'$.patientNo')),''),h.patient_no)=h.patient_no
                  ORDER BY i.item_id FOR UPDATE
                 """,external,no);
-        if(rows.size()!=products.size() || rows.stream().map(r->(BigDecimal)r.get("quantity")).reduce(BigDecimal.ZERO,BigDecimal::add)
-                .compareTo((BigDecimal)rows.get(0).get("charge_qty"))!=0) throw new IllegalArgumentException("收费与原消耗不匹配，请核对科室、耗材、数量及原批次");
+        if(rows.size()!=products.size()) throw new IllegalArgumentException("收费与原消耗不匹配，请核对科室、耗材、数量及原批次");
         var row=rows.get(0);
         new DepartmentRequisitionAccessService(jdbcTemplate,operatorContextProvider).requireDepartment(number(row,"dept_id"));
         if(Objects.equals(actor.dataScope(),OperatorContext.DATA_SCOPE_SELF)
                 && !Objects.equals(actor.userId(),row.get("consume_by")))
             throw new org.springframework.security.access.AccessDeniedException("只能操作本人消耗单");
+        if ("bind".equals(action)) {
+            checkLowReplay(no,(String)row.get("external_charge_no"),(String)row.get("source_system"),
+                    (String)row.get("patient_no"),(BigDecimal)row.get("charge_qty"),(BigDecimal)row.get("charge_amount"));
+        }
+        if(rows.stream().map(r->(BigDecimal)r.get("quantity")).reduce(BigDecimal.ZERO,BigDecimal::add)
+                .compareTo((BigDecimal)row.get("charge_qty"))!=0)
+            throw new IllegalArgumentException("收费与原消耗不匹配，请核对科室、耗材、数量及原批次");
         return new LowValueRefundPosting(jdbcTemplate,support).process(rows,action,request,actor.userId());
     }
 

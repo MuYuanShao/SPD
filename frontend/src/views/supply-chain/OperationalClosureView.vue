@@ -270,9 +270,20 @@ let recallScopeRequest = 0
 const recallBatchId = ref<number | null>(null)
 const recallDialogOpen = ref(false)
 const recallSubmitting = ref(false)
-async function reviewConflict(item: number, version: number) {
-  const reason = window.prompt('请核对原计费流水与差异，填写保留原计费记录的依据。复核不会自动确认结算。')
+const conflictNames: Record<string, string> = {
+  patientNo: '患者编号', sourceSystem: '来源系统', externalChargeNo: '原收费流水号',
+  quantity: '数量', amount: '金额', uniqueCode: '唯一码', udiCode: 'UDI',
+  productCode: '耗材编码', deptName: '科室', operationNo: '手术编号',
+  patientDept: '患者科室', orderingDept: '开单科室', executingDept: '执行科室',
+  actualDept: '实际科室', legacy: '历史未分类'
+}
+function conflictText(kinds: string) {
+  return kinds.split(',').map(kind => conflictNames[kind] ?? kind).join('、')
+}
+async function reviewConflict(item: number, version: number, kinds: string) {
+  const reason = window.prompt(`请核对原计费流水的${conflictText(kinds)}差异，填写保留原计费记录的依据（最多300字）。本次复核针对同一收费流水，不会自动确认结算。`)
   if (!reason?.trim()) return
+  if (reason.trim().length > 300) return notifyError('复核依据不能超过300字')
   try {
     await reviewBillingConflict(item, version, reason.trim())
     notifySuccess('计费差异已复核')
@@ -4011,8 +4022,8 @@ ref="ocSettlementColSettingsPopRef"
               <template #default="{ row }">
                 <div class="ulc-cell-stack settlement-cell-stack" :title="String(row.settlementNo || '-')">
                   <strong>{{ row.settlementNo || '-' }}</strong>
-                  <small v-if="row.billingConflicts">计费差异 {{ row.billingConflicts }}</small>
-                  <button v-if="row.billingConflicts && row.status === 'pending_confirm' && auth.canWrite('settlement-reconciliation')" class="ulc-action" type="button" @click.stop="reviewConflict(Number(row.settlementItemId),Number(row.conflictVersion))">复核差异</button>
+                  <small v-if="row.billingConflicts" :title="conflictText(row.billingConflicts)">计费差异 {{ conflictText(row.billingConflicts) }}</small>
+                  <button v-if="row.billingConflicts && row.status === 'pending_confirm' && auth.canWrite('settlement-reconciliation')" class="ulc-action" type="button" @click.stop="reviewConflict(Number(row.settlementItemId),Number(row.conflictVersion),row.billingConflicts)">复核差异</button>
                   <span class="settlement-cell-meta">ID：{{ row.settlementId || '-' }}</span>
                 </div>
               </template>

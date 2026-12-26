@@ -58,6 +58,34 @@ class InstitutionTransferMysqlTest {
             db.update("INSERT INTO inventory_balance(warehouse_id,product_id,batch_id,available_qty) VALUES (?,?,?,10)",source,product,batch);
         });
     }
+    void configure() {
+        tx.executeWithoutResult(status->{
+            service.assign(campus,"SECOND");
+            service.publish(new InstitutionTransferService.Terms("HOSPITAL",code,new BigDecimal("12.333333"),"campus"));
+            service.publish(new InstitutionTransferService.Terms("SECOND",code,new BigDecimal("15"),"institution"));
+        });
+    }
+    @Test void termsAreRequiredAndChangesInvalidatePendingTickets() {
+        tx.executeWithoutResult(status->service.assign(campus,"SECOND"));
+        assertThatThrownBy(()->ticket(1)).hasMessageContaining("调拨单价");
+        configure();
+        long id=ticket(3);
+        act(2,id,"approve");
+        act(3,id,"send");
+        var revision=new InstitutionTransferService.Terms("SECOND",code,BigDecimal.TEN,"campus");
+        assertThatThrownBy(()->service.publish(revision)).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        user=1;
+        tx.executeWithoutResult(status->service.publish(revision));
+        assertThatThrownBy(()->act(4,id,"receive")).hasMessageContaining("重新授权");
+        assertThat(available(target)).isZero();
+        act(1,id,"cancel");
+    }
+    @SuppressWarnings("unchecked")
+    Map<String,Object> termsFor(long actor,long id) {
+        user=actor;
+        return ((List<Map<String,Object>>)service.options().get("rows")).stream()
+                .filter(r->((Number)r.get("id")).longValue()==id).findFirst().orElseThrow();
+    }
     long ticket(int quantity) {
         return tx.execute(status->service.authorize(new InstitutionTransferService.Request(
                 source,target,code,BigDecimal.valueOf(quantity),LocalDate.now().plusDays(2))));
@@ -73,7 +101,7 @@ class InstitutionTransferMysqlTest {
         movement.transferAvailableFifo(source,target,product,BigDecimal.ONE,"warehouse_transfer",1L,"同院跨区");
         InstitutionTransferService.requireInternal(db,source,target);
         assertThat(available(target)).isOne();
-        tx.executeWithoutResult(status->service.assign(campus,"SECOND"));
+        configure();
         assertThatThrownBy(()->InstitutionTransferService.requireInternal(db,source,target)).hasMessageContaining("跨机构");
         assertThatThrownBy(()->movement.transferSpecificBatch(source,target,product,batch,BigDecimal.ONE,"warehouse_transfer",2L,"未授权")).hasMessageContaining("跨机构");
         long id=ticket(3);
@@ -87,6 +115,16 @@ class InstitutionTransferMysqlTest {
         act(4,id,"receive");
         assertThat(available(source)).isEqualTo(6);
         assertThat(available(target)).isEqualTo(4);
+        assertThat(db.queryForList("SELECT amount FROM institution_transfer_settlement WHERE transfer_id=? ORDER BY direction DESC",BigDecimal.class,id))
+                .containsExactly(new BigDecimal("37.00"),new BigDecimal("45.00"));
+        var sent=termsFor(3,id);
+        assertThat((BigDecimal)sent.get("sourceAmount")).isEqualByComparingTo("37.00");
+        assertThat(sent.get("sourceScope")).isEqualTo("campus");
+        assertThat(sent.get("targetAmount")).isNull();
+        var received=termsFor(4,id);
+        assertThat((BigDecimal)received.get("targetAmount")).isEqualByComparingTo("45.00");
+        assertThat(received.get("targetScope")).isEqualTo("institution");
+        assertThat(received.get("sourceAmount")).isNull();
         assertThatThrownBy(()->act(4,id,"receive")).hasMessageContaining("已处理");
         assertThat(db.queryForObject("SELECT COUNT(*) FROM inventory_event WHERE source_biz_type='institution_transfer' AND source_biz_id=?",Long.class,id)).isEqualTo(2);
     }
@@ -109,7 +147,7 @@ class InstitutionTransferMysqlTest {
                 source,target,code,BigDecimal.valueOf(codes.length),LocalDate.now().plusDays(2),List.of(codes))));
     }
     @Test void highValueMovesOnlyAuthorizedUnitAndLinksBothEvents() {
-        tx.executeWithoutResult(status->service.assign(campus,"SECOND"));
+        configure();
         db.update("UPDATE product SET is_high_value=1 WHERE product_id=?",product);
         long untouched=addUnit(code+"A",batch);
         long selectedBatch=tx.execute(status->insert("INSERT INTO inventory_batch(system_batch_no,product_id,batch_unit_price) VALUES (?,?,10)",code+"-2",product));
@@ -138,7 +176,7 @@ class InstitutionTransferMysqlTest {
         assertThat(db.queryForObject("SELECT COUNT(*) FROM udi_trace_event WHERE trace_code_id=? AND event_type='institution_transfer' AND biz_no=?",Long.class,selected,"IT-"+id)).isOne();
     }
     @Test void staleSecondUnitRollsBackBothMovesAndFinalConfirmation() {
-        tx.executeWithoutResult(status->service.assign(campus,"SECOND"));
+        configure();
         db.update("UPDATE product SET is_high_value=1 WHERE product_id=?",product);
         long first=addUnit(code+"A",batch);
         long second=addUnit(code+"B",batch);
@@ -155,7 +193,7 @@ class InstitutionTransferMysqlTest {
     }
 
     @Test void shortageRollsBackLastConfirmationAndRevocationBlocksRetry() {
-        tx.executeWithoutResult(status->service.assign(campus,"SECOND"));
+        configure();
         long id=ticket(11);
         act(2,id,"approve");
         act(4,id,"receive");

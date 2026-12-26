@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$RehearsalBackup,
     [Parameter(Mandatory)][string]$CloneDirectory,
-    [Parameter(Mandatory)][string]$PreChangeBackup
+    [Parameter(Mandatory)][string]$PreChangeBackup,
+    [ValidateSet("182","200")][string]$Version="182"
 )
 # Offline evidence only. This script never connects to a database or authorizes a restore.
 $ErrorActionPreference = 'Stop'
@@ -13,6 +14,7 @@ function Get-VerifiedDump([string]$Directory) {
     }
     return $file
 }
+$tables = if ($Version -eq "200") { 196 } else { 179 }
 $source = Get-VerifiedDump $RehearsalBackup
 $before = Get-VerifiedDump $PreChangeBackup
 $copy = Get-Item -LiteralPath (Join-Path $CloneDirectory 'restore.sql')
@@ -26,7 +28,7 @@ if (![string]::Equals($sql,[IO.File]::ReadAllText($copy.FullName),[StringCompari
     throw '演练输入与备份不一致'
 }
 if ((Get-Item -LiteralPath (Join-Path $CloneDirectory 'restore.err')).Length -or
-    (Get-Content -LiteralPath $log.FullName -Tail 1) -notmatch '^Validated 182 179 [0-9./]+$') {
-    throw '恢复有错误输出或未找到 V182 演练校验结果'
+    (Get-Content -LiteralPath $log.FullName -Tail 1) -notmatch "^Validated $Version $tables [0-9./]+$") {
+    throw "恢复有错误输出或未找到 V$Version 演练校验结果"
 }
-Write-Output 'V182 演练输入、校验记录和两份备份一致性检查通过。独立授权未核验，不能据此执行生产恢复。'
+Write-Output "V$Version 演练输入、校验记录和两份备份一致性检查通过。独立授权未核验，不能据此执行生产恢复。"

@@ -33,6 +33,8 @@ public class OperationalRiskModule {
     private final JdbcTemplate jdbcTemplate;
     private final SupplyChainSupport support;
     private final DataScopeService dataScope;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.hospital.spd.common.service.InventoryEventService events;
 
     public OperationalRiskModule(JdbcTemplate jdbcTemplate, SupplyChainSupport support, DataScopeService dataScope) {
         this.jdbcTemplate = jdbcTemplate;
@@ -67,10 +69,11 @@ public class OperationalRiskModule {
                 SELECT ib.batch_id AS batchId, ib.system_batch_no AS systemBatchNo,
                        ib.production_batch_no AS productionBatchNo,
                        DATE_FORMAT(ib.expire_date, '%Y-%m-%d') AS expireDate,
-                       bal.available_qty AS availableQty
+                       SUM(bal.available_qty) AS availableQty
                   FROM inventory_balance bal
                   JOIN inventory_batch ib ON ib.batch_id = bal.batch_id
                  WHERE bal.warehouse_id = ? AND bal.product_id = ? AND bal.available_qty > 0
+                 GROUP BY ib.batch_id,ib.system_batch_no,ib.production_batch_no,ib.expire_date
                  ORDER BY ib.expire_date IS NULL, ib.expire_date, ib.batch_id
                 """, warehouseId, productId);
         return Map.of("rows", rows);
@@ -143,12 +146,13 @@ public class OperationalRiskModule {
                 throw new IllegalArgumentException("冻结数量须大于零且不超过可用散货");
             var balances=jdbcTemplate.queryForList("""
                     SELECT available_qty,locked_qty,location_id FROM inventory_balance
-                     WHERE warehouse_id=? AND batch_id=? FOR UPDATE
+                     WHERE warehouse_id=? AND batch_id=? ORDER BY balance_id FOR UPDATE
                     """,row.get("warehouseId"),row.get("batchId"));
-            if(balances.size()!=1 || balances.get(0).get("location_id")!=null
-                    || ((BigDecimal)balances.get(0).get("locked_qty")).signum()!=0
-                    || requested.compareTo((BigDecimal)balances.get(0).get("available_qty"))>0)
-                throw new IllegalArgumentException("存在分货位或占用库存，请核实后再执行局部冻结");
+            if((high && (balances.size()!=1 || balances.get(0).get("location_id")!=null))
+                    || balances.stream().anyMatch(b->((BigDecimal)b.get("locked_qty")).signum()!=0)
+                    || requested.compareTo(balances.stream().map(b->(BigDecimal)b.get("available_qty"))
+                          .reduce(BigDecimal.ZERO,BigDecimal::add))>0)
+                throw new IllegalArgumentException("存在占用或库存不足，请核实后再执行局部冻结");
             row.put("totalQty",requested);
         }
         Map<String, Object> primary = recall ? findRecallDestination() : (candidates.isEmpty()?prior:candidates).get(0);
@@ -215,6 +219,16 @@ public class OperationalRiskModule {
                     """, recallId,sourceWarehouseId,batchId);
             List<Long> traces = restrictTraceUnits(sourceWarehouseId, productId, batchId, recallNo, reason, recall,target);
             if(!target.isEmpty() && traces.size()!=1) throw new IllegalArgumentException("唯一码与可冻结库存不匹配");
+            if (!recall && candidate.get("pendingBalance") instanceof Number pending) {
+                totalQty = isolatePending(sourceWarehouseId, productId, batchId, pending.longValue(),
+                        totalQty, recallId, reason);
+                if (totalQty.signum() == 0) continue;
+            }
+            if(candidate.get("located") instanceof Number located && located.intValue()>0) {
+                if(!traces.isEmpty()) throw new IllegalArgumentException("高值唯一码库存不允许分货位冻结或召回");
+                moveLocated(sourceWarehouseId,productId,batchId,totalQty,recallId,reason,recall);
+                continue;
+            }
             if (recall) {
                 if (product.get("highValue") instanceof Number flag && flag.intValue() == 1
                         && totalQty.compareTo(BigDecimal.valueOf(traces.size())) != 0) {
@@ -259,8 +273,10 @@ public class OperationalRiskModule {
         Long user=support.operatorId();
         if (user==null || user<=0) throw new AccessDeniedException("需要实名操作");
         StringBuilder sql=new StringBuilder("""
-            SELECT e.warehouse_id,e.product_id,e.batch_id,-e.qty_change AS qty,e.event_id,e.source_biz_id
+            SELECT e.warehouse_id,e.product_id,e.batch_id,-e.qty_change AS qty,e.event_id,e.source_biz_id,e.location_id,
+                   t.balance_id AS pendingBalance
               FROM freeze_event_hold h JOIN inventory_event e ON e.event_id=h.event_id
+              LEFT JOIN warehouse_putaway t ON t.batch_id=e.batch_id AND t.freeze_event_id=e.event_id
               JOIN warehouse w ON w.warehouse_id=e.warehouse_id
              WHERE h.recall_id=? AND e.source_biz_type='recall_event' AND e.event_type='recall_isolate'
                AND w.deleted=0 AND w.status=1
@@ -283,7 +299,38 @@ public class OperationalRiskModule {
                 long warehouse=((Number)r.get("warehouse_id")).longValue();
                 long batch=((Number)r.get("batch_id")).longValue();
                 BigDecimal qty=(BigDecimal)r.get("qty");
-                if (jdbcTemplate.update("""
+                if(r.get("location_id") instanceof Number location) {
+                    long product=((Number)r.get("product_id")).longValue();
+                    var balances=jdbcTemplate.queryForList("""
+                            SELECT bal.balance_id FROM inventory_balance bal JOIN inventory_batch ib USING(batch_id)
+                             WHERE bal.warehouse_id=? AND bal.product_id=? AND bal.batch_id=? AND bal.location_id=?
+                               AND (ib.expire_date IS NULL OR ib.expire_date>=CURRENT_DATE) FOR UPDATE
+                            """,Long.class,warehouse,product,batch,location);
+                    if(balances.size()!=1 || jdbcTemplate.update("""
+                            UPDATE inventory_balance SET isolated_qty=isolated_qty-?,available_qty=available_qty+?
+                             WHERE balance_id=? AND isolated_qty>=?
+                            """,qty,qty,balances.get(0),qty)!=1) throw new IllegalArgumentException("隔离库存不足或已过期");
+                    recordLocated(balances.get(0),location.longValue(),warehouse,product,batch,qty,id,"management_release","管理冻结审批解除");
+                    continue;
+                }
+                if (r.get("pendingBalance") instanceof Number pending) {
+                    long balance = pending.longValue();
+                    if (jdbcTemplate.update("""
+                            UPDATE inventory_balance bal JOIN inventory_batch ib USING(batch_id)
+                               SET bal.isolated_qty=bal.isolated_qty-?,bal.locked_qty=bal.locked_qty+?
+                             WHERE bal.balance_id=? AND bal.warehouse_id=? AND bal.batch_id=?
+                               AND bal.location_id IS NULL AND bal.isolated_qty>=?
+                               AND (ib.expire_date IS NULL OR ib.expire_date>=CURRENT_DATE)
+                            """,qty,qty,balance,warehouse,batch,qty)!=1
+                            || jdbcTemplate.update("""
+                            UPDATE warehouse_putaway SET freeze_event_id=NULL
+                             WHERE batch_id=? AND freeze_event_id=? AND completed_at IS NULL
+                            """,batch,r.get("event_id"))!=1)
+                        throw new IllegalArgumentException("待上架冻结状态已变化或批次已过期");
+                    recordLocated(balance,null,warehouse,((Number)r.get("product_id")).longValue(),
+                            batch,qty,id,"management_release","管理冻结解除，恢复待上架锁定");
+                } else {
+                    if (jdbcTemplate.update("""
                     UPDATE inventory_balance bal JOIN inventory_batch ib USING(batch_id)
                        SET bal.isolated_qty=bal.isolated_qty-?
                      WHERE bal.warehouse_id=? AND bal.batch_id=? AND bal.location_id IS NULL
@@ -291,6 +338,7 @@ public class OperationalRiskModule {
                     """,qty,warehouse,batch,qty)!=1) throw new IllegalArgumentException("隔离库存不足或已过期");
                 support.receiveAvailable(warehouse,((Number)r.get("product_id")).longValue(),batch,qty,
                         "management_release","recall_event",id,"管理冻结审批解除");
+                }
                 jdbcTemplate.update("""
                 UPDATE management_freeze_trace s JOIN inventory_batch_trace_code t USING(trace_code_id)
                   JOIN udi_trace_code u USING(trace_code_id)
@@ -304,6 +352,62 @@ public class OperationalRiskModule {
         } else throw new IllegalArgumentException("请先申请，由其他有权限人员审批，不可重复提交");
         support.writeAudit("recall","release_"+action,id,no,"管理冻结解除");
         return Map.of("recallNo",no,"action",action);
+    }
+
+    // 上架、特批和冻结共用任务行锁。只转移任务未分配量，不释放其他业务占用。
+    private BigDecimal isolatePending(long warehouse,long product,long batch,long balance,
+                                      BigDecimal total,long id,String reason) {
+        var tasks=jdbcTemplate.queryForList("""
+                SELECT quantity FROM warehouse_putaway WHERE batch_id=? AND balance_id=? AND warehouse_id=?
+                   AND completed_at IS NULL AND freeze_event_id IS NULL FOR UPDATE
+                """,BigDecimal.class,batch,balance,warehouse);
+        if(tasks.size()!=1) throw new IllegalArgumentException("上架任务已变化，请刷新后重新冻结");
+        var allocated=jdbcTemplate.queryForList("""
+                SELECT quantity FROM putaway_allocation WHERE batch_id=? FOR UPDATE
+                """,BigDecimal.class,batch).stream().reduce(BigDecimal.ZERO,BigDecimal::add);
+        var qty=tasks.get(0).subtract(allocated);
+        if(qty.signum()<=0 || qty.compareTo(total)>0 || jdbcTemplate.update("""
+                UPDATE inventory_balance SET locked_qty=locked_qty-?,isolated_qty=isolated_qty+?
+                 WHERE balance_id=? AND warehouse_id=? AND product_id=? AND batch_id=?
+                   AND location_id IS NULL AND locked_qty>=?
+                """,qty,qty,balance,warehouse,product,batch,qty)!=1)
+            throw new IllegalArgumentException("待上架锁定数量不足，请核对后重新冻结");
+        long event=recordLocated(balance,null,warehouse,product,batch,qty.negate(),id,
+                "recall_isolate","待上架冻结："+reason);
+        jdbcTemplate.update("UPDATE warehouse_putaway SET freeze_event_id=? WHERE batch_id=?",event,batch);
+        return total.subtract(qty);
+    }
+
+    private void moveLocated(long warehouse,long product,long batch,BigDecimal remaining,long id,String reason,boolean recall) {
+        var rows=jdbcTemplate.queryForList("""
+                SELECT balance_id,location_id,available_qty FROM inventory_balance
+                 WHERE warehouse_id=? AND product_id=? AND batch_id=? AND available_qty>0
+                 ORDER BY balance_id FOR UPDATE
+                """,warehouse,product,batch);
+        for(var row:rows) {
+            long balance=((Number)row.get("balance_id")).longValue();
+            Long location=row.get("location_id") instanceof Number n?n.longValue():null;
+            BigDecimal qty=remaining.min((BigDecimal)row.get("available_qty"));
+            if(jdbcTemplate.update("""
+                    UPDATE inventory_balance SET available_qty=available_qty-?,isolated_qty=isolated_qty+?
+                     WHERE balance_id=? AND available_qty>=?
+                    """,qty,recall?BigDecimal.ZERO:qty,balance,qty)!=1)
+                throw new IllegalArgumentException("分货位可用库存不足");
+            recordLocated(balance,location,warehouse,product,batch,qty.negate(),id,
+                    recall?"warehouse_transfer_out":"recall_isolate",reason);
+            remaining=remaining.subtract(qty);
+            if(remaining.signum()==0) return;
+        }
+        throw new IllegalArgumentException("分货位可用库存不足，请核实待上架及占用库存");
+    }
+
+    private long recordLocated(long balance,Long location,long warehouse,long product,long batch,BigDecimal qty,
+                               long id,String type,String reason) {
+        var after=jdbcTemplate.queryForObject("SELECT available_qty FROM inventory_balance WHERE balance_id=?",BigDecimal.class,balance);
+        var event=events.record(new InventoryEventCommand(type,"recall_event",id,warehouse,product,batch,qty,after,
+                reason,List.of(),location,null));
+        jdbcTemplate.update("UPDATE inventory_balance SET last_event_id=? WHERE balance_id=?",event,balance);
+        return event;
     }
 
     private List<Map<String,Object>> existingFreeze(Long product,String scope,String warehouse,String batch) {
@@ -472,15 +576,15 @@ public class OperationalRiskModule {
                        p.purchase_price AS unitPrice, ib.batch_id AS batchId,
                        ib.system_batch_no AS systemBatchNo, ib.production_batch_no AS productionBatchNo,
                        stock.loose_qty AS looseQty, stock.package_qty AS packageQty,
-                       stock.total_qty AS totalQty
+                       stock.total_qty AS totalQty,stock.located, t.balance_id AS pendingBalance
                   FROM (
                     SELECT warehouse_id, product_id, batch_id, SUM(loose_qty) AS loose_qty,
-                           SUM(package_qty) AS package_qty, SUM(loose_qty + package_qty) AS total_qty
+                           SUM(package_qty) AS package_qty, SUM(loose_qty + package_qty) AS total_qty,MAX(located) located
                       FROM (
                         SELECT bal.warehouse_id, bal.product_id, bal.batch_id,
                                GREATEST(SUM(bal.available_qty + bal.locked_qty) - COALESCE(signed_pkg.package_qty, 0)
-                                 - COALESCE(return_locked.return_qty, 0), 0) AS loose_qty,
-                               CAST(0 AS DECIMAL(18,4)) AS package_qty
+                                 - SUM(COALESCE(return_locked.return_qty, 0)), 0) AS loose_qty,
+                               CAST(0 AS DECIMAL(18,4)) AS package_qty,MAX(bal.location_id IS NOT NULL) located
                           FROM inventory_balance bal
                           LEFT JOIN (
                             SELECT ri.balance_id, SUM(ri.quantity) AS return_qty
@@ -497,11 +601,11 @@ public class OperationalRiskModule {
                              GROUP BY qpl.warehouse_id, qpl.product_id, src.batch_id
                           ) signed_pkg ON signed_pkg.warehouse_id = bal.warehouse_id
                             AND signed_pkg.product_id = bal.product_id AND signed_pkg.batch_id = bal.batch_id
-                         WHERE bal.location_id IS NULL AND (bal.available_qty > 0 OR bal.locked_qty > 0)
-                         GROUP BY bal.warehouse_id, bal.product_id, bal.batch_id, signed_pkg.package_qty, return_locked.return_qty
+                         WHERE bal.available_qty > 0 OR bal.locked_qty > 0
+                         GROUP BY bal.warehouse_id, bal.product_id, bal.batch_id, signed_pkg.package_qty
                         UNION ALL
                         SELECT qpl.warehouse_id, qpl.product_id, src.batch_id,
-                               CAST(0 AS DECIMAL(18,4)) AS loose_qty, SUM(src.source_qty) AS package_qty
+                               CAST(0 AS DECIMAL(18,4)) AS loose_qty, SUM(src.source_qty) AS package_qty,0 located
                           FROM quota_package_label qpl
                           JOIN quota_package_label_source src ON src.label_id = qpl.label_id
                          WHERE qpl.status IN ('pending_print', 'available', 'delivered', 'signed')
@@ -512,6 +616,8 @@ public class OperationalRiskModule {
                   JOIN warehouse w ON w.warehouse_id = stock.warehouse_id AND w.deleted = 0 AND w.status = 1
                   JOIN product p ON p.product_id = stock.product_id
                   JOIN inventory_batch ib ON ib.batch_id = stock.batch_id
+                  LEFT JOIN warehouse_putaway t ON t.batch_id=stock.batch_id AND t.warehouse_id=stock.warehouse_id
+                       AND t.completed_at IS NULL AND t.freeze_event_id IS NULL
                   LEFT JOIN manufacturer m ON m.manufacturer_id = p.manufacturer_id
                 """ + where + " ORDER BY w.warehouse_type, w.warehouse_name, ib.system_batch_no", args.toArray());
     }

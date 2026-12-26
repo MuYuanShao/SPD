@@ -20,8 +20,8 @@ const columns: Record<string,Record<string,string>> = {
   tasks:{label:'任务',heartbeat:'最近心跳或成功时间',alarm_at:'异常开始',last_escalation:'最近升级'},
   runs:{label:'任务',period_key:'业务周期',state:'状态',attempts:'执行次数',started_at:'开始时间',ended_at:'结束时间',error_at:'最近报错时间',error_text:'报错原因'},
   messages:{created_at:'通知时间',label:'任务',kind:'类型',message:'通知内容',recipient:'接收人',read_at:'已读时间'},
-  stock:{warehouse_name:'所在库房',product_name:'耗材名称',system_batch_no:'系统批次',expire_date:'有效期至',available_qty:'可报损数量'},
-  losses:{created_at:'报损时间',warehouse_name:'库房',product_name:'耗材名称',system_batch_no:'系统批次',quantity:'数量',reason:'报损原因',evidence_count:'到期前已读天数',responsibility:'责任处理',conclusion:'调查结论'}
+  stock:{warehouse_name:'所在库房',location_code:'货位',product_name:'耗材名称',system_batch_no:'系统批次',expire_date:'有效期至',available_qty:'可报损数量'},
+  losses:{created_at:'报损时间',warehouse_name:'库房',location_code:'货位',product_name:'耗材名称',system_batch_no:'系统批次',quantity:'数量',reason:'报损原因',evidence_count:'到期前已读天数',responsibility:'责任处理',conclusion:'调查结论'}
 }
 async function load(action?:string,body?:Row) {
   if (busy.value) return
@@ -38,7 +38,7 @@ async function load(action?:string,body?:Row) {
 }
 async function decide(row:Row,report:boolean) {
   const answer = await ElMessageBox.prompt(report
-    ? '确认报损 ' + row.product_name + ' 全部可报损散货 ' + row.available_qty + ' 件？将扣减库存并保留原结算。'
+    ? '确认报损 ' + row.warehouse_name + '（货位 ' + row.location_code + '）' + row.product_name + ' 批次 ' + row.system_batch_no + ' 的散货 ' + row.available_qty + ' 件？将扣减库存并保留原结算。'
     : '请核对提醒送达情况和实物，填写调查结论。',report ? '过期报损' : '调查结论',
     {inputType:'textarea',inputPattern:/^[\s\S]{1,300}$/,inputErrorMessage:'请输入1至300字'}).catch(()=>null)
   if (answer) await load(report ? 'report':'conclude',{id:report ? row.balance_id:row.loss_id,

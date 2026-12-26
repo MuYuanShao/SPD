@@ -77,7 +77,7 @@ public class InventoryService {
 
 
     /**
-     * 库存汇总数量为无货位余额与中心库在库定数包之和；已签收包已进入科室余额，不重复累加。
+     * 库存汇总数量为所有货位（含无货位）的可用余额与中心库在库定数包之和；已签收包已进入科室余额，不重复累加。
      * 金额沿用医院目录采购价。
      */
     public Map<String, Object> balances(Map<String, String> params) {
@@ -97,7 +97,7 @@ public class InventoryService {
         String fromClause = """
                    FROM product p
                    JOIN (
-                     SELECT warehouse_id, product_id FROM inventory_balance WHERE location_id IS NULL
+                     SELECT warehouse_id, product_id FROM inventory_balance
                      UNION
                      SELECT warehouse_id, product_id FROM quota_package_label
                       WHERE status IN ('pending_print', 'available')
@@ -106,7 +106,6 @@ public class InventoryService {
                      SELECT warehouse_id, product_id, SUM(available_qty) AS loose_qty
                             , SUM(locked_qty) AS locked_qty, SUM(isolated_qty) AS isolated_qty, MAX(update_time) AS balance_update_time
                        FROM inventory_balance
-                      WHERE location_id IS NULL
                       GROUP BY warehouse_id, product_id
                    ) lo ON lo.product_id = stock.product_id AND lo.warehouse_id = stock.warehouse_id
                    LEFT JOIN (
@@ -119,7 +118,7 @@ public class InventoryService {
                    LEFT JOIN (
                      SELECT warehouse_id, product_id, COUNT(DISTINCT batch_id) AS batch_count
                        FROM (
-                         SELECT warehouse_id, product_id, batch_id FROM inventory_balance WHERE location_id IS NULL
+                         SELECT warehouse_id, product_id, batch_id FROM inventory_balance
                          UNION ALL
                          SELECT label.warehouse_id, label.product_id, src.batch_id
                            FROM quota_package_label label
@@ -153,7 +152,7 @@ public class InventoryService {
                        ROUND(COALESCE(lo.loose_qty, 0) + COALESCE(qp.packaged_qty, 0), 4) AS qty,
                        COALESCE((SELECT SUM(bb.available_qty) FROM inventory_balance bb
                                  JOIN inventory_batch ob ON ob.batch_id=bb.batch_id AND ob.initial_stock=1
-                                 WHERE bb.location_id IS NULL AND bb.product_id=p.product_id AND bb.warehouse_id=w.warehouse_id),0)
+                                 WHERE bb.product_id=p.product_id AND bb.warehouse_id=w.warehouse_id),0)
                        + COALESCE((SELECT SUM(src.source_qty) FROM quota_package_label pack
                                    JOIN quota_package_label_source src ON src.label_id=pack.label_id
                                    JOIN inventory_batch ob ON ob.batch_id=src.batch_id AND ob.initial_stock=1
@@ -243,7 +242,6 @@ public class InventoryService {
                   LEFT JOIN (
                     SELECT warehouse_id, product_id, SUM(available_qty) AS loose_qty
                       FROM inventory_balance
-                     WHERE location_id IS NULL
                      GROUP BY warehouse_id, product_id
                   ) lo ON lo.warehouse_id = qpl.warehouse_id AND lo.product_id = qpl.product_id
                 """.formatted(looseQuantity, looseQuantity, QUOTA_STOCK_STATUSES) + where + """

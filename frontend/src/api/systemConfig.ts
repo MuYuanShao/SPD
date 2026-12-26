@@ -19,6 +19,7 @@ export interface SystemConfigRow {
 }
 
 export interface SystemConfigPayload {
+  scheduledAt?: string
   configType: string
   scopeType: string
   scopeId: string
@@ -109,7 +110,7 @@ export async function fetchSystemConfigs(query: SystemConfigQuery = {}) {
  * @returns 新增配置 key
  */
 export async function createSystemConfig(payload: SystemConfigPayload) {
-  return postData<{ configKey: string }>('/system-config', payload)
+  return postData<{ pending?: boolean; scheduled?: boolean; configKey?: string }>('/system-config', payload)
 }
 
 /**
@@ -119,7 +120,7 @@ export async function createSystemConfig(payload: SystemConfigPayload) {
  * @returns 更新结果
  */
 export async function updateSystemConfig(configId: number, payload: SystemConfigPayload) {
-  return putData<{ configId: number; updatedRows: number }>(
+  return putData<{ pending?: boolean; scheduled?: boolean; configId?: number; updatedRows?: number }>(
     `/system-config/${configId}`,
     payload
   )
@@ -132,7 +133,7 @@ export async function updateSystemConfig(configId: number, payload: SystemConfig
  * @returns 更新结果
  */
 export async function updateSystemConfigStatus(configId: number, status: number) {
-  return putData<{ configId: number; updatedRows: number }>(
+  return putData<{ pending?: boolean; scheduled?: boolean; configId?: number; updatedRows?: number }>(
     `/system-config/${configId}/status`,
     { status }
   )
@@ -154,4 +155,28 @@ export interface ConfigKeyOption {
 
 export async function fetchConfigKeyOptions(configType: string) {
   return getData<ConfigKeyOption[]>('/config-hit-explanation/options', { params: { configType } })
+}
+
+export function configReviews() {
+  return getData<Record<string, string>[]>('/system-config/reviews')
+}
+
+export function decideConfig(id: string, approve: boolean) {
+  return postData<boolean>(`/system-config/reviews/${id}?approve=${approve}`, {})
+}
+
+export interface ParameterImpact {
+  original: { config_key?: string; scope_type?: string; scope_id?: string; status?: number }
+  scopes: Array<{ config_id: number; scope_type: string; scope_id: string; risk_level: string; status: number }>
+  approval: boolean
+  due: string
+  blocked: boolean
+}
+
+export function previewConfig(id: number | null, payload: SystemConfigPayload) {
+  return postData<ParameterImpact>('/system-config/preview' + (id == null ? '' : '?configId=' + id), payload)
+}
+
+export function configSchedules() {
+  return getData<Record<string,string>[]>('/system-config/schedules')
 }

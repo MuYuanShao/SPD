@@ -88,12 +88,22 @@ class FinanceCreditMysqlTest {
         assertThat(db.queryForObject("SELECT COUNT(*) FROM inventory_event",Integer.class)).isEqualTo(events);
     }
 
+    private boolean invoiceLinked() {
+        var page = new OperationalClosureReadModel(db).list("settlement", Map.of());
+        var row = ((List<?>)page.get("rows")).stream().map(r -> (Map<?,?>)r)
+                .filter(r -> ((Number)r.get("settlementItemId")).longValue()==item).findFirst().orElseThrow();
+        Object flag = row.get("creditInvoiceLinked");
+        return flag instanceof Boolean value ? value : ((Number)flag).intValue()==1;
+    }
+
     @Test void recheckInvoiceBeforeApproval() {
+        assertThat(invoiceLinked()).isFalse();
         long id=apply();
         db.update("""
                 INSERT INTO supplier_invoice(invoice_no,supplier_id,invoice_code,invoice_number,invoice_date,amount,settlement_id)
                 VALUES (?,?,?,?,CURRENT_DATE,10,?)
                 """,key,supplier,key,key,bill);
+        assertThat(invoiceLinked()).isTrue();
         assertThatThrownBy(()->as(2).review(id,true,"通过")).hasMessageContaining("发票");
         as(2).review(id,false,"已关联发票");
         assertThatThrownBy(this::apply).hasMessageContaining("发票");

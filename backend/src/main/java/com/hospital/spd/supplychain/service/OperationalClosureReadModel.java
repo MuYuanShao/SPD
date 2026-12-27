@@ -772,6 +772,9 @@ public class OperationalClosureReadModel {
         String sql = """
                 SELECT sbi.item_id AS settlementItemId, sbi.settlement_campus AS settlementCampus, sbi.attribution_basis AS attributionBasis,
                        sb.settlement_id AS settlementId,
+                       (EXISTS (SELECT 1 FROM supplier_invoice inv WHERE inv.settlement_id=sb.settlement_id)
+                        OR EXISTS (SELECT 1 FROM invoice_settlement_allocation alloc WHERE alloc.settlement_id=sb.settlement_id))
+                           AS creditInvoiceLinked,
                        sb.supplier_id AS settlementSupplierId,
                        sb.settlement_no AS settlementNo,
                        COALESCE((SELECT GROUP_CONCAT(k.kind ORDER BY k.kind) FROM billing_conflict_kind k

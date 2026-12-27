@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 
-async function openSettlement(page: Page, dataScope = 1, write = true) {
+async function openSettlement(page: Page, dataScope = 1, write = true, creditInvoiceLinked = 0) {
   const menu = 'settlement-reconciliation'
   const user = { userId: 5, username: 'billing', status: 1, roles: ['ROLE_FINANCE'],
     permissionCodes: write ? [menu, menu + ':write'] : [menu], menuCodes: [menu], dataScope }
@@ -10,7 +10,7 @@ async function openSettlement(page: Page, dataScope = 1, write = true) {
   }, user)
   const writes: unknown[] = []
   const item = { settlementItemId: 31, settlementNo: 'JS-31', productName: '测试耗材',
-    status: 'confirmed', settlementQuantity: 2, settlementAmount: 50 }
+    status: 'confirmed', settlementQuantity: 2, settlementAmount: 50, creditInvoiceLinked }
   const base = '/api/operational-closure/settlements/finance-credits'
   await page.route(url => url.pathname.startsWith('/api/'), route => {
     const req = route.request()
@@ -56,6 +56,39 @@ test('结算对账仅允许已确认正行申请冲销，拦截超量和自审�
     ['POST', '', { settlementItemId: 31, quantity: '1', reason: '重复结算' }],
     ['PUT', '/8/review', { approve: true, reason: '核对无误' }],
   ])
+})
+
+test('已关联发票的结算单禁用独立冲销', async ({page}) => {
+  await openSettlement(page, 1, true, 1)
+  await expect(page.getByRole('button', {name: '申请冲销'})).toBeDisabled()
+})
+
+test('提交前已关联发票时保留申请内容，关闭不再提交', async ({page}) => {
+  const writes = await openSettlement(page)
+  await page.route('**/api/operational-closure/settlements/finance-credits', route =>
+    route.fulfill({json:{code:400,message:'已关联发票或付款，不能独立冲销'}}))
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('申请冲销').click()
+  await page.getByLabel('冲销数量').fill('1')
+  await page.getByLabel('冲销原因').fill('数量有误')
+  await button('提交申请').click()
+  await expect(page.locator('p[role=alert]')).toContainText('不能独立冲销')
+  await expect(page.getByLabel('冲销原因')).toHaveValue('数量有误')
+  await button('关闭').last().click()
+  await expect(button('提交申请')).toHaveCount(0)
+  expect(writes).toEqual([])
+})
+
+test('审批返回列表不写入，驳回发送原申请和意见', async ({page}) => {
+  const writes = await openSettlement(page)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('财务冲销').click()
+  await button('审批').click()
+  await button('返回记录').click()
+  await button('审批').click()
+  await page.getByLabel('审批意见').fill('凭证不足')
+  await button('驳回').click()
+  await expect.poll(() => writes).toEqual([['PUT','/8/review',{approve:false,reason:'凭证不足'}]])
 })
 
 for (const [scope, write] of [[2, true], [1, false]] as const) {

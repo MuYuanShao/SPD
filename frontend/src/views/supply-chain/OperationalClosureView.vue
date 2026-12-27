@@ -4027,7 +4027,9 @@ ref="ocSettlementColSettingsPopRef"
                 <div class="ulc-cell-stack settlement-cell-stack" :title="String(row.settlementNo || '-')">
                   <strong>{{ row.settlementNo || '-' }}</strong>
                   <button v-if="canCredit && row.status === 'confirmed' && row.settlementItemId && row.settlementQuantity > 0 && row.settlementAmount > 0"
-                    class="ulc-action" type="button" @click.stop="financeCredit?.apply(row)">申请冲销</button>
+                    class="ulc-action" type="button" :disabled="!!Number(row.creditInvoiceLinked)"
+                    :title="Number(row.creditInvoiceLinked) ? '原结算单已关联发票，不能独立冲销' : undefined"
+                    @click.stop="financeCredit?.apply(row)">申请冲销</button>
                   <small v-if="row.billingConflicts" :title="conflictText(row.billingConflicts)">计费差异 {{ conflictText(row.billingConflicts) }}</small>
                   <button v-if="row.billingConflicts && row.status === 'pending_confirm' && auth.canWrite('settlement-reconciliation')" class="ulc-action" type="button" @click.stop="reviewConflict(Number(row.settlementItemId),Number(row.conflictVersion),row.billingConflicts)">复核差异</button>
                   <span class="settlement-cell-meta">ID：{{ row.settlementId || '-' }}</span>

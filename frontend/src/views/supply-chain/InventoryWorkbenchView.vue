@@ -586,6 +586,19 @@ async function loadLooseStock() {
   }
 }
 
+function searchInventory(reset = false) {
+  const tab = inventoryTab.value
+  if (reset) {
+    const filters: Record<string, string> = { summary: query, quota: quotaQuery, unique: codeQuery, loose: looseQuery }[tab]
+    for (const key of Object.keys(filters)) filters[key] = ''
+  }
+  if (tab === 'loose') return searchLooseStock()
+  const state = tab === 'quota' ? inventoryPagination.quotaStock
+    : tab === 'unique' ? inventoryPagination.codeStock : inventoryPagination.balances
+  state.page = 1
+  return loadData()
+}
+
 function searchLooseStock() {
   appliedLooseQuery.value = { ...looseQuery }
   inventoryPagination.looseStock.page = 1
@@ -1073,7 +1086,7 @@ const invBalanceColSettingsPop = useColSettingsPopover({
 
       <!-- 库存汇总查询 -->
       <template v-if="inventoryTab === 'summary'">
-        <SpdFilterBar role="search" @submit="loadData">
+        <SpdFilterBar role="search" @submit="searchInventory()" @reset="searchInventory(true)">
           <label><span>库房</span><input v-model.trim="query.warehouseName" class="md-input" placeholder="模糊查询库房" /></label>
           <label><span>科室</span><input v-model.trim="query.deptName" class="md-input" placeholder="科室名称" /></label>
           <label><span>商品编码</span><input v-model.trim="query.productCode" class="md-input" placeholder="商品编码" /></label>
@@ -1309,7 +1322,7 @@ ref="invBalanceColSettingsPopRef"
 
       <!-- 定数包库存查询 -->
       <template v-else-if="inventoryTab === 'quota'">
-        <SpdFilterBar role="search" @submit="loadData">
+        <SpdFilterBar role="search" @submit="searchInventory()" @reset="searchInventory(true)">
           <label><span>库房</span><input v-model.trim="quotaQuery.warehouseName" class="md-input" placeholder="模糊查询库房" /></label>
           <label><span>科室</span><input v-model.trim="quotaQuery.deptName" class="md-input" placeholder="科室名称" /></label>
           <label><span>定数包名称</span><input v-model.trim="quotaQuery.packageName" class="md-input" placeholder="定数包名称" /></label>
@@ -1610,7 +1623,7 @@ ref="invQuotaStockColSettingsPopRef"
 
       <!-- 唯一码查询 -->
       <template v-else-if="inventoryTab === 'unique'">
-        <SpdFilterBar role="search" @submit="loadData">
+        <SpdFilterBar role="search" @submit="searchInventory()" @reset="searchInventory(true)">
           <label><span>科室</span><input v-model.trim="codeQuery.deptName" class="md-input" placeholder="科室名称" /></label>
           <label><span>库房</span><input v-model.trim="codeQuery.warehouseName" class="md-input" placeholder="库房名称" /></label>
           <label><span>商品编码</span><input v-model.trim="codeQuery.productCode" class="md-input" placeholder="商品编码" /></label>
@@ -1889,7 +1902,7 @@ ref="invCodeStockColSettingsPopRef"
       </MdDataTableCard>
       </template>
       <template v-else-if="inventoryTab === 'loose'">
-        <SpdFilterBar role="search" aria-label="可用散货查询" @submit="searchLooseStock">
+        <SpdFilterBar role="search" aria-label="可用散货查询" @submit="searchInventory()" @reset="searchInventory(true)">
           <label><span>库房</span><input v-model.trim="looseQuery.warehouseName" placeholder="中心库或一级库" /></label>
           <label><span>商品编码</span><input v-model.trim="looseQuery.productCode" /></label>
           <label><span>商品名称</span><input v-model.trim="looseQuery.productName" /></label>

@@ -11,6 +11,18 @@ import SpdStatusChip from './components/common/SpdStatusChip.vue'
 import SpdColumnSettings from './components/common/SpdColumnSettings.vue'
 import SpdOrderedColumns from './components/common/SpdOrderedColumns.vue'
 import { ElCheckbox } from 'element-plus/es/components/checkbox/index.mjs'
+import { ElForm, ElFormItem, ElRadioButton, ElRadioGroup, ElSwitch, ElDivider,
+  ElTabs, ElTabPane, ElSpace, ElText } from 'element-plus'
+import 'element-plus/theme-chalk/el-form.css'
+import 'element-plus/theme-chalk/el-form-item.css'
+import 'element-plus/theme-chalk/el-radio-group.css'
+import 'element-plus/theme-chalk/el-radio-button.css'
+import 'element-plus/theme-chalk/el-switch.css'
+import 'element-plus/theme-chalk/el-divider.css'
+import 'element-plus/theme-chalk/el-tabs.css'
+import 'element-plus/theme-chalk/el-tab-pane.css'
+import 'element-plus/theme-chalk/el-space.css'
+import 'element-plus/theme-chalk/el-text.css'
 import { ElPopover } from 'element-plus/es/components/popover/index.mjs'
 import { ElTable, ElTableColumn } from 'element-plus/es/components/table/index.mjs'
 import { ElContainer, ElHeader, ElMain } from 'element-plus/es/components/container/index.mjs'
@@ -134,6 +146,13 @@ app.component('SpdColumnSettings', SpdColumnSettings)
    因此「列设置」里调整顺序后，**渲染出来的表头顺序真的跟着变**，刷新后依然保持。
    详见 components/common/SpdOrderedColumns.vue 的说明。 */
 app.component('SpdOrderedColumns', SpdOrderedColumns)
+
+for (const [name, component] of Object.entries({
+  ElForm, ElFormItem, ElRadioButton, ElRadioGroup, ElSwitch, ElDivider,
+  ElTabs, ElTabPane, ElSpace, ElText,
+})) {
+  app.component(name, component)
+}
 
 for (const component of [ElContainer, ElHeader, ElMain, ElMenu, ElMenuItem, ElSubMenu, ElIcon, ElDropdown, ElDropdownMenu, ElDropdownItem, ElBreadcrumb, ElBreadcrumbItem, ElCard, ElRow, ElCol, ElTag, ElButton, ElInput, ElInputNumber, ElProgress, ElTimeline, ElTimelineItem, ElPagination, ElDialog, ElCheckboxGroup, ElEmpty, ElSelect, ElOption, ElDatePicker]) {
   app.use(component)

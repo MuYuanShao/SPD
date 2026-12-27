@@ -17,16 +17,21 @@ test('真实 MySQL 补货任务可筛选、查看联动和重试分析', async (
   expect(initial.data.rows.length).toBeGreaterThan(0)
   const task = initial.data.rows[0]
   const filters = page.getByRole('search', { name: '补货任务查询' })
-  const department = filters.getByLabel('科室', { exact: true })
-  const period = filters.getByLabel('补货周期')
-  await department.selectOption(task.deptName)
-  await period.selectOption(task.periodDays === 15 ? '7' : '15')
+  const department = filters.getByRole('combobox', { name: '科室', exact: true })
+  const period = filters.getByRole('combobox', { name: /补货周期/ })
+  const choosePeriod = async (days: number) => {
+    await period.press('Enter')
+    await page.getByRole('option', { name: days + ' 天', exact: true }).click()
+  }
+  await department.press('Enter')
+  await page.getByRole('option', { name: task.deptName, exact: true }).click()
+  await choosePeriod(Number(task.periodDays) === 15 ? 7 : 15)
   const excludedResponse = waitForPath(listPath)
   await filters.getByRole('button', { name: '查询', exact: true }).click()
   const excluded = await (await excludedResponse).json()
   expect(excluded.code).toBe(0)
   expect(excluded.data.rows.some((row: typeof task) => row.bizNo === task.bizNo)).toBe(false)
-  await period.selectOption(String(task.periodDays))
+  await choosePeriod(Number(task.periodDays))
   const filteredResponse = waitForPath(listPath)
   await filters.getByRole('button', { name: '查询', exact: true }).click()
   const response = await filteredResponse

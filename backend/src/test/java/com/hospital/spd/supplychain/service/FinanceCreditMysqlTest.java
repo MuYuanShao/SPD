@@ -8,6 +8,10 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.*;
+import org.springframework.test.context.transaction.TestTransaction;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -31,6 +35,7 @@ class FinanceCreditMysqlTest {
     @AfterAll static void cleanup() { if(database!=null) database.close(); }
     @Autowired JdbcTemplate db;
     @Autowired SupplyChainSupport support;
+    @Autowired PlatformTransactionManager manager;
     long supplier, bill, item;
     String key = UUID.randomUUID().toString().replace("-","");
     private long last(){return db.queryForObject("SELECT LAST_INSERT_ID()",Long.class);}
@@ -68,7 +73,8 @@ class FinanceCreditMysqlTest {
     @Test void independentReviewAndCumulativeCap() {
         int events=db.queryForObject("SELECT COUNT(*) FROM inventory_event",Integer.class);
         long id=apply();
-        assertThat(as(1).list(PageRequest.from(Map.of())).rows()).hasSize(1);
+        assertThat(as(1).list(PageRequest.from(Map.of())).rows())
+                .filteredOn(row -> ((Number)row.get("id")).longValue()==id).hasSize(1);
         assertThatThrownBy(this::apply).hasMessageContaining("待审批");
         assertThatThrownBy(()->as(1).review(id,true,"通过")).isInstanceOf(AccessDeniedException.class);
         as(2).review(id,true,"通过");
@@ -109,6 +115,73 @@ class FinanceCreditMysqlTest {
         assertThatThrownBy(this::apply).hasMessageContaining("发票");
         assertThat(db.queryForObject("SELECT status FROM finance_credit WHERE id=? AND credit_bill_id IS NULL",String.class,id))
                 .isEqualTo("rejected");
+    }
+
+    @Test void allocatedInvoiceBlocksApprovalWithoutDirectLink() {
+        long id=apply();
+        db.update("""
+                INSERT INTO supplier_invoice(invoice_no,supplier_id,invoice_code,invoice_number,invoice_date,amount)
+                VALUES (?,?,?,?,CURRENT_DATE,10)
+                """,key,supplier,key,key);
+        db.update("""
+                INSERT INTO invoice_settlement_allocation(invoice_id,settlement_id,campus_name,amount,
+                   supplier_confirmation,confirmation_date,grouping_mode)
+                VALUES (?,?,'北院区',10,?,CURRENT_DATE,'combined')
+                """,last(),bill,key);
+        assertThat(invoiceLinked()).isTrue();
+        assertThatThrownBy(()->as(2).review(id,true,"通过")).hasMessageContaining("发票");
+        assertThatThrownBy(this::apply).hasMessageContaining("发票");
+    }
+
+    @Test void approvalSeesConcurrentSupplierCredit() throws Exception { competingPosting(false); }
+    @Test void approvalSeesConcurrentHisRefund() throws Exception { competingPosting(true); }
+
+    // Establish an approval snapshot before the competing transaction commits.
+    // Only simulate the posting boundary here; no warehouse or HIS gateway is invoked.
+    private void competingPosting(boolean refund) throws Exception {
+        assertThat(db.queryForObject("SELECT DATABASE()",String.class)).matches("spd_test_[0-9a-f]{32}");
+        long id=apply();
+        TestTransaction.flagForCommit();
+        TestTransaction.end();
+        TestTransaction.start();
+        var locked=new CountDownLatch(1);
+        var release=new CountDownLatch(1);
+        var pool=Executors.newSingleThreadExecutor();
+        try {
+            var posted=pool.submit(()->new TransactionTemplate(manager).executeWithoutResult(tx->{
+                long product=db.queryForObject("SELECT product_id FROM settlement_bill_item WHERE item_id=? FOR UPDATE",Long.class,item);
+                if(refund){
+                    db.update("""
+                            INSERT INTO high_value_charge(charge_no,dept_name,patient_no,product_code,product_name,quantity,amount,status,charge_time)
+                            VALUES (?,?,'TEST',?,?,3,10,'charged',NOW())
+                            """,key,key,key,key);
+                    db.update("INSERT INTO his_refund(charge_id,refund_no,original_item_id,amount) VALUES (?,?,?,10)",last(),key,item);
+                }else{
+                    db.update("""
+                            INSERT INTO stock_return_order(return_no,return_kind,source_warehouse_id,supplier_id,request_key,reason,status)
+                            VALUES (?,'supplier',1,?,?,'测试退货','pending_handoff')
+                            """,key,supplier,key);
+                    db.update("INSERT INTO stock_return_item(return_id,product_id,batch_id,quantity) VALUES (?,?,1,3)",last(),product);
+                    db.update("INSERT INTO supplier_return_credit_line(return_item_id,original_item_id,quantity,amount) VALUES (?,?,3,10)",last(),item);
+                }
+                locked.countDown();
+                try {
+                    if(!release.await(10,TimeUnit.SECONDS)) throw new AssertionError("等待审批快照超时");
+                }catch(InterruptedException e){Thread.currentThread().interrupt();throw new AssertionError(e);}
+            }));
+            if(!locked.await(10,TimeUnit.SECONDS)) posted.get(2,TimeUnit.SECONDS);
+            String count=refund ? "SELECT COUNT(*) FROM his_refund WHERE original_item_id=?"
+                                : "SELECT COUNT(*) FROM supplier_return_credit_line WHERE original_item_id=?";
+            assertThat(db.queryForObject(count,Integer.class,item)).isZero();
+            release.countDown();
+            posted.get(10,TimeUnit.SECONDS);
+            assertThatThrownBy(()->as(2).review(id,true,"通过")).hasMessageContaining(refund?"已退费":"超过原结算");
+            assertThat(db.queryForObject("SELECT COUNT(*) FROM finance_credit WHERE id=? AND status='pending' AND credit_bill_id IS NULL FOR UPDATE",Integer.class,id)).isOne();
+        }finally{
+            release.countDown();
+            pool.shutdownNow();
+            pool.awaitTermination(10,TimeUnit.SECONDS);
+        }
     }
 
     @Test void closedPeriodBlocksPosting() {

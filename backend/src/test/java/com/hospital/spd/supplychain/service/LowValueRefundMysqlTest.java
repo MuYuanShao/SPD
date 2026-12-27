@@ -102,15 +102,23 @@ class LowValueRefundMysqlTest {
             assertThat(value("SELECT COUNT(*) FROM low_value_his_binding WHERE charge_detail_id=? AND cost_basis='ordering' AND cost_dept IS NULL",charge)).isOne();
             request.setAttribute("currentUserId",Long.MAX_VALUE);
             request.setAttribute("currentRoles",List.of("ROLE_VIEWER"));
-            assertThatThrownBy(costs::pending).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+            var firstPage = com.hospital.spd.common.PageRequest.from(Map.of("size","1"));
+            assertThatThrownBy(() -> costs.pending(firstPage)).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+            assertThatThrownBy(() -> costs.save(new ChargeCostService.Rule("low_value","actual")))
+                    .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
             request.setAttribute("currentUserId",1L);
             request.setAttribute("currentRoles",List.of("ROLE_ADMIN"));
-            assertThat(costs.pending()).anyMatch(r->("LV-"+charge).equals(r.get("chargeNo")));
+            var pending = costs.pending(firstPage);
+            assertThat(pending.total()).isOne();
+            assertThat(pending.rows()).anyMatch(r->("LV-"+charge).equals(r.get("chargeNo")));
+            var second = costs.pending(com.hospital.spd.common.PageRequest.from(Map.of("page","2","size","1")));
+            assertThat(second.rows()).isEmpty();
+            assertThat(second.total()).isEqualTo(pending.total());
             assertThatThrownBy(()->costs.complete(new ChargeCostService.Completion(charge,"INVALID-"+code))).isInstanceOf(IllegalArgumentException.class);
             var completion=new ChargeCostService.Completion(charge,code);
             costs.complete(completion);
             assertThatThrownBy(()->costs.complete(completion)).isInstanceOf(IllegalArgumentException.class);
-            assertThat(costs.pending()).noneMatch(r->("LV-"+charge).equals(r.get("chargeNo")));
+            assertThat(costs.pending(firstPage).total()).isZero();
             assertThatThrownBy(()->service.chargeLoose(code,"different")).hasMessageContaining("已计费");
             assertThat(value("SELECT SUM(available_qty) FROM inventory_balance WHERE product_id=?",product)).isZero();
             assertThat(value("SELECT SUM(amount) FROM spd_charge_detail_all WHERE product_code=? AND charge_kind='low'",code)).isEqualTo(48);

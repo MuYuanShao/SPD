@@ -1,6 +1,9 @@
 package com.hospital.spd.supplychain.service;
 
 import com.hospital.spd.common.service.AuditLogService;
+import com.hospital.spd.common.JdbcPageQuery;
+import com.hospital.spd.common.PageRequest;
+import com.hospital.spd.common.PageResponse;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,7 +25,7 @@ public class ChargeCostService {
     public record Rule(String scenario,String basis){}
     @Transactional
     public void save(Rule rule){
-        if(!audit.currentOperator().canViewAllData())throw new org.springframework.security.access.AccessDeniedException("需要全院权限");
+        requireAll();
         if(!Set.of("surgery","routine","low_value").contains(Objects.toString(rule.scenario,""))
                 ||!Set.of("actual","patient","ordering","executing").contains(Objects.toString(rule.basis,"")))
             throw new IllegalArgumentException("归属规则无效");
@@ -33,15 +36,16 @@ public class ChargeCostService {
         access.requirePermission("system-config:write");
         if(!audit.currentOperator().canViewAllData())throw new org.springframework.security.access.AccessDeniedException("需要全院权限");
     }
-    public List<Map<String,Object>> pending(){
+    @Transactional(readOnly=true)
+    public PageResponse<Map<String,Object>> pending(PageRequest page){
         requireAll();
-        return db.queryForList("""
+        return JdbcPageQuery.fetch(db,page,"""
             SELECT b.charge_detail_id AS id, CONCAT('LV-',b.charge_detail_id) AS chargeNo,
                    h.product_name AS productName, h.dept_name AS actualDept, b.cost_basis AS basis
+            ""","""
               FROM low_value_his_binding b JOIN his_charge_detail h USING(charge_detail_id)
              WHERE b.cost_basis IS NOT NULL AND b.cost_dept_id IS NULL AND b.refunded_at IS NULL AND h.status='charged'
-             ORDER BY b.charge_detail_id LIMIT 100
-            """);
+            """," ORDER BY b.charge_detail_id", List.of());
     }
     public record Completion(long id, String deptCode){}
     @Transactional

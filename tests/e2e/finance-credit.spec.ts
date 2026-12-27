@@ -18,7 +18,12 @@ async function openSettlement(page: Page, dataScope = 1, write = true, creditInv
     const send = (data: unknown) => route.fulfill({ json: { code: 0, message: '', data } })
     if (url.pathname === '/api/auth/me') return send(user)
     if (url.pathname.endsWith('/lists/settlement')) return send({ page: 1, size: 20, total: 2,
-      rows: [item, { ...item, settlementNo: 'JS-32', settlementItemId: 32, status: 'pending_confirm' }] })
+      rows: [item, { ...item, settlementNo: 'JS-32', settlementItemId: 32, status: 'pending_confirm',
+        billingConflicts: 'quantity', conflictVersion: 3 }] })
+    if (url.pathname.endsWith('/review-conflict')) {
+      writes.push([req.method(), url.pathname, req.postDataJSON()])
+      return send(true)
+    }
     if (url.pathname === base && req.method() === 'GET') {
       const own = { ...item, id: 7, applicantId: 5, status: 'pending', quantity: 1, amount: 25, reason: '重复结算' }
       return send({ rows: [own, { ...own, id: 8, applicantId: 6, reason: '数量有误',
@@ -55,6 +60,20 @@ test('结算对账仅允许已确认正行申请冲销，拦截超量和自审�
   expect(writes).toEqual([
     ['POST', '', { settlementItemId: 31, quantity: '1', reason: '重复结算' }],
     ['PUT', '/8/review', { approve: true, reason: '核对无误' }],
+  ])
+})
+
+test('计费差异取消不写入，保留原流水仅复核指定行和版本', async ({page}) => {
+  const writes = await openSettlement(page)
+  const review = page.getByRole('button', {name:'复核差异'})
+  await expect(review).toHaveCount(1)
+  page.once('dialog', dialog => dialog.dismiss())
+  await review.click()
+  expect(writes).toEqual([])
+  page.once('dialog', dialog => dialog.accept(' 核对原流水 '))
+  await review.click()
+  await expect.poll(() => writes).toEqual([
+    ['PUT', '/api/operational-closure/settlements/items/32/review-conflict', {version:3,reason:'核对原流水'}],
   ])
 })
 

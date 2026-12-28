@@ -15,11 +15,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** Owns physical inventory returns, stock reservations and confirmation. */
 @Service
@@ -47,7 +49,13 @@ public class StockReturnService {
 
     public record Selection(long id, BigDecimal quantity) {}
     public record ReturnRequest(String kind, long sourceWarehouseId, Long destinationWarehouseId,
-                                Long supplierId, String selectionType, String reason, List<Selection> items, String requestKey) {}
+                                Long supplierId, String selectionType, String reason, List<Selection> items, String requestKey,
+                                boolean nearExpiry) {
+        public ReturnRequest(String kind, long sourceWarehouseId, Long destinationWarehouseId, Long supplierId,
+                             String selectionType, String reason, List<Selection> items, String requestKey) {
+            this(kind, sourceWarehouseId, destinationWarehouseId, supplierId, selectionType, reason, items, requestKey, false);
+        }
+    }
 
     public Map<String, Object> options() {
         StringBuilder filter = new StringBuilder(" WHERE w.deleted=0 AND w.status=1");
@@ -103,15 +111,21 @@ public class StockReturnService {
                   FROM stock_return_order r JOIN warehouse w ON w.warehouse_id=r.source_warehouse_id
                   LEFT JOIN warehouse target ON target.warehouse_id=r.destination_warehouse_id
                   LEFT JOIN supplier ON supplier.supplier_id=r.supplier_id
+                  LEFT JOIN mcp_supplier_return_flow f ON f.return_id=r.return_id
                 """ + where;
+        String stage = linked() ? """
+                CASE WHEN r.return_kind='supplier' AND r.status IN ('pending_handoff','pending_finance')
+                    THEN COALESCE(f.stage,'pending_approval') ELSE f.stage END
+                """ : "f.stage";
         return JdbcPageQuery.fetch(jdbc, page, """
                 SELECT r.return_no AS returnNo, r.return_kind AS kind, r.status, r.reason,
+                       STAGE_EXPR AS stage,
                        EXISTS(SELECT 1 FROM supplier_return_credit c WHERE c.return_id=r.return_id) AS credited,
                        w.warehouse_name AS sourceWarehouse, target.warehouse_name AS destinationWarehouse,
                        supplier.supplier_name AS supplierName, DATE_FORMAT(r.create_time,'%Y-%m-%d %H:%i:%s') AS createTime,
                        DATE_FORMAT(r.confirm_time,'%Y-%m-%d %H:%i:%s') AS confirmTime,
                        (SELECT SUM(i.quantity) FROM stock_return_item i WHERE i.return_id=r.return_id) AS quantity
-                """, from, queue ? " ORDER BY r.create_time DESC, r.return_id DESC" : " ORDER BY r.return_id DESC", args);
+                """.replace("STAGE_EXPR",stage), from, queue ? " ORDER BY r.create_time DESC, r.return_id DESC" : " ORDER BY r.return_id DESC", args);
     }
 
     private static String returnableLocation(boolean department) {
@@ -252,6 +266,9 @@ public class StockReturnService {
                 default -> throw new IllegalStateException("Invalid selection type");
             }
         }
+        if (!department && (request.nearExpiry() || request.reason().contains("近效期"))) {
+            validateReturnDeadline(returnId);
+        }
         if (!department && !jdbc.queryForList("""
                 SELECT s.item_id FROM stock_return_item i
                   JOIN settlement_bill_item s ON s.batch_id=i.batch_id
@@ -293,6 +310,87 @@ public class StockReturnService {
             throw new AccessDeniedException("仅允许处理本人登记的退货");
         return order;
     }
+    private boolean linked() {
+        return phase3Outbox != null && phase3Outbox.returnWorkflowEnabled();
+    }
+
+    private void requireLinked() {
+        if (!linked()) throw new IllegalArgumentException("退货协同未启用，请核对渠道配置");
+    }
+
+    public Map<String,Object> collaboration(String no) {
+        var order = supplierOrder(no,false);
+        long id = number(order,"return_id");
+        var result = jdbc.queryForMap("""
+                SELECT r.status AS status,f.stage,f.rejection_reason AS rejectionReason,f.carrier,f.tracking_no AS trackingNo,
+                       f.handoff_proof AS handoffProof,
+                       CASE WHEN f.stage='partially_signed' THEN (
+                           SELECT a.payload->>'$.reason' FROM mcp_supplier_return_action a
+                            WHERE a.return_id=r.return_id AND a.payload->>'$.action'='sign'
+                              AND CHAR_LENGTH(TRIM(a.payload->>'$.reason'))>0
+                            ORDER BY a.received_at DESC,a.message_id DESC LIMIT 1
+                       ) END AS shortageReason
+                  FROM stock_return_order r
+                  LEFT JOIN mcp_supplier_return_flow f ON f.return_id=r.return_id WHERE r.return_id=?
+                """,id);
+        if (linked() && result.get("stage")==null && Set.of("pending_finance","pending_handoff").contains(order.get("status"))) {
+            result.put("stage","pending_approval");
+        }
+        result.put("items",jdbc.queryForList("""
+                SELECT CAST(i.item_id AS CHAR) AS sourceLineId,i.quantity,COALESCE(s.signed_qty,0) AS signedQuantity,
+                       b.system_batch_no AS systemBatchNo,p.product_name AS productName
+                  FROM stock_return_item i JOIN inventory_batch b ON b.batch_id=i.batch_id
+                  JOIN product p ON p.product_id=i.product_id
+                  LEFT JOIN mcp_supplier_return_signed s ON s.return_id=i.return_id AND s.item_id=i.item_id
+                 WHERE i.return_id=? ORDER BY i.item_id
+                """,id));
+        return result;
+    }
+
+    @Transactional
+    public Map<String,Object> approveForMcp(String no) {
+        requireLinked();
+        var order = supplierOrder(no,true);
+        long id = number(order,"return_id");
+        Long actor = operators.current().userId();
+        if (actor==null || actor==number(order,"created_by"))
+            throw new AccessDeniedException("退货申请须由其他有权限的人员审批");
+        if (!Set.of("pending_finance","pending_handoff").contains(order.get("status")) ||
+                !jdbc.queryForList("SELECT 1 FROM mcp_supplier_return_flow WHERE return_id=?",id).isEmpty())
+            throw new IllegalArgumentException("退货暂不可审批，请检查财务处理和审批状态");
+        jdbc.update("INSERT INTO mcp_supplier_return_flow(return_id,stage,approved_by) VALUES(?,'pending_decision',?)",id,actor);
+        phase3Outbox.captureSupplierReturn(id);
+        stock.writeAudit(SOURCE,"mcp_approve",id,no,"院方审批通过，等待供应商决定");
+        return collaboration(no);
+    }
+
+    public record Shipment(String carrier,String trackingNo,String handoffProof) {}
+    private static String shipmentField(String value,int limit) {
+        String text=value==null?"":value.strip();
+        if(text.length()>limit) throw new IllegalArgumentException("交运资料过长，请核对后重试");
+        return text;
+    }
+
+    @Transactional
+    public Map<String,Object> shipment(String no,Shipment shipment) {
+        requireLinked();
+        var order = supplierOrder(no,true);
+        long id = number(order,"return_id");
+        String carrier=shipmentField(shipment.carrier(),100);
+        String tracking=shipmentField(shipment.trackingNo(),100);
+        String proof=shipmentField(shipment.handoffProof(),500);
+        if (proof.isBlank() && (carrier.isBlank() || tracking.isBlank()))
+            throw new IllegalArgumentException("请登记承运商和运单号，或填写实际线下交接凭证");
+        if (!"confirmed".equals(order.get("status")) || jdbc.update("""
+                UPDATE mcp_supplier_return_flow SET stage='shipped',carrier=?,tracking_no=?,handoff_proof=?,
+                       shipped_by=?,shipped_at=NOW(6) WHERE return_id=? AND stage='confirmed'
+                """,carrier,tracking,proof,operators.current().userId(),id)!=1)
+            throw new IllegalArgumentException("请先完成扫码交接，并检查是否已登记交运");
+        phase3Outbox.captureSupplierReturn(id);
+        stock.writeAudit(SOURCE,"shipment",id,no,"登记交运凭证，等待供应商签收");
+        return collaboration(no);
+    }
+
     private List<Map<String,Object>> expected(long id) {
         return jdbc.queryForList("""
                 SELECT CASE WHEN i.label_id IS NOT NULL THEN 'package' WHEN i.trace_code_id IS NOT NULL THEN 'trace' ELSE 'batch' END type,
@@ -339,6 +437,12 @@ public class StockReturnService {
             return result;
         }
         if(!"pending_handoff".equals(order.get("status")))throw new IllegalArgumentException("退货单不在待交接状态");
+        if (linked()) {
+            int changed=jdbc.update("UPDATE mcp_supplier_return_flow SET stage='confirmed' WHERE return_id=? AND stage='accepted'",id);
+            if(changed!=1) throw new IllegalArgumentException("请先完成院方审批并取得供应商同意");
+        } else if (!jdbc.queryForList("SELECT 1 FROM mcp_supplier_return_flow WHERE return_id=?",id).isEmpty()) {
+            throw new IllegalArgumentException("该单使用退货协同，请先恢复原渠道");
+        }
         var rows=expected(id);
         if(actual.size()!=rows.size()) throw new IllegalArgumentException("请按整单核对交接实物");
         for(var row:rows) {
@@ -406,8 +510,39 @@ public class StockReturnService {
             }
         }
         jdbc.update("UPDATE stock_return_order SET status='cancelled' WHERE return_id=?", id);
+        if (supplier && jdbc.update("UPDATE mcp_supplier_return_flow SET stage='cancelled' WHERE return_id=?",id)==1) {
+            requireLinked();
+            phase3Outbox.captureSupplierReturn(id);
+        }
         stock.writeAudit(SOURCE, "cancel", id, no, "取消退货预占");
         return Map.of("returnNo", no, "status", "cancelled");
+    }
+
+    // All loose, traced and package items now have their physical batch. A failure rolls back all reservations.
+    private void validateReturnDeadline(long returnId) {
+        var deadlines = jdbc.query("""
+                SELECT b.expire_date, t.notice_months, DATE(r.create_time) AS applied_on
+                  FROM stock_return_order r JOIN stock_return_item i ON i.return_id=r.return_id
+                  LEFT JOIN inventory_batch b ON b.batch_id=i.batch_id
+                  LEFT JOIN supplier_return_terms t ON t.batch_id=b.batch_id
+                 WHERE r.return_id=? FOR SHARE
+                """, (rs, row) -> checkDeadline(rs.getObject("expire_date", LocalDate.class),
+                        rs.getObject("notice_months", Integer.class), rs.getObject("applied_on", LocalDate.class)), returnId);
+        LocalDate earliest = deadlines.stream().min(LocalDate::compareTo)
+                .orElseThrow(() -> new IllegalArgumentException("未找到实物批次，请重新选择退货库存"));
+        jdbc.update("UPDATE stock_return_order SET near_expiry_deadline=? WHERE return_id=?", earliest, returnId);
+    }
+
+    static LocalDate checkDeadline(LocalDate expires, Integer months, LocalDate applied) {
+        if (expires == null) throw new IllegalArgumentException("该批次缺少实物有效期，请先核对批次信息");
+        if (months == null || months <= 0) {
+            throw new IllegalArgumentException("该批次未登记合同退货月数，请先补齐合同条款");
+        }
+        LocalDate deadline = expires.minusMonths(months);
+        if (applied.isAfter(deadline)) {
+            throw new IllegalArgumentException("近效期退货最迟申请日为" + deadline + "，已超过期限，请核对批次和合同");
+        }
+        return deadline;
     }
 
     private void reserveLoose(ReturnRequest request, long returnId, Selection selection, boolean fromDepartment) {
@@ -544,6 +679,10 @@ public class StockReturnService {
             return Map.of("returnNo",no,"settlementNo",done.get("settlement_no"),"status",order.get("status"));
         }
         if (!"pending_finance".equals(order.get("status"))) throw new IllegalArgumentException("退货单不在待财务审核状态");
+        var stages=jdbc.queryForList("SELECT stage FROM mcp_supplier_return_flow WHERE return_id=? FOR UPDATE",String.class,id);
+        boolean coordinated=linked() || !stages.isEmpty();
+        if (coordinated && !stages.equals(List.of("accepted")))
+            throw new IllegalArgumentException("请先完成院方审批并取得供应商同意，再审核冲减");
         if (jdbc.queryForList("SELECT period_code FROM finance_open_period WHERE period_code=? AND is_open=1 FOR UPDATE",String.class,period).isEmpty())
             throw new IllegalArgumentException("所选期间未开放");
         var lines=items(id);
@@ -559,13 +698,15 @@ public class StockReturnService {
         BigDecimal total=BigDecimal.ZERO;
         for (var item:lines) {
             var originals=jdbc.queryForList("""
-                    SELECT i.settlement_id,i.item_id,i.quantity,i.unit_price,i.amount,i.goods_type FROM settlement_bill_item i
+                    SELECT b.status AS original_status,i.settlement_id,i.item_id,i.quantity,i.unit_price,i.amount,i.goods_type FROM settlement_bill_item i
                       JOIN settlement_bill b ON b.settlement_id=i.settlement_id
                      WHERE i.batch_id=? AND i.product_id=? AND b.supplier_id=? AND i.source_biz_type='receiving_order_item'
                        AND b.status IN ('pending_confirm','confirmed') FOR UPDATE
                     """,item.get("batch_id"),item.get("product_id"),order.get("supplier_id"));
             if (originals.size()!=1) throw new IllegalArgumentException("无法唯一定位原采购应付行，请按结算来源分单");
             var original=originals.get(0);
+            if (coordinated && !"confirmed".equals(original.get("original_status")))
+                throw new IllegalArgumentException("请先由院方确认原结算单，再审核退货冲减");
             BigDecimal quantity=(BigDecimal)item.get("quantity");
             BigDecimal price=(BigDecimal)original.get("unit_price");
             var used=FinanceCreditService.usedCredits(jdbc,original.get("item_id"));
@@ -585,6 +726,7 @@ public class StockReturnService {
         }
         jdbc.update("UPDATE settlement_bill SET total_amount=? WHERE settlement_id=?",total.negate(),billId);
         jdbc.update("UPDATE stock_return_order SET status='pending_handoff' WHERE return_id=?",id);
+        if (phase3Outbox != null) phase3Outbox.captureSettlement(billId);
         stock.writeAudit(SOURCE,"approve_credit",id,no,"红冲单 "+bill+" 期间 "+period+" 金额 "+total);
         return Map.of("returnNo",no,"settlementNo",bill,"status","pending_handoff");
     }
@@ -609,14 +751,14 @@ public class StockReturnService {
             }
             var originals = new ArrayList<>(jdbc.queryForList("""
                     SELECT i.item_id,i.settlement_id,i.quantity,i.amount,i.unit_price,i.goods_type,i.requisition_type,
-                           b.settlement_mode,SUM(r.quantity) AS returned_qty
+                           b.settlement_mode,b.status AS original_status,SUM(r.quantity) AS returned_qty
                       FROM tertiary_loose_return r
                       JOIN settlement_bill_item i ON i.item_id=r.original_item_id AND i.batch_id=r.batch_id
                            AND i.source_biz_type='department_consumption_item' AND i.source_biz_id=r.consumption_item_id
                       JOIN settlement_bill b ON b.settlement_id=i.settlement_id
                      WHERE r.batch_id=? AND i.product_id=? AND r.warehouse_id=? AND b.supplier_id=?
                        AND b.status IN ('pending_confirm','confirmed')
-                     GROUP BY i.item_id,i.settlement_id,i.quantity,i.amount,i.unit_price,i.goods_type,i.requisition_type,b.settlement_mode
+                     GROUP BY i.item_id,i.settlement_id,i.quantity,i.amount,i.unit_price,i.goods_type,i.requisition_type,b.settlement_mode,b.status
                      ORDER BY MAX(r.return_id) DESC FOR UPDATE
                     """, item.get("batch_id"), item.get("product_id"), source, supplier.longValue()));
             BigDecimal remaining = (BigDecimal) item.get("quantity");
@@ -629,7 +771,7 @@ public class StockReturnService {
                     throw new IllegalArgumentException("该库房同批次已结算散货余额不足，不能重复冲销");
             }
             originals.addAll(jdbc.queryForList("""
-                    SELECT i.item_id,i.settlement_id,i.quantity,i.amount,i.unit_price,i.goods_type,i.requisition_type,b.settlement_mode
+                    SELECT i.item_id,i.settlement_id,i.quantity,i.amount,i.unit_price,i.goods_type,i.requisition_type,b.settlement_mode,b.status AS original_status
                       FROM settlement_bill_item i
                       JOIN settlement_bill b ON b.settlement_id=i.settlement_id
                       JOIN inventory_event e ON e.event_id=i.source_biz_id AND e.batch_id=i.batch_id AND e.product_id=i.product_id
@@ -646,6 +788,8 @@ public class StockReturnService {
                 BigDecimal available = ceiling.subtract((BigDecimal) used.get("qty"));
                 if (available.signum()<0) throw new IllegalArgumentException("原结算已冲数量超过可退上限");
                 if (available.signum() == 0) continue;
+                if (linked() && !"confirmed".equals(original.get("original_status")))
+                    throw new IllegalArgumentException("请先确认对应的科室原结算单，再办理退库冲减");
                 BigDecimal quantity = remaining.min(available);
                 BigDecimal price = (BigDecimal) original.get("unit_price");
                 BigDecimal amount = creditAmount(quantity,price,original,used);

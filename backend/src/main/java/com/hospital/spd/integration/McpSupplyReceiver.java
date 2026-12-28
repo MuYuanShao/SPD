@@ -37,10 +37,16 @@ public class McpSupplyReceiver {
     private Map<String,BigDecimal> reserved(long orderId,boolean lock) {
         var amounts=new HashMap<String,BigDecimal>();
         for(var row:db.queryForList("""
-                SELECT roi.purchase_order_item_id,roi.quantity,
+                SELECT roi.purchase_order_item_id,
+                  CASE WHEN ro.receiving_status='approved' THEN roi.unqualified_quantity
+                       ELSE roi.quantity END AS quantity,
                   (SELECT p.product_code FROM product p WHERE p.product_id=roi.product_id) AS product_code FROM receiving_order_item roi
                 JOIN receiving_order ro ON ro.receiving_order_id=roi.receiving_order_id
-                WHERE ro.purchase_order_id=? AND ro.receiving_status='draft'
+                WHERE ro.purchase_order_id=? AND (ro.receiving_status='draft'
+                  OR (ro.receiving_status IN ('approved','rejected')
+                    AND EXISTS(SELECT 1 FROM mcp_supply_receipt receipt
+                      WHERE receipt.receiving_order_id=ro.receiving_order_id
+                        AND receipt.purchase_order_id=ro.purchase_order_id)))
                 """+(lock?" FOR UPDATE":""),orderId)) {
             String key=row.get("purchase_order_item_id")==null?"product:"+row.get("product_code"):row.get("purchase_order_item_id").toString();
             amounts.merge(key,(BigDecimal)row.get("quantity"),BigDecimal::add);

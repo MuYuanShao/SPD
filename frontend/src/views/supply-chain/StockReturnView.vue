@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { getData, putData } from '../../api/http'
 import PeerStockDialog from '../../components/master-data/PeerStockDialog.vue'
 import { ElMessageBox } from 'element-plus'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
@@ -44,6 +45,7 @@ const supplierId = ref<number | ''>('')
 const batchNo = ref('')
 const keyword = ref('')
 const reason = ref('')
+const nearExpiry = ref(false)
 const options = ref<Awaited<ReturnType<typeof fetchStockReturnOptions>>>({ warehouses: [], centers: [], suppliers: [] })
 const candidates = ref<ReturnCandidate[]>([])
 const records = ref<ReturnRecord[]>([])
@@ -71,6 +73,68 @@ const centers = computed(() => {
 const choiceReady = computed(() => Boolean(sourceId.value && (kind.value === 'supplier' ? supplierId.value : centerId.value)))
 const selectedItems = computed(() => candidates.value.filter(row => row.id in selected.value))
 const canWrite = computed(() => auth.canWrite('stock-return'))
+interface Collaboration {
+  status: string
+  stage: string
+  rejectionReason?: string
+  shortageReason?: string
+  carrier?: string
+  trackingNo?: string
+  handoffProof?: string
+  items: { sourceLineId: string; quantity: number; signedQuantity: number }[]
+}
+const stageNames: Record<string, string> = {
+  pending_approval: '待院方审批', pending_decision: '待供应商决定', accepted: '已同意，待扫码交接',
+  rejected: '供应商已驳回', confirmed: '待登记交运', shipped: '待供应商签收',
+  partially_signed: '部分签收', signed: '已签收', cancelled: '已取消',
+}
+function stageLabel(row: Pick<Collaboration, 'status' | 'stage'>) {
+  if (row.status === 'pending_finance' && row.stage === 'accepted') return '已同意，待财务审核红冲'
+  return stageNames[row.stage] || '待核对'
+}
+
+function canReviewCredit(row: ReturnRecord) {
+  return row.status === 'pending_finance' && (!row.stage || row.stage === 'accepted')
+    && auth.canWrite('settlement-reconciliation')
+}
+
+const collaboration = ref<Collaboration>()
+const collaborationNo = ref('')
+const shipment = ref({ carrier: '', trackingNo: '', handoffProof: '' })
+async function showCollaboration(no: string) {
+  if (submitting.value) return
+  submitting.value = true
+  try {
+    collaboration.value = await getData<Collaboration>('/stock-returns/' + encodeURIComponent(no) + '/collaboration')
+    if (collaborationNo.value !== no) shipment.value = { carrier: '', trackingNo: '', handoffProof: '' }
+    collaborationNo.value = no
+  } catch {
+    notify.error('无法读取退货进度，请核对权限后重试')
+  } finally {
+    submitting.value = false
+  }
+}
+async function updateCollaboration(approval: boolean) {
+  if (submitting.value || !canWrite.value) return
+  const no = collaborationNo.value
+  const { carrier, trackingNo, handoffProof } = shipment.value
+  if (!approval && !handoffProof.trim() && !(carrier.trim() && trackingNo.trim())) {
+    notify.error('请填写承运商和运单号，或提供实际线下交接凭证')
+    return
+  }
+  submitting.value = true
+  try {
+    await putData('/stock-returns/' + encodeURIComponent(no) + (approval ? '/mcp-approve' : '/shipment'),
+      approval ? undefined : shipment.value, { freeTextFields: ['carrier', 'handoffProof'] })
+    notify.success(approval ? '审批已通过，请等待供应商回复' : '交运已登记，请等待供应商签收')
+    collaborationNo.value = ''
+    await refresh()
+  } catch {
+    notify.error('操作未完成，请核对当前审批人、退货状态及凭证后重试')
+  } finally {
+    submitting.value = false
+  }
+}
 const handoffEnabled = computed(() => auth.supports('supplier-return-handoff'))
 const handoff = ref({ no: '', lines: [] as ReturnHandoffLine[], scans: [] as {code: string; quantity: number}[], code: '', quantity: 1 })
 const batchHandoff = computed(() => handoff.value.lines.some(line => line.type === 'batch'))
@@ -100,10 +164,15 @@ async function finishHandoff() {
   if (code.trim()) return notify.error('请先录入当前扫描内容')
   submitting.value = true
   try {
-    await ElMessageBox.confirm('请确认已将整单实物交给供应商。确认后将扣减库存并通知供应商协同平台，无需供应商再次确认。', no)
+    const linked = records.value.some(row => row.returnNo === no && row.stage === 'accepted')
+    const message = linked
+      ? '确认扫码数量与本单实物一致？确认后扣减库存，请登记交运信息并等待供应商签收。'
+      : '请确认已将整单实物交给供应商。确认后将扣减库存并通知供应商协同平台，无需供应商再次确认。'
+    await ElMessageBox.confirm(message, no)
     const result = await submitReturnHandoff(no, scans)
     handoff.value.no = ''
-    notify.success(result.noticeStatus === 'queued' ? '已出库，退货通知待协同平台读取' : '退货交接已完成')
+    if (linked) notify.success('已出库，请在退货进度中登记交运信息')
+    else notify.success(result.noticeStatus === 'queued' ? '已出库，退货通知待协同平台读取' : '退货交接已完成')
     await refresh()
   } catch (e) { if (e !== 'cancel' && e !== 'close') notify.error(e instanceof Error ? e.message : '交接失败，请核对整单实物') }
   finally { submitting.value = false }
@@ -129,6 +198,7 @@ const amountSummary = computed(() => confirmationRows.value.some(row => row.amou
   : money.format(confirmationRows.value.reduce((total, row) => total + (row.amount ?? 0), 0) / 100))
 
 watch(kind, () => {
+  nearExpiry.value = false
   sourceId.value = ''
   supplierId.value = ''
 })
@@ -261,7 +331,8 @@ async function submit() {
   try {
     const request = {
       kind: kind.value, sourceWarehouseId: sourceId.value, destinationWarehouseId: centerId.value || undefined,
-      supplierId: supplierId.value || undefined, selectionType: selectionType.value, reason: reason.value.trim(), items
+      supplierId: supplierId.value || undefined, selectionType: selectionType.value, reason: reason.value.trim(), items,
+      nearExpiry: department ? undefined : nearExpiry.value
     }
     const fingerprint = JSON.stringify(request)
     if (retryRequest?.fingerprint !== fingerprint) {
@@ -273,10 +344,11 @@ async function submit() {
     candidates.value = []
     selected.value = {}
     reason.value = ''
+    nearExpiry.value = false
     await refresh()
     returnTab.value = 'records'
-    notify.success(result.status === 'pending_handoff' ? '库存已预占，请在退货记录扫码交接 ' + result.returnNo :
-      result.status === 'pending_finance' ? '已预占库存，待财务审核 ' + result.returnNo : department ? `已预占库存，退库单 ${result.returnNo} 待确认` : `供应商退货已出库：${result.returnNo}`)
+    notify.success(result.status === 'pending_handoff' ? '库存已预占，请在退货记录查看办理进度 ' + result.returnNo :
+      result.status === 'pending_finance' ? '库存已预占，涉及财务红冲，请在退货记录查看办理进度 ' + result.returnNo : department ? `已预占库存，退库单 ${result.returnNo} 待确认` : `供应商退货已出库：${result.returnNo}`)
   } catch (cause) {
     notify.error(cause instanceof Error ? cause.message : '退货操作失败')
   } finally {
@@ -291,10 +363,13 @@ async function financeAction(open: boolean, no?: string) {
   const period = financePeriod.value
   try {
     if (no) {
+      const record = records.value.find(row => row.returnNo === no)
+      if (!record || !canReviewCredit(record)) return notify.warning('请刷新退货记录，核对供应商决定和财务权限')
       const { value } = await ElMessageBox.prompt((handoffEnabled.value ? '审核后仍需扫码交接。审核期间 ' : '确认退货出库并冲减 ') + period + '，请录入财务回执号', no,
         { inputPattern: /\S/, inputErrorMessage: '请填写回执号' })
       const result = await approveReturnCredit(no, period, value.trim())
-      notify.success(result.status === 'pending_handoff' ? '审核通过，待医院扫码交接' : '已生成红冲单 ' + result.settlementNo)
+      const bill = result.settlementNo ? '已生成红冲单 ' + result.settlementNo : '审核通过'
+      notify.success(result.status === 'pending_handoff' ? bill + '，待医院扫码交接' : bill)
       await refresh()
     } else {
       await ElMessageBox.confirm('确认' + (open ? '开放' : '关闭') + period + ' 退货红冲？', '财务期间')
@@ -772,7 +847,8 @@ ref="stockReturnListColSettingsPopRef"
                 <span class="ulc-th-text">状态</span>
               </template>
               <template #default="{ row }">
-                <SpdStatusChip v-if="row.status === 'pending_handoff'" dot tone="warning" label="待扫码交接" />
+                <SpdStatusChip v-if="row.stage" dot tone="neutral" :label="stageLabel(row)" />
+                <SpdStatusChip v-else-if="row.status === 'pending_handoff'" dot tone="warning" label="待扫码交接" />
                 <SpdStatusChip v-else dot :tone="row.status === 'pending_finance' ? 'warning' : row.status === 'pending_confirm' ? 'warning' : row.status === 'confirmed' ? 'success' : 'neutral'" :label="row.status === 'pending_finance' ? '待财务审核' : row.status === 'pending_confirm' ? '待拣配配送确认' : row.status === 'confirmed' ? '已完成' : '已取消'" />
               </template>
             </el-table-column>
@@ -802,10 +878,11 @@ ref="stockReturnListColSettingsPopRef"
               </template>
               <template #default="{ row }">
               <div class="ulc-actions">
-                <SpdButton v-if="handoffEnabled && canWrite && row.status === 'pending_handoff'" label="扫码交接" tone="primary" :disabled="submitting" @click="openHandoff(row.returnNo)" />
+                <SpdButton v-if="row.stage" label="退货进度" tone="neutral" :disabled="submitting" @click="showCollaboration(row.returnNo)" />
+                <SpdButton v-if="handoffEnabled && canWrite && (!row.stage || row.stage === 'accepted') && row.status === 'pending_handoff'" label="扫码交接" tone="primary" :disabled="submitting" @click="openHandoff(row.returnNo)" />
                 <SpdButton v-if="canWrite && (['pending_finance', 'pending_confirm'].includes(row.status) || (row.status === 'pending_handoff' && !row.credited))"
                   tone="danger" label="取消退库" :disabled="submitting" @click="cancel(row)" />
-                <SpdButton v-if="auth.canWrite('settlement-reconciliation') && row.status === 'pending_finance'"
+                <SpdButton v-if="canReviewCredit(row)"
                   tone="primary" label="审核红冲" :disabled="submitting || !financePeriod" @click="financeAction(true, row.returnNo)" />
               </div>
               </template>
@@ -814,6 +891,34 @@ ref="stockReturnListColSettingsPopRef"
         </div>
       </MdDataTableCard>
     </section>
+    <BaseModal :open="!!collaborationNo" title="供应商退货进度" :subtitle="collaborationNo" width="680px"
+      :close-on-overlay="false" @close="!submitting && (collaborationNo = '')">
+      <template #body>
+        <template v-if="collaboration">
+          <p>{{ stageLabel(collaboration) }}</p>
+          <p v-if="collaboration.shortageReason">短收待补：{{ collaboration.shortageReason }}</p>
+          <p v-if="collaboration.rejectionReason">驳回原因：{{ collaboration.rejectionReason }}</p>
+          <p v-if="collaboration.trackingNo">{{ collaboration.carrier }} · {{ collaboration.trackingNo }}</p>
+          <p v-if="collaboration.handoffProof">交接凭证：{{ collaboration.handoffProof }}</p>
+          <el-table :data="collaboration.items" max-height="260">
+            <el-table-column prop="sourceLineId" label="退货行" />
+            <el-table-column prop="quantity" label="退货数量" />
+            <el-table-column prop="signedQuantity" label="已签数量" />
+          </el-table>
+          <el-form v-if="canWrite && collaboration.stage === 'confirmed'" label-width="110px" :disabled="submitting">
+            <el-form-item label="承运商"><el-input v-model.trim="shipment.carrier" /></el-form-item>
+            <el-form-item label="运单号"><el-input v-model.trim="shipment.trackingNo" /></el-form-item>
+            <el-form-item label="线下交接凭证"><el-input v-model.trim="shipment.handoffProof" placeholder="线下交接时填写实际交接凭证" /></el-form-item>
+          </el-form>
+        </template>
+      </template>
+      <template #footer>
+        <SpdButton label="关闭" tone="neutral" :disabled="submitting" @click="collaborationNo = ''" />
+        <SpdButton label="刷新进度" tone="neutral" :disabled="submitting" @click="showCollaboration(collaborationNo)" />
+        <SpdButton v-if="canWrite && collaboration?.stage === 'pending_approval'" label="审批通过并发送" tone="primary" :disabled="submitting" @click="updateCollaboration(true)" />
+        <SpdButton v-if="canWrite && collaboration?.stage === 'confirmed'" label="登记交运" tone="primary" :disabled="submitting" @click="updateCollaboration(false)" />
+      </template>
+    </BaseModal>
     <BaseModal :open="!!handoff.no" title="供应商退货扫码交接" :subtitle="handoff.no" width="720px" :close-on-overlay="false" @close="!submitting && (handoff.no = '')">
       <template #body>
         <el-table :data="handoff.lines" max-height="200">
@@ -969,6 +1074,9 @@ ref="stockReturnListColSettingsPopRef"
         <div><dt>数量汇总</dt><dd>{{ quantitySummary }}</dd></div>
         <div><dt>金额汇总</dt><dd>{{ amountSummary }}</dd></div>
       </dl>
+      <label v-if="kind === 'supplier'">
+        <input v-model="nearExpiry" type="checkbox" /> 近效期退货（按实物效期倒推合同约定月数）
+      </label>
       <div class="return-reason-field">
         <span>退货原因</span>
         <input id="stock-return-reason" ref="reasonInput" v-model.trim="reason" class="md-input"

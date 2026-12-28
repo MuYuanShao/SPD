@@ -37,7 +37,9 @@ public class McpPhase2Source {
         for(var i:items) {
           if(i.get("order_line_id")==null) throw new IllegalArgumentException("收货明细 "+i.get("item_id")+" 无法唯一关联采购明细，请补充purchaseOrderItemId");
           var l=new LinkedHashMap<String,Object>();l.put("lineId",i.get("item_id").toString());l.put("orderLineId",i.get("order_line_id").toString());l.put("productCode",i.get("product_code"));l.put("unit",i.get("unit"));l.put("productionBatchNo",i.get("production_batch_no"));
-          l.put("quantity",i.get("quantity"));l.put("qualifiedQuantity",status.equals("rejected")?BigDecimal.ZERO:i.get("qualified_quantity"));l.put("rejectedQuantity",status.equals("rejected")?i.get("quantity"):i.get("unqualified_quantity"));l.put("reason",row.get("remark"));lines.add(l);
+          l.put("quantity",i.get("quantity"));l.put("qualifiedQuantity",status.equals("rejected")?BigDecimal.ZERO:i.get("qualified_quantity"));l.put("rejectedQuantity",status.equals("rejected")?i.get("quantity"):i.get("unqualified_quantity"));boolean rejected = status.equals("rejected") || ((BigDecimal)i.get("unqualified_quantity")).signum()>0;
+          l.put("reason", rejected ? row.get("remark") : null);
+          lines.add(l);
         }
         payload.put("items",lines);records.add(new Upload("receiving",code,payload,null));
       }catch(IllegalArgumentException e){records.add(new Upload("receiving",code,Map.of(),e.getMessage()));}

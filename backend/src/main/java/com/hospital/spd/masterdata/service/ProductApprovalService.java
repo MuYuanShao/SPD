@@ -941,6 +941,17 @@ public class ProductApprovalService {
 
     @Transactional
     public Map<String, Object> updateApplicationData(String applicationNo, PendingProductApplicationRequest request, Integer targetStatus) {
+        return editPendingData(applicationNo, request, targetStatus, null);
+    }
+
+    // Only the MCP receiver calls this path. It cannot record an approval or change the routing step.
+    @Transactional
+    public void amendPendingMcpLicenses(String applicationNo, PendingProductApplicationRequest request, String sourceId) {
+        editPendingData(applicationNo, request, null, Objects.requireNonNull(sourceId));
+    }
+
+    private Map<String, Object> editPendingData(String applicationNo, PendingProductApplicationRequest request,
+                                                Integer targetStatus, String mcpSourceId) {
         validateTargetStatus(targetStatus);
         productCodeService.lockAdmission();
         jdbcTemplate.queryForList("SELECT application_id FROM pending_product_application WHERE application_no = ? FOR UPDATE", applicationNo);
@@ -952,7 +963,22 @@ public class ProductApprovalService {
         if (detail.enableOnly()) {
             throw new IllegalArgumentException("启用申请只变更商品状态，请直接审批");
         }
-        if (catalogApprovalRouteService != null) {
+        if (mcpSourceId != null) {
+            var editable = jdbcTemplate.queryForList("""
+                    SELECT a.application_id
+                      FROM pending_product_application a
+                      JOIN mcp_inbound_product m ON m.application_no=a.application_no AND m.product_code=a.product_code
+                     WHERE a.application_no=? AND m.source_product_id=? AND a.submit_by=?
+                       AND a.application_type=? AND a.product_code=?
+                       AND a.initial_review_by IS NULL AND a.final_review_by IS NULL AND a.approve_by IS NULL
+                       AND NOT EXISTS (SELECT 1 FROM pending_product_approval_action h
+                                        WHERE h.application_id=a.application_id AND h.approval_round=a.approval_round)
+                    """, applicationNo, mcpSourceId, operatorContextProvider.current().userId(),
+                    request.applicationType(), request.productCode());
+            if (editable.size() != 1) {
+                throw new IllegalArgumentException("申请来源不符或已有人审批，请联系院方处理原申请后再提交证照");
+            }
+        } else if (catalogApprovalRouteService != null) {
             Map<String, Object> identity = jdbcTemplate.queryForMap("""
                     SELECT a.application_id AS applicationId, a.approval_round AS approvalRound,
                            a.application_type AS applicationType, a.submit_by AS submitBy,

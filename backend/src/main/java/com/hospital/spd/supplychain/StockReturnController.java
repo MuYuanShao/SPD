@@ -73,6 +73,21 @@ public class StockReturnController {
         return ApiResponse.ok(returns.submit(request));
     }
 
+    @GetMapping("/{no}/collaboration")
+    public ApiResponse<Map<String,Object>> collaboration(@PathVariable String no) {
+        return ApiResponse.ok(returns.collaboration(no));
+    }
+
+    @PutMapping("/{no}/mcp-approve")
+    public ApiResponse<Map<String,Object>> approve(@PathVariable String no) {
+        return ApiResponse.ok(returns.approveForMcp(no));
+    }
+
+    @PutMapping("/{no}/shipment")
+    public ApiResponse<Map<String,Object>> shipment(@PathVariable String no, @RequestBody StockReturnService.Shipment body) {
+        return ApiResponse.ok(returns.shipment(no,body));
+    }
+
     @GetMapping("/{no}/handoff")
     public ApiResponse<Map<String,Object>> handoffItems(@PathVariable String no) {
         return ApiResponse.ok(returns.handoffItems(no));

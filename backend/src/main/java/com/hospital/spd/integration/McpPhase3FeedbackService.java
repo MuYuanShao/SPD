@@ -18,6 +18,9 @@ public class McpPhase3FeedbackService {
         require(key.equals(request.path("messageId").asText()),"反馈消息编号不一致");
         require("MCP-UI".equals(request.path("sourceSystem").asText()) && "3.0".equals(request.path("schemaVersion").asText()),"反馈来源或协议不合法");
         require(!env.getProperty("SPD_MCP_ORGANIZATION","").isBlank() && env.getProperty("SPD_MCP_ORGANIZATION").equals(request.path("organization").asText()),"反馈机构不匹配");
+        if ("supplier_return".equals(request.path("documentType").asText())) {
+            return returnFeedback(key, request);
+        }
         JsonNode payload=request.path("payload");long id=Long.parseLong(payload.path("settlementId").asText());
         long revision=Long.parseLong(payload.path("settlementRevision").asText());
         String supplier=payload.path("supplierCode").asText(),type=payload.path("feedbackType").asText();
@@ -65,6 +68,90 @@ public class McpPhase3FeedbackService {
         audit.record("mcp_settlement_feedback","receive",id,key,"供应商协同反馈："+type);
         return Map.of("state","processed","messageId",key);
     }
+    private Map<String,Object> returnFeedback(String key, JsonNode request) {
+        require("supplier-returns".equals(env.getProperty("SPD_MCP_RETURN_ROUTE")), "退货对接未启用");
+        String source = request.path("sourceId").asText();
+        require(source.matches("[1-9][0-9]{0,17}"), "退货来源编号不合法");
+        long id = Long.parseLong(source);
+        var rows = db.queryForList("""
+            SELECT r.return_no,s.supplier_code,f.stage FROM stock_return_order r
+            JOIN mcp_supplier_return_flow f ON r.return_id=f.return_id
+            JOIN supplier s ON r.supplier_id=s.supplier_id
+            WHERE r.return_id=? AND r.return_kind='supplier' AND s.deleted=0 AND s.status=1 FOR UPDATE
+            """, id);
+        require(rows.size()==1 && request.path("documentNo").asText().equals(rows.get(0).get("return_no"))
+                && request.path("supplierCode").asText().equals(rows.get(0).get("supplier_code")),
+                "退货单号或供应商不匹配");
+        String operator = request.path("operator").asText("").trim();
+        require(!operator.isBlank() && operator.length()<=100, "请提供退货经办人");
+        String hash = Phase3Json.hash(request);
+        var ack = Map.<String,Object>of("state","processed","messageId",key);
+        var prior = db.queryForList("SELECT payload_hash FROM mcp_supplier_return_action WHERE message_id=? FOR UPDATE",String.class,key);
+        if (!prior.isEmpty()) {
+            require(prior.get(0).equals(hash),"退货消息编号已用于不同内容");
+            return ack;
+        }
+        String action = request.path("action").asText();
+        String stage = rows.get(0).get("stage").toString();
+        if ("sign".equals(action)) {
+            require(Set.of("shipped","partially_signed").contains(stage),"未登记交运凭证或已完成签收");
+            String shortage = request.path("reason").asText("").strip();
+            require(shortage.length() <= 500,"短收说明不能超过500字");
+            applySigns(id,request.path("items"));
+            if (!shortage.isEmpty()) {
+                require("partially_signed".equals(db.queryForObject(
+                        "SELECT stage FROM mcp_supplier_return_flow WHERE return_id=?",String.class,id)),
+                        "已足量签收，请核对短收说明");
+            }
+        } else {
+            require("pending_decision".equals(stage) && Set.of("approve","reject").contains(action),
+                    "退货状态已变化，请刷新后核对");
+            boolean reject = "reject".equals(action);
+            String reason = request.path("reason").asText("").strip();
+            require(!reject || !reason.isBlank() && reason.length()<=500, "请填写不超过500字的驳回原因");
+            db.update("UPDATE mcp_supplier_return_flow SET stage=?,rejection_reason=? WHERE return_id=?",
+                    reject ? "rejected" : "accepted",reject ? reason : null,id);
+        }
+        db.update("INSERT INTO mcp_supplier_return_action(message_id,payload_hash,return_id,payload) VALUES(?,?,?,CAST(? AS JSON))",
+                key,hash,id,Phase3Json.json(request));
+        audit.record("mcp_supplier_return",action,id,key,"供应商退货反馈，经办人："+operator);
+        return ack;
+    }
+
+    private void applySigns(long id, JsonNode items) {
+        require(items.isArray() && !items.isEmpty() && items.size()<=1000,"请提供退货签收明细");
+        Set<String> seen = new HashSet<>();
+        for (JsonNode line : items) {
+            String item = line.path("sourceLineId").asText();
+            String quantity = line.path("quantity").asText();
+            String previous = line.path("expectedSignedQuantity").asText();
+            require(item.matches("[1-9][0-9]{0,17}") && seen.add(item)
+                    && quantity.matches("[1-9][0-9]{0,17}") && previous.matches("0|[1-9][0-9]{0,17}"),
+                    "请核对签收行号和数量");
+            long delta = Long.parseLong(quantity);
+            long expected = Long.parseLong(previous);
+            var rows = db.queryForList("""
+                SELECT i.quantity,COALESCE(s.signed_qty,0) signed_qty FROM stock_return_item i
+                LEFT JOIN mcp_supplier_return_signed s ON i.return_id=s.return_id AND i.item_id=s.item_id
+                WHERE i.return_id=? AND i.item_id=? FOR UPDATE
+                """,id,Long.parseLong(item));
+            require(rows.size()==1 && ((Number)rows.get(0).get("signed_qty")).longValue()==expected
+                    && expected + delta <= ((Number)rows.get(0).get("quantity")).longValue(),
+                    "退货明细或可签数量已变化，请刷新核对");
+            db.update("""
+                INSERT INTO mcp_supplier_return_signed(return_id,item_id,signed_qty) VALUES(?,?,?)
+                ON DUPLICATE KEY UPDATE signed_qty=?
+                """,id,Long.parseLong(item),expected+delta,expected+delta);
+        }
+        boolean complete = db.queryForList("""
+            SELECT 1 FROM stock_return_item i LEFT JOIN mcp_supplier_return_signed s
+              ON i.return_id=s.return_id AND i.item_id=s.item_id
+            WHERE i.return_id=? AND COALESCE(s.signed_qty,0)<i.quantity LIMIT 1
+            """,id).isEmpty();
+        db.update("UPDATE mcp_supplier_return_flow SET stage=? WHERE return_id=?",
+                complete ? "signed" : "partially_signed", id);
+    }
+
     public List<Map<String,Object>> list(){return db.queryForList("SELECT message_id AS messageId,CAST(settlement_id AS CHAR) AS settlementId,CAST(settlement_revision AS CHAR) AS revision,supplier_code AS supplierCode,feedback_type AS feedbackType,payload,received_at AS receivedAt FROM mcp_phase3_feedback ORDER BY received_at DESC LIMIT 100");}
     private void require(boolean ok,String message){if(!ok)throw new IllegalArgumentException(message);}
 }

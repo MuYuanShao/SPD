@@ -31,7 +31,7 @@ class McpPhase3ReviewMysqlTest {
         db.execute("CREATE TABLE sys_permission(perm_id BIGINT PRIMARY KEY AUTO_INCREMENT,parent_id BIGINT,perm_name VARCHAR(100),perm_code VARCHAR(100),perm_type INT,path VARCHAR(100),sort_order INT)");
         db.execute("CREATE TABLE sys_role(role_id BIGINT,role_code VARCHAR(100),deleted INT)");
         db.execute("CREATE TABLE sys_role_perm(role_id BIGINT,perm_id BIGINT)");
-        new ResourceDatabasePopulator(new ClassPathResource("db/migration/V104__mcp_phase3_outbox.sql")).execute(source);
+        new ResourceDatabasePopulator(new ClassPathResource("db/migration/V104__mcp_phase3_outbox.sql"),new ClassPathResource("db/migration/V206__phase3_alerts.sql")).execute(source);
         db.execute("CREATE TABLE supplier(supplier_id BIGINT PRIMARY KEY,supplier_code VARCHAR(100))");
         db.execute("CREATE TABLE product(product_id BIGINT PRIMARY KEY,product_code VARCHAR(100),unit VARCHAR(30))");
         db.execute("CREATE TABLE purchase_order(purchase_order_id BIGINT,order_no VARCHAR(100),source_plan_id BIGINT,supplier_id BIGINT)");
@@ -144,5 +144,68 @@ class McpPhase3ReviewMysqlTest {
         assertThrows(IllegalArgumentException.class,()->outbox.backfill(100,"S1",day.plusDays(1),day));
         assertThrows(IllegalArgumentException.class,()->outbox.backfill(501,"S1",day,day));
         assertEquals(0L,db.queryForObject("SELECT COUNT(*) FROM mcp_phase3_document",Long.class));
+    }
+    @Test void deliveryFailureBudgetAndManualRetry() {
+        String id=frozen("pending","new-target",false);
+        int attempt=0;
+        for(int delay:List.of(1,5,15,30,60,0)) {
+            db.update("UPDATE mcp_phase3_outbox SET next_attempt=NOW(6)");
+            delivery.deliver("new-target",(m,p,b,k,t)->{throw new java.net.SocketTimeoutException();});
+            assertEquals(++attempt,db.queryForObject("SELECT attempts FROM mcp_phase3_outbox",Integer.class));
+            assertEquals(delay==0?"failed":"pending",db.queryForObject("SELECT state FROM mcp_phase3_outbox",String.class));
+            assertEquals(delay*60,db.queryForObject("SELECT TIMESTAMPDIFF(SECOND,NOW(6),next_attempt) FROM mcp_phase3_outbox",Integer.class),2);
+        }
+        assertTrue(send().isEmpty());
+        outbox.retry(id);
+        assertEquals(1,send().size());
+    }
+
+    @Test void businessErrorsNeedManualRetry() {
+        frozen("pending","new-target",false);
+        delivery.deliver("new-target",(m,p,b,k,t)->{throw new IllegalArgumentException();});
+        assertEquals("failed",db.queryForObject("SELECT state FROM mcp_phase3_outbox",String.class));
+        assertTrue(send().isEmpty());
+    }
+
+    @Test void expiredOlderLeaseIsNotReplayed() {
+        frozen("sending","new-target",true);
+        db.update("UPDATE mcp_phase3_document SET revision=2");
+        assertTrue(send().isEmpty());
+        assertEquals("superseded",db.queryForObject("SELECT state FROM mcp_phase3_outbox",String.class));
+    }
+
+    @Test void alertLifecycle() {
+        String id=frozen("pending","new-target",false);
+        db.update("UPDATE mcp_phase3_outbox SET created_at=DATE_SUB(NOW(6),INTERVAL 31 MINUTE)");
+        delivery.deliver("new-target",(m,p,b,k,t)->{throw new java.net.SocketTimeoutException();});
+        String opened="SELECT alert_opened_at FROM mcp_phase3_outbox WHERE message_id=?";
+        var first=db.queryForObject(opened,java.sql.Timestamp.class,id);
+        assertNotNull(first);
+        db.update("UPDATE mcp_phase3_outbox SET next_attempt=NOW(6)");
+        delivery.deliver("new-target",(m,p,b,k,t)->{throw new IllegalArgumentException();});
+        assertTrue(send().isEmpty());
+        outbox.retry(id);
+        assertThrows(IllegalArgumentException.class,()->outbox.retry(id));
+        assertEquals(first,db.queryForObject(opened,java.sql.Timestamp.class,id));
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM mcp_phase3_outbox WHERE alert_closed_at IS NULL AND manual_retries=1 AND last_manual_retry_at IS NOT NULL",Integer.class));
+        assertEquals(1,send().size());
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM mcp_phase3_outbox WHERE alert_closed_at>=alert_opened_at",Integer.class));
+        assertFalse(outbox.status().isEmpty());
+    }
+
+    @Test void retryPermissions() {
+        var permissions=new java.util.ArrayList<String>();
+        var rbac=new com.hospital.spd.common.RbacAuthorizationService(db) {
+            @Override public List<String> permissionCodes(Long userId) {return permissions;}
+        };
+        String retry="/mcp-phase3/retry/123";
+        assertFalse(rbac.isAllowed(1L,List.of(),"GET","/mcp-phase3/status"));
+        permissions.add("system-config");
+        assertTrue(rbac.isAllowed(1L,List.of(),"GET","/mcp-phase3/status"));
+        assertFalse(rbac.isAllowed(1L,List.of(),"POST",retry));
+        permissions.add("system-config:write");
+        assertTrue(rbac.isAllowed(1L,List.of(),"POST",retry));
+        permissions.clear();
+        assertFalse(rbac.isAllowed(1L,List.of(),"POST",retry));
     }
 }

@@ -140,7 +140,8 @@ public class McpReceiveService {
         if(targetStatus==null) approvals.resubmitApplication(application,request);
         else approvals.resubmitApplication(application,request,targetStatus);
       } else {
-        if(targetStatus==null) approvals.updateApplicationData(application,request);
+        if(licensesOnly) approvals.amendPendingMcpLicenses(application,request,Long.toString(sourceId));
+        else if(targetStatus==null) approvals.updateApplicationData(application,request);
         else approvals.updateApplicationData(application,request,targetStatus);
       }
     }

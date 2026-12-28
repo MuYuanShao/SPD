@@ -177,13 +177,24 @@ public class InvoiceService {
                 throw new IllegalArgumentException("院区结算可开票金额不足，请刷新后核对");
         });
         String invoiceNo = documentNumberService.next(DocumentKind.SUPPLIER_INVOICE);
-        jdbcTemplate.update("""
-                INSERT INTO supplier_invoice (
-                  invoice_no, supplier_id, invoice_code, invoice_number, invoice_date,
-                  amount, tax_amount, settlement_id, status, remark
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, invoiceNo, supplierId, invoiceCode, invoiceNumber, invoiceDate,
-                amount, taxAmount, settlementId, "pending_verification", remark);
+        try {
+            jdbcTemplate.update("""
+                    INSERT INTO supplier_invoice (
+                      invoice_no, supplier_id, invoice_code, invoice_number, invoice_date,
+                      amount, tax_amount, settlement_id, status, remark
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, invoiceNo, supplierId, invoiceCode, invoiceNumber, invoiceDate,
+                    amount, taxAmount, settlementId, "pending_verification", remark);
+        } catch (org.springframework.dao.DuplicateKeyException duplicate) {
+            Integer count = jdbcTemplate.queryForObject("""
+                    SELECT COUNT(*) FROM supplier_invoice
+                    WHERE supplier_id=? AND invoice_code=? AND invoice_number=? FOR SHARE
+                    """, Integer.class, supplierId, invoiceCode, invoiceNumber);
+            if (count != null && count > 0) {
+                throw new IllegalArgumentException("该供应商的发票代码和号码已登记，请核对原发票");
+            }
+            throw duplicate;
+        }
         Long invoiceId = jdbcTemplate.queryForObject("SELECT invoice_id FROM supplier_invoice WHERE invoice_no = ?", Long.class, invoiceNo);
         allocations.forEach((slice,value) -> {
             var record = confirmations.get(slice.bill());

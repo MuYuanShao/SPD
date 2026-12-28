@@ -68,8 +68,15 @@ public class McpPhase3Outbox {
         payload.put("moneyScale",4);payload.put("totalAmount",money(row.get("total_amount")));payload.put("catalogDisplayOrigin","current_at_capture");
         var items=payload.putArray("items");
         for(var line:db.queryForList("""
-                SELECT item.*,p.product_code,p.unit,b.system_batch_no FROM settlement_bill_item item
+                SELECT item.*,p.product_code,p.unit,b.system_batch_no,
+                       origin.settlement_id AS original_settlement_id,origin.item_id AS original_line_id, COALESCE(sc.return_item_id,dc.return_item_id) AS return_item_id
+                  FROM settlement_bill_item item
                   JOIN product p ON p.product_id=item.product_id LEFT JOIN inventory_batch b ON b.batch_id=item.batch_id
+                  LEFT JOIN supplier_return_credit_line sc
+                    ON item.source_biz_type='supplier_return_credit' AND sc.return_item_id=item.source_biz_id
+                  LEFT JOIN department_return_credit_line dc
+                    ON item.source_biz_type='department_return_credit' AND dc.credit_line_id=item.source_biz_id
+                  LEFT JOIN settlement_bill_item origin ON origin.item_id=COALESCE(sc.original_item_id,dc.original_item_id)
                  WHERE item.settlement_id=? ORDER BY item.item_id FOR SHARE
                 """,id)) {
             var item=items.addObject();item.put("sourceLineId",line.get("item_id").toString());item.put("sourceBizType",line.get("source_biz_type").toString());
@@ -79,6 +86,12 @@ public class McpPhase3Outbox {
             BigDecimal quantity=(BigDecimal)line.get("quantity");
             boolean credit="department_return_credit".equals(line.get("source_biz_type"))
                     || "supplier_return_credit".equals(line.get("source_biz_type"));
+            if (credit) {
+                if (line.get("original_line_id")==null) throw new IllegalStateException("退货冲减缺少原结算行，请核对退货关联");
+                item.put("originalSettlementId",line.get("original_settlement_id").toString());
+                item.put("originalLineId",line.get("original_line_id").toString());
+                item.put("returnItemId",line.get("return_item_id").toString());
+            }
             item.put("quantity",credit ? "-" + whole(quantity.negate()) : whole(quantity));
             item.put("unitPrice",unitPrice(line.get("unit_price")));item.put("amount",money(line.get("amount")));
         }
@@ -87,22 +100,64 @@ public class McpPhase3Outbox {
                 row.get("confirm_time")==null?time(row.get("generate_time")):time(row.get("confirm_time")));
     }
 
+    public boolean returnWorkflowEnabled() {
+        return "supplier-returns".equals(env.getProperty("SPD_MCP_RETURN_ROUTE"));
+    }
+
     public void captureSupplierReturn(long id) {
         var order=db.queryForMap("""
-                SELECT r.return_no,s.supplier_code FROM stock_return_order r JOIN supplier s ON s.supplier_id=r.supplier_id
-                 WHERE r.return_id=? AND r.status='confirmed' AND r.return_kind='supplier'
+                SELECT r.return_no,s.supplier_code,r.reason,w.warehouse_code,r.status,
+                       f.stage,f.carrier,f.tracking_no,f.handoff_proof
+                  FROM stock_return_order r JOIN supplier s ON s.supplier_id=r.supplier_id
+                  JOIN warehouse w ON w.warehouse_id=r.source_warehouse_id
+                 LEFT JOIN mcp_supplier_return_flow f ON f.return_id=r.return_id
+                 WHERE r.return_id=? AND r.return_kind='supplier'
                 """,id);
         var payload=Phase3Json.MAPPER.createObjectNode();
         payload.put("documentNo",order.get("return_no").toString());
         payload.put("supplierCode",order.get("supplier_code").toString());
+        boolean linked = "supplier-returns".equals(env.getProperty("SPD_MCP_RETURN_ROUTE"));
+        if (linked) {
+            String status = switch (Objects.toString(order.get("stage"), "")) {
+                case "pending_decision" -> "pending_supplier";
+                case "cancelled" -> "cancelled";
+                case "shipped", "partially_signed", "signed" -> "shipped";
+                case "confirmed" -> "confirmed";
+                default -> throw new IllegalArgumentException("当前退货状态不允许同步");
+            };
+            payload.put("sourceStatus", status);
+            if ("shipped".equals(status)) {
+                nullable(payload,"carrier",order.get("carrier"));
+                nullable(payload,"trackingNo",order.get("tracking_no"));
+                nullable(payload,"handoffProof",order.get("handoff_proof"));
+            }
+            payload.put("warehouseCode", order.get("warehouse_code").toString());
+            payload.put("reason", order.get("reason").toString());
+        }
         var items=payload.putArray("items");
         for(var row:db.queryForList("""
-                SELECT p.product_code,b.production_batch_no,i.quantity FROM stock_return_item i JOIN product p ON p.product_id=i.product_id
-                  JOIN inventory_batch b ON b.batch_id=i.batch_id WHERE i.return_id=? ORDER BY i.item_id
+                SELECT i.item_id,p.product_code,b.production_batch_no,i.quantity,
+                       e.event_no,e.event_id,e.system_batch_no_snapshot,e.unit_snapshot
+                  FROM stock_return_item i JOIN product p ON p.product_id=i.product_id
+                  JOIN inventory_batch b ON b.batch_id=i.batch_id
+                  LEFT JOIN inventory_event e ON e.event_id=(
+                       SELECT MIN(src.event_id) FROM inventory_event src
+                        WHERE src.batch_id=i.batch_id AND src.event_type='purchase_receive_in'
+                          AND src.qty_change>0 HAVING COUNT(*)=1)
+                 WHERE i.return_id=? ORDER BY i.item_id
                 """,id)){
             var item=items.addObject();
             item.put("productCode",row.get("product_code").toString());
             nullable(item,"productionBatchNo",row.get("production_batch_no"));
+            if (linked) {
+                if (row.get("event_no")==null || row.get("system_batch_no_snapshot")==null || row.get("unit_snapshot")==null)
+                    throw new IllegalArgumentException("退货批次缺少唯一原入库流水，请先核对入库来源");
+                item.put("sourceLineId", row.get("item_id").toString());
+                nullable(item, "inboundNo", row.get("event_no"));
+                nullable(item, "inboundLineId", row.get("event_id"));
+                nullable(item, "systemBatchNo", row.get("system_batch_no_snapshot"));
+                nullable(item, "unit", row.get("unit_snapshot"));
+            }
             item.put("quantity",whole(row.get("quantity")));
         }
         capture("supplier_return",id,"UPSERT",payload,true,false,null);
@@ -118,7 +173,7 @@ public class McpPhase3Outbox {
         boolean send=publish || previouslyPublished;
         db.update("UPDATE mcp_phase3_document SET revision=?,source_hash=?,published=? WHERE document_type=? AND source_id=?",revision,hash,send?1:0,kind,id);
         if(!send) return;
-        db.update("UPDATE mcp_phase3_outbox SET state='superseded',message='已由更高完整版本替代' WHERE document_type=? AND source_id=? AND revision<? AND state IN ('pending','failed')",kind,id,revision);
+        db.update("UPDATE mcp_phase3_outbox SET state='superseded',alert_closed_at=IF(alert_opened_at IS NULL,NULL,NOW(6)),message='已由更高完整版本替代' WHERE document_type=? AND source_id=? AND revision<? AND state IN ('pending','failed')",kind,id,revision);
         payload.put("origin",backfill?"historical_backfill":"business_transaction");
         db.update("""
                 INSERT INTO mcp_phase3_outbox(message_id,document_type,source_id,revision,operation,source_updated_at,source_payload)
@@ -147,8 +202,8 @@ public class McpPhase3Outbox {
         return Map.of("plans",plans.size(),"settlements",bills.size());
     }
 
-    public Map<String,Object> status(){return Map.of("rows",db.queryForList("SELECT message_id AS messageId,document_type AS documentType,CAST(source_id AS CHAR) AS sourceId,CAST(revision AS CHAR) AS revision,state,attempts,message,next_attempt AS nextAttempt FROM mcp_phase3_outbox ORDER BY created_at DESC LIMIT 100"));}
-    @Transactional public void retry(String id){if(db.update("UPDATE mcp_phase3_outbox SET state='pending',next_attempt=NOW(6),lease_id=NULL,lease_until=NULL WHERE message_id=? AND state='failed'",id)!=1)throw new IllegalArgumentException("仅失败消息可以重试");}
+    public Map<String,Object> status(){return Map.of("rows",db.queryForList("SELECT message_id AS messageId,document_type AS documentType,CAST(source_id AS CHAR) AS sourceId,CAST(revision AS CHAR) AS revision,state,attempts,message,next_attempt AS nextAttempt,alert_opened_at AS alertOpenedAt,alert_closed_at AS alertClosedAt,manual_retries AS manualRetries,last_manual_retry_at AS lastManualRetryAt FROM mcp_phase3_outbox ORDER BY (alert_opened_at IS NOT NULL AND alert_closed_at IS NULL) DESC,created_at DESC LIMIT 100"));}
+    @Transactional public void retry(String id){if(db.update("UPDATE mcp_phase3_outbox SET state='pending',manual_retries=manual_retries+1,last_manual_retry_at=NOW(6),next_attempt=NOW(6),lease_id=NULL,lease_until=NULL WHERE message_id=? AND state='failed'",id)!=1)throw new IllegalArgumentException("仅失败消息可以重试");}
     /** Explicitly republishes the latest durable snapshot when an administrator changes the destination. */
     @Transactional public void republish(String kind,long source) {
         if(!Set.of("purchase_plan","settlement","supplier_return").contains(kind))throw new IllegalArgumentException("来源类型不合法");
@@ -169,7 +224,7 @@ public class McpPhase3Outbox {
             }
         }
         db.update("UPDATE mcp_phase3_document SET revision=? WHERE document_type=? AND source_id=?",revision+1,kind,source);
-        db.update("UPDATE mcp_phase3_outbox SET state='superseded',message='管理员重新发布最新快照',lease_id=NULL,lease_until=NULL WHERE document_type=? AND source_id=? AND (state IN ('pending','failed') OR (state='sending' AND lease_until<NOW(6)))",kind,source);
+        db.update("UPDATE mcp_phase3_outbox SET state='superseded',alert_closed_at=IF(alert_opened_at IS NULL,NULL,NOW(6)),message='管理员重新发布最新快照',lease_id=NULL,lease_until=NULL WHERE document_type=? AND source_id=? AND (state IN ('pending','failed') OR (state='sending' AND lease_until<NOW(6)))",kind,source);
         db.update("INSERT INTO mcp_phase3_outbox(message_id,document_type,source_id,revision,operation,source_updated_at,source_payload) VALUES(?,?,?,?,?,?,CAST(? AS JSON))",UUID.randomUUID().toString(),kind,source,revision+1,row.get("operation"),row.get("source_updated_at"),Phase3Json.json(payload));
     }
     private String time(Object value){return value==null?null:McpSourceTime.instant(value,env.getProperty("SPD_MCP_SOURCE_ZONE","Asia/Shanghai"));}

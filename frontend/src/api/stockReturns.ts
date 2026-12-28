@@ -8,6 +8,7 @@ export interface ReturnCandidate {
   unit?: string | null; unitPrice?: number | null
 }
 export interface ReturnRecord {
+  stage?: string | null
   credited?: boolean
   returnNo: string; kind: 'department' | 'supplier'; status: string; reason: string; quantity: number
   sourceWarehouse: string; destinationWarehouse?: string; supplierName?: string; createTime: string; confirmTime?: string
@@ -16,6 +17,7 @@ export type ReturnSelection = 'batch' | 'trace' | 'package'
 export type ReturnRequest = {
   kind: 'department' | 'supplier'; sourceWarehouseId: number; destinationWarehouseId?: number
   supplierId?: number; selectionType: ReturnSelection; reason: string; items: Array<{ id: number; quantity: number }>
+  nearExpiry?: boolean
   requestKey: string
 }
 

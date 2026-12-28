@@ -168,6 +168,10 @@ public class McpUploadJob {
     if(key!=null)builder.header("Idempotency-Key",key);
     var response=BoundedHttpClient.send(client,builder.method(method,HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(payload))).build(),1024*1024,deadline);
     if(response.statusCode()==401) token="";
+    if (path.contains("/phase3/") && (response.statusCode()==408 || response.statusCode()==429
+            || response.statusCode()>=500)) {
+      throw new java.io.IOException("第三期接收端暂不可用");
+    }
     if(response.statusCode()!=200) {
       String code="";try {code=mapper.readTree(response.body()).path("code").asText();}catch(Exception ignored) {}
       if(!code.matches("[A-Z_]{1,60}"))code="REMOTE_ERROR";

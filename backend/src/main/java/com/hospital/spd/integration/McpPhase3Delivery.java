@@ -14,8 +14,18 @@ import java.util.*;
 @Service
 public class McpPhase3Delivery {
     @FunctionalInterface public interface Transport {JsonNode request(String method,String path,Object body,String key,Duration timeout) throws Exception;}
+    private static final List<Integer> RETRY_MINUTES = List.of(1, 5, 15, 30, 60);
+
+    static int retryMinutes(Exception failure, int attempt) {
+        if (attempt < 1 || attempt > RETRY_MINUTES.size()) return 0;
+        if (failure instanceof com.fasterxml.jackson.core.JsonProcessingException) return 0;
+        if (failure instanceof java.io.IOException || failure instanceof InterruptedException
+                || failure instanceof java.util.concurrent.TimeoutException) return RETRY_MINUTES.get(attempt - 1);
+        return 0;
+    }
+
     private sealed interface ClaimResult permits Unclaimed,ClaimedMessage {}
-    private enum Unclaimed implements ClaimResult { EMPTY, CONFIGURATION_BLOCKED }
+    private enum Unclaimed implements ClaimResult { EMPTY, SUPERSEDED, CONFIGURATION_BLOCKED }
     private record ClaimedMessage(String id,long revision,int attempts,JsonNode envelope,String payloadHash) implements ClaimResult {}
     private final JdbcTemplate db;private final Environment env;private final TransactionTemplate tx;
     public McpPhase3Delivery(JdbcTemplate db,Environment env,PlatformTransactionManager manager){this.db=db;this.env=env;this.tx=new TransactionTemplate(manager);}
@@ -23,6 +33,14 @@ public class McpPhase3Delivery {
     public void deliver(String target,Transport transport) {
         String returnRoute=env.getProperty("SPD_MCP_RETURN_ROUTE","");
         boolean returnsEnabled=returnRoute.matches("[A-Za-z0-9_-]{1,80}") && !Set.of("purchase-plans","settlements","upload-sessions").contains(returnRoute);
+        int minutes = Math.max(1, env.getProperty("SPD_MCP_PHASE3_ALERT_MINUTES", Integer.class, 30));
+        db.update("""
+            UPDATE mcp_phase3_outbox SET alert_opened_at=NOW(6)
+             WHERE alert_opened_at IS NULL AND state IN ('pending','sending','failed')
+               AND created_at<=DATE_SUB(NOW(6), INTERVAL ? MINUTE)
+               AND (document_type<>'supplier_return' OR ?)
+               AND (target_key IS NULL OR target_key=?)
+            """, minutes, returnsEnabled, target);
         long deadline=System.nanoTime()+Duration.ofSeconds(30).toNanos();
         for(int count=0;count<50 && System.nanoTime()<deadline;count++) {
             String lease=UUID.randomUUID().toString();ClaimResult result=claim(target,lease,returnsEnabled);
@@ -61,15 +79,23 @@ public class McpPhase3Delivery {
                 String state=receipt.path("state").asText();
                 if(!Set.of("processed","ignored").contains(state))throw new IllegalStateException("第三期回执未确认成功");
                 if(receipt.path("storedRevision").asLong()<message.revision())throw new IllegalStateException("第三期回执版本不完整");
-                db.update("UPDATE mcp_phase3_outbox SET state=?,message='处理成功',lease_id=NULL,lease_until=NULL WHERE message_id=? AND lease_id=?",state,id,lease);
+                db.update("UPDATE mcp_phase3_outbox SET state=?,alert_closed_at=IF(alert_opened_at IS NULL,NULL,NOW(6)),message='处理成功',lease_id=NULL,lease_until=NULL WHERE message_id=? AND lease_id=?",state,id,lease);
             } catch(Continuation error) {
-                db.update("UPDATE mcp_phase3_outbox SET state='pending',message='大单分片待继续',next_attempt=DATE_ADD(NOW(6),INTERVAL 5 SECOND),lease_id=NULL,lease_until=NULL WHERE message_id=? AND lease_id=?",id,lease);
+                db.update("UPDATE mcp_phase3_outbox SET state='pending',attempts=attempts-1,message='大单分片待继续',next_attempt=DATE_ADD(NOW(6),INTERVAL 5 SECOND),lease_id=NULL,lease_until=NULL WHERE message_id=? AND lease_id=?",id,lease);
                 return;
             } catch(Exception error) {
                 if(error instanceof InterruptedException)Thread.currentThread().interrupt();
-                int attempts=message.attempts();int delay=Math.min(900,1<<Math.min(attempts,9))+java.util.concurrent.ThreadLocalRandom.current().nextInt(5);
-                db.update("UPDATE mcp_phase3_outbox SET state=CASE WHEN revision<(SELECT doc.revision FROM mcp_phase3_document doc WHERE doc.document_type=mcp_phase3_outbox.document_type AND doc.source_id=mcp_phase3_outbox.source_id) THEN 'superseded' ELSE 'failed' END,message=?,next_attempt=DATE_ADD(NOW(6),INTERVAL ? SECOND),lease_id=NULL,lease_until=NULL WHERE message_id=? AND lease_id=?",
-                        safeMessage(error),delay,id,lease);
+                int delay = retryMinutes(error, message.attempts());
+                String state = delay > 0 ? "pending" : "failed";
+                String note = delay > 0 ? "连接暂时失败，将在" + delay + "分钟后重试"
+                        : "投递未完成，请核对接口配置与单据后人工重试";
+                db.update("""
+                    UPDATE mcp_phase3_outbox SET state=CASE WHEN revision<(
+                      SELECT doc.revision FROM mcp_phase3_document doc
+                       WHERE doc.document_type=mcp_phase3_outbox.document_type AND doc.source_id=mcp_phase3_outbox.source_id
+                    ) THEN 'superseded' ELSE ? END,alert_closed_at=IF(state='superseded' AND alert_opened_at IS NOT NULL,NOW(6),NULL),message=?,next_attempt=DATE_ADD(NOW(6),INTERVAL ? MINUTE),
+                    lease_id=NULL,lease_until=NULL WHERE message_id=? AND lease_id=?
+                    """,state,note,delay,id,lease);
                 if(Thread.currentThread().isInterrupted())return;
             }
         }
@@ -79,7 +105,7 @@ public class McpPhase3Delivery {
         return tx.execute(status->{
             var rows=db.queryForList("""
                     SELECT box.message_id FROM mcp_phase3_outbox box
-                     WHERE ((box.state IN ('pending','failed') AND box.next_attempt<=NOW(6)) OR (box.state='sending' AND box.lease_until<NOW(6)))
+                     WHERE ((box.state='pending' AND box.next_attempt<=NOW(6)) OR (box.state='sending' AND box.lease_until<NOW(6)))
                        AND (box.document_type<>'supplier_return' OR ?)
                        AND (box.target_key IS NULL OR box.target_key=?)
                        AND NOT EXISTS(SELECT 1 FROM mcp_phase3_outbox older WHERE older.document_type=box.document_type AND older.source_id=box.source_id
@@ -90,6 +116,12 @@ public class McpPhase3Delivery {
             String id=rows.get(0).get("message_id").toString();
             // Sort only the narrow identity above: sorting JSON snapshots can exhaust MySQL sort memory.
             var row=new LinkedHashMap<>(db.queryForMap("SELECT * FROM mcp_phase3_outbox WHERE message_id=? FOR UPDATE",id));
+            Long latest = db.queryForObject("SELECT revision FROM mcp_phase3_document WHERE document_type=? AND source_id=?",
+                    Long.class,row.get("document_type"),row.get("source_id"));
+            if (latest != null && latest > ((Number)row.get("revision")).longValue()) {
+                db.update("UPDATE mcp_phase3_outbox SET state='superseded',alert_closed_at=IF(alert_opened_at IS NULL,NULL,NOW(6)),message='已由更高完整版本替代',lease_id=NULL,lease_until=NULL WHERE message_id=?",id);
+                return Unclaimed.SUPERSEDED;
+            }
             if(row.get("wire_payload")==null) {
                 ObjectNode payload=Phase3Json.parse(row.get("source_payload").toString()).deepCopy();
                 if(row.get("document_type").equals("settlement")) {
@@ -112,11 +144,6 @@ public class McpPhase3Delivery {
             return new ClaimedMessage(id,((Number)row.get("revision")).longValue(),((Number)row.get("attempts")).intValue()+1,
                     Phase3Json.parse(row.get("wire_payload").toString()),row.get("payload_hash").toString());
         });
-    }
-    private String safeMessage(Exception error) {
-        String message=(error instanceof IllegalStateException || error instanceof IllegalArgumentException)
-                ? Objects.toString(error.getMessage(),"来源校验失败") : "网络连接异常："+error.getClass().getSimpleName();
-        return message.substring(0,Math.min(1000,message.length()));
     }
     private Duration remaining(long deadline) throws Continuation {long millis=(deadline-System.nanoTime())/1_000_000;if(millis<100)throw new Continuation();return Duration.ofMillis(Math.min(15000,millis));}
     private static final class Continuation extends Exception {}
